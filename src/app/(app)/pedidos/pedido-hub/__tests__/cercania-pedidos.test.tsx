@@ -176,10 +176,10 @@ describe("#930 selección Cercanía en Pedidos", () => {
 });
 
 
-describe("#959 Cercanía muestra únicamente mercancía por entregar", () => {
+describe("#1052 Cercanía muestra entregas o cobros pendientes", () => {
   beforeEach(() => { autorizarGPS(); });
 
-  it("oculta entregados pagados o fiados, punto y pendientes sin remanente", () => {
+  it("oculta entregados pagados y punto sin deuda; conserva entregados fiados", () => {
     const completa = { producto: "PACA_AGUA", cantPedido: 5, cantEntrega: 5, precio: 0, subtotal: 0 };
     const parcial = { ...completa, cantEntrega: 3 };
     render(vista([
@@ -189,11 +189,12 @@ describe("#959 Cercanía muestra únicamente mercancía por entregar", () => {
       { ...pedido("104"), items: [completa] },
       { ...pedido("105"), estadoEntrega: "PENDIENTE", items: [parcial] },
     ]));
-    for (const id of ["101", "102", "103", "104"]) {
+    for (const id of ["101", "103", "104"]) {
       expect(screen.queryByTestId(`cercania-check-${id}`)).toBeNull();
     }
+    expect(screen.getByTestId("cercania-check-102")).toBeTruthy();
     expect(screen.getByTestId("cercania-check-105")).toBeTruthy();
-    expect(screen.getByText("Otros pedidos (1 visibles)")).toBeTruthy();
+    expect(screen.getByText("Otros pedidos (2 visibles)")).toBeTruthy();
   });
 
   it("retira el seleccionado al completarse en otra pantalla, invalida ruta y no pide GPS otra vez", async () => {
