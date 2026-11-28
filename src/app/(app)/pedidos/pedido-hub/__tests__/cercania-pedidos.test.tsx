@@ -197,6 +197,31 @@ describe("#1052 Cercanía muestra entregas o cobros pendientes", () => {
     expect(screen.getByText("Otros pedidos (2 visibles)")).toBeTruthy();
   });
 
+  it("#1052 mantiene #1608/#1648 como COBRO, muestra carga cero y elimina selección cuando se paga", async () => {
+    const linea = (n: number) => ({
+      producto: "PACA_AGUA", cantPedido: n, cantEntrega: n, precio: 2300, subtotal: n * 2300,
+    });
+    const fiado1608 = { ...pedido("1608"), estadoEntrega: "ENTREGADO", estadoPago: "PARCIAL",
+      saldo: 6900, exigible: 6900, embarqueId: "embarque-pasado", items: [linea(15)] };
+    const fiado1648 = { ...pedido("1648"), estadoEntrega: "ENTREGADO", estadoPago: "PENDIENTE",
+      saldo: 92000, exigible: 92000, items: [linea(40)] };
+    const { rerender } = render(vista([fiado1608, fiado1648]));
+    expect(screen.getByTestId("cercania-check-1608")).toBeTruthy();
+    expect(screen.getByTestId("cercania-check-1648")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("cercania-check-1608"));
+    fireEvent.click(screen.getByTestId("cercania-check-1648"));
+    expect(screen.getByTestId("cercania-total-pedidos")).toHaveTextContent("2 pedidos");
+    expect(screen.getByTestId("cercania-total-productos")).toHaveTextContent("0 unidades por llevar");
+    expect(screen.getByTestId("cercania-total-cobros")).toHaveTextContent("2 paradas solo para cobro");
+    // Un pago registrado en otra vista invalida solo ese seleccionado.
+    rerender(vista([{ ...fiado1608, estadoPago: "PAGADO", saldo: 0, exigible: 0 }, fiado1648]));
+    await waitFor(() => {
+      expect(screen.queryByTestId("cercania-seleccionado-1608")).toBeNull();
+      expect(screen.getByTestId("cercania-seleccionado-1648")).toBeTruthy();
+      expect(screen.getByTestId("cercania-total-cobros")).toHaveTextContent("1 parada solo para cobro");
+    });
+  });
+
   it("retira el seleccionado al completarse en otra pantalla, invalida ruta y no pide GPS otra vez", async () => {
     const fetcher = vi.fn().mockResolvedValue({
       ok: true,
