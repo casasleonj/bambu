@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sugerirRecorridoBarrios } from "@/lib/barrios/recorrido-aproximado";
+import { esVentaAnonima, CLAVE_VENTA_ANONIMA } from "@/lib/barrios/grupo-barrio";
 import { useShallowSearchParams } from "@/hooks/use-shallow-search-params";
 import { useConsultaPedidos } from "@/hooks/use-consulta-pedidos";
 import { useScrollInfinitoPedidos } from "@/hooks/use-scroll-infinito-pedidos";
@@ -69,12 +70,6 @@ export function ConsultaPedidosHub(props: Props) {
       };
     }
   }, [paramKey]);
-  const { lectura, error, pendiente, cambiando, refetch } = useConsultaPedidos(
-    consulta.filtros,
-    props.refreshKey,
-    !consulta.error,
-    props.initial,
-  );
   const [cercaniaActivo, setCercaniaActivo] = useState(false);
   const [modoRecorridoLocal, setModoRecorrido] = useState(false);
   const prioridadesActuales = useMemo(() => new URLSearchParams(paramKey).getAll("recorrido"), [paramKey]);
@@ -84,16 +79,29 @@ export function ConsultaPedidosHub(props: Props) {
   // Cercanía es otro modo: que la URL tenga prioridades no puede activarlo a la vez.
   const modoRecorrido = !cercaniaActivo && (modoRecorridoLocal || prioridadesActuales.length > 0);
   const scrollActivo = modoRecorrido || cercaniaActivo;
+  // #1052: filtro SOLO operativo, fuera de la URL y de la lista General.
+  // La API lo aplica antes de contar y paginar; el resumen financiero no cambia.
+  const filtrosEfectivos = useMemo(
+    () => ({ ...consulta.filtros, excluirVentasAnonimas: scrollActivo }),
+    [consulta.filtros, scrollActivo],
+  );
+  const { lectura, error, pendiente, cambiando, refetch } = useConsultaPedidos(
+    filtrosEfectivos,
+    props.refreshKey,
+    !consulta.error,
+    props.initial,
+  );
   const scroll = useScrollInfinitoPedidos({
     activo: scrollActivo,
     base: lectura?.datos ?? null,
-    filtros: consulta.filtros,
+    filtros: filtrosEfectivos,
     cambiando,
     pendienteBase: pendiente,
   });
-  const datos = scrollActivo ? (scroll.datos ?? lectura?.datos) : lectura?.datos,
-    filtrosLeidos = lectura?.filtros,
-    hayDatos = !!lectura;
+  // Nunca mostrar la instantánea General mientras se espera el resultado filtrado.
+  const datos = scrollActivo ? scroll.datos : lectura?.datos,
+    filtrosLeidos = datos ? lectura?.filtros : undefined,
+    hayDatos = !!datos;
   const { onTotal, onPedidos } = props;
   // #1046: no solicitar repetidamente todas las páginas cuando los barrios
   // están plegados y el centinela sigue dentro del viewport sin nuevo scroll.
@@ -155,8 +163,11 @@ export function ConsultaPedidosHub(props: Props) {
     props.gestion.estadoConsulta &&
     props.gestion.estadoConsulta !== "verificado";
   const filas = useMemo(
-    () => [...props.pendientes, ...(datos?.pedidos ?? [])],
-    [props.pendientes, datos?.pedidos],
+    () => [
+      ...(scrollActivo ? props.pendientes.filter(p => !esVentaAnonima(p)) : props.pendientes),
+      ...(datos?.pedidos ?? []),
+    ],
+    [props.pendientes, datos?.pedidos, scrollActivo],
   );
   // #788: rango que había antes de pulsar «Ver todos los períodos» (solo se honra
   // mientras la búsqueda sea la misma que lo originó).
@@ -298,7 +309,9 @@ export function ConsultaPedidosHub(props: Props) {
   };
   const arrastrados = aplicaArrastrados && !integrado
     ? {
-        pedidos: datos?.arrastrados ?? [],
+        pedidos: scrollActivo
+          ? (datos?.arrastrados ?? []).filter(p => !esVentaAnonima(p))
+          : (datos?.arrastrados ?? []),
         total: datos?.arrastradosTotal ?? 0,
         error: !!datos?.arrastradosError,
         cargando: !hayDatos && pendiente,
@@ -361,7 +374,9 @@ export function ConsultaPedidosHub(props: Props) {
                   grupos: datos?.grupos,
                   entregasAnteriores: integradoConFilas && entregasAplican && datos && filtrosLeidos
                     ? {
-                        entregas: datos.destacadas ?? [],
+                        entregas: modoRecorrido
+                          ? (datos.destacadas ?? []).filter(d => d.grupoBarrio?.clave !== CLAVE_VENTA_ANONIMA)
+                          : (datos.destacadas ?? []),
                         primeraPagina: datos.page <= 1,
                         hasta: filtrosLeidos.hasta,
                         periodo: periodoEntregas,
