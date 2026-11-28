@@ -113,16 +113,27 @@ describe("#930 resumen físico de pedidos seleccionados", () => {
 });
 
 
-describe("#959 Cercanía requiere demanda física pendiente", () => {
-  it("excluye entrega completa incluso con fiado; no confunde deuda con mercancía", () => {
-    expect(esVisitaPendienteCercania(pedido("entregado-fiado", {
-      estadoEntrega: "ENTREGADO", exigible: 50000,
-      items: [linea("PACA_AGUA", 30, 30)],
+describe("#1052 Cercanía requiere entrega física o cobro pendiente", () => {
+  it("entregados con deuda #1608 y #1648 son visitas solo COBRO, no nueva carga", () => {
+    expect(esVisitaPendienteCercania(pedido("1608", {
+      estadoEntrega: "ENTREGADO", estadoPago: "PARCIAL", saldo: 6900,
+      exigible: 6900, items: [linea("PACA_AGUA", 15, 15)],
+      embarqueId: "embarque-historico",
+    }))).toBe(true);
+    expect(esVisitaPendienteCercania(pedido("1648", {
+      estadoEntrega: "ENTREGADO", estadoPago: "PENDIENTE", saldo: 92000,
+      exigible: 92000, items: [linea("PACA_AGUA", 40, 40)],
+    }))).toBe(true);
+    expect(esVisitaPendienteCercania(pedido("completo-pagado", {
+      estadoEntrega: "ENTREGADO", estadoPago: "PAGADO", saldo: 0,
+      exigible: 0, items: [linea("PACA_AGUA", 10, 10)],
     }))).toBe(false);
-    expect(esVisitaPendienteCercania(pedido("completo-pero-estado-antiguo", {
-      estadoEntrega: "PENDIENTE", exigible: 7000,
-      items: [linea("PACA_AGUA", 3, 3)],
-    }))).toBe(false);
+    expect(resumirCargaCercania([
+      pedido("1608", { estadoEntrega: "ENTREGADO", saldo: 6900, exigible: 6900,
+        items: [linea("PACA_AGUA", 15, 15)] }),
+      pedido("1648", { estadoEntrega: "ENTREGADO", saldo: 92000, exigible: 92000,
+        items: [linea("PACA_AGUA", 40, 40)] }),
+    ])).toMatchObject({ pedidos: 2, unidades: 0, porProducto: [] });
   });
 
   it("conserva parciales pagados y regalos pendientes, incluidas columnas legacy", () => {
@@ -137,10 +148,21 @@ describe("#959 Cercanía requiere demanda física pendiente", () => {
     }))).toBe(true);
   });
 
-  it("descarta punto, anulados y cancelados aunque tengan cantidades o saldo", () => {
+  it("descarta PUNTO sin deuda, anulados y cancelados aunque tengan cantidades", () => {
     const activo = { items: [linea("PACA_AGUA", 5, 0)], exigible: 3000 };
-    expect(esVisitaPendienteCercania(pedido("punto", {
+    expect(esVisitaPendienteCercania(pedido("punto-pagado", {
+      ...activo, canal: "PUNTO", exigible: 0,
+    }))).toBe(false);
+    expect(esVisitaPendienteCercania(pedido("punto-cliente-debe", {
       ...activo, canal: "PUNTO",
+    }))).toBe(true);
+    expect(esVisitaPendienteCercania(pedido("punto-anonima", {
+      ...activo, clienteId: "CONSUMIDOR_FINAL", origen: "VENTA_RAPIDA",
+      canal: "PUNTO",
+    }))).toBe(false);
+    expect(esVisitaPendienteCercania(pedido("venta-libre-anonima", {
+      ...activo, clienteId: "CONSUMIDOR_FINAL", origen: "VENTA_LIBRE",
+      canal: "PUNTO",
     }))).toBe(false);
     expect(esVisitaPendienteCercania(pedido("anulado", {
       ...activo, estadoEntrega: "ANULADO",
