@@ -153,8 +153,11 @@ describe("#1052 Cercanía requiere entrega física o cobro pendiente", () => {
     expect(esVisitaPendienteCercania(pedido("punto-pagado", {
       ...activo, canal: "PUNTO", exigible: 0,
     }))).toBe(false);
-    expect(esVisitaPendienteCercania(pedido("punto-cliente-debe", {
+    expect(esVisitaPendienteCercania(pedido("punto-no-entregado", {
       ...activo, canal: "PUNTO",
+    }))).toBe(false);
+    expect(esVisitaPendienteCercania(pedido("punto-entregado-con-deuda", {
+      ...activo, canal: "PUNTO", estadoEntrega: "ENTREGADO", saldo: 3000,
     }))).toBe(true);
     expect(esVisitaPendienteCercania(pedido("punto-anonima", {
       ...activo, clienteId: "CONSUMIDOR_FINAL", origen: "VENTA_RAPIDA",
