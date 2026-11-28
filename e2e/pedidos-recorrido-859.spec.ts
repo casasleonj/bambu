@@ -61,6 +61,65 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await expect(app.getByTestId('grupo-barrio-toggle-b:'+villaId)).toHaveAttribute('aria-expanded','false')
     })
 
+    test(vista + ': #1052 excluye venta sin cliente de Recorrido y Cercanía antes de paginar', async ({page}) => {
+      await page.setViewportSize(viewport)
+      const barrioId = await generarPedidoEnBarrio('Centro')
+      const cliente = await db.cliente.findFirstOrThrow({ where: { barrioId } })
+      const admin = await db.user.findUniqueOrThrow({ where: { username: 'admin' } })
+      // Domicilio de Consumidor Final sigue siendo visita válida; una venta en
+      // punto CON cliente registrado sigue en la consulta de Recorrido.
+      const domicilio = await db.pedido.create({ data: {
+        clienteId: 'CONSUMIDOR_FINAL', createdById: admin.id,
+        origen: 'PEDIDO', canal: 'DOMICILIO', fecha, createdAt: new Date(fecha.getTime() + 60_000),
+        estado: 'PENDIENTE', estadoEntrega: 'PENDIENTE', estadoPago: 'PENDIENTE',
+        total: 2300, totalPagado: 0, saldo: 2300,
+        items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 0, precio: 2300, subtotal: 2300 } },
+      } })
+      const registrado = await db.pedido.create({ data: {
+        clienteId: cliente.id, createdById: admin.id,
+        origen: 'VENTA_RAPIDA', canal: 'PUNTO', fecha, createdAt: new Date(fecha.getTime() + 61_000),
+        estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO',
+        total: 2300, totalPagado: 2300, saldo: 0,
+        items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: 2300, subtotal: 2300 } },
+      } })
+      for (const [index, origen] of ['VENTA_RAPIDA', 'VENTA_LIBRE'].entries()) {
+        await db.pedido.create({ data: {
+          clienteId: 'CONSUMIDOR_FINAL', createdById: admin.id,
+          origen: origen as 'VENTA_RAPIDA' | 'VENTA_LIBRE', canal: 'PUNTO', fecha,
+          createdAt: new Date(fecha.getTime() + (62 + index) * 1000),
+          estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO',
+          total: 2300, totalPagado: 2300, saldo: 0,
+          items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: 2300, subtotal: 2300 } },
+        } })
+      }
+      await loginAs(page, 'admin')
+      const q = '?all=true&agrupar=barrio&pageSize=1&resumen=1'
+      const general = await (await page.request.get('/api/pedidos/consulta' + q)).json()
+      const operativo = await (await page.request.get('/api/pedidos/consulta' + q + '&excluirVentasAnonimas=true')).json()
+      const segunda = await (await page.request.get('/api/pedidos/consulta' + q + '&excluirVentasAnonimas=true&page=2')).json()
+      expect(general.success).toBe(true)
+      expect(operativo.success).toBe(true)
+      expect(general.total).toBe(4)
+      expect(operativo.total).toBe(2)
+      expect(operativo.grupos.map((g: { clave: string }) => g.clave)).not.toContain('venta-anonima')
+      expect(new Set([operativo.pedidos[0].id, segunda.pedidos[0].id])).toEqual(
+        new Set([domicilio.id, registrado.id]))
+      // La contabilidad conserva las cuatro ventas aun si el listado operativo excluye dos.
+      expect(operativo.resumen.importe).toEqual(general.resumen.importe)
+
+      await goto(page, '/pedidos?all=true&agrupar=barrio&pageSize=25')
+      const app = appMain(page)
+      await expect(app.getByTestId('grupo-barrio-venta-anonima')).toBeVisible()
+      await app.getByTestId('recorrido-toggle').click()
+      await expect(app.getByTestId('scroll-infinito-pedidos')).toContainText('Mostrando 2 de 2 pedidos')
+      await expect(app.getByTestId('grupo-barrio-venta-anonima')).toHaveCount(0)
+      await app.getByTestId('cercania-toggle').click()
+      await expect(app.getByTestId('scroll-infinito-pedidos')).toContainText('Mostrando 2 de 2 pedidos')
+      await expect(app.getByTestId('grupo-barrio-venta-anonima')).toHaveCount(0)
+      await app.getByTestId('cercania-toggle').click()
+      await expect(app.getByTestId('grupo-barrio-venta-anonima')).toBeVisible()
+    })
+
     test(vista + ': scroll infinito en ambos modos sin modificar la página de la URL', async ({page}) => {
       await page.setViewportSize(viewport)
       const barrioId = await generarPedidoEnBarrio('Centro')
