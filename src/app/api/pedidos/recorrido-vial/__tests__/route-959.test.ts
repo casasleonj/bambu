@@ -159,6 +159,14 @@ describe("#959 recorrido vial: segundo corte de lectura adversarial", () => {
     expect(mocks.optimizar).toHaveBeenCalledTimes(1);
   });
 
+  it("#1052: venta libre en ruta no crea segunda parada aunque tenga deuda", async () => {
+    const libre = { ...inicio, origen: "VENTA_LIBRE", estadoEntrega: "ENTREGADO",
+      items: [{ ...inicio.items[0], cantEntrega: 5 }] };
+    lecturas(libre, libre, 6900);
+    expect((await solicitar()).status).toBe(409);
+    expect(mocks.optimizar).not.toHaveBeenCalled();
+  });
+
   it("#1052: una venta anónima en punto no es una parada de cobro", async () => {
     const venta = { ...inicio, clienteId: "CONSUMIDOR_FINAL", origen: "VENTA_RAPIDA",
       canal: "PUNTO", estadoEntrega: "ENTREGADO", items: [
