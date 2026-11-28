@@ -4,6 +4,7 @@ import { logger } from "./logger";
 import { condicionPalabra, palabrasDeBusqueda } from "./clientes-repo";
 import { leerExigibles } from "./entregas-exigibles-db";
 import { isConsumidorFinalCanonical } from "./cliente-canonical";
+import { CANONICAL_CONSUMIDOR_FINAL_ID } from "./constants";
 import { resumirFiadosAnteriores } from "./fiados-anteriores-pedido";
 import { importesEntregaPedido } from "./valor-entregado-pedido";
 import { canReadFacturas } from "./permissions";
@@ -637,6 +638,18 @@ async function leerConsultaPedidos(
         };
         and.push(filtroFiado);
         if (fArrastre) whereLista = { AND: [whereLista, filtroFiado] };
+      }
+      // #1052: excluir SOLO del universo operativo de lista (incluidos total,
+      // grupos y paginación) las ventas anónimas en punto. El resumen comercial
+      // de la fecha usa `where` y conserva esas ventas e importes sin alteración.
+      // Un domicilio de Consumidor Final y un PUNTO con cliente registrado siguen visibles.
+      if (f.excluirVentasAnonimas) {
+        whereLista = { AND: [whereLista, {
+          NOT: {
+            clienteId: CANONICAL_CONSUMIDOR_FINAL_ID,
+            origen: { in: ["VENTA_RAPIDA", "VENTA_LIBRE"] },
+          },
+        }] };
       }
       // #836 F3: agrupar por barrio efectivo sobre TODO el conjunto filtrado (no sobre la página).
       // Lee solo las columnas necesarias para clasificar; la página real se trae después.
