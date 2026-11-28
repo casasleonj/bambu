@@ -99,8 +99,8 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await loginAs(page, 'admin')
       const q = '?all=true&agrupar=barrio&pageSize=1&resumen=1'
       const general = await (await page.request.get('/api/pedidos/consulta' + q)).json()
-      const operativo = await (await page.request.get('/api/pedidos/consulta' + q + '&excluirVentasAnonimas=true')).json()
-      const segunda = await (await page.request.get('/api/pedidos/consulta' + q + '&excluirVentasAnonimas=true&page=2')).json()
+      const operativo = await (await page.request.get('/api/pedidos/consulta' + q + '&soloGestionesPendientes=true')).json()
+      const segunda = await (await page.request.get('/api/pedidos/consulta' + q + '&soloGestionesPendientes=true&page=2')).json()
       expect(general.success).toBe(true)
       expect(operativo.success).toBe(true)
       expect(general.total).toBe(4)
