@@ -86,7 +86,7 @@ export function CercaniaPedidos({ activo, pedidos, viewport, hoyBogota, acciones
   const ids = new Set(seleccionados.map(p => p.id));
   const carga = resumirCargaCercania(seleccionados);
   const paradasSoloCobro = seleccionados.filter(p =>
-    p.estadoEntrega === "ENTREGADO" && (p.exigible ?? p.saldo ?? 0) > 0
+    p.estadoEntrega === "ENTREGADO" && ((p.exigible ?? 0) > 0 || p.saldo > 0)
   ).length;
   // Los cambios físicos, financieros o de ubicación invalidan una sugerencia ya calculada.
   // No se optimiza de nuevo sin acción explícita del usuario (#930).
