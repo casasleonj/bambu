@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sugerirRecorridoBarrios } from "@/lib/barrios/recorrido-aproximado";
-import { esVentaAnonima, CLAVE_VENTA_ANONIMA } from "@/lib/barrios/grupo-barrio";
+import { esGestionPendientePedido } from "@/lib/pedidos-gestion-pendiente";
 import { useShallowSearchParams } from "@/hooks/use-shallow-search-params";
 import { useConsultaPedidos } from "@/hooks/use-consulta-pedidos";
 import { useScrollInfinitoPedidos } from "@/hooks/use-scroll-infinito-pedidos";
@@ -164,7 +164,7 @@ export function ConsultaPedidosHub(props: Props) {
     props.gestion.estadoConsulta !== "verificado";
   const filas = useMemo(
     () => [
-      ...(scrollActivo ? props.pendientes.filter(p => !esVentaAnonima(p)) : props.pendientes),
+      ...(scrollActivo ? props.pendientes.filter(esGestionPendientePedido) : props.pendientes),
       ...(datos?.pedidos ?? []),
     ],
     [props.pendientes, datos?.pedidos, scrollActivo],
@@ -310,7 +310,7 @@ export function ConsultaPedidosHub(props: Props) {
   const arrastrados = aplicaArrastrados && !integrado
     ? {
         pedidos: scrollActivo
-          ? (datos?.arrastrados ?? []).filter(p => !esVentaAnonima(p))
+          ? (datos?.arrastrados ?? []).filter(esGestionPendientePedido)
           : (datos?.arrastrados ?? []),
         total: datos?.arrastradosTotal ?? 0,
         error: !!datos?.arrastradosError,
@@ -325,7 +325,7 @@ export function ConsultaPedidosHub(props: Props) {
     filtrosLeidos && filtrosLeidos.desde === hoyEntregas && filtrosLeidos.hasta === hoyEntregas
       ? "hoy"
       : "en el período";
-  const entregasAplican = !!datos && !!filtrosLeidos && baseEfectiva(filtrosLeidos) === "pedido" && !filtrosLeidos.all;
+  const entregasAplican = !scrollActivo && !!datos && !!filtrosLeidos && baseEfectiva(filtrosLeidos) === "pedido" && !filtrosLeidos.all;
   // Sin filas que agrupar, las entregas anteriores se muestran como antes (no deben desaparecer).
   const integradoConFilas = integrado && !datos?.actividadIntegrada && !!datos && datos.pedidos.length > 0;
   const entregasNode =
@@ -374,9 +374,7 @@ export function ConsultaPedidosHub(props: Props) {
                   grupos: datos?.grupos,
                   entregasAnteriores: integradoConFilas && entregasAplican && datos && filtrosLeidos
                     ? {
-                        entregas: modoRecorrido
-                          ? (datos.destacadas ?? []).filter(d => d.grupoBarrio?.clave !== CLAVE_VENTA_ANONIMA)
-                          : (datos.destacadas ?? []),
+                        entregas: datos.destacadas ?? [],
                         primeraPagina: datos.page <= 1,
                         hasta: filtrosLeidos.hasta,
                         periodo: periodoEntregas,
