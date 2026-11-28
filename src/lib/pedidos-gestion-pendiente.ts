@@ -16,7 +16,7 @@ export interface OperacionParaGestionPendiente {
 }
 
 export function esGestionPendientePedido(p: OperacionParaGestionPendiente): boolean {
-  if (esVentaAnonima(p) ||
+  if (p.origen === "VENTA_LIBRE" || esVentaAnonima(p) ||
       p.estado === "ANULADO" || p.estado === "CANCELADO" ||
       p.estadoEntrega === "ANULADO" || p.estadoEntrega === "CANCELADO" ||
       p.estadoPago === "ANULADO") return false;
