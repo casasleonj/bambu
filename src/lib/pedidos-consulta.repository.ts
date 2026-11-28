@@ -658,8 +658,9 @@ async function leerConsultaPedidos(
           { OR: [
             // Entrega física pendiente, incluidos parciales pagados.
             { canal: "DOMICILIO", estadoEntrega: { not: "ENTREGADO" } },
-            // Cobro pendiente aunque la mercancía ya se entregó.
-            { saldo: { gt: 0 } },
+            // Cobro pendiente sobre mercancía ya entregada, incluso
+            // si es PUNTO con cliente identificado (#1608 y #1648).
+            { estadoEntrega: "ENTREGADO", saldo: { gt: 0 } },
           ] },
         ] };
       }
