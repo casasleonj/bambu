@@ -118,6 +118,15 @@ test.describe('#859 Recorrido temporal por barrios', () => {
           items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: 2300, subtotal: 2300 } },
         } })
       }
+      // Venta libre ocurrida en ruta: aunque el cliente esté identificado
+      // y haya saldo, no se planifica como una nueva parada.
+      await db.pedido.create({ data: {
+        clienteId: cliente.id, createdById: admin.id,
+        origen: 'VENTA_LIBRE', canal: 'DOMICILIO', fecha, createdAt: new Date(fecha.getTime() + 67_000),
+        estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PENDIENTE',
+        total: 2300, totalPagado: 0, saldo: 2300,
+        items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: 2300, subtotal: 2300 } },
+      } })
       await loginAs(page, 'admin')
       const q = '?all=true&agrupar=barrio&pageSize=1&resumen=1'
       const general = await (await page.request.get('/api/pedidos/consulta' + q)).json()
@@ -125,7 +134,7 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       const operativo = await (await page.request.get('/api/pedidos/consulta' + operativa)).json()
       expect(general.success).toBe(true)
       expect(operativo.success).toBe(true)
-      expect(general.total).toBe(7)
+      expect(general.total).toBe(8)
       expect(operativo.total).toBe(4)
       expect(operativo.grupos.map((g: { clave: string }) => g.clave)).not.toContain('venta-anonima')
       const idsVisibles = new Set<string>()
