@@ -55,7 +55,7 @@ const inicio = {
   cBolsaAguaPed: 0, cBolsaAguaEnt: 0,
   cBolsaHieloPed: 0, cBolsaHieloEnt: 0,
 };
-type Fila = typeof inicio;
+type Fila = Omit<typeof inicio, 'embarqueId'> & { embarqueId: string | null };
 
 async function solicitar() {
   const req = new Request("http://localhost/api/pedidos/recorrido-vial", {
