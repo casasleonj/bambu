@@ -79,10 +79,10 @@ export function ConsultaPedidosHub(props: Props) {
   // Cercanía es otro modo: que la URL tenga prioridades no puede activarlo a la vez.
   const modoRecorrido = !cercaniaActivo && (modoRecorridoLocal || prioridadesActuales.length > 0);
   const scrollActivo = modoRecorrido || cercaniaActivo;
-  // #1052: filtro SOLO operativo, fuera de la URL y de la lista General.
+  // #1052: solo entregas o cobros por gestionar, no operaciones comerciales finalizadas.
   // La API lo aplica antes de contar y paginar; el resumen financiero no cambia.
   const filtrosEfectivos = useMemo(
-    () => ({ ...consulta.filtros, excluirVentasAnonimas: scrollActivo }),
+    () => ({ ...consulta.filtros, soloGestionesPendientes: scrollActivo }),
     [consulta.filtros, scrollActivo],
   );
   const { lectura, error, pendiente, cambiando, refetch } = useConsultaPedidos(
