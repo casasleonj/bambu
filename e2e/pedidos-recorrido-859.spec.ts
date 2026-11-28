@@ -63,8 +63,12 @@ test.describe('#859 Recorrido temporal por barrios', () => {
 
     test(vista + ': #1052 excluye venta sin cliente de Recorrido y Cercanía antes de paginar', async ({page}) => {
       await page.setViewportSize(viewport)
-      const barrioId = await generarPedidoEnBarrio('Centro')
-      const cliente = await db.cliente.findFirstOrThrow({ where: { barrioId } })
+      const barrio = await db.barrio.create({
+        data: { nombre: 'Centro', nombreNormalizado: 'centro' },
+      })
+      const cliente = await db.cliente.create({
+        data: { nombre: 'E2E #1052', telefono: randomUUID(), barrioId: barrio.id, barrio: barrio.nombre },
+      })
       const admin = await db.user.findUniqueOrThrow({ where: { username: 'admin' } })
       // Domicilio de Consumidor Final sigue siendo visita válida; una venta en
       // punto CON cliente registrado sigue en la consulta de Recorrido.
