@@ -184,7 +184,7 @@ describe("#1052 Cercanía muestra entregas o cobros pendientes", () => {
     const parcial = { ...completa, cantEntrega: 3 };
     render(vista([
       { ...pedido("101"), estadoEntrega: "ENTREGADO", estadoPago: "PAGADO", items: [completa] },
-      { ...pedido("102"), estadoEntrega: "ENTREGADO", estadoPago: "PENDIENTE", exigible: 5000, items: [completa] },
+      { ...pedido("102"), estadoEntrega: "ENTREGADO", estadoPago: "PENDIENTE", saldo: 5000, exigible: 5000, items: [completa] },
       { ...pedido("103"), canal: "PUNTO", items: [parcial] },
       { ...pedido("104"), items: [completa] },
       { ...pedido("105"), estadoEntrega: "PENDIENTE", items: [parcial] },
