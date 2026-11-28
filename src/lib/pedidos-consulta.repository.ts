@@ -651,6 +651,8 @@ async function leerConsultaPedidos(
           { estadoEntrega: { notIn: ["CANCELADO", "ANULADO"] } },
           { estado: { notIn: ["CANCELADO", "ANULADO"] } },
           { estadoPago: { not: "ANULADO" } },
+          // Venta libre ya ocurrió en ruta; no es una parada a planificar.
+          { origen: { not: "VENTA_LIBRE" } },
           { NOT: {
             clienteId: CANONICAL_CONSUMIDOR_FINAL_ID,
             origen: { in: ["VENTA_RAPIDA", "VENTA_LIBRE"] },
