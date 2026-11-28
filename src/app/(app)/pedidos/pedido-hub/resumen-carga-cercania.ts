@@ -55,8 +55,6 @@ function cantidadesPendientes(p: Pedido): Record<string, number> | null {
  */
 export function esVisitaPendienteCercania(p: Pedido, hoyBogota?: string): boolean {
   if (!esGestionPendientePedido(p)) return false;
-  if (p.origen === "VENTA_LIBRE" && p.saldo <= 0 && (p.exigible ?? 0) <= 0)
-    return false;
   const tieneCobro = (Number.isFinite(p.exigible) && (p.exigible ?? 0) > 0) ||
     (p.estadoEntrega === "ENTREGADO" && Number.isFinite(p.saldo) && p.saldo > 0);
   // Cliente identificable con entrega terminada: no volver a repartir,
