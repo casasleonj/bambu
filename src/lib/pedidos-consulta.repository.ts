@@ -639,17 +639,29 @@ async function leerConsultaPedidos(
         and.push(filtroFiado);
         if (fArrastre) whereLista = { AND: [whereLista, filtroFiado] };
       }
-      // #1052: excluir SOLO del universo operativo de lista (incluidos total,
-      // grupos y paginación) las ventas anónimas en punto. El resumen comercial
-      // de la fecha usa `where` y conserva esas ventas e importes sin alteración.
-      // Un domicilio de Consumidor Final y un PUNTO con cliente registrado siguen visibles.
-      if (f.excluirVentasAnonimas) {
-        whereLista = { AND: [whereLista, {
-          NOT: {
+      // #1052: en Recorrido/Cercanía solo hay visitas pendientes:
+      // (a) domicilio sin entrega completada; (b) cobro registrado pendiente,
+      // incluso si fue entregado completamente (casos #1608 y #1648).
+      // Excluir cancelados, completados y pagados, venta en punto sin cliente.
+      // Filtrar ANTES de agrupación, conteos y offset, nunca del resumen
+      // comercial que usa 'where' y sigue incluyendo todas las ventas.
+      if (f.soloGestionesPendientes) {
+        whereLista = { AND: [
+          whereLista,
+          { estadoEntrega: { notIn: ["CANCELADO", "ANULADO"] } },
+          { estado: { notIn: ["CANCELADO", "ANULADO"] } },
+          { estadoPago: { not: "ANULADO" } },
+          { NOT: {
             clienteId: CANONICAL_CONSUMIDOR_FINAL_ID,
             origen: { in: ["VENTA_RAPIDA", "VENTA_LIBRE"] },
-          },
-        }] };
+          } },
+          { OR: [
+            // Entrega física pendiente, incluidos parciales pagados.
+            { canal: "DOMICILIO", estadoEntrega: { not: "ENTREGADO" } },
+            // Cobro pendiente aunque la mercancía ya se entregó.
+            { saldo: { gt: 0 } },
+          ] },
+        ] };
       }
       // #836 F3: agrupar por barrio efectivo sobre TODO el conjunto filtrado (no sobre la página).
       // Lee solo las columnas necesarias para clasificar; la página real se trae después.
