@@ -10,7 +10,8 @@ import { GrupoBarrioEncabezado } from './grupo-barrio-encabezado'
 import { EntregasDestacadas } from './entregas-destacadas'
 import type { EntregaDestacada } from '@/lib/pedidos-entregas-historial'
 import { useShallowSearchParams } from '@/hooks/use-shallow-search-params'
-import { CLAVE_VENTA_ANONIMA, esVentaAnonima } from '@/lib/barrios/grupo-barrio'
+import { CLAVE_VENTA_ANONIMA } from '@/lib/barrios/grupo-barrio'
+import { esGestionPendientePedido } from '@/lib/pedidos-gestion-pendiente'
 import { centroCartograficoProvisional, sugerirRecorridoBarrios } from '@/lib/barrios/recorrido-aproximado'
 import { useAhora } from '@/hooks/use-ahora'
 import { ordenarPorFranja, type Franja } from '@/lib/pedidos-franja'
@@ -218,7 +219,7 @@ export function OperacionList({
   const modoRecorrido = modoRecorridoExterno ?? modoRecorridoLocal
   // #1052: defensa en la UI también para listados de pendientes locales/offline.
   // La vista General conserva sus ventas anónimas sin modificaciones.
-  const pedidos = modoRecorrido ? pedidosEntrada.filter(p => !esVentaAnonima(p)) : pedidosEntrada
+  const pedidos = modoRecorrido ? pedidosEntrada.filter(esGestionPendientePedido) : pedidosEntrada
   const [barrioSeleccionado, setBarrioSeleccionado] = useState("")
   // #859: Recorrido inicia compacto para ordenar barrios sin desplazarse entre pedidos.
   // El modo General mantiene sus filas abiertas, salvo que el usuario las contraiga.
