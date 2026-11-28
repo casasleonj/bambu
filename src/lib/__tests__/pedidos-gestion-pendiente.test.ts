@@ -41,6 +41,13 @@ describe("#1052 visibilidad operativa de Recorrido y Cercanía", () => {
     })).toBe(false);
   });
 
+  it("excluye venta libre aun con cliente identificado y deuda: ya ocurrió en ruta", () => {
+    expect(esGestionPendientePedido({
+      ...base, clienteId: "cliente-registrado", origen: "VENTA_LIBRE",
+      canal: "DOMICILIO", estadoEntrega: "ENTREGADO", saldo: 10000,
+    })).toBe(false);
+  });
+
   it("no crea una visita para pedido no entregado en PUNTO; conserva punto entregado con deuda", () => {
     expect(esGestionPendientePedido({ ...base, canal: "PUNTO", saldo: 5000 })).toBe(false);
     expect(esGestionPendientePedido({
