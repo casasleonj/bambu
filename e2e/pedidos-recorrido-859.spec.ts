@@ -61,17 +61,15 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await expect(app.getByTestId('grupo-barrio-toggle-b:'+villaId)).toHaveAttribute('aria-expanded','false')
     })
 
-    test(vista + ': #1052 excluye venta sin cliente de Recorrido y Cercanía antes de paginar', async ({page}) => {
+    test(vista + ': #1052 gestiones de entrega y cobro, sin ventas finalizadas', async ({page}) => {
       await page.setViewportSize(viewport)
-      const barrio = await db.barrio.create({
-        data: { nombre: 'Centro', nombreNormalizado: 'centro' },
-      })
+      const barrio = await db.barrio.create({ data: { nombre: 'Centro', nombreNormalizado: 'centro' } })
       const cliente = await db.cliente.create({
-        data: { nombre: 'E2E #1052', telefono: randomUUID(), barrioId: barrio.id, barrio: barrio.nombre },
+        data: { nombre: 'E2E #1052', telefono: randomUUID(), barrioId: barrio.id, barrio: barrio.nombre,
+          lat: 10.48, lng: -73.24 },
       })
       const admin = await db.user.findUniqueOrThrow({ where: { username: 'admin' } })
-      // Domicilio de Consumidor Final sigue siendo visita válida; una venta en
-      // punto CON cliente registrado sigue en la consulta de Recorrido.
+      // Pedido de Consumidor Final a domicilio ≠ venta anónima de mostrador.
       const domicilio = await db.pedido.create({ data: {
         clienteId: 'CONSUMIDOR_FINAL', createdById: admin.id,
         origen: 'PEDIDO', canal: 'DOMICILIO', fecha, createdAt: new Date(fecha.getTime() + 60_000),
@@ -79,9 +77,33 @@ test.describe('#859 Recorrido temporal por barrios', () => {
         total: 2300, totalPagado: 0, saldo: 2300,
         items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 0, precio: 2300, subtotal: 2300 } },
       } })
+      // Punto con cliente registrado y deuda: puede ser gestión de COBRO.
       const registrado = await db.pedido.create({ data: {
         clienteId: cliente.id, createdById: admin.id,
         origen: 'VENTA_RAPIDA', canal: 'PUNTO', fecha, createdAt: new Date(fecha.getTime() + 61_000),
+        estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PENDIENTE',
+        total: 2300, totalPagado: 0, saldo: 2300,
+        items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: 2300, subtotal: 2300 } },
+      } })
+      // Equivalentes sintéticos a #1608 y #1648: entrega completa con fiado.
+      const fiado1608 = await db.pedido.create({ data: {
+        clienteId: cliente.id, createdById: admin.id,
+        origen: 'PEDIDO', canal: 'DOMICILIO', fecha, createdAt: new Date(fecha.getTime() + 64_000),
+        estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PARCIAL',
+        total: 34500, totalPagado: 27600, saldo: 6900,
+        items: { create: { producto: 'PACA_AGUA', cantPedido: 15, cantEntrega: 15, precio: 2300, subtotal: 34500 } },
+      } })
+      const fiado1648 = await db.pedido.create({ data: {
+        clienteId: cliente.id, createdById: admin.id,
+        origen: 'PEDIDO', canal: 'DOMICILIO', fecha, createdAt: new Date(fecha.getTime() + 65_000),
+        estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PENDIENTE',
+        total: 92000, totalPagado: 0, saldo: 92000,
+        items: { create: { producto: 'PACA_AGUA', cantPedido: 40, cantEntrega: 40, precio: 2300, subtotal: 92000 } },
+      } })
+      // Entregado Y pagado no debe ocupar una parada.
+      await db.pedido.create({ data: {
+        clienteId: cliente.id, createdById: admin.id,
+        origen: 'PEDIDO', canal: 'DOMICILIO', fecha, createdAt: new Date(fecha.getTime() + 66_000),
         estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO',
         total: 2300, totalPagado: 2300, saldo: 0,
         items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: 2300, subtotal: 2300 } },
@@ -99,27 +121,36 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await loginAs(page, 'admin')
       const q = '?all=true&agrupar=barrio&pageSize=1&resumen=1'
       const general = await (await page.request.get('/api/pedidos/consulta' + q)).json()
-      const operativo = await (await page.request.get('/api/pedidos/consulta' + q + '&soloGestionesPendientes=true')).json()
-      const segunda = await (await page.request.get('/api/pedidos/consulta' + q + '&soloGestionesPendientes=true&page=2')).json()
+      const operativa = q + '&soloGestionesPendientes=true'
+      const operativo = await (await page.request.get('/api/pedidos/consulta' + operativa)).json()
       expect(general.success).toBe(true)
       expect(operativo.success).toBe(true)
-      expect(general.total).toBe(4)
-      expect(operativo.total).toBe(2)
+      expect(general.total).toBe(7)
+      expect(operativo.total).toBe(4)
       expect(operativo.grupos.map((g: { clave: string }) => g.clave)).not.toContain('venta-anonima')
-      expect(new Set([operativo.pedidos[0].id, segunda.pedidos[0].id])).toEqual(
-        new Set([domicilio.id, registrado.id]))
-      // La contabilidad conserva las cuatro ventas aun si el listado operativo excluye dos.
+      const idsVisibles = new Set<string>()
+      for (let n = 1; n <= 4; n++) {
+        const resultado = await (await page.request.get('/api/pedidos/consulta' + operativa + '&page=' + n)).json()
+        expect(resultado.total).toBe(4)
+        expect(resultado.pedidos).toHaveLength(1)
+        idsVisibles.add(resultado.pedidos[0].id)
+      }
+      expect(idsVisibles).toEqual(new Set([domicilio.id, registrado.id, fiado1608.id, fiado1648.id]))
+      // El resumen comercial del día no cambia al entrar en Recorrido.
       expect(operativo.resumen.importe).toEqual(general.resumen.importe)
 
       await goto(page, '/pedidos?all=true&agrupar=barrio&pageSize=25')
       const app = appMain(page)
       await expect(app.getByTestId('grupo-barrio-venta-anonima')).toBeVisible()
       await app.getByTestId('recorrido-toggle').click()
-      await expect(app.getByTestId('scroll-infinito-pedidos')).toContainText('Mostrando 2 de 2 pedidos')
+      const resumenScroll = app.getByTestId('scroll-infinito-pedidos')
+      await expect(resumenScroll).toContainText('Mostrando 4 de 4 pedidos')
       await expect(app.getByTestId('grupo-barrio-venta-anonima')).toHaveCount(0)
       await app.getByTestId('cercania-toggle').click()
-      await expect(app.getByTestId('scroll-infinito-pedidos')).toContainText('Mostrando 2 de 2 pedidos')
+      await expect(resumenScroll).toContainText('Mostrando 4 de 4 pedidos')
       await expect(app.getByTestId('grupo-barrio-venta-anonima')).toHaveCount(0)
+      await expect(app.getByTestId('cercania-check-' + fiado1608.id)).toBeVisible()
+      await expect(app.getByTestId('cercania-check-' + fiado1648.id)).toBeVisible()
       await app.getByTestId('cercania-toggle').click()
       await expect(app.getByTestId('grupo-barrio-venta-anonima')).toBeVisible()
     })
