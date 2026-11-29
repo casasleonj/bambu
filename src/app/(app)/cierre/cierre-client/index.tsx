@@ -370,6 +370,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       })
       const json = await res.json()
       if (res.status === 201 && json.cierre) {
+        // El borrador deja de existir cuando el servidor confirma el cierre.
+        if (claveBorrador) {
+          try { sessionStorage.removeItem(claveBorrador) } catch { /* El cierre ya fue confirmado. */ }
+        }
         toast.success(Number(json.cierre.netoCaja) !== neto
           ? 'Cierre registrado con importes actualizados. Revisa el resultado guardado.'
           : 'Día cerrado correctamente')
