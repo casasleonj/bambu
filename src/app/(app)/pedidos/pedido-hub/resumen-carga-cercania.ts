@@ -8,6 +8,7 @@
  */
 import { remanentesPorProducto } from "@/lib/barrios/remanentes-barrio";
 import { diaEntregaBogota } from "@/lib/pedidos-entregas-historial";
+import { esGestionPendientePedido } from "@/lib/pedidos-gestion-pendiente";
 import type { Pedido } from "./types";
 
 export interface ResumenCargaCercania {
@@ -47,14 +48,20 @@ function cantidadesPendientes(p: Pedido): Record<string, number> | null {
   }
 }
 
-/** Cercanía organiza reparto físico, NO pedidos entregados que solo deben dinero.
- * Si el desglose es desconocido, conservar la fila para revisión en vez de
- * inventar una entrega completa. El servidor valida de nuevo al calcular. */
+/** #1052: Cercanía planifica entregas o cobros, no solo carga física.
+ * Un ENTREGADO con saldo pendiente puede ser una parada COBRO sin mercancía.
+ * Entregas futuras/embarcadas mantienen restricciones para no reasignar carga.
+ * El servidor valida nuevamente el importe exigible al calcular la ruta.
+ */
 export function esVisitaPendienteCercania(p: Pedido, hoyBogota?: string): boolean {
-  if (p.canal !== "DOMICILIO" || p.embarqueId ||
-      ["ENTREGADO", "CANCELADO", "ANULADO"].includes(p.estadoEntrega)) return false;
-  // #930: la visita ya asignada y la promesa de mañana no pertenecen a la
-  // salida actual. El backend mantiene el filtro definitivo al calcular.
+  if (!esGestionPendientePedido(p)) return false;
+  const tieneCobro = (Number.isFinite(p.exigible) && (p.exigible ?? 0) > 0) ||
+    (p.estadoEntrega === "ENTREGADO" && Number.isFinite(p.saldo) && p.saldo > 0);
+  // Cliente identificable con entrega terminada: no volver a repartir,
+  // aunque el embarque histórico siga asociado al pedido.
+  if (p.estadoEntrega === "ENTREGADO") return tieneCobro;
+  if (p.embarqueId) return false;
+  // #930: no adelantar la promesa física del siguiente día por el GPS.
   if (hoyBogota && p.fechaEntrega) {
     const fecha = new Date(p.fechaEntrega);
     if (Number.isFinite(fecha.getTime()) && diaEntregaBogota(fecha) > hoyBogota)

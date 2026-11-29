@@ -85,6 +85,9 @@ export function CercaniaPedidos({ activo, pedidos, viewport, hoyBogota, acciones
     .filter(p => esVisitaPendienteCercania(p, hoyBogota));
   const ids = new Set(seleccionados.map(p => p.id));
   const carga = resumirCargaCercania(seleccionados);
+  const paradasSoloCobro = seleccionados.filter(p =>
+    p.estadoEntrega === "ENTREGADO" && ((p.exigible ?? 0) > 0 || p.saldo > 0)
+  ).length;
   // Los cambios físicos, financieros o de ubicación invalidan una sugerencia ya calculada.
   // No se optimiza de nuevo sin acción explícita del usuario (#930).
   const firmaGestion = JSON.stringify(seleccionados.map(p => [
@@ -214,6 +217,12 @@ export function CercaniaPedidos({ activo, pedidos, viewport, hoyBogota, acciones
             data-testid="cercania-total-productos">
             {carga.pedidosSinDesglose ? "Al menos " : ""}{carga.unidades} {carga.unidades === 1 ? "unidad" : "unidades"} por llevar
           </span>
+          {paradasSoloCobro > 0 && (
+            <span className="rounded-lg border border-blue-200 bg-white px-3 py-2 font-semibold"
+              data-testid="cercania-total-cobros">
+              {paradasSoloCobro} {paradasSoloCobro === 1 ? "parada solo para cobro" : "paradas solo para cobro"}
+            </span>
+          )}
         </div>
         {carga.porProducto.length > 0 && (
           <p className="mt-2 text-xs text-blue-900" data-testid="cercania-desglose-productos">
