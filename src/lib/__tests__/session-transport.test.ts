@@ -62,7 +62,10 @@ it('keeps a subsequent transition waiting until the entire session body complete
   expect(getSessionTransportState()).toBe('valid')
 })
 
-it.each([{ url: '/login?error=Configuration' }, { url: 'https://example.com/login?reason=signedout' }, {}])(
+it.each([
+  { url: '/login?error=Configuration' }, { url: '/login?csrf=true' }, { url: 'https://example.com/api/auth/error?reason=signedout' },
+  { url: 'http://0.0.0.0:3001/login?reason=signedout#x' }, {},
+])(
   'rejects an ambiguous successful HTTP status for explicit logout: %j', async payload => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(payload)))
     uninstall = installSessionTransport()
@@ -78,4 +81,22 @@ it('accepts the fixed same-origin logout destination', async () => {
   await expect(window.fetch('/api/auth/signout', {
     method: 'POST', body: new URLSearchParams({ callbackUrl: '/login?reason=signedout' }),
   })).resolves.toBeInstanceOf(Response)
+})
+
+it.each(['/login?reason=signedout', 'http://0.0.0.0:3001/login?reason=signedout', 'https://example.com/login?reason=signedout'])(
+  '#812: the SDK always receives the relative destination, never the server-built host (%s)', async serverUrl => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ url: serverUrl })))
+    uninstall = installSessionTransport()
+    const response = await window.fetch('/api/auth/signout', {
+      method: 'POST', body: new URLSearchParams({ callbackUrl: '/login?reason=signedout' }),
+    })
+    expect(await response.json()).toEqual({ url: '/login?reason=signedout' })
+  },
+)
+
+it('#812: a signOut that is not the explicit logout is returned untouched', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ url: 'http://0.0.0.0:3001/other' })))
+  uninstall = installSessionTransport()
+  const response = await window.fetch('/api/auth/signout', { method: 'POST', body: new URLSearchParams({ callbackUrl: '/elsewhere' }) })
+  expect(await response.json()).toEqual({ url: 'http://0.0.0.0:3001/other' })
 })

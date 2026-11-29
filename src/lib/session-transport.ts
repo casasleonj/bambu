@@ -1,6 +1,8 @@
 import { withAuthCookieLock } from './auth-cookie-lock'
 
 export type SessionTransportState = 'unknown' | 'valid' | 'invalid' | 'unavailable'
+/** Destino fijo tras cerrar sesión: relativo, nunca el host que arme el servidor. */
+export const LOGOUT_DESTINATION = '/login?reason=signedout'
 let lastState: SessionTransportState = 'unknown'
 let installed = 0
 let restore: (() => void) | undefined
@@ -58,10 +60,16 @@ export function installSessionTransport(): () => void {
               const data: unknown = await response.clone().json()
               const target = data && typeof data === 'object' && 'url' in data && typeof data.url === 'string'
                 ? new URL(data.url, window.location.href) : null
-              if (!target || target.origin !== window.location.origin ||
-                  target.pathname !== '/login' || target.search !== '?reason=signedout' || target.hash) {
+              // #812: el host de la URL lo construye el servidor (p. ej. 0.0.0.0:3001 detrás de un
+              // proxy o con AUTH_URL distinto) y puede no ser el del usuario. Se valida SOLO el destino
+              // fijo (/login?reason=signedout) y se entrega al SDK una ruta relativa: el navegador la
+              // resuelve contra el origen actual, así el usuario no sale de su dominio. Cualquier otro
+              // destino (error, csrf, otra ruta) sigue rechazándose. Se entrega una respuesta nueva
+              // (la sesión ya se revocó y las cookies las procesó el navegador con la respuesta de red).
+              if (!target || target.pathname !== '/login' || target.search !== '?reason=signedout' || target.hash) {
                 throw new Error('No se pudo confirmar el cierre de sesión')
               }
+              return Response.json({ url: LOGOUT_DESTINATION }, { status: response.status, headers: { 'Cache-Control': 'no-store' } })
             }
           }
           return response

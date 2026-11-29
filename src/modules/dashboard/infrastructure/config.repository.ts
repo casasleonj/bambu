@@ -6,6 +6,7 @@
 
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/shared/infrastructure'
+import { leerBaseDelDia } from '@/lib/base-caja-dia'
 
 export interface CierreData {
   fecha?: Date
@@ -15,7 +16,8 @@ export interface CierreData {
 }
 
 export interface ConfigRepository {
-  getBaseDia(todayKey: string): Promise<number>
+  /** Base de caja registrada para `fecha` (YYYY-MM-DD, Bogotá); 0 informativo si no hay. */
+  getBaseDia(fecha: string): Promise<number>
   getStockConfigs(): Promise<Record<string, string>>
   getLastCierre(): Promise<CierreData | null>
   getCierreBefore(endExclusive: Date): Promise<CierreData | null>
@@ -28,19 +30,10 @@ export class PrismaConfigRepository implements ConfigRepository {
       'config' | 'cierreDia'
     > = prisma,
   ) {}
-  async getBaseDia(todayKey: string): Promise<number> {
-    const [todayConfig, globalConfig] = await Promise.all([
-      this.db.config.findUnique({ where: { clave: todayKey } }),
-      this.db.config.findUnique({ where: { clave: 'BASE_DIA' } }),
-    ])
-
-    const raw = todayConfig
-      ? parseFloat(todayConfig.valor)
-      : globalConfig
-        ? parseFloat(globalConfig.valor)
-        : 0
-
-    return isNaN(raw) ? 0 : raw
+  async getBaseDia(fecha: string): Promise<number> {
+    // #748/#688: misma fuente que el Cierre. Sin base de ESA fecha → 0; nunca se hereda
+    // BASE_DIA global ni la de otro día.
+    return (await leerBaseDelDia(this.db, fecha))?.valor ?? 0
   }
 
   async getStockConfigs(): Promise<Record<string, string>> {
