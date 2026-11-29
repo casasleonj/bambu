@@ -6,6 +6,7 @@
  */
 
 import { prisma } from '@/lib/prisma'
+import { cargarPreciosEspeciales } from '@/lib/pricing'
 import type { ProductCode } from '@/shared/domain'
 import type { Canal, ItemPedidoResuelto, PrecioTier } from '../../domain/types'
 import type { IPricingPort, ProductoPricingConfig, PricingData } from '../../domain/repositories/IPricingPort'
@@ -21,32 +22,8 @@ export class PrismaPricingAdapter implements IPricingPort {
   ): Promise<PricingData> {
     const client = tx || prisma
 
-    // 1. Load client/negocio overrides
-    let clienteOverrides: Record<string, number> | null = null
-    if (clienteId) {
-      if (negocioId) {
-        const negocio = await client.negocio.findUnique({
-          where: { id: negocioId },
-          select: { preciosEspeciales: true, clienteId: true },
-        })
-        if (negocio?.clienteId === clienteId && negocio.preciosEspeciales) {
-          try {
-            clienteOverrides = JSON.parse(negocio.preciosEspeciales)
-          } catch { /* ignore invalid JSON */ }
-        }
-      }
-      if (!clienteOverrides) {
-        const cliente = await client.cliente.findUnique({
-          where: { id: clienteId },
-          select: { preciosEspeciales: true },
-        })
-        if (cliente?.preciosEspeciales) {
-          try {
-            clienteOverrides = JSON.parse(cliente.preciosEspeciales)
-          } catch { /* ignore invalid JSON */ }
-        }
-      }
-    }
+    // 1. Precios especiales (negocio solo si pertenece al cliente; fuente única en lib/pricing)
+    const clienteOverrides = clienteId ? await cargarPreciosEspeciales(client, clienteId, negocioId) : null
 
     // 2. Batch load tiers and product configs
     const tiersByCode: Record<string, PrecioTier[]> = {}

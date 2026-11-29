@@ -82,6 +82,42 @@ export async function resolverPrecio(
   )
 }
 
+type DbLike = PrismaClient | Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>
+
+/**
+ * Precios especiales vigentes de un cliente. Prioridad: negocio → cliente.
+ * #1058: los del negocio solo valen si el negocio PERTENECE al cliente; un
+ * `negocioId` ajeno se ignora (nunca aplica el precio especial de otro cliente).
+ * Fuente única: la usan `resolverPreciosPedido` y el adaptador de pedidos.
+ */
+export async function cargarPreciosEspeciales(
+  client: DbLike,
+  clienteId: string,
+  negocioId?: string | null,
+): Promise<Record<string, number> | null> {
+  if (negocioId) {
+    const negocio = await client.negocio.findUnique({
+      where: { id: negocioId },
+      select: { preciosEspeciales: true, clienteId: true },
+    })
+    if (negocio?.clienteId === clienteId && negocio.preciosEspeciales) {
+      try {
+        return JSON.parse(negocio.preciosEspeciales)
+      } catch { /* JSON inválido: se usa el del cliente */ }
+    }
+  }
+  const cliente = await client.cliente.findUnique({
+    where: { id: clienteId },
+    select: { preciosEspeciales: true },
+  })
+  if (cliente?.preciosEspeciales) {
+    try {
+      return JSON.parse(cliente.preciosEspeciales)
+    } catch { /* JSON inválido: sin especiales */ }
+  }
+  return null
+}
+
 export type TiersByCode = Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number }>>
 export type ProductosByCode = Record<string, { aplicaDomicilio: boolean; sobreCostoDomicilio: number; precioBase: number }>
 
@@ -171,37 +207,7 @@ export async function resolverPreciosPedido(
   negocioId?: string | null,
   db?: PrismaClient | Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>,
 ): Promise<PrecioResuelto[]> {
-  // Get client/negocio overrides — negocio takes priority
-  let clienteOverrides: Record<string, number> | null = null
-  if (clienteId) {
-    const client = db || prisma
-
-    // Try negocio first
-    if (negocioId) {
-      const negocio = await client.negocio.findUnique({
-        where: { id: negocioId },
-        select: { preciosEspeciales: true },
-      })
-      if (negocio?.preciosEspeciales) {
-        try {
-          clienteOverrides = JSON.parse(negocio.preciosEspeciales)
-        } catch { /* invalid JSON, fall through to cliente */ }
-      }
-    }
-
-    // Fallback to cliente if negocio had no overrides
-    if (!clienteOverrides) {
-      const cliente = await client.cliente.findUnique({
-        where: { id: clienteId },
-        select: { preciosEspeciales: true },
-      })
-      if (cliente?.preciosEspeciales) {
-        try {
-          clienteOverrides = JSON.parse(cliente.preciosEspeciales)
-        } catch { /* invalid JSON, ignore */ }
-      }
-    }
-  }
+  const clienteOverrides = clienteId ? await cargarPreciosEspeciales(db || prisma, clienteId, negocioId) : null
 
   // Batch load all relevant volume tiers + product configs in ONE query each
   const activeCodes = items.filter(i => i.cantidad > 0).map(i => i.codigo)
