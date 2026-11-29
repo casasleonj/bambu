@@ -10,6 +10,7 @@ import { deriveOperacion, origenLabel, embarqueLinea } from './derive-operacion'
 import type { AccionKey, DeriveContext, Pedido } from './types'
 import { OperacionConsulta, type AccionesConsulta, type SeleccionConsulta } from './operacion-consulta'
 import { useEffect, useRef, useState } from 'react'
+import { destinoArrastre } from './recorrido-arrastre'
 import { GrupoBarrioEncabezado } from './grupo-barrio-encabezado'
 import { EntregasDestacadas } from './entregas-destacadas'
 import type { EntregaDestacada } from '@/lib/pedidos-entregas-historial'
@@ -396,10 +397,9 @@ export function OperacionList({
         <DndContext sensors={sensoresBarrio} collisionDetection={closestCenter} onDragStart={() => { ordenInicioArrastre.current = contextoArrastre }} onDragCancel={() => { ordenInicioArrastre.current = null }} onDragEnd={({ active, over }) => {
           const inicio = ordenInicioArrastre.current
           ordenInicioArrastre.current = null
-          if (inicio !== contextoArrastre) return
-          if (!modoRecorrido || !over || active.id === over.id) return
-          const destino = ordenEfectivo.indexOf(String(over.id))
-          if (destino >= 0) moverAPosicion(String(active.id), destino + 1)
+          if (!modoRecorrido) return
+          const destino = destinoArrastre(ordenEfectivo, inicio, contextoArrastre, String(active.id), over ? String(over.id) : null)
+          if (destino !== null) moverAPosicion(String(active.id), destino)
         }}>
         <SortableContext items={modoRecorrido ? bloquesVisibles.filter(b => b.clave !== CLAVE_VENTA_ANONIMA).map(b => b.clave) : []} strategy={verticalListSortingStrategy}>
         {bloquesVisibles.map((b, i) => {
