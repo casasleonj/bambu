@@ -176,24 +176,50 @@ describe("#930 selección Cercanía en Pedidos", () => {
 });
 
 
-describe("#959 Cercanía muestra únicamente mercancía por entregar", () => {
+describe("#1052 Cercanía muestra entregas o cobros pendientes", () => {
   beforeEach(() => { autorizarGPS(); });
 
-  it("oculta entregados pagados o fiados, punto y pendientes sin remanente", () => {
+  it("oculta entregados pagados y punto sin deuda; conserva entregados fiados", () => {
     const completa = { producto: "PACA_AGUA", cantPedido: 5, cantEntrega: 5, precio: 0, subtotal: 0 };
     const parcial = { ...completa, cantEntrega: 3 };
     render(vista([
       { ...pedido("101"), estadoEntrega: "ENTREGADO", estadoPago: "PAGADO", items: [completa] },
-      { ...pedido("102"), estadoEntrega: "ENTREGADO", estadoPago: "PENDIENTE", exigible: 5000, items: [completa] },
+      { ...pedido("102"), estadoEntrega: "ENTREGADO", estadoPago: "PENDIENTE", saldo: 5000, exigible: 5000, items: [completa] },
       { ...pedido("103"), canal: "PUNTO", items: [parcial] },
       { ...pedido("104"), items: [completa] },
       { ...pedido("105"), estadoEntrega: "PENDIENTE", items: [parcial] },
     ]));
-    for (const id of ["101", "102", "103", "104"]) {
+    for (const id of ["101", "103", "104"]) {
       expect(screen.queryByTestId(`cercania-check-${id}`)).toBeNull();
     }
+    expect(screen.getByTestId("cercania-check-102")).toBeTruthy();
     expect(screen.getByTestId("cercania-check-105")).toBeTruthy();
-    expect(screen.getByText("Otros pedidos (1 visibles)")).toBeTruthy();
+    expect(screen.getByText("Otros pedidos (2 visibles)")).toBeTruthy();
+  });
+
+  it("#1052 mantiene #1608/#1648 como COBRO, muestra carga cero y elimina selección cuando se paga", async () => {
+    const linea = (n: number) => ({
+      producto: "PACA_AGUA", cantPedido: n, cantEntrega: n, precio: 2300, subtotal: n * 2300,
+    });
+    const fiado1608 = { ...pedido("1608"), estadoEntrega: "ENTREGADO", estadoPago: "PARCIAL",
+      saldo: 6900, exigible: 6900, embarqueId: "embarque-pasado", items: [linea(15)] };
+    const fiado1648 = { ...pedido("1648"), estadoEntrega: "ENTREGADO", estadoPago: "PENDIENTE",
+      saldo: 92000, exigible: 92000, items: [linea(40)] };
+    const { rerender } = render(vista([fiado1608, fiado1648]));
+    expect(screen.getByTestId("cercania-check-1608")).toBeTruthy();
+    expect(screen.getByTestId("cercania-check-1648")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("cercania-check-1608"));
+    fireEvent.click(screen.getByTestId("cercania-check-1648"));
+    expect(screen.getByTestId("cercania-total-pedidos")).toHaveTextContent("2 pedidos");
+    expect(screen.getByTestId("cercania-total-productos")).toHaveTextContent("0 unidades por llevar");
+    expect(screen.getByTestId("cercania-total-cobros")).toHaveTextContent("2 paradas solo para cobro");
+    // Un pago registrado en otra vista invalida solo ese seleccionado.
+    rerender(vista([{ ...fiado1608, estadoPago: "PAGADO", saldo: 0, exigible: 0 }, fiado1648]));
+    await waitFor(() => {
+      expect(screen.queryByTestId("cercania-seleccionado-1608")).toBeNull();
+      expect(screen.getByTestId("cercania-seleccionado-1648")).toBeTruthy();
+      expect(screen.getByTestId("cercania-total-cobros")).toHaveTextContent("1 parada solo para cobro");
+    });
   });
 
   it("retira el seleccionado al completarse en otra pantalla, invalida ruta y no pide GPS otra vez", async () => {

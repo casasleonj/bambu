@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bloqueadaPorEmbarque, clasificarGestionVial, esParadaDeEntregaCercania, type PedidoParaGestionVial } from '../seleccion-recorrido-vial'
+import { bloqueadaPorEmbarque, clasificarGestionVial, esParadaGestionPendienteCercania, type PedidoParaGestionVial } from '../seleccion-recorrido-vial'
 
 const p = (v: Partial<PedidoParaGestionVial> = {}): PedidoParaGestionVial => ({
   estadoEntrega: 'PENDIENTE',
@@ -65,28 +65,31 @@ describe('#930 elegibilidad de parada en ruta vial', () => {
 })
 
 
-describe("#959 la ruta Cercanía excluye cobros puros sin alterar Cartera", () => {
-  it("no incluye el entregado con fiado como parada de reparto", () => {
+describe("#1052 la ruta Cercanía incluye entregas y cobros pendientes", () => {
+  it("el entregado con fiado sí es parada COBRO sin reparto", () => {
     const gestion = clasificarGestionVial(p({
       estadoEntrega: "ENTREGADO", exigible: 7500,
       items: [{ producto: "PACA_AGUA", cantPedido: 10, cantEntrega: 10 }],
     }));
     expect(gestion?.tipo).toBe("COBRO"); // conservar el clasificador genérico de #930
-    expect(esParadaDeEntregaCercania(gestion)).toBe(false);
+    expect(esParadaGestionPendienteCercania(gestion)).toBe(true);
   });
 
   it("incluye parciales con deuda o pagados cuando todavía falta producto", () => {
-    expect(esParadaDeEntregaCercania(clasificarGestionVial(p({
+    expect(esParadaGestionPendienteCercania(clasificarGestionVial(p({
       items: [{ producto: "PACA_AGUA", cantPedido: 10, cantEntrega: 5 }],
       exigible: 10000,
     })))).toBe(true);
-    expect(esParadaDeEntregaCercania(clasificarGestionVial(p()))).toBe(true);
+    expect(esParadaGestionPendienteCercania(clasificarGestionVial(p()))).toBe(true);
   });
 
-  it("descarta cobro puro de punto y ausencia de gestión", () => {
-    expect(esParadaDeEntregaCercania(clasificarGestionVial(p({
+  it("cobro de cliente registrado en punto sí es parada; pagado no", () => {
+    expect(esParadaGestionPendienteCercania(clasificarGestionVial(p({
       canal: "PUNTO", exigible: 2000,
+    })))).toBe(true);
+    expect(esParadaGestionPendienteCercania(clasificarGestionVial(p({
+      canal: "PUNTO", exigible: 0,
     })))).toBe(false);
-    expect(esParadaDeEntregaCercania(null)).toBe(false);
+    expect(esParadaGestionPendienteCercania(null)).toBe(false);
   });
 });

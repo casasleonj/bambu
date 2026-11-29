@@ -116,6 +116,8 @@ export interface FiltrosConsultaPedidos {
   grupoBarrio: string;
   /** Orden manual temporal, aplicado antes de paginar. */
   recorrido?: string[];
+  /** #1052: solo vistas Recorrido y Cercanía; lista de entregas o cobros pendientes, sin alterar sumarios comerciales. */
+  soloGestionesPendientes?: boolean;
   resumen: boolean;
   page: number;
   pageSize: number;
@@ -173,6 +175,22 @@ function lista(
     throw new FiltroPedidosError(`Revisa el filtro «${key}».`);
   return items;
 }
+/** #859: Recorrido puede incluir los 62 sectores; el límite global de filtros
+ * (20) truncaba prioridades. Mantener límites separados de seguridad: hasta 80
+ * claves válidas y longitud combinada de 6000 caracteres en la URL.
+ */
+function listaRecorrido(p: URLSearchParams): string[] {
+  // Compatibilidad #913: la venta anónima no es barrio, se ignora como antes.
+  const items = [...new Set(p.getAll("recorrido").filter(v => v !== "venta-anonima"))];
+  if (items.length > 80 ||
+      items.reduce((n, valor) => n + valor.length, 0) > 6000 ||
+      items.some(v => !v || v.length > 100 ||
+        !/^(sin-barrio|[bt]:[^\u0000-\u001f]+)$/.test(v))) {
+    throw new FiltroPedidosError("Revisa las prioridades del recorrido.");
+  }
+  return items;
+}
+
 /** Clave de grupo: `sin-barrio`, `b:<id>` o `t:<texto normalizado>`; acotada y sin comodines. */
 function leerGrupoBarrio(p: URLSearchParams): string {
   const v = p.get("grupoBarrio") || "";
@@ -317,7 +335,8 @@ export function leerFiltrosConsulta(
         ? "barrio" : "",
     ),
     grupoBarrio: leerGrupoBarrio(p),
-    recorrido: lista(p, "recorrido").filter(v => /^(sin-barrio|[bt]:[^\u0000-\u001f]+)$/.test(v)),
+    recorrido: listaRecorrido(p),
+    soloGestionesPendientes: p.get("soloGestionesPendientes") === "true",
     resumen: p.has("resumen")
       ? p.get("resumen") === "1"
       : [
@@ -403,6 +422,7 @@ export function parametrosConsulta(f: FiltrosConsultaPedidos): URLSearchParams {
   if (f.grupoBarrio) p.set("grupoBarrio", f.grupoBarrio);
   // #903: la prioridad manual de barrios (Recorrido) debe viajar al servidor.
   f.recorrido?.forEach((clave) => p.append("recorrido", clave));
+  if (f.soloGestionesPendientes) p.set("soloGestionesPendientes", "true");
   p.set("resumen", f.resumen ? "1" : "0");
   p.set("page", String(f.page));
   p.set("pageSize", String(f.pageSize));

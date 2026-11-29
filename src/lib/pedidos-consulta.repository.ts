@@ -4,6 +4,7 @@ import { logger } from "./logger";
 import { condicionPalabra, palabrasDeBusqueda } from "./clientes-repo";
 import { leerExigibles } from "./entregas-exigibles-db";
 import { isConsumidorFinalCanonical } from "./cliente-canonical";
+import { CANONICAL_CONSUMIDOR_FINAL_ID } from "./constants";
 import { resumirFiadosAnteriores } from "./fiados-anteriores-pedido";
 import { importesEntregaPedido } from "./valor-entregado-pedido";
 import { canReadFacturas } from "./permissions";
@@ -22,6 +23,7 @@ import {
 } from "./barrios/grupo-barrio";
 import { remanentesPorProducto } from "./barrios/remanentes-barrio";
 import { ordenarBarriosFIFO } from "./barrios/fifo-barrio";
+import { nivelGestionBarrio } from "./barrios/prioridad-gestion-barrio";
 import { tipoDesdeCanal } from "./pedido-canal";
 import { endOfDayBogota, todayStringBogota } from "./dates";
 import { detalleUnidadesEntregadasDelDia } from "./unidades-entregadas-dia";
@@ -432,7 +434,7 @@ export async function consultarPedidos(
         const detalles = await tx.pedido.findMany({
           where: { id: { in: conDeuda.slice(i, i + lote).map(p => p.id) } },
           select: {
-            id: true, numero: true, clienteId: true,
+            id: true, numero: true, clienteId: true, negocioId: true,
             negocio: { select: { nombre: true } },
             items: { select: { producto: true, cantEntrega: true, cantRegaloEntrega: true } },
             cPacaAguaEnt: true, cPacaHieloEnt: true,
@@ -443,7 +445,7 @@ export async function consultarPedidos(
         })
         for (const p of detalles) {
           deudas.push({
-            id: p.id, numero: p.numero, clienteId: p.clienteId,
+            id: p.id, numero: p.numero, clienteId: p.clienteId, negocioId: p.negocioId,
             exigible: montos.get(p.id) ?? 0,
             negocioNombre: p.negocio?.nombre ?? null,
             pagoPorConfirmar: p.pagos.length > 0,
@@ -463,7 +465,7 @@ export async function consultarPedidos(
         }
       }
       return resumirFiadosAnteriores(
-        visibles.map(p => ({ id: p.id, clienteId: p.clienteId })),
+        visibles.map(p => ({ id: p.id, clienteId: p.clienteId, negocioId: p.negocioId ?? null })),
         deudas,
       )
     }, {
@@ -637,6 +639,32 @@ async function leerConsultaPedidos(
         and.push(filtroFiado);
         if (fArrastre) whereLista = { AND: [whereLista, filtroFiado] };
       }
+      // #1052: en Recorrido/Cercanía solo hay visitas pendientes:
+      // (a) domicilio sin entrega completada; (b) cobro registrado pendiente,
+      // incluso si fue entregado completamente (casos #1608 y #1648).
+      // Excluir cancelados, completados y pagados, venta en punto sin cliente.
+      // Filtrar ANTES de agrupación, conteos y offset, nunca del resumen
+      // comercial que usa 'where' y sigue incluyendo todas las ventas.
+      if (f.soloGestionesPendientes) {
+        whereLista = { AND: [
+          whereLista,
+          { estadoEntrega: { notIn: ["CANCELADO", "ANULADO"] } },
+          { estado: { notIn: ["CANCELADO", "ANULADO"] } },
+          { estadoPago: { not: "ANULADO" } },
+          // Venta libre ya ocurrió en ruta; no es una parada a planificar.
+          { origen: { not: "VENTA_LIBRE" } },
+          { NOT: {
+            clienteId: CANONICAL_CONSUMIDOR_FINAL_ID,
+            origen: { in: ["VENTA_RAPIDA", "VENTA_LIBRE"] },
+          } },
+          { OR: [
+            // Entrega física pendiente, incluidos parciales pagados.
+            { canal: "DOMICILIO", estadoEntrega: { not: "ENTREGADO" } },
+            // Cobro pendiente exclusivamente de domicilio (#1608 y #1648).
+            { canal: "DOMICILIO", estadoEntrega: "ENTREGADO", saldo: { gt: 0 } },
+          ] },
+        ] };
+      }
       // #836 F3: agrupar por barrio efectivo sobre TODO el conjunto filtrado (no sobre la página).
       // Lee solo las columnas necesarias para clasificar; la página real se trae después.
       let grupos: GrupoBarrioConsulta[] | undefined;
@@ -648,7 +676,7 @@ async function leerConsultaPedidos(
           tx.pedido.findMany({
             where: whereLista,
             select: {
-              id: true, clienteId: true, origen: true, fecha: true, createdAt: true, numero: true, estadoEntrega: true, fechaEntrega: true, direccionEntrega: true, barrioEntrega: true,
+              id: true, clienteId: true, origen: true, fecha: true, createdAt: true, numero: true, estadoEntrega: true, fechaEntrega: true, saldo: true, direccionEntrega: true, barrioEntrega: true,
               items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
               cliente: { select: { direccion: true, barrio: true, barrioCanonico: canonico } },
               negocio: { select: { direccion: true, barrio: true, barrioCanonico: canonico } },
@@ -723,9 +751,19 @@ async function leerConsultaPedidos(
         }
         if (f.agrupar === "barrio") {
           const posGrupo = new Map(grupos.map((g, i) => [g.clave, i]));
+          // #859: conservar FIFO entre pendientes/parciales dentro de cada barrio,
+          // pero nunca adelantar entregados a los que aún requieren gestión.
+          // Se aplica al conjunto COMPLETO antes de paginar, tanto en FIFO como Recorrido.
+          const nivelPorId = new Map(elegibles.map(c => [c.id, nivelGestionBarrio({
+            estadoEntrega: c.estadoEntrega,
+            fechaEntrega: c.fechaEntrega,
+            saldo: Number(c.saldo),
+            items: c.items,
+          }, ahora)]));
           ordenPagina = [...elegibles]
             .sort((a, b) =>
               (posGrupo.get(grupoPorId!.get(a.id)!.clave)! - posGrupo.get(grupoPorId!.get(b.id)!.clave)!) ||
+              (nivelPorId.get(a.id)! - nivelPorId.get(b.id)!) ||
               (a.createdAt.getTime() - b.createdAt.getTime()) ||
               (a.numero - b.numero) ||
               (a.id < b.id ? -1 : 1))
