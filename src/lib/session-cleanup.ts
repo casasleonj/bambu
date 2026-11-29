@@ -37,24 +37,7 @@ export async function revokeSessionOnLogout(expectedSessionId?: string): Promise
 
 export const LOGOUT_CLEANUP_TIMEOUT_MS = 10_000
 
-/** #812: ruta RELATIVA; el navegador la resuelve contra el origen en que está el usuario. */
-export const LOGOUT_DESTINATION = '/login?reason=signedout'
-
-/** Tras signOut, la sesión del navegador no debe seguir autenticada (cookie borrada o token ya revocado). */
-async function assertSignedOut(): Promise<void> {
-  const response = await fetch('/api/auth/session', { cache: 'no-store', credentials: 'same-origin' })
-  if (!response.ok) throw new Error('No se pudo confirmar el cierre de sesión')
-  const body: unknown = await response.json().catch(() => null)
-  const user = body && typeof body === 'object' && 'user' in body ? body.user : null
-  if (user && typeof user === 'object' && 'id' in user && user.id) {
-    throw new Error('No se pudo confirmar el cierre de sesión')
-  }
-}
-
-export async function logoutSafely(
-  expectedSessionId?: string,
-  navigate: (path: string) => void = path => window.location.replace(path),
-): Promise<void> {
+export async function logoutSafely(expectedSessionId?: string): Promise<void> {
   // The visible deadline is deliberately separate from the lock lifetime.
   // A browser cleanup operation may not be abortable. On timeout the caller
   // can show a retry, but no later cookie writer may start until it settles.
@@ -79,12 +62,7 @@ export async function logoutSafely(
         clearTimeout(timer)
       }
       // Never run a late signOut after a visible cleanup timeout.
-      // #812: sin redirect de Auth.js (su URL usa el host de escucha del servidor, p. ej. 0.0.0.0).
-      // Se revoca por Auth.js y se navega con ruta relativa, que conserva el dominio del usuario.
-      const result = await signOut({ redirect: false })
-      if (typeof result?.url !== 'string' || !result.url) throw new Error('No se pudo confirmar el cierre de sesión')
-      await assertSignedOut()
-      navigate(LOGOUT_DESTINATION)
+      await signOut({ redirectTo: '/login?reason=signedout' })
     } catch (error) {
       resetIntentionalSignOut()
       throw error
