@@ -248,4 +248,60 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await expect.poll(() => new URL(page.url()).searchParams.getAll('recorrido')).toContain('b:'+villaId)
     })
   }
+  for (const entrada of ['ratón', 'teclado', 'táctil'] as const) {
+    test('arrastre real por ' + entrada, async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', 'CDP táctil disponible en Chromium')
+      await page.setViewportSize({ width: 390, height: 844 })
+      const centro = await generarPedidoEnBarrio('Centro')
+      const villa = await generarPedidoEnBarrio('Villa Nueva')
+      await loginAs(page, 'admin')
+      await goto(page, '/pedidos?all=true&agrupar=barrio&pageSize=25')
+      const app = appMain(page)
+      await app.getByTestId('recorrido-toggle').click()
+      await app.getByTestId('recorrido-barrio-select').selectOption('b:' + centro)
+      await app.getByTestId('recorrido-posicion-global').selectOption('1')
+      await expect.poll(() => new URL(page.url()).searchParams.getAll('recorrido')[0]).toBe('b:' + centro)
+      const origen = app.getByRole('button', { name: 'Arrastrar barrio Villa Nueva', exact: true })
+      const destino = app.getByRole('button', { name: 'Arrastrar barrio Centro', exact: true })
+      await origen.scrollIntoViewIfNeeded()
+      await expect(destino).toBeVisible()
+      if (entrada === 'teclado') {
+        await origen.focus()
+        await page.keyboard.press('Space')
+        await page.keyboard.press('ArrowUp')
+        await page.keyboard.press('Space')
+      } else {
+        const a = (await origen.boundingBox())!
+        const d = (await destino.boundingBox())!
+        const x = a.x + a.width / 2, y = a.y + a.height / 2
+        const dx = d.x + d.width / 2, dy = d.y + d.height / 2
+        if (entrada === 'ratón') {
+          await page.mouse.move(x, y)
+          await page.mouse.down()
+          await page.mouse.move(dx, dy, { steps: 15 })
+          await page.mouse.up()
+        } else {
+          const cdp = await page.context().newCDPSession(page)
+          await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+          try {
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+            // Superar el umbral contractual de activación de 200 ms.
+            await page.waitForTimeout(300)
+            for (let i = 1; i <= 15; i++) {
+              await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx-x)*i/15, y: y + (dy-y)*i/15 }] })
+            }
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+          } finally {
+            await cdp.detach()
+          }
+        }
+      }
+      await expect.poll(() => new URL(page.url()).searchParams.getAll('recorrido')[0]).toBe('b:' + villa)
+      await expect(app.getByTestId('recorrido-posicion-b:' + villa)).toHaveValue('1')
+      await expect(app.getByTestId('recorrido-posicion-b:' + centro)).toHaveValue('2')
+      await expect(app.getByTestId('grupo-barrio-toggle-b:' + villa)).toHaveAttribute('aria-expanded', 'false')
+      await expect(app.getByTestId('grupo-barrio-toggle-b:' + centro)).toHaveAttribute('aria-expanded', 'false')
+    })
+  }
+
 })
