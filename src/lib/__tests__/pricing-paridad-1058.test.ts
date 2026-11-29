@@ -37,6 +37,13 @@ const TRAMOS_PACA: PrecioTier[] = [
   { cantMin: 4, cantMax: 9, precio: 2500 },
   { cantMin: 10, cantMax: null, precio: 2300 },
 ]
+// #1056: la misma matriz con un rango por canal para 1–3 y rangos `AMBOS` desde 4.
+const TRAMOS_CANAL: PrecioTier[] = [
+  { cantMin: 1, cantMax: 3, precio: 2800, canal: 'PUNTO' },
+  { cantMin: 1, cantMax: 3, precio: 3000, canal: 'DOMICILIO' },
+  { cantMin: 4, cantMax: 9, precio: 2500, canal: 'AMBOS' },
+  { cantMin: 10, cantMax: null, precio: 2300, canal: 'AMBOS' },
+]
 const PACA: ProductoConfig = { aplicaDomicilio: true, sobreCostoDomicilio: 200, precioBase: 2800 }
 const SIN_RECARGO: ProductoConfig = { aplicaDomicilio: false, sobreCostoDomicilio: 0, precioBase: 7000 }
 
@@ -49,6 +56,19 @@ const CASOS: Caso[] = [
       esperado: { precio: cantidad <= 3 ? 2800 : cantidad <= 9 ? 2500 : 2300, origen: 'volumen' },
     })),
   ),
+  // Rangos por canal (#1056): cada canal ve los suyos y los de ambos.
+  ...([1, 3, 4, 9, 10] as const).flatMap((cantidad) =>
+    (['PUNTO', 'DOMICILIO'] as const).map((canal): Caso => ({
+      nombre: `canal: tramo ${cantidad} u. ${canal}`,
+      codigo: 'PACA_AGUA', cantidad, canal, tiers: TRAMOS_CANAL, producto: PACA,
+      esperado: {
+        precio: cantidad <= 3 ? (canal === 'PUNTO' ? 2800 : 3000) : cantidad <= 9 ? 2500 : 2300,
+        origen: 'volumen',
+      },
+    })),
+  ),
+  { nombre: 'canal: el rango de otro canal no cuenta (hueco → base + recargo)', codigo: 'PACA_AGUA', cantidad: 2, canal: 'DOMICILIO', tiers: [TRAMOS_CANAL[0]], producto: PACA, esperado: { precio: 3000, origen: 'base' } },
+  { nombre: 'canal: a igualdad de inicio gana el del canal', codigo: 'PACA_AGUA', cantidad: 2, canal: 'PUNTO', tiers: [{ cantMin: 1, cantMax: null, precio: 2000, canal: 'AMBOS' }, { cantMin: 1, cantMax: null, precio: 2800, canal: 'PUNTO' }], producto: PACA, esperado: { precio: 2800, origen: 'volumen' } },
   // Sin tramo que cubra la cantidad: precio base; solo ahí se suma el recargo.
   { nombre: 'hueco entre tramos PUNTO', codigo: 'PACA_AGUA', cantidad: 5, canal: 'PUNTO', tiers: [TRAMOS_PACA[0], TRAMOS_PACA[2]], producto: PACA, esperado: { precio: 2800, origen: 'base' } },
   { nombre: 'hueco entre tramos DOMICILIO', codigo: 'PACA_AGUA', cantidad: 5, canal: 'DOMICILIO', tiers: [TRAMOS_PACA[0], TRAMOS_PACA[2]], producto: PACA, esperado: { precio: 3000, origen: 'base' } },
@@ -106,11 +126,13 @@ function viaLibContexto(c: Caso) {
 function dbFalsa(c: Caso): PrismaClient {
   const db = {
     precioVolumen: {
-      findFirst: async (args: { where: { cantMin: { lte: number } }; orderBy: unknown }) => {
+      findFirst: async (args: { where: { cantMin: { lte: number }; canal: { in: string[] } }; orderBy: unknown }) => {
         const q = args.where.cantMin.lte
         const coinciden = c.tiers
+          .filter((t) => args.where.canal.in.includes(t.canal ?? 'AMBOS'))
           .filter((t) => t.cantMin <= q && (t.cantMax === null || t.cantMax >= q))
-          .sort((a, b) => b.cantMin - a.cantMin)
+          // orderBy real: cantMin desc, canal desc ('PUNTO' > 'DOMICILIO' > 'AMBOS')
+          .sort((a, b) => b.cantMin - a.cantMin || (b.canal ?? 'AMBOS').localeCompare(a.canal ?? 'AMBOS'))
         return coinciden[0] ? { ...coinciden[0], precio: coinciden[0].precio } : null
       },
     },

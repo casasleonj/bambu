@@ -52,6 +52,28 @@ export function parsePreciosEspeciales(
 }
 
 /**
+ * Elige el rango que cubre la cantidad para un canal (#1056). Solo cuentan los rangos
+ * del canal y los `AMBOS`. Gana el de mayor `cantMin`; a igualdad, el del canal
+ * específico. La aplicación impide que se solapen, así que en datos válidos hay uno solo.
+ */
+export function elegirTramo(tiers: PrecioTier[], cantidad: number, canal: Canal): PrecioTier | null {
+  let mejor: PrecioTier | null = null
+  for (const t of tiers) {
+    const canalTramo = t.canal ?? 'AMBOS'
+    if (canalTramo !== 'AMBOS' && canalTramo !== canal) continue
+    if (t.cantMin > cantidad || (t.cantMax !== null && t.cantMax < cantidad)) continue
+    if (
+      !mejor ||
+      t.cantMin > mejor.cantMin ||
+      (t.cantMin === mejor.cantMin && canalTramo !== 'AMBOS' && (mejor.canal ?? 'AMBOS') === 'AMBOS')
+    ) {
+      mejor = t
+    }
+  }
+  return mejor
+}
+
+/**
  * Resolve prices for all products in a pedido using pre-loaded data.
  */
 export function resolverPreciosPedido(ctx: PricingContext): ItemPedidoResuelto[] {
@@ -84,15 +106,7 @@ export function resolverPreciosPedido(ctx: PricingContext): ItemPedidoResuelto[]
 
     // 3. Volume tier
     if (precio === 0 && tiersByCode[item.codigo]) {
-      const tiers = tiersByCode[item.codigo]
-      let bestTier: PrecioTier | null = null
-      for (const t of tiers) {
-        if (t.cantMin <= item.cantidad && (t.cantMax === null || t.cantMax >= item.cantidad)) {
-          if (!bestTier || t.cantMin > bestTier.cantMin) {
-            bestTier = t
-          }
-        }
-      }
+      const bestTier = elegirTramo(tiersByCode[item.codigo], item.cantidad, canal)
       if (bestTier) {
         precio = bestTier.precio
         origen = 'volumen'
@@ -159,14 +173,7 @@ export function resolverPrecioUnitario(
   let origen: ItemPedidoResuelto['origen'] = 'base'
 
   if (tiers.length > 0) {
-    let bestTier: PrecioTier | null = null
-    for (const t of tiers) {
-      if (t.cantMin <= cantidad && (t.cantMax === null || t.cantMax >= cantidad)) {
-        if (!bestTier || t.cantMin > bestTier.cantMin) {
-          bestTier = t
-        }
-      }
-    }
+    const bestTier = elegirTramo(tiers, cantidad, canal)
     if (bestTier) {
       precio = bestTier.precio
       origen = 'volumen'

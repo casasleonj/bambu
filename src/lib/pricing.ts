@@ -4,6 +4,9 @@ import {
   resolverPreciosPedido as resolverPreciosDominio,
   resolverPrecioUnitario,
 } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+import type { CanalTarifa } from '@/modules/pedidos/domain/types'
+
+export type { CanalTarifa }
 
 // #1058 (F1 de #1060): el algoritmo de precio vive SOLO en el servicio de
 // dominio. Este módulo carga datos (Prisma) y adapta tipos; no decide precios.
@@ -48,18 +51,20 @@ export async function resolverPrecio(
 
   const client = db || prisma
 
-  // El tramo que cubre la cantidad (el de mayor cantMin). Sin filtro de canal.
+  // El tramo que cubre la cantidad: del canal o de ambos; gana el de mayor cantMin y,
+  // a igualdad, el del canal específico ('AMBOS' ordena antes que 'DOMICILIO'/'PUNTO').
   const tier = await client.precioVolumen.findFirst({
     where: {
       producto: { codigo },
       cantMin: { lte: cantidad },
       activo: true,
+      canal: { in: ['AMBOS', canal] },
       OR: [
         { cantMax: { gte: cantidad } },
         { cantMax: null },
       ],
     },
-    orderBy: { cantMin: 'desc' },
+    orderBy: [{ cantMin: 'desc' }, { canal: 'desc' }],
   })
 
   const producto = await client.producto.findUnique({
@@ -118,7 +123,7 @@ export async function cargarPreciosEspeciales(
   return null
 }
 
-export type TiersByCode = Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number }>>
+export type TiersByCode = Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number; canal?: CanalTarifa }>>
 export type ProductosByCode = Record<string, { aplicaDomicilio: boolean; sobreCostoDomicilio: number; precioBase: number }>
 
 /**
@@ -161,6 +166,7 @@ export async function cargarTiersYProductos(
       cantMin: tier.cantMin,
       cantMax: tier.cantMax,
       precio: Number(tier.precio),
+      canal: tier.canal as CanalTarifa,
     })
   }
 
@@ -220,14 +226,16 @@ export async function resolverPreciosPedido(
  * Get the default price table for display (e.g., in PedidoForm).
  * Returns all active prices grouped by product.
  */
-export async function getPriceTable(): Promise<Record<ProductCode, Array<{ cantMin: number; cantMax: number | null; precio: number; precioMinimo: number | null }>>> {
+export interface FilaTabla { cantMin: number; cantMax: number | null; precio: number; precioMinimo: number | null; canal: CanalTarifa }
+
+export async function getPriceTable(): Promise<Record<ProductCode, FilaTabla[]>> {
   const precios = await prisma.precioVolumen.findMany({
     where: { activo: true },
     include: { producto: true },
-    orderBy: [{ producto: { codigo: 'asc' } }, { cantMin: 'asc' }],
+    orderBy: [{ producto: { codigo: 'asc' } }, { cantMin: 'asc' }, { canal: 'asc' }],
   })
 
-  const table: Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number; precioMinimo: number | null }>> = {}
+  const table: Record<string, FilaTabla[]> = {}
   for (const p of precios) {
     const code = p.producto.codigo
     if (!table[code]) table[code] = []
@@ -236,10 +244,11 @@ export async function getPriceTable(): Promise<Record<ProductCode, Array<{ cantM
       cantMax: p.cantMax,
       precio: Number(p.precio),
       precioMinimo: p.precioMinimo !== null ? Number(p.precioMinimo) : null,
+      canal: p.canal as CanalTarifa,
     })
   }
 
-  return table as Record<ProductCode, Array<{ cantMin: number; cantMax: number | null; precio: number; precioMinimo: number | null }>>
+  return table as Record<ProductCode, FilaTabla[]>
 }
 
 /**
@@ -250,7 +259,7 @@ export async function getPriceTable(): Promise<Record<ProductCode, Array<{ cantM
  * "sin restriccion" y el detector las skipea).
  */
 export async function getPrecioMinimos(): Promise<
-  Array<{ producto: string; cantMin: number; cantMax: number | null; precioMinimo: number | null }>
+  Array<{ producto: string; cantMin: number; cantMax: number | null; precioMinimo: number | null; canal: CanalTarifa }>
 > {
   const rows = await prisma.precioVolumen.findMany({
     where: { activo: true, precioMinimo: { not: null } },
@@ -261,5 +270,6 @@ export async function getPrecioMinimos(): Promise<
     cantMin: r.cantMin,
     cantMax: r.cantMax,
     precioMinimo: r.precioMinimo !== null ? Number(r.precioMinimo) : null,
+    canal: r.canal as CanalTarifa,
   }))
 }
