@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { GrupoBarrioConsulta } from "@/lib/pedidos-consulta";
 
 /**
@@ -5,7 +6,7 @@ import type { GrupoBarrioConsulta } from "@/lib/pedidos-consulta";
  * consulta COMPLETA (viene del servidor), no el de las filas de la página.
  */
 export function GrupoBarrioEncabezado({
-  grupo, enPagina, soloEste, onSoloEste, onTodos, abierto = true, onAlternar,
+  grupo, enPagina, soloEste, onSoloEste, onTodos, abierto = true, onAlternar, posicion, asa,
 }: {
   grupo: GrupoBarrioConsulta;
   /** Filas de este grupo visibles en esta página. */
@@ -15,8 +16,28 @@ export function GrupoBarrioEncabezado({
   onTodos?: () => void;
   abierto?: boolean;
   onAlternar?: () => void;
+  posicion?: number;
+  asa?: ReactNode;
 }) {
   const parcial = enPagina < grupo.total && !soloEste;
+  if (posicion !== undefined) return (
+    <div data-testid={`grupo-barrio-${grupo.clave}`} className="mt-3 rounded-xl border border-stone-200 bg-white p-3 shadow-sm">
+      <div className="flex items-center gap-2">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-100 font-bold tabular-nums">{posicion}</span>
+        <div className="min-w-0 flex-1">
+          <h3 className="break-words font-bold text-stone-800">{grupo.etiqueta}</h3>
+          <span className="text-xs text-stone-600" data-testid={`grupo-barrio-total-${grupo.clave}`}>{grupo.total} {grupo.total === 1 ? "pedido" : "pedidos"}{grupo.unidadesPendientes !== undefined ? ` · Por entregar: ${grupo.unidadesPendientes}` : ""}</span>
+        </div>
+        {onAlternar && <button type="button" onClick={onAlternar} data-testid={`grupo-barrio-toggle-${grupo.clave}`} aria-expanded={abierto} aria-label={`${abierto ? "Contraer" : "Desplegar"} pedidos de ${grupo.etiqueta}`} className="min-h-11 min-w-11 rounded-lg border border-stone-300">{abierto ? "▴" : "▾"}</button>}
+        {asa}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-600">
+        {Object.entries(grupo.remanentes ?? {}).filter(([, n]) => n > 0).map(([producto, cantidad]) => <span key={producto}>{producto.replaceAll("_", " ")} {cantidad}</span>)}
+        {parcial && <span>{enPagina} de {grupo.total} cargados</span>}
+        {soloEste ? onTodos && <button type="button" onClick={onTodos} data-testid="grupo-barrio-todos" className="min-h-10 underline">Ver todos los barrios</button> : onSoloEste && <button type="button" onClick={onSoloEste} data-testid={`grupo-barrio-solo-${grupo.clave}`} className="min-h-10 underline">Ver solo este barrio</button>}
+      </div>
+    </div>
+  );
   return (
     <div
       role="heading"
