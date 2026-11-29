@@ -116,6 +116,8 @@ export interface FiltrosConsultaPedidos {
   grupoBarrio: string;
   /** Orden manual temporal, aplicado antes de paginar. */
   recorrido?: string[];
+  /** #1052: solo vistas Recorrido y Cercanía; lista de entregas o cobros pendientes, sin alterar sumarios comerciales. */
+  soloGestionesPendientes?: boolean;
   resumen: boolean;
   page: number;
   pageSize: number;
@@ -334,6 +336,7 @@ export function leerFiltrosConsulta(
     ),
     grupoBarrio: leerGrupoBarrio(p),
     recorrido: listaRecorrido(p),
+    soloGestionesPendientes: p.get("soloGestionesPendientes") === "true",
     resumen: p.has("resumen")
       ? p.get("resumen") === "1"
       : [
@@ -419,6 +422,7 @@ export function parametrosConsulta(f: FiltrosConsultaPedidos): URLSearchParams {
   if (f.grupoBarrio) p.set("grupoBarrio", f.grupoBarrio);
   // #903: la prioridad manual de barrios (Recorrido) debe viajar al servidor.
   f.recorrido?.forEach((clave) => p.append("recorrido", clave));
+  if (f.soloGestionesPendientes) p.set("soloGestionesPendientes", "true");
   p.set("resumen", f.resumen ? "1" : "0");
   p.set("page", String(f.page));
   p.set("pageSize", String(f.pageSize));

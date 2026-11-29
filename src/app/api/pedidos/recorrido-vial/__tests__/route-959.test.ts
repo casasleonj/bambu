@@ -39,7 +39,7 @@ vi.mock("@/lib/geo/heigit-vroom-server", () => ({
 
 const inicio = {
   id: "pedido-sintetico", clienteId: "cliente-sintetico",
-  canal: "DOMICILIO", estadoEntrega: "PENDIENTE",
+  origen: "PEDIDO", canal: "DOMICILIO", estadoEntrega: "PENDIENTE",
   fechaEntrega: null, entregaNoAntesDe: null, embarqueId: null,
   entregaLat: 10.0301, entregaLng: -73.2301,
   cliente: { lat: null, lng: null }, negocio: null,
@@ -55,7 +55,7 @@ const inicio = {
   cBolsaAguaPed: 0, cBolsaAguaEnt: 0,
   cBolsaHieloPed: 0, cBolsaHieloEnt: 0,
 };
-type Fila = typeof inicio;
+type Fila = Omit<typeof inicio, 'embarqueId'> & { embarqueId: string | null };
 
 async function solicitar() {
   const req = new Request("http://localhost/api/pedidos/recorrido-vial", {
@@ -130,11 +130,49 @@ describe("#959 recorrido vial: segundo corte de lectura adversarial", () => {
     expect((await solicitar()).status).toBe(409);
   });
 
-  it("entregado antes de calcular: rechaza sin gastar solicitud de proveedor", async () => {
+  it("#1052: entregado totalmente y pagado no produce parada", async () => {
     const entregado = { ...inicio, estadoEntrega: "ENTREGADO", items: [
       { ...inicio.items[0], cantEntrega: 5 },
     ] };
     lecturas(entregado, entregado);
+    expect((await solicitar()).status).toBe(409);
+    expect(mocks.optimizar).not.toHaveBeenCalled();
+  });
+
+  it("#1052: #1608, entrega completada con saldo $6.900, sí calcula parada COBRO sin mercancía", async () => {
+    const fiado = { ...inicio, estadoEntrega: "ENTREGADO", embarqueId: "embarque-historico", items: [
+      { ...inicio.items[0], cantPedido: 15, cantEntrega: 15 },
+    ] };
+    lecturas(fiado, fiado, 6900);
+    expect((await solicitar()).status).toBe(200);
+    expect(mocks.optimizar).toHaveBeenCalledTimes(1);
+    const argumento = mocks.optimizar.mock.calls[0][0] as { paradas: Array<{ tipo: string }> };
+    expect(argumento.paradas).toMatchObject([{ pedidoId: inicio.id, tipo: "COBRO" }]);
+  });
+
+  it("#1052: #1648, entrega completada con $92.000 de deuda genera COBRO", async () => {
+    const fiado = { ...inicio, estadoEntrega: "ENTREGADO", items: [
+      { ...inicio.items[0], cantPedido: 40, cantEntrega: 40 },
+    ] };
+    lecturas(fiado, fiado, 92000);
+    expect((await solicitar()).status).toBe(200);
+    expect(mocks.optimizar).toHaveBeenCalledTimes(1);
+  });
+
+  it("#1052: venta libre en ruta no crea segunda parada aunque tenga deuda", async () => {
+    const libre = { ...inicio, origen: "VENTA_LIBRE", estadoEntrega: "ENTREGADO",
+      items: [{ ...inicio.items[0], cantEntrega: 5 }] };
+    lecturas(libre, libre, 6900);
+    expect((await solicitar()).status).toBe(409);
+    expect(mocks.optimizar).not.toHaveBeenCalled();
+  });
+
+  it("#1052: una venta anónima en punto no es una parada de cobro", async () => {
+    const venta = { ...inicio, clienteId: "CONSUMIDOR_FINAL", origen: "VENTA_RAPIDA",
+      canal: "PUNTO", estadoEntrega: "ENTREGADO", items: [
+        { ...inicio.items[0], cantEntrega: 5 },
+      ] };
+    lecturas(venta, venta, 5000);
     expect((await solicitar()).status).toBe(409);
     expect(mocks.optimizar).not.toHaveBeenCalled();
   });

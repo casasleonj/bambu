@@ -104,3 +104,18 @@ Fuentes:
 En el **modo Cercanía de Pedidos** solo aparecen visitas con **mercancía todavía por entregar**. Se excluyen pedidos con entrega completada aunque quede saldo fiado, las ventas de punto, cancelados/anulados y pedidos sin remanente físico. Las entregas parciales y regalos pendientes sí cuentan. Esta decisión reemplaza **solo para Cercanía** la inclusión de paradas de COBRO puro descrita arriba; no elimina el concepto de COBRO del clasificador genérico, ni modifica Cartera, fiados o pagos.
 
 La UI filtra con remanentes por producto y preserva selección entre páginas, pero invalida seleccionados cuya entrega se completa cuando llega el estado actualizado. El POST de recorrido vial también exige unidades pendientes, con rechazo 409 ante una selección obsoleta, sin introducir datos/llamadas de proveedor. Otros contratos vigentes de GPS, disponibilidad, privacidad y optimización no cambian. Pruebas y CI documentados en PR vinculado a #959.
+
+## Decisión posterior del PO · #1052 (28 nov 2026)
+
+**DECISIÓN VIGENTE: reemplaza el alcance restrictivo de #959 para Recorrido y Cercanía.** Las dos vistas son de **gestiones pendientes**: pedidos con mercancía por entregar, y pedidos con mercancía ya entregada pero **cobro todavía pendiente**. Una parada solo para COBRO no lleva mercancía, no genera nueva entrega ni cobra automáticamente.
+
+**EVIDENCIA DEL PO (capturas):** #1608 (15/15 entregadas, $34.500, pagado $27.600, saldo **$6.900**) y #1648 (40/40 entregadas, $92.000, pagado $0, saldo **$92.000**) se deben mostrar en ambas vistas. Su estado ENTREGADO no equivale a gestión terminada. Un ENTREGADO+PAGADO con saldo cero no debe aparecer.
+
+**Reglas de alcance:**
+- Recorrido y Cercanía usan una consulta de operaciones pendientes distinta de General, con agrupación, totales y paginación filtrados **antes** del scroll infinito.
+- Excluir ventas anónimas en punto: cliente canónico Consumidor Final + origen VENTA_RAPIDA/VENTA_LIBRE. Esto no afecta un pedido DOMICILIO de Consumidor Final con visita por hacer ni una venta PUNTO identificada con cobro pendiente. Venta libre ya cerrada/pagada tampoco aporta visita.
+- El resumen comercial sigue incluyendo todas las ventas de su período, aunque no sean visitas; las deudas siguen en Cartera. No reescribir pagos, entregas ni fiados al planificar.
+- El proveedor vial admite paradas COBRO con unidades pendientes **0** y saldo exigible positivo; comprueba coordenadas, permisos, versión antes/después del cálculo y cualquier carga asignada a otro embarque. No convertir una deuda en carga por despachar.
+- Los estados cancelados/anulados, completados y cobrados, y ventas sin cliente que no representan visita no son candidatos.
+
+**ESTADO:** implementación en PR #1053; pruebas y CI/QA todavía sujetos a verificación. La descripción #959 queda como **EVIDENCIA HISTÓRICA**, no como norma vigente de selección.

@@ -7,7 +7,7 @@ import { apiError, apiSuccess } from '@/lib/api-response'
 import { prisma } from '@/lib/prisma'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { pickCoords } from '@/lib/geo/pedido-coords'
-import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
+import { CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 import { diaEntregaBogota } from '@/lib/pedidos-entregas-historial'
 import {
   coordenadaVialValida,
@@ -21,14 +21,14 @@ import {
   optimizarRecorridoVial,
   ProveedorVialInvalidoError,
 } from '@/lib/geo/recorrido-vial-proveedor-server'
-import { bloqueadaPorEmbarque, clasificarGestionVial, esParadaDeEntregaCercania } from '@/lib/geo/seleccion-recorrido-vial'
+import { bloqueadaPorEmbarque, clasificarGestionVial, esParadaGestionPendienteCercania } from '@/lib/geo/seleccion-recorrido-vial'
 
 export const runtime = 'nodejs'
 
 // Única proyección para ambos cortes: leer exactamente las mismas columnas
 // antes y después de pedir la optimización evita un plan con datos viejos.
 const pedidoVialSelect = {
-  id: true, clienteId: true, canal: true, estadoEntrega: true,
+  id: true, clienteId: true, origen: true, canal: true, estadoEntrega: true,
   fechaEntrega: true, entregaNoAntesDe: true, embarqueId: true,
   entregaLat: true, entregaLng: true,
   cliente: { select: { lat: true, lng: true } },
@@ -116,12 +116,12 @@ export async function POST(request: NextRequest) {
         const p = porId.get(id)
         if (!p)
           throw new RecorridoVialError('PARADAS_INVALIDAS', 'Un pedido dejó de estar disponible.')
-        if (isConsumidorFinalCanonical(p.clienteId))
+        // #1052: venta en punto sin cliente no representa una visita, pero
+        // un domicilio de Consumidor Final sí puede tener destino verificable.
+        if (p.origen === 'VENTA_LIBRE')
+          throw new RecorridoVialError('PARADAS_INVALIDAS', 'Una venta libre ya realizada en ruta no es una visita pendiente.')
+        if (p.clienteId === CANONICAL_CONSUMIDOR_FINAL_ID && p.origen === 'VENTA_RAPIDA')
           throw new RecorridoVialError('PARADAS_INVALIDAS', 'Una venta anónima no representa una visita de cobro.')
-        // #959: Cercanía sirve a entregas pendientes; un fiado de entrega ya
-        // completada se cobra desde Cartera, no agrega otra parada de reparto.
-        if (p.estadoEntrega === 'ENTREGADO')
-          throw new RecorridoVialError('PARADAS_INVALIDAS', 'Hay pedidos con entrega ya completada. Actualiza la selección.')
         const gestion = clasificarGestionVial({
           estadoEntrega: p.estadoEntrega,
           canal: p.canal,
@@ -136,10 +136,10 @@ export async function POST(request: NextRequest) {
           ],
           exigible: exigibles.get(id) ?? 0,
         })
-        if (!esParadaDeEntregaCercania(gestion))
-          throw new RecorridoVialError('PARADAS_INVALIDAS', 'La selección contiene pedidos sin productos pendientes de entrega.')
-        // Cercanía solo acepta entregas físicas; no reasignar mercancía
-        // ya vinculada a un embarque de otra salida.
+        if (!esParadaGestionPendienteCercania(gestion))
+          throw new RecorridoVialError('PARADAS_INVALIDAS', 'La selección contiene pedidos sin entrega ni cobro pendiente.')
+        // No reasignar carga de otro embarque; el cobro puro permite gestionar
+        // deuda de un pedido de embarque histórico sin enviar productos.
         if (bloqueadaPorEmbarque(p.embarqueId, gestion))
           throw new RecorridoVialError('PARADAS_INVALIDAS', 'Hay pedidos con carga asignada a un embarque. Revisa su repartidor.')
         // La fecha prometida de mañana se preserva, no se adelanta por GPS.
