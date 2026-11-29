@@ -4,6 +4,8 @@ import { requireAuth, requireRole } from '@/lib/auth-check'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { fijarUsuarioDeCambio } from '@/lib/precios-escritura'
 
 export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authResult = await requireAuth()
@@ -33,6 +35,8 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
         throw new Error('TIER_NOT_FOUND')
       }
 
+      await acquireAdvisoryLockTx(tx, 'PRECIO', tier.productoId)
+      await fijarUsuarioDeCambio(tx, (authResult.user as { id?: string } | undefined)?.id)
       await tx.precioVolumen.update({
         where: { id },
         data: { activo: false },
@@ -49,6 +53,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
         id,
         productoId: existing.productoId,
         productoCodigo: existing.producto.codigo,
+        canal: existing.canal,
         cantMin: existing.cantMin,
         cantMax: existing.cantMax,
         precio: Number(existing.precio),

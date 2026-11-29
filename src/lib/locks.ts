@@ -41,6 +41,9 @@ export const LOCK_NAMESPACES = [
   // Permiso de autorizar excepciones de crédito (P0-3): serializa los cambios
   // que pueden dejar al sistema sin ninguna persona autorizadora.
   'AUTORIZADOR_CREDITO',
+  // #1056: serializa altas, cambios y reactivaciones de rangos de precio de UN producto,
+  // para que dos administradores no dejen rangos cruzados.
+  'PRECIO',
 ] as const
 
 export type LockNamespace = (typeof LOCK_NAMESPACES)[number]
