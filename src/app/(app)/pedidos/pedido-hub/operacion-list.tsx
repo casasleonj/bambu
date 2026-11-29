@@ -1,5 +1,9 @@
 'use client'
 
+import { DndContext, PointerSensor, KeyboardSensor, useSensor, useSensors, closestCenter } from '@dnd-kit/core'
+import { SortableContext, useSortable, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import type { ReactNode } from 'react'
 import { EmptyState } from '@/components/empty-state'
 import { pedidoItemsResumen } from '../pedido-items'
 import { deriveOperacion, origenLabel, embarqueLinea } from './derive-operacion'
@@ -211,12 +215,20 @@ function ListaPorFranja({
   )
 }
 
+function BarrioSortable({ id, etiqueta, children }: { id: string; etiqueta: string; children: (handle: ReactNode) => ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id })
+  return <section ref={setNodeRef} aria-label={`Barrio ${etiqueta}`} style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.65 : undefined, position: 'relative', zIndex: isDragging ? 10 : undefined }}>
+    {children(<button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={`Arrastrar barrio ${etiqueta}`} className="min-h-11 min-w-11 touch-none rounded-lg border border-stone-300 bg-white text-xl text-stone-600">⠿</button>)}
+  </section>
+}
+
 export function OperacionList({
   pedidos: pedidosEntrada, viewport, hoyBogota, contextByPedido, onAccion, onOpen, consulta, arrastre, modoRecorridoExterno, seleccion,
 }: OperacionListProps) {
   // #859: recorrido manual temporal de la vista, sin alterar FIFO del servidor.
   const [modoRecorridoLocal, setModoRecorrido] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('recorrido'))
   const modoRecorrido = modoRecorridoExterno ?? modoRecorridoLocal
+  const sensoresBarrio = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   // #1052: defensa en la UI también para listados de pendientes locales/offline.
   // La vista General conserva sus ventas anónimas sin modificaciones.
   const pedidos = modoRecorrido ? pedidosEntrada.filter(esGestionPendientePedido) : pedidosEntrada
@@ -379,16 +391,24 @@ export function OperacionList({
             </>
           )}
         </div>
+        <DndContext sensors={sensoresBarrio} collisionDetection={closestCenter} onDragEnd={({ active, over }) => {
+          if (!modoRecorrido || !over || active.id === over.id) return
+          const destino = ordenEfectivo.indexOf(String(over.id))
+          if (destino >= 0) moverAPosicion(String(active.id), destino + 1)
+        }}>
+        <SortableContext items={modoRecorrido ? bloquesVisibles.filter(b => b.clave !== CLAVE_VENTA_ANONIMA).map(b => b.clave) : []} strategy={verticalListSortingStrategy}>
         {bloquesVisibles.map((b, i) => {
           const total = consulta.grupos?.find((g) => g.clave === b.clave)?.total ?? b.filas.length
           const abierto = modoRecorrido ? abiertosRecorrido.has(b.clave) : !plegadosGeneral.has(b.clave)
-          return (
-            <section key={b.clave} aria-label={`Barrio ${b.etiqueta}`}>
+          const contenido = (asa?: ReactNode) => (
+            <>
               <GrupoBarrioEncabezado
                 grupo={consulta.grupos?.find((g) => g.clave === b.clave) ?? { clave: b.clave, etiqueta: b.etiqueta, total }}
                 enPagina={b.filas.length}
                 soloEste={consulta.grupoActivo === b.clave}
                 abierto={abierto}
+                posicion={modoRecorrido ? ordenEfectivo.indexOf(b.clave) + 1 : undefined}
+                asa={asa}
                 onAlternar={() => alternarBarrio(b.clave)}
                 onSoloEste={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(b.clave) : undefined}
                 onTodos={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(null) : undefined}
@@ -430,9 +450,12 @@ export function OperacionList({
                   />
                 </div>
               )}
-            </section>
+            </>
           )
+          return modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA ? <BarrioSortable key={b.clave} id={b.clave} etiqueta={b.etiqueta}>{contenido}</BarrioSortable> : <section key={b.clave} aria-label={`Barrio ${b.etiqueta}`}>{contenido()}</section>
         })}
+        </SortableContext>
+        </DndContext>
       </div>
     )
   }
