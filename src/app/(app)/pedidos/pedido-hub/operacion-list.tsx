@@ -185,7 +185,7 @@ function ListaPorFranja({
   const ordenados = ordenarPorFranja(pedidos, ahora, (p) => p)
   const bloques: Array<{ franja: Franja; filas: Pedido[] }> = []
   for (const p of ordenados) {
-    const ultimo = modoRecorrido ? bloques.find(b => b.clave === (g?.clave ?? 'sin-barrio')) : bloques[bloques.length - 1]
+    const ultimo = bloques[bloques.length - 1]
     if (ultimo && ultimo.franja === p._franja.franja) ultimo.filas.push(p)
     else bloques.push({ franja: p._franja.franja, filas: [p] })
   }
@@ -272,7 +272,7 @@ export function OperacionList({
     const bloques: Array<{ clave: string; etiqueta: string; filas: Pedido[] }> = []
     for (const p of pedidos) {
       const g = p.grupoBarrio
-      const ultimo = bloques[bloques.length - 1]
+      const ultimo = modoRecorrido ? bloques.find(b => b.clave === (g?.clave ?? 'sin-barrio')) : bloques[bloques.length - 1]
       if (ultimo && (modoRecorrido || (g && ultimo.clave === g.clave))) ultimo.filas.push(p)
       else bloques.push({ clave: g?.clave ?? 'sin-barrio', etiqueta: g?.etiqueta ?? 'Sin barrio', filas: [p] })
     }
