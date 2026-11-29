@@ -81,9 +81,10 @@ interface Props {
   efectivoEsperado: number
   onChange: (data: { arqueo: ArqueoData; totalContado: number; diferencia: number }) => void
   onClose?: () => void
+  onEdit?: () => void
 }
 
-export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }: Props) {
+export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onEdit }: Props) {
   const [open, setOpen] = useState(false)
   const [cantidades, setCantidades] = useState<Record<number, number>>({})
   const [showResetConfirm, setShowResetConfirm] = useState(false)
@@ -105,6 +106,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }, [emitChange])
 
   const handleChange = (valor: number, cantidad: string) => {
+    onEdit?.()
     setCantidades(prev => ({
       ...prev,
       [valor]: Math.max(0, parseInt(cantidad) || 0)
@@ -112,6 +114,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }
 
   const handleIncrement = (valor: number) => {
+    onEdit?.()
     setCantidades(prev => ({
       ...prev,
       [valor]: (prev[valor] || 0) + 1
@@ -119,6 +122,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }
 
   const handleDecrement = (valor: number) => {
+    onEdit?.()
     setCantidades(prev => ({
       ...prev,
       [valor]: Math.max(0, (prev[valor] || 0) - 1)
@@ -126,6 +130,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }
 
   const handleReset = () => {
+    onEdit?.()
     setCantidades({})
     setShowResetConfirm(false)
   }
