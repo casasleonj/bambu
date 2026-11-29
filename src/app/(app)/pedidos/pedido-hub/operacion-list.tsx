@@ -1,6 +1,6 @@
 'use client'
 
-import { DndContext, PointerSensor, KeyboardSensor, useSensor, useSensors, closestCenter } from '@dnd-kit/core'
+import { DndContext, MouseSensor, TouchSensor, KeyboardSensor, useSensor, useSensors, closestCenter } from '@dnd-kit/core'
 import { SortableContext, useSortable, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { ReactNode } from 'react'
@@ -228,7 +228,8 @@ export function OperacionList({
   // #859: recorrido manual temporal de la vista, sin alterar FIFO del servidor.
   const [modoRecorridoLocal, setModoRecorrido] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('recorrido'))
   const modoRecorrido = modoRecorridoExterno ?? modoRecorridoLocal
-  const sensoresBarrio = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
+  const ordenInicioArrastre = useRef<string | null>(null)
+  const sensoresBarrio = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 8 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   // #1052: defensa en la UI también para listados de pendientes locales/offline.
   // La vista General conserva sus ventas anónimas sin modificaciones.
   const pedidos = modoRecorrido ? pedidosEntrada.filter(esGestionPendientePedido) : pedidosEntrada
@@ -391,7 +392,10 @@ export function OperacionList({
             </>
           )}
         </div>
-        <DndContext sensors={sensoresBarrio} collisionDetection={closestCenter} onDragEnd={({ active, over }) => {
+        <DndContext sensors={sensoresBarrio} collisionDetection={closestCenter} onDragStart={() => { ordenInicioArrastre.current = JSON.stringify(ordenEfectivo) }} onDragCancel={() => { ordenInicioArrastre.current = null }} onDragEnd={({ active, over }) => {
+          const inicio = ordenInicioArrastre.current
+          ordenInicioArrastre.current = null
+          if (inicio !== JSON.stringify(ordenEfectivo)) return
           if (!modoRecorrido || !over || active.id === over.id) return
           const destino = ordenEfectivo.indexOf(String(over.id))
           if (destino >= 0) moverAPosicion(String(active.id), destino + 1)
@@ -407,7 +411,7 @@ export function OperacionList({
                 enPagina={b.filas.length}
                 soloEste={consulta.grupoActivo === b.clave}
                 abierto={abierto}
-                posicion={modoRecorrido ? ordenEfectivo.indexOf(b.clave) + 1 : undefined}
+                posicion={modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA ? ordenEfectivo.indexOf(b.clave) + 1 : undefined}
                 asa={asa}
                 onAlternar={() => alternarBarrio(b.clave)}
                 onSoloEste={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(b.clave) : undefined}
