@@ -10,9 +10,9 @@ vi.mock('@/hooks/use-polling-refetch', () => ({ usePollingRefetch: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/arqueo-caja', () => ({
   DENOMINACIONES: [],
-  default: ({ efectivoEsperado, onChange }: { efectivoEsperado: number; onChange: (value: unknown) => void }) => <>
+  default: ({ efectivoEsperado, onChange, onClose }: { efectivoEsperado: number; onChange: (value: unknown) => void; onClose?: () => void }) => <>
     <output data-testid="neto-antes-del-cierre">{efectivoEsperado}</output>
-    <button onClick={() => onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado })}>Conteo de prueba</button>
+    <button onClick={() => { onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onClose?.() }}>Conteo de prueba</button>
   </>,
 }))
 
