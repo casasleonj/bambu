@@ -11,6 +11,7 @@ import { EntregasDestacadas } from './entregas-destacadas'
 import type { EntregaDestacada } from '@/lib/pedidos-entregas-historial'
 import { useShallowSearchParams } from '@/hooks/use-shallow-search-params'
 import { CLAVE_VENTA_ANONIMA } from '@/lib/barrios/grupo-barrio'
+import { esGestionPendientePedido } from '@/lib/pedidos-gestion-pendiente'
 import { centroCartograficoProvisional, sugerirRecorridoBarrios } from '@/lib/barrios/recorrido-aproximado'
 import { useAhora } from '@/hooks/use-ahora'
 import { ordenarPorFranja, type Franja } from '@/lib/pedidos-franja'
@@ -211,11 +212,14 @@ function ListaPorFranja({
 }
 
 export function OperacionList({
-  pedidos, viewport, hoyBogota, contextByPedido, onAccion, onOpen, consulta, arrastre, modoRecorridoExterno, seleccion,
+  pedidos: pedidosEntrada, viewport, hoyBogota, contextByPedido, onAccion, onOpen, consulta, arrastre, modoRecorridoExterno, seleccion,
 }: OperacionListProps) {
   // #859: recorrido manual temporal de la vista, sin alterar FIFO del servidor.
   const [modoRecorridoLocal, setModoRecorrido] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('recorrido'))
   const modoRecorrido = modoRecorridoExterno ?? modoRecorridoLocal
+  // #1052: defensa en la UI también para listados de pendientes locales/offline.
+  // La vista General conserva sus ventas anónimas sin modificaciones.
+  const pedidos = modoRecorrido ? pedidosEntrada.filter(esGestionPendientePedido) : pedidosEntrada
   const [barrioSeleccionado, setBarrioSeleccionado] = useState("")
   // #859: Recorrido inicia compacto para ordenar barrios sin desplazarse entre pedidos.
   // El modo General mantiene sus filas abiertas, salvo que el usuario las contraiga.
@@ -263,6 +267,7 @@ export function OperacionList({
     const entregasPorClave = new Map<string, EntregaDestacada[]>()
     for (const d of consulta.entregasAnteriores?.entregas ?? []) {
       const clave = d.grupoBarrio?.clave ?? 'sin-barrio'
+      if (modoRecorrido && clave === CLAVE_VENTA_ANONIMA) continue
       entregasPorClave.set(clave, [...(entregasPorClave.get(clave) ?? []), d])
     }
     for (const [clave, lista] of entregasPorClave) {

@@ -4,6 +4,7 @@ import { logger } from "./logger";
 import { condicionPalabra, palabrasDeBusqueda } from "./clientes-repo";
 import { leerExigibles } from "./entregas-exigibles-db";
 import { isConsumidorFinalCanonical } from "./cliente-canonical";
+import { CANONICAL_CONSUMIDOR_FINAL_ID } from "./constants";
 import { resumirFiadosAnteriores } from "./fiados-anteriores-pedido";
 import { importesEntregaPedido } from "./valor-entregado-pedido";
 import { canReadFacturas } from "./permissions";
@@ -637,6 +638,32 @@ async function leerConsultaPedidos(
         };
         and.push(filtroFiado);
         if (fArrastre) whereLista = { AND: [whereLista, filtroFiado] };
+      }
+      // #1052: en Recorrido/Cercanía solo hay visitas pendientes:
+      // (a) domicilio sin entrega completada; (b) cobro registrado pendiente,
+      // incluso si fue entregado completamente (casos #1608 y #1648).
+      // Excluir cancelados, completados y pagados, venta en punto sin cliente.
+      // Filtrar ANTES de agrupación, conteos y offset, nunca del resumen
+      // comercial que usa 'where' y sigue incluyendo todas las ventas.
+      if (f.soloGestionesPendientes) {
+        whereLista = { AND: [
+          whereLista,
+          { estadoEntrega: { notIn: ["CANCELADO", "ANULADO"] } },
+          { estado: { notIn: ["CANCELADO", "ANULADO"] } },
+          { estadoPago: { not: "ANULADO" } },
+          // Venta libre ya ocurrió en ruta; no es una parada a planificar.
+          { origen: { not: "VENTA_LIBRE" } },
+          { NOT: {
+            clienteId: CANONICAL_CONSUMIDOR_FINAL_ID,
+            origen: { in: ["VENTA_RAPIDA", "VENTA_LIBRE"] },
+          } },
+          { OR: [
+            // Entrega física pendiente, incluidos parciales pagados.
+            { canal: "DOMICILIO", estadoEntrega: { not: "ENTREGADO" } },
+            // Cobro pendiente exclusivamente de domicilio (#1608 y #1648).
+            { canal: "DOMICILIO", estadoEntrega: "ENTREGADO", saldo: { gt: 0 } },
+          ] },
+        ] };
       }
       // #836 F3: agrupar por barrio efectivo sobre TODO el conjunto filtrado (no sobre la página).
       // Lee solo las columnas necesarias para clasificar; la página real se trae después.

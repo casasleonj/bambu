@@ -49,10 +49,11 @@ export function clasificarGestionVial(p: PedidoParaGestionVial): GestionVial | n
   }
 }
 
-/** #959: el clasificador genérico conserva la gestión de COBRO, pero la
- * lista de Cercanía del reparto solo acepta paradas con carga pendiente. */
-export function esParadaDeEntregaCercania(gestion: GestionVial | null): gestion is GestionVial {
-  return gestion !== null && gestion.unidadesPendientes > 0;
+/** #1052: Cercanía planifica ENTREGAS y COBROS pendientes.
+ * Un cobro no crea unidades de carga ni repite mercancía ya entregada.
+ * El servidor valida de nuevo el importe exigible antes de optimizar. */
+export function esParadaGestionPendienteCercania(gestion: GestionVial | null): gestion is GestionVial {
+  return gestion !== null && (gestion.unidadesPendientes > 0 || gestion.fiadoExigible > 0);
 }
 
 /** Un embarque histórico no impide cobrar, pero sí protege una carga en otra salida. */
