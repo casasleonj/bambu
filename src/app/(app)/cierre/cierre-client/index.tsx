@@ -116,9 +116,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     setArqueoRestaurado(true)
   }, [claveBorrador])
   useEffect(() => {
-    if (!arqueoRestaurado || !claveBorrador || diaCerrado) return
+    if (!arqueoRestaurado || !claveBorrador || yaCerrado) return
     try { sessionStorage.setItem(claveBorrador, JSON.stringify({ arqueo: arqueoData.arqueo, confirmado: arqueoConfirmado })) } catch { /* Sin almacenamiento disponible: el conteo sigue en memoria. */ }
-  }, [arqueoRestaurado, claveBorrador, arqueoData.arqueo, arqueoConfirmado, diaCerrado])
+  }, [arqueoRestaurado, claveBorrador, arqueoData.arqueo, arqueoConfirmado, yaCerrado])
   const canClose = userRole === 'ADMIN' || userRole === 'ASISTENTE'
   // #499: las comisiones las calcula el servidor; el cierre resta solo lo realmente pagado.
   const comisiones = data?.comisionesAuto?.total ?? 0
