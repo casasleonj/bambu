@@ -825,7 +825,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         title="Conteo del efectivo"
         description="Cuenta los billetes y monedas y compáralos con el efectivo que debe haber."
       >
-        <ArqueoCaja key={fecha} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onClose={() => {
+        <ArqueoCaja key={fecha} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onEdit={() => {
+          arqueoConfirmadoRef.current = false
+          setArqueoConfirmado(false)
+        }} onClose={() => {
           const latest = arqueoRef.current
           arqueoConfirmadoRef.current = true
           setArqueoConfirmado(true)
