@@ -60,7 +60,7 @@ export async function getDashboardData(
         deps.pedidos.findByDateRange(todayRange.start, todayRange.end),
         deps.pedidos.findByDateRange(yesterdayRange.start, yesterdayRange.end),
         deps.config.getBaseDia(
-          `BASE_DIA_${todayRange.start.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })}`,
+          todayRange.start.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }),
         ),
         deps.gastos.sumByDateRange(todayRange.start, todayRange.end),
         deps.pedidos.sumFiadosEntregados(),
