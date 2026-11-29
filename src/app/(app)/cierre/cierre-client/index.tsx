@@ -89,11 +89,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const usuarioArqueo = (session?.user as { id?: string } | undefined)?.id
   const claveBorrador = usuarioArqueo ? `bambu:arqueo-borrador:v1:${usuarioArqueo}:${fecha}` : null
   useEffect(() => {
-    setArqueoRestaurado(false)
-    setArqueoConfirmado(false)
-    arqueoConfirmadoRef.current = false
-    setArqueoData({ arqueo: {}, totalContado: 0, diferencia: 0 })
-    if (claveBorrador) {
+    // La lectura asíncrona evita actualizar el estado durante la ejecución del efecto.
+    let cancelado = false
+    void Promise.resolve().then(() => {
+      if (cancelado) return
+      setArqueoRestaurado(false)
+      setArqueoConfirmado(false)
+      arqueoConfirmadoRef.current = false
+      setArqueoData({ arqueo: {}, totalContado: 0, diferencia: 0 })
+      if (claveBorrador) {
       try {
         const raw = sessionStorage.getItem(claveBorrador)
         if (raw) {
@@ -112,8 +116,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         }
       } catch { /* El borrador inválido no bloquea el cierre. */ }
     }
-    setArqueoRevision(n => n + 1)
-    setArqueoRestaurado(true)
+      setArqueoRevision(n => n + 1)
+      setArqueoRestaurado(true)
+    })
+    return () => { cancelado = true }
   }, [claveBorrador])
   useEffect(() => {
     if (!arqueoRestaurado || !claveBorrador || yaCerrado) return
