@@ -92,6 +92,6 @@ describe('getDashboardData', () => {
 
     await getDashboardData(todayRange, yesterdayRange, deps as unknown as GetDashboardDeps)
 
-    expect(deps.config.getBaseDia).toHaveBeenCalledWith('BASE_DIA_2026-06-25')
+    expect(deps.config.getBaseDia).toHaveBeenCalledWith('2026-06-25')
   })
 })

@@ -52,7 +52,7 @@ export class PrismaFinanzasRepository implements FinanzasRepository {
         ] = await Promise.all([
           pedidos.findByDateRange(hoy.start, hoy.end),
           pedidos.findByDateRange(ayer.start, ayer.end),
-          config.getBaseDia(`BASE_DIA_${dia}`),
+          config.getBaseDia(dia),
           gastos.sumByDateRange(hoy.start, hoy.end),
           pedidos.sumFiadosEntregados(),
           leerExigibles(tx, { saldo: { gt: 0 } }).then(exigibles => tx.cliente.count({

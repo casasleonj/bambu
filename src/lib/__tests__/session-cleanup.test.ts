@@ -7,7 +7,7 @@ import { logoutSafely, LOGOUT_CLEANUP_TIMEOUT_MS } from '@/lib/session-cleanup'
 import { resetIntentionalSignOut } from '@/lib/auth-events'
 import { SessionChangedError } from '@/lib/session-status'
 import { withAuthCookieLock } from '@/lib/auth-cookie-lock'
-beforeEach(() => { mocked.push.mockReset().mockResolvedValue(undefined); mocked.cache.mockReset().mockResolvedValue(undefined); mocked.signOut.mockReset().mockResolvedValue(undefined) })
+beforeEach(() => { mocked.push.mockReset().mockResolvedValue(undefined); mocked.cache.mockReset().mockResolvedValue(undefined); mocked.signOut.mockReset().mockResolvedValue({ url: 'http://0.0.0.0:3001/login' }) })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); resetIntentionalSignOut() })
 
 it('does not announce logout or purge data when remote revocation is unconfirmed', async () => {
@@ -20,10 +20,48 @@ it('does not announce logout or purge data when remote revocation is unconfirmed
 
 it('keeps the existing cleanup and exits only after confirmed revocation', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })))
-  await logoutSafely()
+  const navigate = vi.fn()
+  await logoutSafely(undefined, navigate)
   expect(mocked.push).toHaveBeenCalledOnce()
   expect(mocked.cache).toHaveBeenCalledOnce()
-  expect(mocked.signOut).toHaveBeenCalledWith({ redirectTo: '/login?reason=signedout' })
+  expect(mocked.signOut).toHaveBeenCalledWith({ redirect: false })
+  // #812: nunca navega a la URL devuelta por Auth.js (0.0.0.0:3001); solo ruta relativa.
+  expect(navigate).toHaveBeenCalledOnce()
+  expect(navigate).toHaveBeenCalledWith('/login?reason=signedout')
+})
+
+function fetchSesion(session: unknown, status = 200) {
+  return vi.fn(async (url: string | URL | Request) =>
+    String(url).includes('/api/auth/session')
+      ? new Response(JSON.stringify(session), { status })
+      : Response.json({ ok: true }))
+}
+
+it('#812: accepts an empty or user-less session after signOut', async () => {
+  for (const session of [null, {}, { user: {}, authStatus: 'invalid' }]) {
+    vi.stubGlobal('fetch', fetchSesion(session))
+    const navigate = vi.fn()
+    await logoutSafely('session-a', navigate)
+    expect(navigate).toHaveBeenCalledWith('/login?reason=signedout')
+  }
+})
+
+it.each([
+  ['signOut returns no url', () => { mocked.signOut.mockResolvedValue(undefined) }, fetchSesion(null)],
+  ['signOut rejects', () => { mocked.signOut.mockRejectedValue(new Error('network')) }, fetchSesion(null)],
+  ['session still authenticated', () => undefined, fetchSesion({ user: { id: 'u1' } })],
+  ['session check unavailable', () => undefined, fetchSesion(null, 503)],
+])('#812: does not navigate (retry stays available) when %s', async (_name, arrange, fetchStub) => {
+  vi.stubGlobal('fetch', fetchStub)
+  arrange()
+  const navigate = vi.fn()
+  await expect(logoutSafely('session-a', navigate)).rejects.toThrow()
+  expect(navigate).not.toHaveBeenCalled()
+  // The retry path must be able to run again (intent flag reset, lock released).
+  vi.stubGlobal('fetch', fetchSesion(null))
+  mocked.signOut.mockResolvedValue({ url: 'x' })
+  await logoutSafely('session-a', navigate)
+  expect(navigate).toHaveBeenCalledOnce()
 })
 
 it('binds a delayed intent to its original session and never signs out a replacement account', async () => {

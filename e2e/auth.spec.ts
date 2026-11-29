@@ -59,8 +59,19 @@ test('signOut redirects to login', async ({ page }) => {
     await expect(cerrarSesion).toBeVisible({ timeout: 2000 })
   }).toPass({ timeout: 20000 })
 
+  // #812: el logout debe quedarse en el origen del usuario; Auth.js puede construir
+  // el redirect con el host de escucha (0.0.0.0), así que no basta con /login.
+  const origenAntes = new URL(page.url()).origin
   await cerrarSesion.click()
-  // The redirect may use 0.0.0.0 (AUTH_TRUST_HOST) or localhost,
-  // so use a regex matcher instead of exact URL.
-  await expect(page).toHaveURL(/\/login/, { timeout: 15000 })
+  await expect(page).toHaveURL(
+    url => url.origin === origenAntes && url.pathname === '/login' && url.searchParams.get('reason') === 'signedout',
+    { timeout: 15000 },
+  )
+
+  // Efecto real: la sesión quedó invalidada, un acceso protegido vuelve al login.
+  await page.goto(origenAntes + '/dashboard')
+  await expect(page).toHaveURL(
+    url => url.origin === origenAntes && url.pathname === '/login',
+    { timeout: 15000 },
+  )
 })
