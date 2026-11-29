@@ -35,7 +35,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
         throw new Error('TIER_NOT_FOUND')
       }
 
-      await acquireAdvisoryLockTx(tx, 'PRECIO', tier.productoId)
+      await acquireAdvisoryLockTx(tx, 'SECUENCIA', `precio-volumen:${tier.productoId}`)
       await fijarUsuarioDeCambio(tx, (authResult.user as { id?: string } | undefined)?.id)
       await tx.precioVolumen.update({
         where: { id },

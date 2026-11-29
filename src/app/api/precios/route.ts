@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
       // simultáneas podían dejar rangos cruzados). El diario de versiones lo escribe un
       // trigger de la base en esta misma transacción.
       const { tier, reutilizado } = await prisma.$transaction(async (tx) => {
-        await acquireAdvisoryLockTx(tx, 'PRECIO', productoId)
+        await acquireAdvisoryLockTx(tx, 'SECUENCIA', `precio-volumen:${productoId}`)
         await fijarUsuarioDeCambio(tx, usuarioId)
 
         // Mismo (producto, canal, cantMin) ya activo
@@ -185,7 +185,7 @@ export async function POST(request: NextRequest) {
       }
 
       await prisma.$transaction(async (tx) => {
-        await acquireAdvisoryLockTx(tx, 'PRECIO', existing.productoId)
+        await acquireAdvisoryLockTx(tx, 'SECUENCIA', `precio-volumen:${existing.productoId}`)
         await fijarUsuarioDeCambio(tx, (authResult.user as { id?: string } | undefined)?.id)
         await tx.precioVolumen.update({
           where: { id: precioVolumenId },

@@ -52,7 +52,7 @@ export async function PATCH(_request: NextRequest, { params }: { params: Promise
 
       // #1056: reactivar no puede crear dos precios para la misma cantidad y canal
       // (antes no se revisaba: un rango nuevo podía haber ocupado ese lugar).
-      await acquireAdvisoryLockTx(tx, 'PRECIO', existing.productoId)
+      await acquireAdvisoryLockTx(tx, 'SECUENCIA', `precio-volumen:${existing.productoId}`)
       await fijarUsuarioDeCambio(tx, (authResult.user as { id?: string } | undefined)?.id)
       const activos = await tx.precioVolumen.findMany({ where: { productoId: existing.productoId, activo: true } })
       const cruce = buscarCruce(
