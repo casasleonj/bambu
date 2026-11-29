@@ -1,0 +1,127 @@
+# Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0)
+
+- **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. **Pendiente de aprobación del PO.** No autoriza implementación, migración, merge ni despliegue.
+- **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
+- **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
+
+## 0. Qué cambió respecto de v1.0 y por qué
+
+Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el código. Los marcados ⚠ **modifican el detalle de una decisión ya aprobada** y necesitan tu confirmación expresa.
+
+| # | Ataque que rompió v1.0 | Evidencia | Cambio en v2.0 |
+|---|---|---|---|
+| R1 | Rechazar en el servidor una venta offline hecha por alguien que tenía el permiso al vender, pero ya no al sincronizar, **pierde una venta real** con dinero ya cobrado. | `venta-libre` ya clasifica ventas tardías/sospechosas sin descartarlas (`clasificarVentaLibre`). | Nunca se descarta una venta ejecutada. Se guarda con marca «precio manual pendiente de revisión» y una persona con permiso la aprueba o la corrige (§4 F3). |
+| R2 | «El servidor rechaza `preciosReales` distintos» falla con clientes PWA viejos y con una corrección hecha mientras el cierre está abierto: **falso rechazo** del cierre. | La UI del cierre siempre envía `preciosReales`, precargados con el precio del pedido. | El servidor **ignora** `preciosReales`, usa el precio vigente del pedido, avisa en la respuesta y registra el intento. No rechaza (§4 F3). ⚠ refina D1. |
+| R3 | `canal` nulo + dos índices únicos parciales: **Prisma no declara índices parciales**, el repo no tiene precedente y el `upsert` actual depende de la clave compuesta. | Solo hay `UNIQUE INDEX` simples en `prisma/migrations`. | `canal` **no nulo** con valor `AMBOS` por defecto (`AMBOS`/`PUNTO`/`DOMICILIO`, con CHECK) y `@@unique([productoId, canal, cantMin])` (§4 F2). ⚠ refina D3. |
+| R4 | «Gana el tramo del canal; si no, el genérico» es ambiguo con rangos solapados (específico 1–5 vs genérico 4–9, cantidad 4). | Algoritmo actual: gana el mayor `cantMin`. | Se **prohíben** solapes dentro del conjunto efectivo de cada canal y huecos desde 1; la validación se hace al escribir (bajo bloqueo) y también como regla del verificador de integridad (§4 F2). |
+| R5 | Revertir el código con tramos por canal ya cargados **cobra mal**: el código viejo ignora `canal` y elige un tramo cualquiera. | `resolverPrecio` filtra solo por cantidad. | Orden de reversión fijo: primero desactivar filas con canal, luego revertir código (§4 F2). |
+| R6 | Cualquier ADMIN puede darse a sí mismo el permiso de precio: se rompe «tres identidades». | `PATCH /api/users/[id]` deja a cualquier ADMIN cambiar permisos; solo el de crédito tiene guardas y bloqueo. | El permiso de precio se concede y se revoca **solo por quien ya lo tiene, nunca a sí mismo**, con auditoría, aviso si hay más de tres titulares y guarda de «no quedar sin ninguno» (patrón de `resolverCambioAutorizador`). El primer alta la hace el PO fuera del repositorio (§4 F3). |
+| R7 | F4 de v1.0 «abre un caso» automáticamente, pero **no hay dato** para distinguir un fiado legítimo de un faltante: el pedido no guarda si nació fiado o contra entrega. Además `ResponsibilityCase` **no tiene `pedidoId`** y el resolver crea la deuda a nombre de `caso.trabajadorId`. | `schema.prisma` (modelo `ResponsibilityCase`), `ResolverResponsibilityCaseUseCase.ts`. | El caso lo abre una **persona con una acción explícita** sobre un pedido; no hay detección automática ni se infiere responsabilidad (#865 lo pide así). Migración aditiva con `pedidoId` único por tipo; el resolver recibe el responsable elegido (§4 F4). ⚠ refina D2. |
+| R8 | La no-duplicación de deuda no tenía mecanismo: **nada** en el código une un pago del cliente con la deuda del trabajador de ese pedido. | Sin referencias a `deudaTrabajador` en `modules/pedidos` ni `api/pedidos`. | La conversión a deuda (`CON_CARGO`) queda **bloqueada hasta decidir P6** (garantía, traslado u otro). Casos y `SIN_CARGO` no dependen de P6 (§4 F4). |
+| R9 | Venta offline con tarifa vieja: el servidor hoy resuelve el precio al sincronizar y **puede registrar un precio distinto del que pagó el cliente**. | `venta-libre/route.ts:195` usa el precio resuelto en el servidor para ítems no manuales. | Si el precio enviado no corresponde a una tarifa vigente en `capturedAt`, la venta se registra y se **señala** la diferencia; no se reescribe en silencio ni se descarta (§4 F3/F5). Requisito: comprobar que `PrecioHistorial` permite resolver la tarifa a una fecha. |
+| R10 | «Medianoche» (#1060): no hay cambio automático de jornada (#751). | Hallazgo #751. | No se implementa medianoche. Queda como opción separada (P7). |
+
+**Ataques que v1.0 resistió:** línea duplicada del mismo producto (el validador `itemsSinProductosDuplicados` la rechaza, así que el tramo se calcula sobre el total del producto); comisión (independiente del precio); especiales de negocio/cliente (siguen ganando).
+
+## 1. Decisiones
+
+| ID | Decisión | Estado |
+|---|---|---|
+| D1 | Precio del cierre solo lectura para todos, ADMIN incluido; correcciones por `corregir-precio`, solo identidades con permiso. | APROBADA (detalle de implementación ⚠ R2) |
+| D2 | Se desactiva el cron `generar-deudas-trabajador`; su función pasa a `ResponsibilityCase` `FIADO_NO_COBRADO` resuelto con autorización y responsable elegido por pedido. | APROBADA (detalle ⚠ R7/R8) |
+| D3 | Unificar resolvers y añadir `canal` a `PrecioVolumen` (migración aditiva y reversible). | APROBADA (detalle ⚠ R3: valor `AMBOS` en lugar de nulo) |
+| D4 | Permiso por usuario `puedeModificarPrecios`, verificado en servidor. | APROBADA (gobierno del permiso: R6) |
+| D5 | Matriz de pacas de agua por unidad: 1–3 PUNTO 2800 / DOMICILIO 3000; 4–9 ambos 2500; 10+ ambos 2300. | PENDIENTE: contrastar con Contexto Maestro |
+| D6 | Las tres identidades las define el PO en privado. | PENDIENTE (PO) |
+| D7 | El tramo se calcula sobre las **unidades cobradas del producto en el pedido**; las unidades de regalo no cuentan. Es el comportamiento actual; se documenta. | PROPUESTA |
+| D8 | Venta ejecutada nunca se descarta por permisos: se guarda con marca de revisión (R1). | PROPUESTA |
+
+## 2. Alcance, preservaciones y exclusiones
+
+- **Dentro:** matriz por tramo y canal; permiso de precio manual; cierre sin edición de precios; contrato de servidor de responsabilidad; paridad y pruebas.
+- **Fuera:** históricos; comisiones; tarifas de otros productos; rendimiento (#891); la pantalla «Convertir» de Fiados (#865); deducciones de nómina; «medianoche».
+- **Preservar:** especiales de negocio/cliente; `precioBase` y recargo de domicilio para productos sin tramos; `PedidoItem.precio`, facturas y `PrecioHistorial` ya escritos; `leerExigibles` y FIFO; crédito legítimo; comisión por unidades × tarifa; alertas de precio como segunda barrera.
+- **No quiere:** cobro o deuda automáticos al repartidor; deuda duplicada; aceptar en silencio una diferencia; descartar una venta real; que un ADMIN se auto-conceda el permiso.
+
+## 3. Escenarios (todos con certeza «propuesto» salvo nota)
+
+| ID | Escenario | Fase |
+|---|---|---|
+| E1/E2 | 3 pacas: 2800 punto, 3000 domicilio. 4: 2500. 10: 2300. Tramos por unidades cobradas (D7). | F2 |
+| E3 | Negocio con especial pide 5 pacas: se cobra su especial. *Preservado.* | F2 |
+| E4 | Cambio de canal con «Recalcular»: tramos se recotizan, manuales y especiales se conservan. | F2 |
+| E5 | Sin permiso: precio manual rechazado en UI y en API directa, con mensaje claro. | F3 |
+| E6 | Con permiso: precio manual marcado, auditado y sin alerta de sospecha. | F3 |
+| E7 | Cierre: los precios no se editan; si el precio está mal se corrige en el pedido antes de cerrar. Un cliente viejo que envíe precios es ignorado y avisado. | F3 |
+| E8 | Venta offline con precio manual cuyo autor perdió el permiso antes de sincronizar: se guarda, queda «pendiente de revisión», y un titular la aprueba o la corrige con `corregir-precio`. | F3 |
+| E9 | Tarifa cambiada entre venta offline y sincronización: se señala la diferencia, sin reescribir ni descartar. | F3/F5 |
+| E10 | Faltante en un pedido (9000 con 6900 recibidos, saldo 2100): una persona autorizada abre el caso desde el pedido, elige al responsable real, y la deuda (si P6 lo permite) se crea una sola vez. | F4 |
+| E11 | Reintento de abrir caso o de resolverlo: un solo caso y una sola deuda. | F4 |
+| E12 | Misma cantidad con distinto precio: misma comisión. | F5 |
+| E13 | Dos administradores editan tramos a la vez: no quedan solapes ni huecos. | F2 |
+| E14 | Revertir F2: primero desactivar filas con canal. | F2 |
+| E15 | Un titular intenta concederse el permiso, o revocar al último titular: se rechaza. | F3 |
+
+## 4. Fases (una rama y un PR por fase)
+
+### F1 · Un solo algoritmo (#1058)
+`pricing-algorithm.service.ts` es la única implementación; `lib/pricing.ts` delega. **Antes de tocar nada**, tabla de caracterización ejecutada contra los puntos de entrada reales (formulario, preview, commit, venta libre, cierre, diferencial, recurrentes, recálculo de canal). Sin UI ni migración. Una diferencia hallada entre copias se documenta antes de unificar.
+
+### F2 · Tarifas por tramo y canal (#1056) — requiere maquetas
+- **Esquema aditivo:** `PrecioVolumen.canal` texto no nulo, `DEFAULT 'AMBOS'`, CHECK (`AMBOS`,`PUNTO`,`DOMICILIO`); `@@unique([productoId, canal, cantMin])` en lugar de `@@unique([productoId, cantMin])`; el `upsert` del seed y de la API de precios se adaptan. Filas existentes quedan en `AMBOS` (comportamiento idéntico).
+- **Regla:** conjunto efectivo del canal = tramos del canal + tramos `AMBOS`. Dentro del conjunto, los rangos **no se solapan y cubren desde 1**; gana el único que contiene la cantidad. Si el producto no tiene tramos, se mantiene el fallback precio base + recargo.
+- **Escritura:** validación de solape y cobertura dentro de la transacción, con bloqueo por producto (`acquireAdvisoryLockTx`); misma regla como verificador de integridad.
+- **Carga de la matriz en producción:** solo por la administración de precios, con autorización expresa del PO y rastro en `PrecioHistorial`, **después** de desplegar el código. Ninguna migración carga precios.
+- **Consumidores:** API `precios` y `precios/resolver`, impacto, `getPriceTable`, alertas de precio mínimo (`precioMinimo` por fila), versión de precios y caché (`use-price-sync`), cálculo local (#925), seeds y pruebas.
+- **UI:** administración de precios con canal y estados de confirmación, carga y error → maquetas de escritorio y móvil aprobadas antes.
+- **Reversión (orden obligatorio):** 1) desactivar filas con canal ≠ `AMBOS`; 2) revertir el código; 3) la columna puede quedar sin uso.
+- **Dependencia:** F1.
+
+### F3 · Permiso por identidad y cierre sin edición de precios (#1057) — requiere maquetas
+- **Esquema aditivo:** `User.puedeModificarPrecios Boolean @default(false)`.
+- **Gobierno (R6):** conceder/revocar solo lo hace un titular y nunca sobre sí mismo; el rol debe poder tener el permiso; queda en auditoría con antes/después; aviso si hay más de tres titulares; no se puede revocar al último. Primer alta: el PO, fuera del repositorio.
+- **Verificación:** en cada operación el servidor lee el permiso en base (no del token) en `POST /api/pedidos`, `PATCH /api/pedidos/[id]`, venta libre y `corregir-precio`. Los especiales de negocio/cliente no cuentan como «manual».
+- **Offline (R1, R9):** una venta ya ejecutada nunca se descarta; se guarda marcada «pendiente de revisión» (permiso no vigente) o «diferencia de tarifa»; un titular la aprueba o la corrige con `corregir-precio`. Si el titular la rechaza, el precio vuelve a la tarifa mediante `corregir-precio` y el dinero de diferencia sigue los flujos existentes.
+- **Cierre (R2):** `preciosReales` se ignora; se usa el precio vigente del pedido; la respuesta incluye aviso y se registra el intento. La UI muestra el precio en solo lectura con el enlace «corregir en el pedido» (ADR-CIERRE-004).
+- **UI:** cierre de solo lectura, cola de «precio pendiente de revisión», mensajes de rechazo → maquetas de escritorio y móvil aprobadas antes.
+- **Antes de implementar:** D6.
+
+### F4 · Responsabilidad económica (#865, #614, #796)
+- **F4a (sin P6):** desactivar el cron (respuesta que lo indica, sin crear deudas; las ya creadas no se tocan; antes se confirma si algo externo lo ejecuta). Migración aditiva: `ResponsibilityCase.pedidoId` nullable y `@@unique([tipo, pedidoId])` (los `null` no chocan). Caso creado por una **acción explícita** de ADMIN/ASISTENTE sobre un pedido; idempotente por pedido. Resolución `SIN_CARGO` sin cambios.
+- **F4b (tras P6):** `CON_CARGO` recibe el **responsable elegido** (trabajador activo; puede no ser el repartidor del embarque), exige autorizante y resolutor (ADR-RESPONSABILIDAD-001 §13) y crea **una** `DeudaTrabajador` con `pedidoId`. Aplica el mecanismo decidido en P6 para que el saldo del pedido y la deuda no se cobren dos veces.
+- **UI:** la pantalla «Convertir» sigue en #865; esta fase entrega el contrato de servidor y sus pruebas. Si se añade pantalla de casos, maquetas antes.
+- **XMOD:** cartera, pedido, factura, ficha del trabajador, nómina, caja y cierre.
+
+### F5 · Pruebas transversales (#1058, #1059)
+Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos canales; offline con cambio de tarifa y con permiso revocado; reintentos idempotentes; comisión idéntica para las mismas unidades con precios distintos, en cierre completo y parcial y en nómina; QA en navegador con datos sintéticos y roles reales (`.qa/pr-<N>.md`).
+
+## 5. Orden y compuertas
+
+`F1 → F2 → F3`, con `F4a` en paralelo tras F1 si el PO lo aprueba; `F4b` tras P6; `F5` al final. F3 y F2 se pueden solapar solo en pruebas.
+
+| Compuerta | F1 | F2 | F3 | F4a | F4b | F5 |
+|---|---|---|---|---|---|---|
+| Plan aprobado | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Maquetas aprobadas | — | ✔ | ✔ | si hay UI | si hay UI | — |
+| Migración compatible | — | ✔ | ✔ | ✔ | — | — |
+| Verificación de solo lectura en producción (con autorización) | — | ✔ | ✔ | ✔ | — | — |
+| QA en navegador | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Aprobación de merge | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+
+## 6. Pendientes del PO
+
+- **P1:** retirado como criterio automático (R7). Confirmar que la apertura de casos es una acción explícita.
+- **P2:** contraste de D5 con el Contexto Maestro y carga de la matriz.
+- **P3:** D6, identidades (privado).
+- **P4:** ¿algo externo ejecuta `generar-deudas-trabajador`?
+- **P5:** aprobar este plan y, por fase, las maquetas.
+- **P6:** qué pasa con el saldo del cliente cuando se convierte en deuda del trabajador. Opciones: **garantía** (el cliente sigue debiendo; sus pagos posteriores reducen la deuda del trabajador y, si ya la pagó, se le reintegra); **traslado** (el pedido queda sin saldo y el cliente deja de deber); otra. Recomiendo garantía. Sin P6 no se implementa F4b.
+- **P7:** si se quiere «medianoche», habrá que añadir un proceso programado; no está en este plan.
+- **P8:** confirmar D7 y D8.
+
+## 7. Riesgos residuales y límites
+
+- Alertas de precio mínimo, API de impacto, UI de administración de precios, nómina, inventario y finanzas se enumeran como consumidores pero no se auditaron en detalle.
+- No se comprobó si `PrecioHistorial` permite resolver la tarifa a una fecha (R9); es requisito de F2.
+- Los hallazgos son de lectura estática; ninguno es un defecto reproducido.
+- Quedan decisiones de producto (P1–P8), no defectos de diseño; por eso la refutación se detiene aquí.
