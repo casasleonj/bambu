@@ -72,6 +72,8 @@ export interface PrecioMinimoRow {
   cantMin: number
   cantMax: number | null
   precioMinimo: number | null
+  /** #1056: canal del rango; ausente = `AMBOS`. */
+  canal?: 'AMBOS' | 'PUNTO' | 'DOMICILIO'
 }
 
 /**
@@ -82,19 +84,31 @@ export function findPrecioMinimo(
   rows: PrecioMinimoRow[] | undefined,
   producto: string,
   cantidad: number,
+  /** #1056: canal del pedido. Sin canal, si hay rangos específicos se actúa con prudencia. */
+  canalPedido?: string,
 ): number | null {
   if (!rows) return null
-  for (const r of rows) {
-    if (r.producto !== producto) continue
-    if (cantidad < r.cantMin) continue
-    if (r.cantMax !== null && cantidad > r.cantMax) continue
-    return r.precioMinimo
+  const canal = canalPedido === 'PUNTO' || canalPedido === 'DOMICILIO' ? canalPedido : undefined
+  const candidatos = rows.filter(
+    (r) => r.producto === producto && cantidad >= r.cantMin && (r.cantMax === null || cantidad <= r.cantMax),
+  )
+  const esAmbos = (r: PrecioMinimoRow) => (r.canal ?? 'AMBOS') === 'AMBOS'
+  if (canal) {
+    const elegido = candidatos.find((r) => r.canal === canal) ?? candidatos.find(esAmbos)
+    return elegido ? elegido.precioMinimo : null
   }
-  return null
+  const especificos = candidatos.filter((r) => !esAmbos(r))
+  if (especificos.length === 0) return candidatos[0]?.precioMinimo ?? null
+  // Canal desconocido y rangos distintos por canal: se usa el mínimo MÁS BAJO (menos falsas
+  // alertas) y, si alguno no tiene restricción, no se alerta.
+  const minimos = candidatos.map((r) => r.precioMinimo)
+  return minimos.some((m) => m === null) ? null : Math.min(...(minimos as number[]))
 }
 
 interface PedidoBase {
   id: string
+  /** #1056: canal del pedido (para el precio mínimo por canal). Otro valor se trata como desconocido. */
+  canal?: string
   numero: number
   clienteId: string
   nombreCli?: string
@@ -452,7 +466,7 @@ export function calcularAlertas(pedidos: PedidoBase[], options: CalcularAlertasO
     if (precioMinimos) {
       items.forEach((item) => {
         if (item.cantPedido > 0 && item.precio > 0) {
-          const minimo = findPrecioMinimo(precioMinimos, item.producto, item.cantPedido)
+          const minimo = findPrecioMinimo(precioMinimos, item.producto, item.cantPedido, p.canal)
           if (minimo !== null && Number(item.precio) < minimo) {
             alertas.push({
               tipo: 'PRECIO_POR_DEBAJO_TABLA',
@@ -722,7 +736,7 @@ export function calcularAlertasCliente(
     const items = ultimoPedido.items && ultimoPedido.items.length > 0 ? ultimoPedido.items : legacyItems(ultimoPedido)
     items.forEach((item) => {
       if (item.cantPedido > 0 && item.precio > 0) {
-        const minimo = findPrecioMinimo(precioMinimos, item.producto, item.cantPedido)
+        const minimo = findPrecioMinimo(precioMinimos, item.producto, item.cantPedido, ultimoPedido.canal)
         if (minimo !== null && Number(item.precio) < minimo) {
           alertas.push({ tipo: 'PRECIO_POR_DEBAJO_TABLA', severidad: 'ALTA', detalle: `${item.producto}: ${formatCurrency(Number(item.precio))} < minimo ${formatCurrency(minimo)}`, fecha: ultimoPedido.fecha, pedidoId: ultimoPedido.id })
         }

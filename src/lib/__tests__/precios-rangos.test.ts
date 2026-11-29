@@ -62,3 +62,46 @@ describe('etiquetaRango', () => {
     expect(etiquetaRango(r('DOMICILIO', 1, 3))).toBe('1-3 Domicilio')
   })
 })
+
+import { huecosParaMostrar, textoHuecos, vistaPorCanal } from '@/lib/precios-rangos'
+
+describe('huecosParaMostrar / textoHuecos', () => {
+  it('sin rangos por canal conserva el aviso de siempre: solo huecos entre rangos', () => {
+    expect(huecosParaMostrar([r('AMBOS', 1, 4), r('AMBOS', 5, 9)])).toEqual([])
+    expect(textoHuecos(huecosParaMostrar([r('AMBOS', 1, 3), r('AMBOS', 6, 9)]))).toBe('4-5')
+  })
+  it('con rangos por canal avisa también el final abierto, por canal', () => {
+    const t = textoHuecos(huecosParaMostrar([r('PUNTO', 1, 3), r('DOMICILIO', 1, 3), r('AMBOS', 4, 9)]))
+    expect(t).toBe('10+')
+  })
+  it('si un canal queda con hueco y el otro no, nombra el canal', () => {
+    expect(textoHuecos(huecosParaMostrar(MATRIZ.filter((x) => x.id !== 'b')))).toBe('Domicilio: 1-3')
+  })
+})
+
+describe('vistaPorCanal', () => {
+  const p = (x: RangoPrecio, precio: number) => ({ ...x, precio })
+  it('reproduce la matriz de #1060', () => {
+    expect(vistaPorCanal([p(MATRIZ[0], 2800), p(MATRIZ[1], 3000), p(MATRIZ[2], 2500), p(MATRIZ[3], 2300)])).toEqual([
+      { desde: 1, hasta: 3, punto: 2800, domicilio: 3000 },
+      { desde: 4, hasta: 9, punto: 2500, domicilio: 2500 },
+      { desde: 10, hasta: null, punto: 2300, domicilio: 2300 },
+    ])
+  })
+  it('un canal sin rango en un tramo queda en null', () => {
+    expect(vistaPorCanal([p(MATRIZ[0], 2800)])[0]).toEqual({ desde: 1, hasta: 3, punto: 2800, domicilio: null })
+  })
+})
+
+import { tramosDelCanal } from '@/lib/precios-rangos'
+describe('tramosDelCanal', () => {
+  const filas = [{ cantMin: 1, canal: 'PUNTO' }, { cantMin: 1, canal: 'DOMICILIO' }, { cantMin: 4, canal: 'AMBOS' }, { cantMin: 10 }]
+  it('deja los del canal y los AMBOS (y los datos sin canal)', () => {
+    expect(tramosDelCanal(filas, 'PUNTO').map((f) => f.cantMin)).toEqual([1, 4, 10])
+    expect(tramosDelCanal(filas, 'DOMICILIO').map((f) => f.cantMin)).toEqual([1, 4, 10])
+  })
+  it('sin canal válido no filtra y sin datos devuelve []', () => {
+    expect(tramosDelCanal(filas, undefined)).toHaveLength(4)
+    expect(tramosDelCanal(undefined, 'PUNTO')).toEqual([])
+  })
+})

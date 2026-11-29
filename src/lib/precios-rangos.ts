@@ -62,3 +62,62 @@ export function huecosPorCanal(activos: RangoPrecio[]): HuecoRango[] {
   }
   return huecos
 }
+
+const esEspecifico = (r: RangoPrecio) => r.canal !== 'AMBOS'
+
+/**
+ * Huecos que la pantalla de precios avisa. Sin rangos por canal se conserva el aviso de siempre
+ * (solo huecos entre rangos); con rangos por canal también se avisa si un canal queda sin precio
+ * de rango desde cierta cantidad hacia arriba.
+ */
+export function huecosParaMostrar(activos: RangoPrecio[]): HuecoRango[] {
+  const huecos = huecosPorCanal(activos)
+  return activos.some(esEspecifico) ? huecos : huecos.filter((h) => h.hasta !== null)
+}
+
+/** Une los huecos que son iguales en Punto y en Domicilio para no repetir el mismo aviso. */
+export function textoHuecos(huecos: HuecoRango[]): string {
+  const rango = (h: HuecoRango) => (h.hasta === null ? `${h.desde}+` : h.desde === h.hasta ? `${h.desde}` : `${h.desde}-${h.hasta}`)
+  const porCanal = (c: CanalReal) => huecos.filter((h) => h.canal === c).map(rango)
+  const punto = porCanal('PUNTO')
+  const domicilio = porCanal('DOMICILIO')
+  if (punto.join() === domicilio.join()) return punto.join(', ')
+  return [punto.length ? `Punto: ${punto.join(', ')}` : '', domicilio.length ? `Domicilio: ${domicilio.join(', ')}` : ''].filter(Boolean).join(' · ')
+}
+
+export interface FilaVistaCanal {
+  desde: number
+  hasta: number | null
+  punto: number | null
+  domicilio: number | null
+}
+
+/** «Qué paga el cliente» por tramo de cantidad en cada canal, a partir de los rangos activos. */
+export function vistaPorCanal(activos: Array<RangoPrecio & { precio: number }>): FilaVistaCanal[] {
+  const precioEn = (cantidad: number, canal: CanalReal): number | null => {
+    const candidatos = activos
+      .filter((r) => (r.canal === 'AMBOS' || r.canal === canal) && r.cantMin <= cantidad && (r.cantMax === null || r.cantMax >= cantidad))
+      .sort((a, b) => b.cantMin - a.cantMin || Number(esEspecifico(b)) - Number(esEspecifico(a)))
+    return candidatos[0]?.precio ?? null
+  }
+  const puntos = [...new Set(activos.flatMap((r) => [r.cantMin, ...(r.cantMax === null ? [] : [r.cantMax + 1])]))].sort((a, b) => a - b)
+  return puntos.map((desde, i) => ({
+    desde,
+    hasta: i + 1 < puntos.length ? puntos[i + 1] - 1 : null,
+    punto: precioEn(desde, 'PUNTO'),
+    domicilio: precioEn(desde, 'DOMICILIO'),
+  }))
+}
+
+/**
+ * Rangos que le valen a un canal: los suyos y los `AMBOS`. Sin canal válido no se filtra nada,
+ * así que mientras todos los rangos sean `AMBOS` el resultado es idéntico al de antes.
+ */
+export function tramosDelCanal<T extends object>(tramos: T[] | undefined, canal: string | undefined): T[] {
+  if (!tramos) return []
+  if (canal !== 'PUNTO' && canal !== 'DOMICILIO') return tramos
+  return tramos.filter((t) => {
+    const c = (t as { canal?: string }).canal ?? 'AMBOS'
+    return c === 'AMBOS' || c === canal
+  })
+}

@@ -43,6 +43,7 @@ import { useRealtimeListener } from '@/hooks/use-realtime-listener'
 import { prefetchClientePanel, invalidateClientePanelCaches } from './panel-prefetch'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import { warmPedidoFormAssets } from '@/lib/cliente-detail-cache'
+import { tramosDelCanal } from '@/lib/precios-rangos'
 
 // Detail cache: cache de sesión en cliente para evitar re-descargar la ficha
 // completa cada vez que se abre. TTL 60s alineado con el polling de lista.
@@ -760,7 +761,7 @@ export default function ClientesClient({
         const tabla = (data.tabla || {}) as Record<string, PriceTier[]>
         const baseMap: Record<string, number> = {}
         for (const prod of PRODUCTOS_PRECIO) {
-          const tiers = tabla[prod.codigo] || []
+          const tiers = tramosDelCanal(tabla[prod.codigo], canal)
           if (tiers.length > 0) {
             const baseTier = tiers.reduce((min, t) => t.cantMin < min.cantMin ? t : min, tiers[0])
             baseMap[prod.codigo] = Number(baseTier.precio)

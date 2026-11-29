@@ -30,4 +30,6 @@ export interface Tier {
   cantMin: number
   cantMax: number | null
   precio: number
+  /** #1056: canal del rango; ausente = AMBOS. */
+  canal?: 'AMBOS' | 'PUNTO' | 'DOMICILIO'
 }
