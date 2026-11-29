@@ -16,7 +16,7 @@ export interface OperacionParaGestionPendiente {
 }
 
 export function esGestionPendientePedido(p: OperacionParaGestionPendiente): boolean {
-  if (p.origen === "VENTA_LIBRE" || esVentaAnonima(p) ||
+  if (p.canal !== "DOMICILIO" || p.origen === "VENTA_LIBRE" || esVentaAnonima(p) ||
       p.estado === "ANULADO" || p.estado === "CANCELADO" ||
       p.estadoEntrega === "ANULADO" || p.estadoEntrega === "CANCELADO" ||
       p.estadoPago === "ANULADO") return false;
@@ -25,7 +25,5 @@ export function esGestionPendientePedido(p: OperacionParaGestionPendiente): bool
   if (p.estadoEntrega === "ENTREGADO")
     return typeof p.saldo === "number" && Number.isFinite(p.saldo) && p.saldo > 0;
 
-  // Un pedido en PUNTO no significa un envío; su gestión física es en mostrador.
-  // Las ventas libres finalizadas y cobradas no crean una parada de reparto.
-  return p.canal === "DOMICILIO";
+  return true;
 }
