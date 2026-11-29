@@ -18,7 +18,7 @@ export interface JornadaValorada extends JornadaReparto {
   calculo: ComisionRepartidor | null
 }
 const centavos = (n:number) => Math.round(n*100)
-function diasDelPeriodo(desde:string,hasta:string):string[] {
+export function diasDelPeriodo(desde:string,hasta:string):string[] {
   if (!desde || !hasta || parseDateParam(desde,'')!==desde || parseDateParam(hasta,'')!==hasta || desde>hasta) throw Error('Período de diagnóstico inválido')
   const dias:string[]=[]
   const d=new Date(desde+'T00:00:00Z')
@@ -102,13 +102,19 @@ export function resumirRepartoHistorico(trabajadorId:string,desde:string,hasta:s
 }
 
 type TxDiagnostico=TxComision&Pick<Prisma.TransactionClient,'comisionTarifaVersion'>
+
+/** Lectura común del ledger, limitada y sin extrapolar vigencias. */
+export async function leerVersionesReparto(tx: Pick<Prisma.TransactionClient, 'comisionTarifaVersion'>, trabajadorId: string, hasta: string) {
+  const versiones=await tx.comisionTarifaVersion.findMany({where:{fechaVigencia:{lte:new Date(hasta+'T00:00:00Z')},OR:[{ambito:'TRABAJADOR',trabajadorId},{ambito:'COM_REPARTIDOR',trabajadorId:null}]},take:10001,orderBy:[{fechaVigencia:'asc'},{id:'asc'}]})
+  if(versiones.length>10000) throw Error('Historial demasiado extenso para este diagnóstico')
+  return versiones
+}
 /** Solo lectura. El llamador futuro debe usar una transacción RepeatableRead
  * y una ventana limitada; no se invoca desde rutas, Cierre ni nómina. */
 export async function diagnosticarRepartoHistorico(tx:TxDiagnostico,trabajadorId:string,desde:string,hasta:string) {
   const dias=diasDelPeriodo(desde,hasta)
   if(!trabajadorId) throw Error('Trabajador requerido')
-  const versiones=await tx.comisionTarifaVersion.findMany({where:{fechaVigencia:{lte:new Date(hasta+'T00:00:00Z')},OR:[{ambito:'TRABAJADOR',trabajadorId},{ambito:'COM_REPARTIDOR',trabajadorId:null}]},take:10001,orderBy:[{fechaVigencia:'asc'},{id:'asc'}]})
-  if(versiones.length>10000) throw Error('Historial demasiado extenso para este diagnóstico')
+  const versiones = await leerVersionesReparto(tx, trabajadorId, hasta)
   const jornadas:JornadaReparto[]=[]
   for(const dia of dias) {
     const fuentes=await leerFuentesComisionRepartidor(tx,trabajadorId,startOfDayBogota(dia),endOfDayBogota(dia))

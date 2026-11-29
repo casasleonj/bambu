@@ -22,6 +22,7 @@ import { POST as entregaOficina } from '@/app/api/pedidos/[id]/gestion-admin/ent
 import { POST as crearNomina } from '@/app/api/nomina/route'
 import { comisionRepartidoresDelDia } from '@/lib/comision-repartidor'
 import { diagnosticarRepartoHistorico } from '@/lib/comision-reparto-historico'
+import { diagnosticarVentanasReparto } from '@/lib/comision-reparto-ventanas-db'
 import { crearPedidoUseCase } from '@/modules/pedidos'
 import { CLAVE_GESTION_ADMIN_SIN_EMBARQUE } from '@/lib/gestion-admin'
 
@@ -213,6 +214,40 @@ describe('#472 — comisión de nómina por entregas sin embarque (Postgres real
     expect(resultado.jornadas.map(j=>j.calculo?.tarifas.agua)).toEqual([300,330])
     expect(await testPrisma.pagoComisionRepartidor.count({where:{trabajadorId}})).toBe(0)
     expect(await testPrisma.nomina.count({where:{trabajadorId}})).toBe(0)
+  })
+
+  it('#1010: dos ventanas de un snapshot real concilian parciales sin cambiar pagos ni nómina', async () => {
+    const trabajadorId = await nuevoRepartidor('Ventanas de diagnóstico sintético')
+    const desde = diaBogota(32), primera = diaBogota(2), segunda = diaBogota(1)
+    for (const [dia, tarifa] of [[desde, '300'], [segunda, '330']]) {
+      await testPrisma.comisionTarifaVersion.create({ data: {
+        ambito: 'TRABAJADOR', trabajadorId, fechaVigencia: new Date(dia + 'T00:00:00Z'),
+        registradoAt: new Date(dia + 'T00:00:00-05:00'), origen: 'CAMBIO', rolDb: 'fixture',
+        datos: { version: 1, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true,
+          comPacaAgua: '300', comPacaHielo: '300', comBotellon: '300',
+          comRepartAgua: tarifa, comRepartHielo: '300', comRepartBotellon: '500' },
+      } })
+    }
+    const pedidoId = await crearPedido({ cant: 15 })
+    await entregarDesdeOficina(pedidoId, trabajadorId, 10, new Date(primera + 'T10:00:00-05:00'))
+    await entregarDesdeOficina(pedidoId, trabajadorId, 5, new Date(segunda + 'T10:00:00-05:00'))
+    const antes = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedidoId } })
+    const resultado = await diagnosticarVentanasReparto(testPrisma, trabajadorId, desde, segunda, desde)
+    expect(resultado).toMatchObject({ totalPeriodoCandidato: 4650, fuentesCuadran: true, liquidable: false })
+    expect(resultado.ventanas.map(v => v.totalCandidato)).toEqual([3000, 1650])
+    const mixto = await diagnosticarVentanasReparto(testPrisma, trabajadorId, primera, segunda, segunda)
+    expect(mixto).toMatchObject({ totalPosteriorCandidato: 1650, totalPeriodoCandidato: null, fuentesCuadran: true })
+    expect(mixto.previo?.fuentes.map(f => f.unidades.agua)).toEqual([10])
+    expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedidoId } })).toEqual(antes)
+    expect(await testPrisma.pagoComisionRepartidor.count({ where: { trabajadorId } })).toBe(0)
+    expect(await testPrisma.nomina.count({ where: { trabajadorId } })).toBe(0)
+  }, 60000)
+
+  it('#1010: limita el ensayo antes de abrir una transacción', async () => {
+    const transaction = vi.fn()
+    await expect(diagnosticarVentanasReparto({ $transaction: transaction }, 'sintetico',
+      '2026-01-01', '2026-04-01', '2026-03-01')).rejects.toThrow('62 jornadas')
+    expect(transaction).not.toHaveBeenCalled()
   })
 
 })
