@@ -248,6 +248,9 @@ model User {
   puedeAutorizarReduccionComercial Boolean    @default(false)
   /// #406: permiso por usuario (no por rol) para confirmar pagos digitales. El Repartidor no puede tenerlo.
   puedeConfirmarPagos              Boolean    @default(false)
+  /// #1057 (F3 de #1060): permiso por usuario para poner o corregir un precio a mano. Solo lo
+  /// conceden quienes ya lo tienen (nunca a sí mismos); el primer alta la hace el PO en la base.
+  puedeModificarPrecios            Boolean    @default(false)
   createdAt                        DateTime   @default(now()) @db.Timestamptz()
   updatedAt                        DateTime   @updatedAt @db.Timestamptz()
 

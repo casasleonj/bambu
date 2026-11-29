@@ -7,6 +7,7 @@ import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedi
 import { Prisma } from '@prisma/client'
 import * as Sentry from '@sentry/nextjs'
 import { requireAuth, requireRole } from '@/lib/auth-check'
+import { hayPrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio } from '@/lib/permiso-precios'
 import { PedidoCreateSchema } from '@/lib/validators'
 import { getPaginationParams, buildPaginationResponse } from '@/lib/pagination'
 import { getTodayRange, buildDateRangeFilter, startOfDayBogota } from '@/lib/dates'
@@ -330,6 +331,11 @@ export async function POST(request: NextRequest) {
       entregado === true
         ? true
         : process.env.NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR === 'true' ? entregado : undefined
+
+    // #1057: un precio a mano solo lo pone quien tiene el permiso (se lee de la base, no de la sesión).
+    if (hayPrecioManual(items, preciosManuales) && !(await usuarioPuedeModificarPrecios((authResult.user as { id?: string } | undefined)?.id))) {
+      return respuestaSinPermisoPrecio()
+    }
 
     const pagosData = parsed.data.pagos || []
 

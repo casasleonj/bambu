@@ -5,6 +5,7 @@ import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { formatZodError } from '@/lib/utils'
 import { logger } from '@/lib/logger'
+import { usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio } from '@/lib/permiso-precios'
 import { ResolverCorreccionPrecioUseCase } from '@/modules/pedidos/application/use-cases/CorreccionPrecioUseCases'
 import { mapCorreccionPrecioError } from '@/modules/pedidos/presentation/correccion-precio-http'
 
@@ -24,6 +25,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   try {
     const parsed = ResolverSchema.safeParse(await request.json())
     if (!parsed.success) return apiError(formatZodError(parsed.error), 400)
+    // #1057: aplicar un precio exige el permiso por usuario (rechazar una solicitud no).
+    if (parsed.data.resolucion === 'AUTORIZAR' && !(await usuarioPuedeModificarPrecios(auth.user?.id))) return respuestaSinPermisoPrecio()
 
     const result = await new ResolverCorreccionPrecioUseCase().execute({
       correccionId: id,
