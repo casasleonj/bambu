@@ -118,6 +118,8 @@ export async function POST(request: NextRequest) {
           throw new RecorridoVialError('PARADAS_INVALIDAS', 'Un pedido dejó de estar disponible.')
         // #1052: venta en punto sin cliente no representa una visita, pero
         // un domicilio de Consumidor Final sí puede tener destino verificable.
+        if (p.canal !== 'DOMICILIO')
+          throw new RecorridoVialError('PARADAS_INVALIDAS', 'Solo los domicilios representan visitas pendientes.')
         if (p.origen === 'VENTA_LIBRE')
           throw new RecorridoVialError('PARADAS_INVALIDAS', 'Una venta libre ya realizada en ruta no es una visita pendiente.')
         if (p.clienteId === CANONICAL_CONSUMIDOR_FINAL_ID && p.origen === 'VENTA_RAPIDA')
