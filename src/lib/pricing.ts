@@ -1,6 +1,13 @@
-import { importeLinea, sumarPreciosUnitarios } from '@/shared/domain/unit-price'
 import { prisma } from '@/lib/prisma'
 import type { PrismaClient } from '@prisma/client'
+import {
+  resolverPreciosPedido as resolverPreciosDominio,
+  resolverPrecioUnitario,
+} from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+
+// #1058 (F1 de #1060): el algoritmo de precio vive SOLO en el servicio de
+// dominio. Este módulo carga datos (Prisma) y adapta tipos; no decide precios.
+export { parsePreciosEspeciales } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
 
 // Product codes matching the Producto.codigo values in the database
 export const PRODUCT_CODES = [
@@ -23,33 +30,6 @@ export interface PrecioResuelto {
 }
 
 /**
- * Parse preciosEspeciales JSON into a per-channel map.
- * Supports new format: {"DOMICILIO":{"PACA_AGUA":6000},"PUNTO":{...}}
- * And legacy format: {"PACA_AGUA":6000} → applied to both channels.
- */
-export function parsePreciosEspeciales(
-  json: string | null | undefined,
-): Record<Canal, Record<string, number>> {
-  const empty: Record<Canal, Record<string, number>> = { DOMICILIO: {}, PUNTO: {} }
-  if (!json) return empty
-
-  try {
-    const parsed = JSON.parse(json)
-    // New format: has DOMICILIO or PUNTO keys
-    if (parsed.DOMICILIO || parsed.PUNTO) {
-      return {
-        DOMICILIO: parsed.DOMICILIO || {},
-        PUNTO: parsed.PUNTO || {},
-      }
-    }
-    // Legacy format: flat {PACA_AGUA: 6000} → apply to both
-    return { DOMICILIO: { ...parsed }, PUNTO: { ...parsed } }
-  } catch {
-    return empty
-  }
-}
-
-/**
  * Resolve the price for a single product.
  * Priority: precioManual > clienteOverrides (by canal) > PrecioVolumen tier > 0
  * If DOMICILIO and producto.aplicaDomicilio, adds sobreCostoDomicilio.
@@ -62,24 +42,13 @@ export async function resolverPrecio(
   precioManual?: number | null,
   db?: PrismaClient | Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>,
 ): Promise<{ precio: number; origen: PrecioResuelto['origen'] }> {
-  if (precioManual && precioManual > 0) {
-    return { precio: precioManual, origen: 'manual' }
-  }
-
-  // Try channel-specific override first
-  if (clienteOverrides) {
-    const parsed = parsePreciosEspeciales(
-      typeof clienteOverrides === 'string' ? clienteOverrides : JSON.stringify(clienteOverrides),
-    )
-    const channelOverride = parsed[canal]?.[codigo]
-    if (channelOverride && channelOverride > 0) {
-      return { precio: channelOverride, origen: 'cliente' }
-    }
-  }
+  // Manual y especial se deciden sin consultar la base (igual que antes).
+  const previo = resolverPrecioUnitario(codigo, cantidad, canal, clienteOverrides ?? null, precioManual, [], undefined)
+  if (previo.origen === 'manual' || previo.origen === 'cliente') return previo
 
   const client = db || prisma
 
-  // Look up volume pricing from DB (no canal filter)
+  // El tramo que cubre la cantidad (el de mayor cantMin). Sin filtro de canal.
   const tier = await client.precioVolumen.findFirst({
     where: {
       producto: { codigo },
@@ -93,31 +62,24 @@ export async function resolverPrecio(
     orderBy: { cantMin: 'desc' },
   })
 
-  let precio = 0
-  if (tier) {
-    precio = Number(tier.precio)
-  }
-
-  // Fetch product config for surcharge and base price fallback
   const producto = await client.producto.findUnique({
     where: { codigo },
     select: { aplicaDomicilio: true, sobreCostoDomicilio: true, precioBase: true },
   })
 
-  // El precio por volumen es final: ya incluye el domicilio (#493).
-  if (tier && precio > 0) {
-    return { precio, origen: 'volumen' }
-  }
-
-  // Fallback to producto.precioBase if no tier matched. Único origen que lleva
-  // el recargo de domicilio.
-  const basePrice = Number(producto?.precioBase) || 0
-  if (basePrice > 0) {
-    const recargo = canal === 'DOMICILIO' && producto?.aplicaDomicilio ? Number(producto.sobreCostoDomicilio) : 0
-    return { precio: sumarPreciosUnitarios(basePrice, recargo), origen: 'base' }
-  }
-
-  return { precio: 0, origen: 'base' }
+  return resolverPrecioUnitario(
+    codigo, cantidad, canal, null, null,
+    // La consulta ya eligió el tramo que cubre la cantidad: el dominio solo
+    // necesita su precio, así que no se vuelve a filtrar por límites.
+    tier ? [{ cantMin: 0, cantMax: null, precio: Number(tier.precio) }] : [],
+    producto
+      ? {
+          aplicaDomicilio: producto.aplicaDomicilio,
+          sobreCostoDomicilio: Number(producto.sobreCostoDomicilio),
+          precioBase: Number(producto.precioBase),
+        }
+      : undefined,
+  )
 }
 
 export type TiersByCode = Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number }>>
@@ -190,76 +152,8 @@ export function resolverPreciosConContexto(
   tiersByCode: TiersByCode,
   productosByCode: ProductosByCode,
 ): PrecioResuelto[] {
-  const results: PrecioResuelto[] = []
-  for (const item of items) {
-    if (item.cantidad <= 0) continue
-
-    let precio = 0
-    let origen: PrecioResuelto['origen'] = 'base'
-
-    // 1. Manual price
-    if (item.precioManual && item.precioManual > 0) {
-      precio = item.precioManual
-      origen = 'manual'
-    }
-    // 2. Client override
-    else if (clienteOverrides) {
-      const parsed = parsePreciosEspeciales(
-        typeof clienteOverrides === 'string' ? clienteOverrides : JSON.stringify(clienteOverrides),
-      )
-      const channelOverride = parsed[canal]?.[item.codigo]
-      if (channelOverride && channelOverride > 0) {
-        precio = channelOverride
-        origen = 'cliente'
-      }
-    }
-
-    // 3. Volume tier (only if not already resolved)
-    if (precio === 0 && tiersByCode[item.codigo]) {
-      const tiers = tiersByCode[item.codigo]
-      // Find best matching tier (highest cantMin <= cantidad)
-      let bestTier: { cantMin: number; cantMax: number | null; precio: number } | null = null
-      for (const t of tiers) {
-        if (t.cantMin <= item.cantidad && (t.cantMax === null || t.cantMax >= item.cantidad)) {
-          if (!bestTier || t.cantMin > bestTier.cantMin) {
-            bestTier = t
-          }
-        }
-      }
-      if (bestTier) {
-        precio = bestTier.precio
-        origen = 'volumen'
-      }
-    }
-
-    // 3.5 Fallback to producto.precioBase if no tier matched
-    if (precio === 0) {
-      const prodConfig = productosByCode[item.codigo]
-      if (prodConfig?.precioBase && prodConfig.precioBase > 0) {
-        precio = prodConfig.precioBase
-        origen = 'base'
-      }
-    }
-
-    // 4. Recargo de domicilio: solo sobre el precio base. Manual, especial y
-    //    volumen son finales y ya incluyen el domicilio (#493).
-    if (canal === 'DOMICILIO' && precio > 0 && origen === 'base') {
-      const prodConfig = productosByCode[item.codigo]
-      if (prodConfig?.aplicaDomicilio) {
-        precio = sumarPreciosUnitarios(precio, prodConfig.sobreCostoDomicilio)
-      }
-    }
-
-    results.push({
-      codigo: item.codigo,
-      precio,
-      cantidad: item.cantidad,
-      subtotal: importeLinea(precio, item.cantidad),
-      origen,
-    })
-  }
-
-  return results
+  return resolverPreciosDominio({ items, canal, clienteOverrides, tiersByCode, productosByCode })
+    .map((r) => ({ codigo: r.producto, precio: r.precio, cantidad: r.cantidad, subtotal: r.subtotal, origen: r.origen }))
 }
 
 /**
