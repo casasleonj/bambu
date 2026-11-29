@@ -266,24 +266,28 @@ describe("#913 — Recorrido inmediato y sin viaje al servidor", () => {
     expect(orden()).toEqual(["Barrio Centro", "Barrio Villa Nueva"]);
   });
 
-  it("la venta anónima en punto va en su propio bloque: sin controles de Recorrido y fuera del selector", () => {
+  it("#1052 excluye la venta anónima en Recorrido y la conserva al volver a General", () => {
     const ANON = { clave: "venta-anonima", etiqueta: "Ventas en punto sin cliente" };
     const anonima = { ...fila("c", 3, ANON), clienteId: "CONSUMIDOR_FINAL", origen: "VENTA_RAPIDA" as const, canal: "PUNTO" as const };
-    montar([fila("a", 1, CENTRO), fila("b", 2, SIN), anonima], { grupos: [{ ...CENTRO, total: 1 }, { ...SIN, total: 1 }, { ...ANON, total: 1, unidadesPendientes: 0, remanentes: {} }] });
+    montar([fila("a", 1, CENTRO), fila("b", 2, SIN), anonima], {
+      grupos: [{ ...CENTRO, total: 1 }, { ...SIN, total: 1 }, { ...ANON, total: 1, unidadesPendientes: 0, remanentes: {} }],
+    });
+    // General sigue mostrando y contando las ventas en punto sin cliente.
+    expect(screen.getByTestId("grupo-barrio-venta-anonima")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Recorrido" }));
+    // Ni encabezado, ni filas, ni controles de orden ni opciones para la venta anónima.
+    expect(screen.queryByTestId("grupo-barrio-venta-anonima")).toBeNull();
     expect(screen.queryByLabelText("Subir Ventas en punto sin cliente")).toBeNull();
     expect(screen.queryByLabelText("Bajar Ventas en punto sin cliente")).toBeNull();
     const select = screen.getByTestId("recorrido-barrio-select") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "b:centro", "sin-barrio"]);
-    expect(screen.getByTestId("grupo-barrio-venta-anonima")).toHaveTextContent("Ventas en punto sin cliente");
-    expect(screen.getByTestId("grupo-barrio-venta-anonima")).not.toHaveTextContent("Por entregar");
-    // la fila anónima no se rotula «Sin barrio»; la de un cliente registrado sin barrio sí
-    expect(screen.queryByTestId("operacion-barrio-c")).toBeNull();
-    // En Recorrido los pedidos arrancan plegados; abrir el grupo registrado para verificar su etiqueta.
-    expect(screen.queryByTestId("operacion-barrio-b")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Desplegar pedidos de Sin barrio" }));
     expect(screen.getByTestId("operacion-barrio-b")).toHaveTextContent("Sin barrio");
-    expect(orden().at(-1)).toBe("Barrio Ventas en punto sin cliente");
+    expect(screen.getAllByRole("region").map(r => r.getAttribute("aria-label"))).toEqual([
+      "Barrio Centro", "Barrio Sin barrio",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Recorrido" }));
+    expect(screen.getByTestId("grupo-barrio-venta-anonima")).toBeInTheDocument();
   });
 });
 

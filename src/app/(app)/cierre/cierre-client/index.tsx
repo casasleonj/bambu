@@ -482,7 +482,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               <div>
                 <div className="text-xs text-muted-foreground">Diferencia</div>
                 <div className={`text-lg font-bold ${(data.diferenciaArqueo || 0) === 0 ? 'text-green-600' : (data.diferenciaArqueo || 0) > 0 ? 'text-blue-600' : 'text-red-600'}`}>
-                  {(data.diferenciaArqueo || 0) >= 0 ? '+' : ''}{formatMoney(Math.abs(data.diferenciaArqueo || 0))}
+                  {(data.diferenciaArqueo || 0) > 0 ? '+' : (data.diferenciaArqueo || 0) < 0 ? '−' : ''}{formatMoney(Math.abs(data.diferenciaArqueo || 0))}
                   {(data.diferenciaArqueo || 0) === 0 ? ' (Cuadra)' : (data.diferenciaArqueo || 0) > 0 ? ' (Sobra)' : ' (Falta)'}
                 </div>
               </div>
