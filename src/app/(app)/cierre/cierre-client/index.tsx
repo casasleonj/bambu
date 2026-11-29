@@ -70,6 +70,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // Un arqueo de $0 puede ser válido: confirmar el conteo es distinto de contar dinero.
   const [arqueoConfirmado, setArqueoConfirmado] = useState(false)
   const arqueoConfirmadoRef = useRef(false)
+  const [arqueoRestaurado, setArqueoRestaurado] = useState(false)
+  const [arqueoRevision, setArqueoRevision] = useState(0)
   const arqueoRef = useRef(arqueoData)
   useEffect(() => { arqueoRef.current = arqueoData }, [arqueoData])
 
@@ -84,6 +86,39 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
 
   const { data: session } = useSession()
   const userRole = (session?.user as { role?: string } | undefined)?.role
+  const usuarioArqueo = (session?.user as { id?: string } | undefined)?.id
+  const claveBorrador = usuarioArqueo ? `bambu:arqueo-borrador:v1:${usuarioArqueo}:${fecha}` : null
+  useEffect(() => {
+    setArqueoRestaurado(false)
+    setArqueoConfirmado(false)
+    arqueoConfirmadoRef.current = false
+    setArqueoData({ arqueo: {}, totalContado: 0, diferencia: 0 })
+    if (claveBorrador) {
+      try {
+        const raw = sessionStorage.getItem(claveBorrador)
+        if (raw) {
+          const draft = JSON.parse(raw) as { arqueo?: Record<string, number>; confirmado?: boolean }
+          const cantidades: ArqueoData = {}
+          for (const d of DENOMINACIONES) {
+            const n = draft.arqueo?.[String(d.valor)]
+            if (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 100000) cantidades[d.valor] = n
+          }
+          const totalContado = DENOMINACIONES.reduce((acc, d) => acc + (cantidades[d.valor] || 0) * d.valor, 0)
+          setArqueoData({ arqueo: cantidades, totalContado, diferencia: totalContado })
+          if (draft.confirmado === true) {
+            arqueoConfirmadoRef.current = true
+            setArqueoConfirmado(true)
+          }
+        }
+      } catch { /* El borrador inválido no bloquea el cierre. */ }
+    }
+    setArqueoRevision(n => n + 1)
+    setArqueoRestaurado(true)
+  }, [claveBorrador])
+  useEffect(() => {
+    if (!arqueoRestaurado || !claveBorrador || diaCerrado) return
+    try { sessionStorage.setItem(claveBorrador, JSON.stringify({ arqueo: arqueoData.arqueo, confirmado: arqueoConfirmado })) } catch { /* Sin almacenamiento disponible: el conteo sigue en memoria. */ }
+  }, [arqueoRestaurado, claveBorrador, arqueoData.arqueo, arqueoConfirmado, diaCerrado])
   const canClose = userRole === 'ADMIN' || userRole === 'ASISTENTE'
   // #499: las comisiones las calcula el servidor; el cierre resta solo lo realmente pagado.
   const comisiones = data?.comisionesAuto?.total ?? 0
@@ -825,7 +860,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         title="Conteo del efectivo"
         description="Cuenta los billetes y monedas y compáralos con el efectivo que debe haber."
       >
-        <ArqueoCaja key={fecha} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onEdit={() => {
+        {arqueoRestaurado && <ArqueoCaja key={`${fecha}:${usuarioArqueo ?? 'anon'}:${arqueoRevision}`} initialArqueo={arqueoData.arqueo} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onEdit={() => {
           arqueoConfirmadoRef.current = false
           setArqueoConfirmado(false)
         }} onClose={() => {
@@ -841,7 +876,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
                   : `Falta: ${formatCurrency(Math.abs(latest.diferencia))}`,
             })
           }
-        }} />
+        }} />}
         {arqueoConfirmado && (
           <div className="bg-white border rounded-xl shadow-sm p-6 mt-4">
             {/* Header: Expected / Counted / Difference */}
