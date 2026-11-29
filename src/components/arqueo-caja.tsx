@@ -82,11 +82,15 @@ interface Props {
   onChange: (data: { arqueo: ArqueoData; totalContado: number; diferencia: number }) => void
   onClose?: () => void
   onEdit?: () => void
+  initialArqueo?: ArqueoData
 }
 
-export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onEdit }: Props) {
+export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onEdit, initialArqueo }: Props) {
   const [open, setOpen] = useState(false)
-  const [cantidades, setCantidades] = useState<Record<number, number>>({})
+  const [cantidades, setCantidades] = useState<Record<number, number>>(initialArqueo ?? {})
+  useEffect(() => {
+    if (initialArqueo) setCantidades(initialArqueo)
+  }, [initialArqueo])
   const [showResetConfirm, setShowResetConfirm] = useState(false)
 
   const totalContado = DENOMINACIONES.reduce((sum, d) => {
