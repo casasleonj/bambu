@@ -167,6 +167,13 @@ describe("#959 recorrido vial: segundo corte de lectura adversarial", () => {
     expect(mocks.optimizar).not.toHaveBeenCalled();
   });
 
+  it("#1675: punto identificado con deuda no es una parada", async () => {
+    const punto = { ...inicio, canal: "PUNTO", estadoEntrega: "ENTREGADO", items: [{ ...inicio.items[0], cantEntrega: 5 }] };
+    lecturas(punto, punto, 48000);
+    expect((await solicitar()).status).toBe(409);
+    expect(mocks.optimizar).not.toHaveBeenCalled();
+  });
+
   it("#1052: una venta anónima en punto no es una parada de cobro", async () => {
     const venta = { ...inicio, clienteId: "CONSUMIDOR_FINAL", origen: "VENTA_RAPIDA",
       canal: "PUNTO", estadoEntrega: "ENTREGADO", items: [

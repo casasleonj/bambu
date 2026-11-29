@@ -48,11 +48,11 @@ describe("#1052 visibilidad operativa de Recorrido y Cercanía", () => {
     })).toBe(false);
   });
 
-  it("no crea una visita para pedido no entregado en PUNTO; conserva punto entregado con deuda", () => {
+  it("excluye todo PUNTO incluso entregado con deuda (#1675)", () => {
     expect(esGestionPendientePedido({ ...base, canal: "PUNTO", saldo: 5000 })).toBe(false);
     expect(esGestionPendientePedido({
-      ...base, canal: "PUNTO", estadoEntrega: "ENTREGADO", saldo: 5000,
-    })).toBe(true);
+      ...base, canal: "PUNTO", estadoEntrega: "ENTREGADO", saldo: 48000,
+    })).toBe(false);
   });
 
   it("no confunde un domicilio de Consumidor Final con una venta anónima de mostrador", () => {

@@ -77,8 +77,8 @@ test.describe('#859 Recorrido temporal por barrios', () => {
         total: 2300, totalPagado: 0, saldo: 2300,
         items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 0, precio: 2300, subtotal: 2300 } },
       } })
-      // Punto con cliente registrado y deuda: puede ser gestión de COBRO.
-      const registrado = await db.pedido.create({ data: {
+      // Punto con cliente registrado y deuda: nunca es visita.
+      await db.pedido.create({ data: {
         clienteId: cliente.id, createdById: admin.id,
         origen: 'VENTA_RAPIDA', canal: 'PUNTO', fecha, createdAt: new Date(fecha.getTime() + 61_000),
         estado: 'PENDIENTE', estadoEntrega: 'ENTREGADO', estadoPago: 'PENDIENTE',
@@ -135,16 +135,16 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       expect(general.success).toBe(true)
       expect(operativo.success).toBe(true)
       expect(general.total).toBe(8)
-      expect(operativo.total).toBe(4)
+      expect(operativo.total).toBe(3)
       expect(operativo.grupos.map((g: { clave: string }) => g.clave)).not.toContain('venta-anonima')
       const idsVisibles = new Set<string>()
-      for (let n = 1; n <= 4; n++) {
+      for (let n = 1; n <= 3; n++) {
         const resultado = await (await page.request.get('/api/pedidos/consulta' + operativa + '&page=' + n)).json()
-        expect(resultado.total).toBe(4)
+        expect(resultado.total).toBe(3)
         expect(resultado.pedidos).toHaveLength(1)
         idsVisibles.add(resultado.pedidos[0].id)
       }
-      expect(idsVisibles).toEqual(new Set([domicilio.id, registrado.id, fiado1608.id, fiado1648.id]))
+      expect(idsVisibles).toEqual(new Set([domicilio.id, fiado1608.id, fiado1648.id]))
       // El resumen comercial del día no cambia al entrar en Recorrido.
       expect(operativo.resumen.importe).toEqual(general.resumen.importe)
 
@@ -153,10 +153,10 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await expect(app.getByTestId('grupo-barrio-venta-anonima')).toBeVisible()
       await app.getByTestId('recorrido-toggle').click()
       const resumenScroll = app.getByTestId('scroll-infinito-pedidos')
-      await expect(resumenScroll).toContainText('Mostrando 4 de 4 pedidos')
+      await expect(resumenScroll).toContainText('Mostrando 3 de 3 pedidos')
       await expect(app.getByTestId('grupo-barrio-venta-anonima')).toHaveCount(0)
       await app.getByTestId('cercania-toggle').click()
-      await expect(resumenScroll).toContainText('Mostrando 4 de 4 pedidos')
+      await expect(resumenScroll).toContainText('Mostrando 3 de 3 pedidos')
       await expect(app.getByTestId('grupo-barrio-venta-anonima')).toHaveCount(0)
       await expect(app.getByTestId('cercania-check-' + fiado1608.id)).toBeVisible()
       await expect(app.getByTestId('cercania-check-' + fiado1648.id)).toBeVisible()
