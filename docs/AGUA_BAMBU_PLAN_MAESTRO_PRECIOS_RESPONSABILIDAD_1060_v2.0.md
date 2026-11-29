@@ -1,6 +1,7 @@
-# Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0)
+# Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0, revisión 2.1)
 
 - **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. **Pendiente de aprobación del PO.** No autoriza implementación, migración, merge ni despliegue.
+- **Revisión 2.1 (decisión del PO en conversación):** P6 resuelta como **traslado (B)**; ver D9 y F4b. Las demás secciones no cambian.
 - **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
 - **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
 
@@ -35,6 +36,7 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 | D6 | Las tres identidades las define el PO en privado. | PENDIENTE (PO) |
 | D7 | El tramo se calcula sobre las **unidades cobradas del producto en el pedido**; las unidades de regalo no cuentan. Es el comportamiento actual; se documenta. | PROPUESTA |
 | D8 | Venta ejecutada nunca se descarta por permisos: se guarda con marca de revisión (R1). | PROPUESTA |
+| D9 | **P6 = traslado (B).** Con autorización de los jefes, la deuda del cliente se **elimina** y la asume el trabajador responsable; la empresa la trata como no cobrada al cliente. Si el trabajador le cobra al cliente, ocurre fuera de los libros de la empresa. Monto: **el saldo completo exigible del fiado**. Si el cliente paga a la empresa después del traslado, ese dinero **baja la deuda del trabajador**. Solo quien puede autorizar un traslado puede revertirlo. El pago de la deuda se registra **en la deuda del trabajador** (`/api/deudas/[id]/abonar`); Fiados y el pedido solo lo muestran. | APROBADA por el PO en conversación (reemplaza la recomendación de «garantía (A)») |
 
 ## 2. Alcance, preservaciones y exclusiones
 
@@ -90,7 +92,11 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 
 ### F4 · Responsabilidad económica (#865, #614, #796)
 - **F4a (sin P6):** desactivar el cron (respuesta que lo indica, sin crear deudas; las ya creadas no se tocan; antes se confirma si algo externo lo ejecuta). Migración aditiva: `ResponsibilityCase.pedidoId` nullable y `@@unique([tipo, pedidoId])` (los `null` no chocan). Caso creado por una **acción explícita** de ADMIN/ASISTENTE sobre un pedido; idempotente por pedido. Resolución `SIN_CARGO` sin cambios.
-- **F4b (tras P6):** `CON_CARGO` recibe el **responsable elegido** (trabajador activo; puede no ser el repartidor del embarque), exige autorizante y resolutor (ADR-RESPONSABILIDAD-001 §13) y crea **una** `DeudaTrabajador` con `pedidoId`. Aplica el mecanismo decidido en P6 para que el saldo del pedido y la deuda no se cobren dos veces.
+- **F4b (P6 resuelta: traslado):** resolución `CON_CARGO` con **responsable elegido** (trabajador activo; puede no ser el repartidor del embarque), autorizante y resolutor (ADR-RESPONSABILIDAD-001 §13) y registro de quién autorizó y cuándo. En **una sola transacción**: crea **una** `DeudaTrabajador` con `pedidoId` por el saldo completo exigible, y el saldo del pedido pasa a un componente **«trasladado»** (no es un pago: no entra a caja ni al cierre). El invariante del pedido pasa a `total = totalPagado + saldo + trasladado`: **requiere un campo nuevo en el pedido** (migración aditiva) y revisar los verificadores V1–V3 y los consumidores (cartera, fiados, factura, cierre, dashboard).
+  - **Cobro:** el pago de la deuda se registra en la deuda del trabajador (abonos existentes y plan de pago); descontar de nómina es un paso aparte sujeto a autorización legal. Fiados y el pedido muestran el estado («trasladado a <trabajador> · pendiente $X / pagada») en solo lectura, para no tener dos lugares donde marcar el pago.
+  - **Pago posterior del cliente a la empresa:** baja `montoPendiente` de la deuda del trabajador (hasta 0); si excede, queda como saldo a favor del cliente (ADR-SALDO-FAVOR-EXCEDENTE-001).
+  - **Reversión:** solo por quien puede autorizar; anula la deuda, devuelve el saldo al pedido y deja rastro; si el trabajador ya había pagado, se le devuelve lo pagado.
+  - **Idempotencia:** un traslado por pedido; el reintento no duplica la deuda ni mueve el saldo dos veces.
 - **UI:** la pantalla «Convertir» sigue en #865; esta fase entrega el contrato de servidor y sus pruebas. Si se añade pantalla de casos, maquetas antes.
 - **XMOD:** cartera, pedido, factura, ficha del trabajador, nómina, caja y cierre.
 
@@ -117,7 +123,7 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 - **P3:** D6, identidades (privado).
 - **P4:** ¿algo externo ejecuta `generar-deudas-trabajador`?
 - **P5:** aprobar este plan y, por fase, las maquetas.
-- **P6:** qué pasa con el saldo del cliente cuando se convierte en deuda del trabajador. Opciones: **garantía** (el cliente sigue debiendo; sus pagos posteriores reducen la deuda del trabajador y, si ya la pagó, se le reintegra); **traslado** (el pedido queda sin saldo y el cliente deja de deber); otra. Recomiendo garantía. Sin P6 no se implementa F4b.
+- ~~P6~~ **Resuelta (D9): traslado.** La práctica vigente del negocio ya era esa y los jefes la autorizaron.
 - **P7:** si se quiere «medianoche», habrá que añadir un proceso programado; no está en este plan.
 - **P8:** confirmar D7 y D8.
 
