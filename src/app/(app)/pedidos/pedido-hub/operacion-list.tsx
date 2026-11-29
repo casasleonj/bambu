@@ -184,7 +184,7 @@ function ListaPorFranja({
   const ordenados = ordenarPorFranja(pedidos, ahora, (p) => p)
   const bloques: Array<{ franja: Franja; filas: Pedido[] }> = []
   for (const p of ordenados) {
-    const ultimo = bloques[bloques.length - 1]
+    const ultimo = modoRecorrido ? bloques.find(b => b.clave === (g?.clave ?? 'sin-barrio')) : bloques[bloques.length - 1]
     if (ultimo && ultimo.franja === p._franja.franja) ultimo.filas.push(p)
     else bloques.push({ franja: p._franja.franja, filas: [p] })
   }
@@ -272,7 +272,7 @@ export function OperacionList({
     for (const p of pedidos) {
       const g = p.grupoBarrio
       const ultimo = bloques[bloques.length - 1]
-      if (ultimo && g && ultimo.clave === g.clave) ultimo.filas.push(p)
+      if (ultimo && (modoRecorrido || (g && ultimo.clave === g.clave))) ultimo.filas.push(p)
       else bloques.push({ clave: g?.clave ?? 'sin-barrio', etiqueta: g?.etiqueta ?? 'Sin barrio', filas: [p] })
     }
     // #915: las entregas de pedidos anteriores van dentro del grupo de su barrio; un barrio que solo tiene
@@ -299,14 +299,15 @@ export function OperacionList({
       if (b.clave !== CLAVE_VENTA_ANONIMA && !gruposRecorrido.some(g => g.clave === b.clave)) gruposRecorrido.push({ clave: b.clave, etiqueta: b.etiqueta, total: b.filas.length })
     }
     const clavesGlobales = gruposRecorrido.map(g => g.clave)
-    const ordenEfectivo = [
+    const ordenEfectivo = [...new Set([
       ...clavesManuales.filter(clave => clavesGlobales.includes(clave)),
       ...clavesGlobales.filter(clave => !clavesManuales.includes(clave)),
-    ]
+    ])]
     // #913: el orden se ve al instante: los bloques visibles siguen las prioridades de la URL y el servidor
     // confirma después con el mismo orden. Sin prioridades se respeta el orden FIFO que ya trae el servidor.
     const posManual = (clave: string) => { const i = clavesManuales.indexOf(clave); return i < 0 ? Number.MAX_SAFE_INTEGER : i }
     const bloquesVisibles = clavesManuales.length ? [...bloques].sort((a, b) => posManual(a.clave) - posManual(b.clave)) : bloques
+    const contextoArrastre = JSON.stringify([ordenEfectivo, urlParams.toString(), bloquesVisibles.map(b => b.clave)])
     const priorizar = (clave: string) => aplicarRecorrido(sugerirRecorridoBarrios(gruposRecorrido, clave).claves)
     const restablecer = () => aplicarRecorrido(sugerirRecorridoBarrios(gruposRecorrido).claves)
     const sinCentro = gruposRecorrido.filter(g => g.unidadesPendientes !== 0 && !centroCartograficoProvisional(g.etiqueta)).length
@@ -392,10 +393,10 @@ export function OperacionList({
             </>
           )}
         </div>
-        <DndContext sensors={sensoresBarrio} collisionDetection={closestCenter} onDragStart={() => { ordenInicioArrastre.current = JSON.stringify(ordenEfectivo) }} onDragCancel={() => { ordenInicioArrastre.current = null }} onDragEnd={({ active, over }) => {
+        <DndContext sensors={sensoresBarrio} collisionDetection={closestCenter} onDragStart={() => { ordenInicioArrastre.current = contextoArrastre }} onDragCancel={() => { ordenInicioArrastre.current = null }} onDragEnd={({ active, over }) => {
           const inicio = ordenInicioArrastre.current
           ordenInicioArrastre.current = null
-          if (inicio !== JSON.stringify(ordenEfectivo)) return
+          if (inicio !== contextoArrastre) return
           if (!modoRecorrido || !over || active.id === over.id) return
           const destino = ordenEfectivo.indexOf(String(over.id))
           if (destino >= 0) moverAPosicion(String(active.id), destino + 1)
