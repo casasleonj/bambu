@@ -13,7 +13,8 @@ async function main() {
 
   // 1. Usuarios
   const users = [
-    { username: 'admin', password: 'admin123', rol: RolUsuario.ADMIN, nombre: 'Administrador', apellido: 'Sistema' },
+    // #1057: el admin de prueba es el titular inicial del permiso de modificar precios.
+    { username: 'admin', password: 'admin123', rol: RolUsuario.ADMIN, nombre: 'Administrador', apellido: 'Sistema', puedeModificarPrecios: true },
     { username: 'asistente', password: 'asist123', rol: RolUsuario.ASISTENTE, nombre: 'Asistente', apellido: 'General' },
     { username: 'contador', password: 'cont123', rol: RolUsuario.CONTADOR, nombre: 'Contador', apellido: 'Principal' },
     { username: 'repartidor', password: 'rep123', rol: RolUsuario.REPARTIDOR, nombre: 'Repartidor', apellido: 'Movil' },

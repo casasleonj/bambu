@@ -88,3 +88,23 @@ describe('PEDIDO_CORREGIDO_A_LA_BAJA (#712)', () => {
     expect(s[0].mensaje).toContain('11')
   })
 })
+
+// #1057 (F3 de #1060): el precio escrito en el cierre no se aplica y se avisa
+import { preciosIgnoradosDelCierre } from '../senales-cierre.service'
+describe('preciosIgnoradosDelCierre', () => {
+  const pedido = { id: 'p1', numero: 1601, precioPacaAgua: 2500, precioPacaHielo: 2000, precioBotellonFab: 7000, precioBotellonDom: 7500, precioBolsaAgua: 300, precioBolsaHielo: 500 }
+  it('avisa los pedidos cuyo precio escrito difiere del del pedido', () => {
+    expect(preciosIgnoradosDelCierre([{ pedidoId: 'p1', preciosReales: { pacaAgua: 2000 } }], [pedido])).toEqual([1601])
+  })
+  it('el mismo precio, vacío (0) o sin precios no es un aviso', () => {
+    expect(preciosIgnoradosDelCierre([{ pedidoId: 'p1', preciosReales: { pacaAgua: 2500, pacaHielo: 0 } }], [pedido])).toEqual([])
+    expect(preciosIgnoradosDelCierre([{ pedidoId: 'p1' }], [pedido])).toEqual([])
+    expect(preciosIgnoradosDelCierre([{ pedidoId: 'no-existe', preciosReales: { pacaAgua: 1 } }], [pedido])).toEqual([])
+  })
+  it('calcularSenales lo convierte en la señal PRECIO_CIERRE_IGNORADO con los números de pedido', () => {
+    const senales = calcularSenales({ discrepanciasPorProducto: [], ventasLibres: [], sobranteFaltanteCaja: 0, umbralCaja: 1000, preciosIgnorados: [1601, 1602] })
+    expect(senales).toHaveLength(1)
+    expect(senales[0].codigo).toBe('PRECIO_CIERRE_IGNORADO')
+    expect(senales[0].mensaje).toContain('#1601, #1602')
+  })
+})
