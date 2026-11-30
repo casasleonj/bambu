@@ -84,10 +84,16 @@ export interface ItemPedidoResuelto {
   origen: 'manual' | 'cliente' | 'volumen' | 'base'
 }
 
+/** #1056: canal de un rango de precio. `AMBOS` aplica a Punto y a Domicilio. */
+export const CANALES_TARIFA = ['AMBOS', 'PUNTO', 'DOMICILIO'] as const
+export type CanalTarifa = typeof CANALES_TARIFA[number]
+
 export interface PrecioTier {
   cantMin: number
   cantMax: number | null
   precio: number
+  /** Ausente = `AMBOS` (datos anteriores a #1056). */
+  canal?: CanalTarifa
 }
 
 export interface FacturaSnapshot {

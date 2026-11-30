@@ -1239,3 +1239,33 @@ describe('filtrarAlertasIgnoradas', () => {
     expect(out2[0].severidadMasAlta).toBe('BAJA')
   })
 })
+
+// #1056 — el precio mínimo respeta el canal del rango
+describe('findPrecioMinimo por canal (#1056)', () => {
+  const rows = [
+    { producto: 'PACA_AGUA', cantMin: 1, cantMax: 3, precioMinimo: 2700, canal: 'PUNTO' as const },
+    { producto: 'PACA_AGUA', cantMin: 1, cantMax: 3, precioMinimo: 2900, canal: 'DOMICILIO' as const },
+    { producto: 'PACA_AGUA', cantMin: 4, cantMax: null, precioMinimo: 2200, canal: 'AMBOS' as const },
+  ]
+  it('con canal conocido usa el rango de ese canal', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2, 'PUNTO')).toBe(2700)
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2, 'DOMICILIO')).toBe(2900)
+  })
+  it('un rango AMBOS aplica a cualquier canal', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 5, 'PUNTO')).toBe(2200)
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 5, 'DOMICILIO')).toBe(2200)
+  })
+  it('sin canal y con rangos por canal usa el mínimo más bajo (prudente)', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2)).toBe(2700)
+  })
+  it('un canal desconocido se trata como sin canal', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2, 'OTRO')).toBe(2700)
+  })
+  it('sin restricción en alguno de los rangos posibles, no alerta', () => {
+    const r = [{ producto: 'PACA_AGUA', cantMin: 1, cantMax: 3, precioMinimo: null, canal: 'PUNTO' as const }, rows[1]]
+    expect(findPrecioMinimo(r, 'PACA_AGUA', 2)).toBeNull()
+  })
+  it('un canal sin rango propio ni AMBOS no alerta', () => {
+    expect(findPrecioMinimo([rows[0]], 'PACA_AGUA', 2, 'DOMICILIO')).toBeNull()
+  })
+})

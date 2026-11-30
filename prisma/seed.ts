@@ -495,7 +495,7 @@ async function seedPreciosVolumen() {
     const producto = await prisma.producto.findUnique({ where: { codigo: pv.codigo } })
     if (!producto) continue
     await prisma.precioVolumen.upsert({
-      where: { productoId_cantMin: { productoId: producto.id, cantMin: pv.cantMin } },
+      where: { productoId_canal_cantMin: { productoId: producto.id, canal: 'AMBOS', cantMin: pv.cantMin } },
       update: { precio: pv.precio, cantMax: pv.cantMax },
       create: {
         productoId: producto.id,

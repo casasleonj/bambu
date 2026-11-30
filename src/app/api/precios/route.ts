@@ -4,6 +4,10 @@ import { requireAuth, requireRole } from '@/lib/auth-check'
 import { z } from 'zod'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { fijarUsuarioDeCambio } from '@/lib/precios-escritura'
+import { buscarCruce, etiquetaRango, type RangoPrecio } from '@/lib/precios-rangos'
+import type { CanalTarifa } from '@/modules/pedidos/domain/types'
 import { logger } from '@/lib/logger'
 import { revalidatePrecioMinimosCache } from '@/app/api/alertas/precio-minimos/route'
 
@@ -22,6 +26,8 @@ const PrecioVolumenCreateSchema = z.object({
   cantMin: z.coerce.number().int().min(1),
   cantMax: z.coerce.number().int().min(1).nullable().optional(),
   precio: z.coerce.number().positive(),
+  // #1056: canal del rango; AMBOS (por defecto) = Punto y Domicilio, como antes.
+  canal: z.enum(['AMBOS', 'PUNTO', 'DOMICILIO']).default('AMBOS'),
 })
 
 const PrecioVolumenUpdateSchema = z.object({
@@ -67,7 +73,8 @@ export async function POST(request: NextRequest) {
     // Create new volume tier
     const createParsed = PrecioVolumenCreateSchema.safeParse(body)
     if (createParsed.success) {
-      const { productoId, cantMin, cantMax, precio } = createParsed.data
+      const { productoId, cantMin, cantMax, precio, canal } = createParsed.data
+      const usuarioId = (authResult.user as { id?: string } | undefined)?.id
       const force = body.force === true
 
       // Validate cantMax >= cantMin
@@ -75,88 +82,53 @@ export async function POST(request: NextRequest) {
         return apiError('La cantidad maxima debe ser mayor o igual a la cantidad minima', 400)
       }
 
-      // FIX F-N23 (hallazgo 36): todas las validaciones + create
-      // DENTRO de prisma.$transaction. Antes: cada check era un
-      // prisma.* separado FUERA de tx. Dos requests casi simultáneos
-      // podían crear rangos solapados:
-      //   T0: Admin A: check overlap con rango [10-20] → no overlap
-      //   T0: Admin B: check overlap con rango [10-20] → no overlap
-      //       (ninguno ha creado todavía)
-      //   T1: A crea rango [15-25]
-      //   T2: B crea rango [12-22]
-      //   T3: Ambos commits. Rangos solapados en PrecioVolumen.
-      //       La función resolverPrecio debe manejar solapamiento,
-      //       pero es un estado inválido del modelo de negocio.
-      //
-      // Ahora: prisma.$transaction con row lock implícito. Las dos
-      // tx se serializan en el productoId. La segunda ve el rango
-      // recién creado y el check de overlap lo detecta.
-      const tier = await prisma.$transaction(async (tx) => {
-        // Check for exact cantMin collision (unique constraint) - active tiers
+      // #1056: las validaciones y la escritura van en UNA transacción con un bloqueo por
+      // producto (antes se decía «row lock implícito», pero no había ninguno: dos altas
+      // simultáneas podían dejar rangos cruzados). El diario de versiones lo escribe un
+      // trigger de la base en esta misma transacción.
+      const { tier, reutilizado } = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLockTx(tx, 'SECUENCIA', `precio-volumen:${productoId}`)
+        await fijarUsuarioDeCambio(tx, usuarioId)
+
+        // Mismo (producto, canal, cantMin) ya activo
         const exactMatch = await tx.precioVolumen.findFirst({
-          where: { productoId, cantMin, activo: true },
+          where: { productoId, canal, cantMin, activo: true },
         })
         if (exactMatch) {
-          const existingLabel = exactMatch.cantMax
-            ? `${exactMatch.cantMin}-${exactMatch.cantMax}`
-            : `${exactMatch.cantMin}+`
-          throw new Error(`RANGO_DUPLICADO:${existingLabel}`)
+          throw new Error(`RANGO_DUPLICADO:${etiquetaRango({ ...exactMatch, canal: exactMatch.canal as CanalTarifa })}`)
         }
 
-        // Check inactive tiers with same cantMin
+        // Mismo (producto, canal, cantMin) desactivado: nunca se borra; con `force` se
+        // reactiva esa misma fila con los valores nuevos (conserva su historia).
         const inactiveMatch = await tx.precioVolumen.findFirst({
-          where: { productoId, cantMin, activo: false },
+          where: { productoId, canal, cantMin, activo: false },
         })
+        if (inactiveMatch && !force) {
+          throw new Error(`INACTIVE_TIER_BLOCKING:${etiquetaRango({ ...inactiveMatch, canal: inactiveMatch.canal as CanalTarifa })}:${Number(inactiveMatch.precio)}`)
+        }
+
+        // Cruces con rangos activos: se valida sobre el conjunto efectivo de cada canal.
+        const activos = await tx.precioVolumen.findMany({ where: { productoId, activo: true } })
+        const cruce = buscarCruce(
+          { canal, cantMin, cantMax: cantMax ?? null },
+          activos.map((a): RangoPrecio => ({ id: a.id, canal: a.canal as CanalTarifa, cantMin: a.cantMin, cantMax: a.cantMax })),
+          inactiveMatch?.id,
+        )
+        if (cruce) throw new Error(`RANGO_SOLAPADO:${etiquetaRango(cruce)}`)
+
         if (inactiveMatch) {
-          if (force) {
-            // Force mode: permanently delete the inactive tier
-            await tx.precioVolumen.delete({ where: { id: inactiveMatch.id } })
-            logAudit({
-              entidad: 'PrecioVolumen',
-              registroId: inactiveMatch.id,
-              accion: 'DELETE',
-              datos: {
-                productoId: inactiveMatch.productoId,
-                cantMin: inactiveMatch.cantMin,
-                cantMax: inactiveMatch.cantMax,
-                precio: Number(inactiveMatch.precio),
-                reason: 'replaced_by_new_tier',
-                newTierCantMin: cantMin,
-                newTierPrecio: precio,
-              },
-              usuarioId: (authResult.user as { id?: string } | undefined)?.id,
-            }).catch(() => {})
-          } else {
-            const inactiveLabel = inactiveMatch.cantMax
-              ? `${inactiveMatch.cantMin}-${inactiveMatch.cantMax}`
-              : `${inactiveMatch.cantMin}+`
-            throw new Error(`INACTIVE_TIER_BLOCKING:${inactiveLabel}:${Number(inactiveMatch.precio)}`)
-          }
+          const reactivado = await tx.precioVolumen.update({
+            where: { id: inactiveMatch.id },
+            data: { activo: true, cantMax: cantMax ?? null, precio },
+            include: { producto: true },
+          })
+          return { tier: reactivado, reutilizado: true }
         }
-
-        // Check for overlapping ranges
-        const overlapping = await tx.precioVolumen.findFirst({
-          where: {
-            productoId,
-            activo: true,
-            OR: [
-              { cantMax: null },
-              { cantMax: { gte: cantMin } },
-            ],
-            cantMin: { lte: cantMax ?? cantMin },
-          },
-        })
-        if (overlapping) {
-          const existingLabel = overlapping.cantMax
-            ? `${overlapping.cantMin}-${overlapping.cantMax}`
-            : `${overlapping.cantMin}+`
-          throw new Error(`RANGO_SOLAPADO:${existingLabel}`)
-        }
-
-        return tx.precioVolumen.create({
-          data: { productoId, cantMin, cantMax: cantMax ?? null, precio },
+        const creado = await tx.precioVolumen.create({
+          data: { productoId, canal, cantMin, cantMax: cantMax ?? null, precio },
           include: { producto: true },
         })
+        return { tier: creado, reutilizado: false }
       })
 
       logAudit({
@@ -166,11 +138,13 @@ export async function POST(request: NextRequest) {
         datos: {
           productoId,
           productoCodigo: tier.producto.codigo,
+          canal,
           cantMin,
           cantMax: cantMax ?? null,
           precio,
+          ...(reutilizado ? { reutilizado: true } : {}),
         },
-        usuarioId: (authResult.user as { id?: string } | undefined)?.id,
+        usuarioId,
       }).catch(() => {})
       return apiSuccess({ tier }, 201)
     }
@@ -210,9 +184,13 @@ export async function POST(request: NextRequest) {
         updateData.precioMinimo = precioMinimo
       }
 
-      await prisma.precioVolumen.update({
-        where: { id: precioVolumenId },
-        data: updateData,
+      await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLockTx(tx, 'SECUENCIA', `precio-volumen:${existing.productoId}`)
+        await fijarUsuarioDeCambio(tx, (authResult.user as { id?: string } | undefined)?.id)
+        await tx.precioVolumen.update({
+          where: { id: precioVolumenId },
+          data: updateData,
+        })
       })
 
       // Auto-create price history entry
@@ -281,14 +259,14 @@ export async function POST(request: NextRequest) {
     if (message.startsWith('INACTIVE_TIER_BLOCKING:')) {
       const [, label, precio] = message.split(':')
       return apiError(
-        `Hay un rango eliminado con esa cantidad minima (${label}, ${formatCOP(Number(precio))}). ¿Deseas eliminarlo permanentemente y crear el nuevo?`,
+        `Hay un rango desactivado con esa cantidad minima (${label}, ${formatCOP(Number(precio))}). ¿Deseas reactivarlo con los valores nuevos? No se borra nada.`,
         409,
         { code: 'INACTIVE_TIER_BLOCKING' }
       )
     }
     if (message.startsWith('RANGO_SOLAPADO:')) {
       const label = message.split(':')[1]
-      return apiError(`El rango se solapa con el existente (${label}). Elimina o ajusta el rango existente primero.`, 409)
+      return apiError(`El rango se cruza con el existente (${label}) en alguna cantidad. Ajusta «Desde» y «Hasta», o edita ese rango.`, 409)
     }
 
     // Detectar errores de Prisma/DB comunes y dar mensajes utiles

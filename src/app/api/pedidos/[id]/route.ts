@@ -218,7 +218,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       const filas = await prisma.precioVolumen.findMany({
         where: { activo: true, producto: { codigo: { in: productosVolumen } } },
         select: {
-          cantMin: true, cantMax: true, precio: true,
+          cantMin: true, cantMax: true, precio: true, canal: true,
           producto: { select: { codigo: true, aplicaDomicilio: true, sobreCostoDomicilio: true } },
         },
       })
@@ -227,7 +227,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
           tramos: [],
           sobreCosto: dto.canal === 'DOMICILIO' && f.producto.aplicaDomicilio ? Number(f.producto.sobreCostoDomicilio) : 0,
         }
-        entrada.tramos.push({ cantMin: f.cantMin, cantMax: f.cantMax, precio: Number(f.precio) })
+        entrada.tramos.push({ cantMin: f.cantMin, cantMax: f.cantMax, precio: Number(f.precio), canal: f.canal as TramoConfig['canal'] })
         tramosPorProducto.set(f.producto.codigo, entrada)
       }
     }
@@ -236,7 +236,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       return {
         ...i,
         autorizadoPorAdmin: autorizadoPorProducto.get(i.producto) ?? false,
-        tramoVolumen: cfg ? resolverTramoVolumen(cfg.tramos, i.cantPedido, Number(i.precio), cfg.sobreCosto) : null,
+        tramoVolumen: cfg ? resolverTramoVolumen(cfg.tramos, i.cantPedido, Number(i.precio), cfg.sobreCosto, dto.canal === 'DOMICILIO' ? 'DOMICILIO' : dto.canal === 'PUNTO' ? 'PUNTO' : undefined) : null,
       }
     })
     // Dirección de texto efectiva (regla única pickDireccionTexto): el
