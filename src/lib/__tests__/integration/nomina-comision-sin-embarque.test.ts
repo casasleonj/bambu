@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { randomUUID } from 'crypto'
+import { PrismaClient } from '@prisma/client'
 
 vi.mock('next/cache', () => ({
   unstable_cache: (fn: (...args: unknown[]) => unknown) => fn,
@@ -297,6 +298,66 @@ describe('#472 — comisión de nómina por entregas sin embarque (Postgres real
       expect(await testPrisma.pagoComisionRepartidor.count({ where: { trabajadorId: t.id } })).toBe(0)
       expect(await testPrisma.nomina.count({ where: { trabajadorId: t.id } })).toBe(0)
     }
+    expect(await testPrisma.pedido.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })).toEqual(antes)
+  }, 240000)
+
+  it('#1010: mide consultas en seis jornadas activas con 72 entregas sintéticas', async () => {
+    const id = await nuevoRepartidor('Carga densa sintética')
+    const inicio = diaBogota(62), primera = diaBogota(6), ultima = diaBogota(1)
+    for (const [dia, tarifa] of [[inicio, '300'], [diaBogota(3), '330']]) {
+      await testPrisma.comisionTarifaVersion.create({ data: {
+        ambito: 'TRABAJADOR', trabajadorId: id, fechaVigencia: new Date(dia + 'T00:00:00Z'),
+        registradoAt: new Date(dia + 'T00:00:00-05:00'), origen: 'CAMBIO', rolDb: 'fixture',
+        datos: { version: 1, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true,
+          comPacaAgua: '300', comPacaHielo: '300', comBotellon: '300',
+          comRepartAgua: tarifa, comRepartHielo: '300', comRepartBotellon: '500' },
+      } })
+    }
+    const ids: string[] = []
+    // Respetar la ventana de captura de oficina (7 días). No falsear el reloj,
+    // escribir hechos antiguos a mano ni relajar la regla para este test.
+    for (let d = 6; d >= 1; d--) {
+      const cliente = await testPrisma.cliente.create({ data: {
+        nombre: 'Cliente carga densa ' + d, telefono: '300123002' + d,
+        direccion: 'Calle sintética', barrio: 'Centro', limitePedidosFiados: 20, activo: true,
+      } })
+      for (let j = 0; j < 12; j++) {
+        const pedidoId = await crearPedido({ cant: 10, clienteId: cliente.id })
+        ids.push(pedidoId)
+        await entregarDesdeOficina(pedidoId, id, 10, new Date(diaBogota(d) + 'T10:00:00-05:00'))
+      }
+    }
+    const antes = await testPrisma.pedido.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })
+    // Cliente de medición separado, misma DB local de integración.
+    // Contar eventos de Prisma sin registrar SQL, parámetros ni datos.
+    const medidor = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] })
+    let consultas = 0
+    let duracionSqlMs = 0
+    medidor.$on('query', e => { consultas++; duracionSqlMs += e.duration })
+    try {
+      await medidor.$connect()
+      for (const [desde, dias] of [[primera, 6], [inicio, 62]] as const) {
+        consultas = 0
+        duracionSqlMs = 0
+        const t0 = performance.now()
+        const resultado = await diagnosticarVentanasReparto(medidor, id, desde, ultima, desde)
+        const ms = Math.round(performance.now() - t0)
+        console.info('[#1010 carga densa]', { dias, pedidos: ids.length, consultasPrisma: consultas, duracionSqlMs, ms })
+        expect(consultas).toBeGreaterThan(0)
+        expect(resultado).toMatchObject({ fuentesCuadran: true, liquidable: false,
+          totalPeriodoCandidato: 360 * 300 + 360 * 330 })
+        const jornadas = resultado.ventanas.flatMap(v => v.jornadas)
+        const activas = jornadas.filter(j => j.estado === 'CANDIDATA')
+        expect(activas).toHaveLength(6)
+        expect(activas.map(j => j.calculo?.entregasAgua)).toEqual(Array(6).fill(120))
+        expect(activas.map(j => j.calculo?.tarifas.agua)).toEqual([300, 300, 300, 330, 330, 330])
+        expect(jornadas.flatMap(j => j.fuentes.map(f => f.id)).sort()).toEqual([...ids].sort())
+      }
+    } finally {
+      await medidor.$disconnect()
+    }
+    expect(await testPrisma.pagoComisionRepartidor.count({ where: { trabajadorId: id } })).toBe(0)
+    expect(await testPrisma.nomina.count({ where: { trabajadorId: id } })).toBe(0)
     expect(await testPrisma.pedido.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })).toEqual(antes)
   }, 240000)
 
