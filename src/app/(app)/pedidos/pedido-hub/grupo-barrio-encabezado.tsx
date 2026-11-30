@@ -6,7 +6,7 @@ import type { GrupoBarrioConsulta } from "@/lib/pedidos-consulta";
  * consulta COMPLETA (viene del servidor), no el de las filas de la página.
  */
 export function GrupoBarrioEncabezado({
-  grupo, enPagina, soloEste, onSoloEste, onTodos, abierto = true, onAlternar, posicion, asa,
+  grupo, enPagina, soloEste, onSoloEste, onTodos, abierto = true, onAlternar, posicion, asa, selectorPosicion,
 }: {
   grupo: GrupoBarrioConsulta;
   /** Filas de este grupo visibles en esta página. */
@@ -18,12 +18,13 @@ export function GrupoBarrioEncabezado({
   onAlternar?: () => void;
   posicion?: number;
   asa?: ReactNode;
+  selectorPosicion?: ReactNode;
 }) {
   const parcial = enPagina < grupo.total && !soloEste;
   if (posicion !== undefined) return (
     <div data-testid={`grupo-barrio-${grupo.clave}`} className="mt-3 rounded-xl border border-stone-200 bg-white p-3 shadow-sm">
       <div className="flex items-center gap-2">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-100 font-bold tabular-nums">{posicion}</span>
+        <div className="shrink-0">{selectorPosicion ?? <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-stone-100 font-bold tabular-nums">{posicion}</span>}</div>
         <div className="min-w-0 flex-1">
           <h3 className="break-words font-bold text-stone-800">{grupo.etiqueta}</h3>
           <span className="text-xs text-stone-600" data-testid={`grupo-barrio-total-${grupo.clave}`}>{grupo.total} {grupo.total === 1 ? "pedido" : "pedidos"}{grupo.unidadesPendientes !== undefined ? ` · Por entregar: ${grupo.unidadesPendientes}` : ""}</span>
