@@ -119,6 +119,8 @@ export interface WorkspacePedidoInicial {
 
 export interface PedidosWorkspaceProps {
   puedeAutorizarRegalos?: boolean
+  /** #1057: ¿puede poner precios a mano? (se lee de la base; el servidor lo vuelve a exigir). */
+  puedeModificarPrecios?: boolean
   clientes: Cliente[]
   /** intención inicial — determina el origen del draft. */
   intent?: 'pedido' | 'venta-rapida'
@@ -169,7 +171,7 @@ export interface PedidosWorkspaceProps {
  * "aplicada" del patrón) vive como `useState` local — igual que en el
  * monolito, no es parte del "draft" que se envía.
  */
-export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
+export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
   const modoEdicion = Boolean(pedidoInicial)
   const esNuevaDemanda = modo === 'nueva-demanda'
   // Clave de idempotencia del borrador (plan de integridad v1.2 §5.B): nace al
@@ -859,6 +861,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, inte
           testIdPrefix="workspace"
           items={editorItems}
           puedeAutorizarRegalos={puedeAutorizarRegalos}
+          puedeModificarPrecios={puedeModificarPrecios}
           onCantidadRegaloChange={(prodId, value) => dispatch({ type: 'SET_ITEM_REGALO',
             producto: PRODUCTO_INFO[prodId].codigo as ProductoCodigo, cantidad: Number(value),
           })}

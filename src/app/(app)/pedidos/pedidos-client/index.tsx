@@ -1,4 +1,5 @@
 'use client'
+import { usePuedeModificarPrecios } from '@/hooks/use-puede-modificar-precios'
 import { AUTH_EXPIRED_EVENT } from '@/lib/auth-events'
 
 import { rotulosCompromiso } from '@/lib/pedidos-compromiso-rotulos'
@@ -155,6 +156,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   const { confirm, modal: confirmModal } = useConfirm()
   const { data: session, status: sessionStatus } = useSession()
   const userRole = (session?.user as { role?: string } | undefined)?.role ?? null
+  const puedeModificarPrecios = usePuedeModificarPrecios()
   const hubMode = pedidosV2Enabled()
   const [hubRefreshKey,setHubRefreshKey] = useState(0)
   const [hubTotal,setHubTotal] = useState(initialConsulta?.total ?? 0)
@@ -2393,7 +2395,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           {hubMode && nuevaDemanda ? (
             <PedidosWorkspace
               key={`ws-nd-${nuevaDemanda.pedidoOrigenId}-${modalKey}`}
-              puedeAutorizarRegalos={userRole === 'ADMIN'}
+              puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
               clientes={clientes}
               modo="nueva-demanda"
               pedidoOrigenNumero={nuevaDemanda.numeroOrigen}
@@ -2408,7 +2410,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           ) : hubMode && !pedidoInicial ? (
             <PedidosWorkspace
               key={`ws-${modalKey}`}
-              puedeAutorizarRegalos={userRole === 'ADMIN'}
+              puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
               clientes={clientes}
               intent={showVentaRapida ? 'venta-rapida' : 'pedido'}
               ventaEnRuta={showVentaRapida && ventaEnRutaActiva ? { repartidores: gestionAdmin.repartidores } : undefined}
@@ -2421,7 +2423,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           ) : (
             <PedidoFormUnified
               key={`${pedidoInicial?.id || 'new'}-${modalKey}`}
-              puedeAutorizarRegalos={userRole === 'ADMIN'}
+              puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
               contexto={showVentaRapida ? 'PUNTO' : 'DOMICILIO'}
               clientes={clientes}
               onSubmit={handlePedidoSubmit}
@@ -2772,7 +2774,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
               {hubMode && (pedidoEditando.origen === 'PEDIDO' || pedidoEditando.origen === 'VENTA_RAPIDA') ? (
                 <PedidosWorkspace
                   key={`edit-ws-${pedidoEditando.id}`}
-                  puedeAutorizarRegalos={userRole === 'ADMIN'}
+                  puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
                   clientes={clientes}
                   onSubmit={handlePedidoSubmit}
                   onCancel={() => setPedidoEditando(null)}
@@ -2798,7 +2800,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
               ) : (
                 <PedidoFormUnified
                   key={`edit-${pedidoEditando.id}`}
-                  puedeAutorizarRegalos={userRole === 'ADMIN'}
+                  puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
                   contexto={pedidoEditando.canal as 'PUNTO' | 'DOMICILIO'}
                   clientes={clientes}
                   onSubmit={handlePedidoSubmit}

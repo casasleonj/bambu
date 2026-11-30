@@ -72,6 +72,8 @@ export interface PedidoInicial {
 
 export interface PedidoFormUnifiedProps {
   puedeAutorizarRegalos?: boolean
+  /** #1057: ¿puede poner precios a mano? (se lee de la base; el servidor lo vuelve a exigir). */
+  puedeModificarPrecios?: boolean
   contexto: 'PUNTO' | 'DOMICILIO'
   clientes: Cliente[]
   onSubmit: (data: PedidoUnifiedData) => void | Promise<boolean>
@@ -167,7 +169,7 @@ function mapLegacyCodigoToProdId(legacyCodigo: string): string | undefined {
 
 // ==================== COMPONENTE ====================
 
-export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
+export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
   const [canal, setCanal] = useState<'PUNTO' | 'DOMICILIO'>(contexto)
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [regalos, setRegalos] = useState<Record<string, number>>({})
@@ -977,6 +979,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           })}
           preciosLoading={preciosLoading}
           puedeAutorizarRegalos={puedeAutorizarRegalos}
+          puedeModificarPrecios={puedeModificarPrecios}
           onCantidadRegaloChange={(prodId, value) => setRegalos(prev => ({ ...prev, [prodId]: Number(value) }))}
           onIncrement={increment}
           onDecrement={decrement}

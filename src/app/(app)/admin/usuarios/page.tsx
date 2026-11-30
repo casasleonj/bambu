@@ -25,6 +25,7 @@ export default async function AdminUsuariosPage() {
       puedeAutorizarExcepcionCredito: true,
       puedeAutorizarReduccionComercial: true,
       puedeConfirmarPagos: true,
+      puedeModificarPrecios: true,
       createdAt: true,
       trabajador: { select: { nombre: true } },
     },
