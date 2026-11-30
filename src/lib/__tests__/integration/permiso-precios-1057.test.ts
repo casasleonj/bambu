@@ -59,6 +59,15 @@ describe('#1057 · permiso para modificar precios (rutas reales)', () => {
       expect({ origen: item.precioOrigen, precio: Number(item.precio) }).toEqual({ origen: 'manual', precio: 2000 })
     })
 
+    it('el precio a mano de quien tiene el permiso queda MARCADO como autorizado (con su autor y fecha)', async () => {
+      const res = await pedidoDe(admin, [{ producto: 'PACA_AGUA', cantidad: 5, precioManual: 2050 }])
+      const { pedido } = await res.json() as { pedido: { id: string } }
+      const item = await db.pedidoItem.findFirstOrThrow({ where: { pedidoId: pedido.id } })
+      expect(item.autorizadoPorAdmin).toBe(true)
+      expect(item.autorizadoPorId).toBe(admin.id)
+      expect(item.autorizadoEn).not.toBeNull()
+    })
+
     it('sin precio a mano, el asistente crea pedidos como siempre (precio de la tabla)', async () => {
       const res = await pedidoDe(asistente, [{ producto: 'PACA_AGUA', cantidad: 5 }])
       expect(res.status).toBe(201)
@@ -78,6 +87,16 @@ describe('#1057 · permiso para modificar precios (rutas reales)', () => {
       expect(distinto.status).toBe(403)
       const fila = await db.pedidoItem.findFirstOrThrow({ where: { pedidoId: pedido.id } })
       expect(Number(fila.precio)).toBe(2100)
+    })
+
+    it('quien tiene el permiso cambia el precio a mano de una línea y esa línea queda autorizada por él', async () => {
+      const creado = await pedidoDe(admin, [{ producto: 'PACA_AGUA', cantidad: 5, precioManual: 2200 }])
+      const { pedido } = await creado.json() as { pedido: { id: string } }
+      como(admin)
+      const r = await editar(req(`pedidos/${pedido.id}`, { items: [{ producto: 'PACA_AGUA', cantidad: 5, precioManual: 2300 }] }, 'PUT'), ctx(pedido.id))
+      expect(r.status).toBe(200)
+      const fila = await db.pedidoItem.findFirstOrThrow({ where: { pedidoId: pedido.id } })
+      expect({ precio: Number(fila.precio), autorizado: fila.autorizadoPorAdmin, por: fila.autorizadoPorId }).toEqual({ precio: 2300, autorizado: true, por: admin.id })
     })
   })
 

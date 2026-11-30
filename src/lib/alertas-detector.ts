@@ -20,7 +20,7 @@
 import { formatCurrency } from '@/lib/utils'
 import { CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 import type { AlertaItem, AlertaRow, AlertaTipo, SeveridadAlerta } from '@/lib/alertas-config'
-import { estaIgnorada } from '@/lib/alertas-config'
+import { estaIgnorada, PRECIO_MANUAL_ALERTA_DESDE } from '@/lib/alertas-config'
 import { UMBRALES_DEFAULT, type UmbralesAlertas } from '@/lib/umbrales'
 
 export type { AlertaItem, AlertaRow, AlertaTipo, SeveridadAlerta } from '@/lib/alertas-config'
@@ -432,6 +432,16 @@ export function calcularAlertas(pedidos: PedidoBase[], options: CalcularAlertasO
     const items = p.items && p.items.length > 0 ? p.items : legacyItems(p)
     items.forEach((item) => {
       if (item.cantPedido > 0 && item.precio > 0) {
+        // #1057: precio a mano que nadie con permiso autorizó (solo desde la fecha de corte).
+        if (item.precioOrigen === 'manual' && item.autorizadoPorAdmin !== true && p.fecha.slice(0, 10) >= PRECIO_MANUAL_ALERTA_DESDE) {
+          alertas.push({
+            tipo: 'PRECIO_MANUAL_SIN_AUTORIZAR',
+            severidad: 'ALTA',
+            detalle: `${item.producto}: ${formatCurrency(item.precio)} a mano, sin autorizar`,
+            fecha: p.fecha,
+            pedidoId: p.id,
+          })
+        }
         if (item.precioOrigen === 'manual' && item.autorizadoPorAdmin === true) return
 
         const ultPrecioMap = ultimoPrecioPorClienteProducto.get(p.clienteId)

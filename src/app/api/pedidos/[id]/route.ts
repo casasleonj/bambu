@@ -4,7 +4,7 @@ import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedi
 import { Prisma } from '@prisma/client'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
-import { hayPrecioManual, hayCambioDePrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio } from '@/lib/permiso-precios'
+import { hayPrecioManual, hayCambioDePrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { PedidoUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
 import { ROLES } from '@/lib/constants'
@@ -336,6 +336,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }
 
     // #1057: poner o cambiar un precio a mano exige el permiso; reenviar el que el pedido ya tiene no.
+    let productosAutorizar: string[] = []
     if (hayPrecioManual(parsed.data.items)) {
       const { prisma } = await import('@/lib/prisma')
       const actuales = await prisma.pedidoItem.findMany({ where: { pedidoId: id }, select: { producto: true, precio: true, precioOrigen: true } })
@@ -344,6 +345,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         actuales.map((a) => ({ producto: a.producto, precio: Number(a.precio), precioOrigen: a.precioOrigen })),
       )
       if (hayCambio && !(await usuarioPuedeModificarPrecios(getUserFromSession(authResult).id))) return respuestaSinPermisoPrecio()
+      // quien tiene el permiso fija el precio: esa línea queda marcada como autorizada
+      if (hayCambio) productosAutorizar = (parsed.data.items ?? []).filter((i) => typeof i.precioManual === 'number' && i.precioManual > 0).map((i) => i.producto)
     }
 
     const result = await actualizarPedidoUseCase.execute({
@@ -373,6 +376,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // atómico. Ya no se audita post-commit acá (F3, review PR #147).
       casoId: casoId ?? undefined,
     })
+
+    if (productosAutorizar.length > 0) await marcarPreciosManualesAutorizados(id, getUserFromSession(authResult).id, productosAutorizar)
 
     if (!result.aplicado.sinCambios) publishRealtimeEvent('pedido.updated', id).catch(() => {})
 

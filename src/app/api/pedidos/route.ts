@@ -7,7 +7,7 @@ import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedi
 import { Prisma } from '@prisma/client'
 import * as Sentry from '@sentry/nextjs'
 import { requireAuth, requireRole } from '@/lib/auth-check'
-import { hayPrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio } from '@/lib/permiso-precios'
+import { hayPrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { PedidoCreateSchema } from '@/lib/validators'
 import { getPaginationParams, buildPaginationResponse } from '@/lib/pagination'
 import { getTodayRange, buildDateRangeFilter, startOfDayBogota } from '@/lib/dates'
@@ -423,6 +423,11 @@ export async function POST(request: NextRequest) {
       createdById: authResult.user?.id ?? undefined,
       createdByRole: authResult.user?.role ?? undefined,
     })
+
+    // #1057: el precio a mano lo puso alguien con permiso (ya verificado arriba): queda autorizado.
+    if (hayPrecioManual(items, preciosManuales)) {
+      await marcarPreciosManualesAutorizados(result.pedido.id, (authResult.user as { id: string }).id)
+    }
 
     if (!result.deduped) {
       // #408: si el usuario confirmó una advertencia de venta repetida, queda en la auditoría del pedido.

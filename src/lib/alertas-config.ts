@@ -21,6 +21,15 @@ export type AlertaTipo =
   | 'CLIENTE_NO_VERIFICADO'
   | 'MULTIPLES_PEDIDOS_RAPIDO'
   | 'CAMBIO_PRECIO_BRUSCO'
+  | 'PRECIO_MANUAL_SIN_AUTORIZAR'
+
+/**
+ * #1057 (F3 de #1060): la alerta «precio a mano sin autorizar» solo mira pedidos desde esta fecha
+ * (ISO, día de Bogotá). Los pedidos anteriores tienen precios a mano que nunca se marcaron como
+ * autorizados y la alerta saltaría en todos. Desde F3 un precio a mano lo pone quien tiene el permiso
+ * (y queda autorizado); uno sin autorización solo llega de una venta de la cola sin conexión.
+ */
+export const PRECIO_MANUAL_ALERTA_DESDE = '2026-12-01'
 
 export interface AlertaItem {
   tipo: AlertaTipo
@@ -500,6 +509,28 @@ export const GUIA_ALERTAS: Record<AlertaTipo, GuiaAlerta> = {
     acciones: [
       { label: 'Ver pedidos', accion: 'ver_pedidos_hoy', variant: 'primary' },
       { label: 'Ver historial cliente', accion: 'ver_cliente', variant: 'secondary' },
+    ],
+  },
+  'PRECIO_MANUAL_SIN_AUTORIZAR': {
+    tipo: 'PRECIO_MANUAL_SIN_AUTORIZAR',
+    nombre: 'Precio a mano sin autorizar',
+    severidad: 'ALTA',
+    icono: '🟠',
+    definicion:
+      'La venta tiene un precio puesto a mano que no autorizó nadie con el permiso de modificar precios. Solo llega de una venta que se hizo sin conexión y se sincronizó después.',
+    comoSeAplica:
+      'Se revisa cada línea con precio a mano de los pedidos desde la fecha de corte. Si la línea no tiene la marca de autorización, se dispara. Los precios a mano que pone quien tiene el permiso quedan autorizados y no alertan.',
+    ejemplos: [
+      'Un repartidor vendió sin señal una paca a $2.000 (tabla $2.500). Al reconectar, la venta se guardó (el cliente ya había pagado) y quedó marcada para revisión.',
+    ],
+    soluciones: [
+      'Abrir el pedido y revisar con el repartidor por qué cambió el precio.',
+      'Si el precio estaba mal, quien tiene el permiso lo corrige con «Corregir precio» (queda auditado).',
+      'Si el precio era correcto, quien tiene el permiso lo corrige al mismo valor para dejarlo autorizado.',
+    ],
+    acciones: [
+      { label: 'Revisar precios', accion: 'ver_precios', variant: 'primary' },
+      { label: 'Ver tabla precios', accion: 'ver_tabla_precios', variant: 'secondary' },
     ],
   },
   'CAMBIO_PRECIO_BRUSCO': {

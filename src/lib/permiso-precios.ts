@@ -48,6 +48,18 @@ export function hayCambioDePrecioManual(
   return false
 }
 
+/**
+ * Cuando quien tiene el permiso fija un precio a mano, esa línea queda MARCADA como autorizada
+ * (`autorizadoPorAdmin`, autor y fecha), igual que al corregir un precio. Así las alertas solo
+ * señalan los precios a mano que nadie con permiso autorizó (p. ej. una venta de la cola sin conexión).
+ */
+export async function marcarPreciosManualesAutorizados(pedidoId: string, autorizadoPorId: string, productos?: string[]): Promise<void> {
+  await prisma.pedidoItem.updateMany({
+    where: { pedidoId, precioOrigen: 'manual', autorizadoPorAdmin: false, ...(productos ? { producto: { in: productos } } : {}) },
+    data: { autorizadoPorAdmin: true, autorizadoPorId, autorizadoEn: new Date() },
+  })
+}
+
 export type ErrorTitularPrecios = 'ACTOR_NO_TITULAR' | 'AUTOCONCESION' | 'ULTIMO_TITULAR' | 'DESTINO_INACTIVO'
 
 /**
