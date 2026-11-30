@@ -81,11 +81,12 @@ interface Props {
   efectivoEsperado: number
   onChange: (data: { arqueo: ArqueoData; totalContado: number; diferencia: number }) => void
   onClose?: () => void
+  onConfirm?: () => void
   onEdit?: () => void
   initialArqueo?: ArqueoData
 }
 
-export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onEdit, initialArqueo }: Props) {
+export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onConfirm, onEdit, initialArqueo }: Props) {
   const [open, setOpen] = useState(false)
   const [cantidades, setCantidades] = useState<Record<number, number>>(initialArqueo ?? {})
   const [showResetConfirm, setShowResetConfirm] = useState(false)
@@ -366,7 +367,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
             onClick={() => {
               // Emit final data explicitly before closing to avoid race condition
               onChange({ arqueo: cantidades, totalContado, diferencia })
-              onClose?.()
+              onConfirm?.()
               setOpen(false)
             }}
             className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-semibold text-base transition shadow-lg"
