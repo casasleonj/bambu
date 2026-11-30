@@ -30,6 +30,8 @@ export interface PedidoItemEditorProps {
   onPrecioManualChange: (codigo: string, valor: number) => void
   onConfirmarPrecioBajo: (codigo: string) => void
   puedeAutorizarRegalos?: boolean
+  /** #1057: solo quien tiene el permiso ve el campo de precio a mano; los demás ven el precio de la tabla. */
+  puedeModificarPrecios?: boolean
   onCantidadRegaloChange?: (prodId: string, value: string) => void
   /** prefijo de los `data-testid` de cada control (`<prefix>-inc-<codigo>`, etc.). */
   testIdPrefix?: string
@@ -62,6 +64,7 @@ export function PedidoItemEditor({
   onPrecioManualChange,
   onConfirmarPrecioBajo,
   puedeAutorizarRegalos = false,
+  puedeModificarPrecios = false,
   onCantidadRegaloChange,
   testIdPrefix = 'item',
 }: PedidoItemEditorProps) {
@@ -109,7 +112,12 @@ export function PedidoItemEditor({
                 </div>
                 {cant > 0 && <span className="text-sm font-bold">{formatImportePedido(importeLineaEditable(precio, cant))}</span>}
               </div>
-              {cant > 0 && (
+              {cant > 0 && !puedeModificarPrecios && (
+                <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
+                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : 'Precio de la tabla'}
+                </div>
+              )}
+              {cant > 0 && puedeModificarPrecios && (
                 <div className="mt-1.5 flex items-center gap-1">
                   <span className="text-[10px] text-gray-400">Precio:</span>
                   <input

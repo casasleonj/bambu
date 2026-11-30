@@ -12,7 +12,7 @@ export default async function ProductosPage() {
     include: {
       precios: {
         where: { activo: true },
-        orderBy: { cantMin: 'asc' },
+        orderBy: [{ cantMin: 'asc' }, { canal: 'asc' }],
       },
     },
     orderBy: { codigo: 'asc' },

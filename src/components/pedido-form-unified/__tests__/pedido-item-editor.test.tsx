@@ -36,6 +36,7 @@ function baseProps(items: PedidoItemEditorItem[] = [makeItem()]) {
     onCantidadChange: vi.fn(),
     onPrecioManualChange: vi.fn(),
     onConfirmarPrecioBajo: vi.fn(),
+    puedeModificarPrecios: true,
   }
 }
 
@@ -155,5 +156,33 @@ describe('PedidoItemEditor', () => {
     render(<PedidoItemEditor {...baseProps([makeItem({cantidad:63,precio:2190.4761904,precioManual:2190.4761904})])} />)
     expect(screen.getByRole('spinbutton',{name:/Precio unitario de Paca de Agua/})).toBeInvalid()
     expect(screen.getByText('—')).toBeInTheDocument()
+  })
+})
+
+// #1057 (F3 de #1060): el precio a mano solo lo ve quien tiene el permiso
+describe('PedidoItemEditor · permiso para modificar precios', () => {
+  it('sin el permiso no hay campo de precio: se ve «Precio de la tabla»', () => {
+    render(<PedidoItemEditor {...baseProps([makeItem({ cantidad: 3 })])} puedeModificarPrecios={false} />)
+    expect(screen.queryByTestId('item-precio-PACA_AGUA')).toBeNull()
+    expect(screen.getByTestId('item-precio-tabla-PACA_AGUA')).toHaveTextContent('Precio de la tabla')
+  })
+
+  it('con el permiso se ve el campo y escribir delega al callback', () => {
+    const props = baseProps([makeItem({ cantidad: 3 })])
+    render(<PedidoItemEditor {...props} puedeModificarPrecios />)
+    fireEvent.change(screen.getByTestId('item-precio-PACA_AGUA'), { target: { value: '2000' } })
+    expect(props.onPrecioManualChange).toHaveBeenCalledWith('PACA_AGUA', 2000)
+  })
+
+  it('por defecto (sin indicar nada) el campo está oculto', () => {
+    const { puedeModificarPrecios: _omitido, ...props } = baseProps([makeItem({ cantidad: 3 })])
+    void _omitido
+    render(<PedidoItemEditor {...props} />)
+    expect(screen.queryByTestId('item-precio-PACA_AGUA')).toBeNull()
+  })
+
+  it('un pedido que ya tiene precio a mano lo muestra y avisa que solo lo cambia quien tiene el permiso', () => {
+    render(<PedidoItemEditor {...baseProps([makeItem({ cantidad: 3, precio: 2000, precioManual: 2000, precioOrigen: 'manual' })])} puedeModificarPrecios={false} />)
+    expect(screen.getByTestId('item-precio-tabla-PACA_AGUA')).toHaveTextContent('solo lo cambia quien tiene el permiso')
   })
 })

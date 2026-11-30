@@ -23,6 +23,8 @@ const PrecioTierSchema = z.object({
   cantMin: z.number().int().min(1),
   cantMax: z.number().int().min(1).nullable(),
   precio: z.number().finite().min(0),
+  // #1056: sin este campo el cálculo local ignoraría los rangos por canal
+  canal: z.enum(['AMBOS', 'PUNTO', 'DOMICILIO']).optional(),
 })
 const PrecioConfigSchema = z.object({
   aplicaDomicilio: z.boolean(),

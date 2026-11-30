@@ -23,6 +23,7 @@ import { Money, calcularSaldo } from '@/shared/domain'
 import type { FiadoStatus } from '@/modules/pedidos/domain/types'
 import type { Cliente, Tier } from './types'
 import { fetchClienteDetailFresh } from '@/lib/cliente-detail-cache'
+import { tramosDelCanal } from '@/lib/precios-rangos'
 
 // ==================== TYPES ====================
 
@@ -71,6 +72,8 @@ export interface PedidoInicial {
 
 export interface PedidoFormUnifiedProps {
   puedeAutorizarRegalos?: boolean
+  /** #1057: ¿puede poner precios a mano? (se lee de la base; el servidor lo vuelve a exigir). */
+  puedeModificarPrecios?: boolean
   contexto: 'PUNTO' | 'DOMICILIO'
   clientes: Cliente[]
   onSubmit: (data: PedidoUnifiedData) => void | Promise<boolean>
@@ -166,7 +169,7 @@ function mapLegacyCodigoToProdId(legacyCodigo: string): string | undefined {
 
 // ==================== COMPONENTE ====================
 
-export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
+export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
   const [canal, setCanal] = useState<'PUNTO' | 'DOMICILIO'>(contexto)
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [regalos, setRegalos] = useState<Record<string, number>>({})
@@ -518,8 +521,8 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
 
   const getPrecioBase = (codigo: string): number => {
     if (preciosResueltos[codigo]) return preciosResueltos[codigo]
-    const tiers = tablaPrecios[codigo]
-    const hayTramo = !!tiers && tiers.length > 0
+    const tiers = tramosDelCanal(tablaPrecios[codigo], canal)
+    const hayTramo = tiers.length > 0
     let precio = hayTramo ? tiers[0].precio : (DEFAULT_PRICES[codigo] || 0)
     // El precio por volumen es final; solo el precio base lleva recargo (#493).
     if (canal === 'DOMICILIO' && !hayTramo) {
@@ -970,12 +973,13 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
               precioBase: getPrecioBase(info.codigo),
               precioManual: preciosManuales[info.codigo],
               precioOrigen: preciosOrigen[info.codigo],
-              tiers: tablaPrecios[info.codigo] || [],
+              tiers: tramosDelCanal(tablaPrecios[info.codigo], canal),
               precioBajoConfirmado: Boolean(precioBajoConfirmado[info.codigo]),
             }
           })}
           preciosLoading={preciosLoading}
           puedeAutorizarRegalos={puedeAutorizarRegalos}
+          puedeModificarPrecios={puedeModificarPrecios}
           onCantidadRegaloChange={(prodId, value) => setRegalos(prev => ({ ...prev, [prodId]: Number(value) }))}
           onIncrement={increment}
           onDecrement={decrement}

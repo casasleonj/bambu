@@ -245,10 +245,10 @@ export function PedidoCuadre({
                               type="number" min={0}
                               value={precio || ''}
                               onChange={(e) => onUpdatePrecioReal(pedido.id, prod.precioKey, parseFloat(e.target.value) || 0)}
-                              disabled={!isAdmin}
-                              className={`w-16 text-right px-1 py-0.5 border rounded text-sm ${
-                                !isAdmin ? 'bg-gray-100 cursor-not-allowed' : ''
-                              } ${diff !== 0 ? 'border-amber-400 bg-amber-50' : ''}`}
+                              // #1057: el precio del cierre es de solo lectura para todos; se corrige en el pedido.
+                              disabled
+                              title="El precio del cierre no se edita: se corrige en el pedido"
+                              className={`w-16 text-right px-1 py-0.5 border rounded text-sm bg-gray-100 cursor-not-allowed ${diff !== 0 ? 'border-amber-400 bg-amber-50' : ''}`}
                             />
                           </div>
                           {diff !== 0 && (
@@ -266,6 +266,15 @@ export function PedidoCuadre({
                 })}
               </tbody>
             </table>
+            <a
+              href={`/pedidos?openPedido=${pedido.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-blue-700 underline"
+              data-testid="cuadre-corregir-precio"
+            >
+              ¿Precio equivocado? Corregirlo en el pedido
+            </a>
           </div>
 
           {/* Advertencia si el total difiere >5% del original */}

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#1060 · F3 · Permiso de precios y cierre sin edición de precios (maqueta para aprobación)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f4f6;color:#111827}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#6b7280;font-size:13px;margin:4px 0 12px;max-width:960px}
+.fila{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}.marco{background:#fff;border:1px solid #d1d5db;border-radius:14px;padding:16px}
+.pc{width:560px}.tel{width:360px}.etq{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#374151;margin-bottom:8px}
+.btn{display:inline-block;border:1px solid #9ca3af;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;background:#fff}.btn.p{background:#111827;color:#fff;border-color:#111827}.btn.x{opacity:.5}.btn.d{color:#991b1b;border-color:#fca5a5}
+.ok{border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.warn{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.err{border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.in{border:1px solid #9ca3af;border-radius:6px;padding:5px 8px;background:#fff;font-size:13px;display:inline-block;min-width:80px;text-align:right}.in.ro{background:#f3f4f6;color:#374151;border-color:#e5e7eb}
+.item{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin:8px 0;font-size:13px}.item .t{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.m{color:#6b7280;font-size:12px}.tabla{width:100%;border-collapse:collapse;font-size:13px}.tabla th{text-align:left;color:#6b7280;font-weight:600;padding:6px;border-bottom:1px solid #e5e7eb}.tabla td{padding:7px 6px;border-bottom:1px solid #f3f4f6}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13px}.chk .box{width:16px;height:16px;border:1px solid #6b7280;border-radius:3px;margin-top:2px;flex:none;text-align:center;font-size:12px;line-height:14px}.chk .box.on{background:#111827;color:#fff;border-color:#111827}.chk .box.dis{opacity:.45}
+.modal{border:1px solid #9ca3af;border-radius:12px;padding:14px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.15);font-size:13px}
+.skel{background:linear-gradient(90deg,#e5e7eb,#f3f4f6,#e5e7eb);border-radius:6px;height:16px;margin:10px 0}
+.badge{display:inline-block;border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:700}
+.sheet{border:1px solid #9ca3af;border-radius:16px 16px 0 0;padding:14px;background:#fff;box-shadow:0 -6px 20px rgba(0,0,0,.15);font-size:13px}
+.sep{height:1px;background:#e5e7eb;margin:10px 0}ul{margin:6px 0;padding-left:18px;font-size:13px}.nota{font-size:12px;color:#6b7280;margin-top:8px}
+</style></head><body>
+<h1>#1060 · F3 · Quién puede poner precios a mano · el cierre deja de editar precios</h1>
+<p class="n"><b>Estado: PENDIENTE DE APROBACIÓN del PO.</b> Maqueta HTML estática hecha a mano; no es la aplicación. <b>Reglas ya decididas (D1/D4):</b> solo las personas con el permiso «Puede modificar precios» ponen o corrigen un precio a mano; en el cierre de embarque nadie edita precios (si un precio está mal se corrige en el pedido). El servidor <u>ya aplica estas reglas</u> (rama de F3, sin cambios visibles); esta maqueta cubre lo que la gente <u>ve</u>. Se respeta la pantalla vigente: solo cambia lo indicado en cada bloque.</p>
+
+<h2>1 · Pedido (crear / editar): el campo de precio a mano solo para quien tiene el permiso</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">Hoy · asistente SIN permiso (el campo se ve y el guardado falla con error)</div>
+<div class="item"><div class="t"><span>Paca de agua · 5 u.</span><span>$ 2.500</span></div><div class="m">Precio manual: <span class="in">2500</span></div></div>
+<div class="err">Solo las personas autorizadas pueden modificar precios. Usa el precio de la tabla o pide a quien tiene el permiso que lo corrija.</div></div>
+<div class="marco pc"><div class="etq">Después · asistente SIN permiso (no se muestra el campo)</div>
+<div class="item"><div class="t"><span>Paca de agua · 5 u.</span><span>$ 2.500</span></div><div class="m">Precio de la tabla (Punto, 4–9 u.)</div></div>
+<div class="nota">Sin campo «Precio manual», sin avisos nuevos: el pedido se ve limpio. Los precios especiales de cliente/negocio siguen viéndose igual.</div></div>
+<div class="marco pc"><div class="etq">Después · persona CON permiso (igual que hoy)</div>
+<div class="item"><div class="t"><span>Paca de agua · 5 u.</span><span>$ 2.000</span></div><div class="m">Precio manual: <span class="in">2000</span> · <b style="color:#b45309">precio a mano</b></div></div>
+<div class="nota">No cambia nada para quien ya puede.</div></div>
+</div>
+<div class="fila" style="margin-top:14px">
+<div class="marco tel"><div class="etq">Móvil · sin permiso</div>
+<div class="item"><div class="t"><span>Paca de agua · 5 u.</span><span>$ 2.500</span></div><div class="m">Precio de la tabla (Punto, 4–9 u.)</div></div>
+<div class="item"><div class="t"><span>Botellón · 1 u.</span><span>$ 7.500</span></div><div class="m">Precio de la tabla</div></div></div>
+<div class="marco tel"><div class="etq">Estado de error (cliente desactualizado)</div>
+<div class="err">Solo las personas autorizadas pueden modificar precios. No se guardó el pedido. Quita el precio manual y vuelve a guardar.</div>
+<p><span class="btn p">Entendido</span></p></div>
+</div>
+
+<h2>2 · Cierre de embarque: la columna «Precio» pasa a solo lectura para todos (incluido el administrador)</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">Después · escritorio</div>
+<table class="tabla"><tr><th>Producto</th><th>Pedido</th><th>Entregó</th><th>Precio</th><th style="text-align:right">Subtotal</th></tr>
+<tr><td>Paca de agua</td><td>5</td><td><span class="in">5</span></td><td><span class="in ro">$ 2.500</span></td><td style="text-align:right">$ 12.500</td></tr>
+<tr><td>Botellón</td><td>1</td><td><span class="in">1</span></td><td><span class="in ro">$ 7.500</span></td><td style="text-align:right">$ 7.500</td></tr></table>
+<div class="m" style="margin-top:8px">¿Precio equivocado? <u>Corregirlo en el pedido</u> (solo personas con permiso).</div>
+<div class="nota">Hoy el administrador puede escribir aquí; ese cambio no recalculaba el total ni la factura. Ahora el cierre usa siempre el precio del pedido.</div></div>
+<div class="marco tel"><div class="etq">Después · móvil</div>
+<div class="item"><div class="t"><span>Paca de agua</span><span>$ 12.500</span></div><div class="m">5 entregadas × <span class="in ro" style="min-width:0">$ 2.500</span></div></div>
+<div class="m"><u>¿Precio equivocado? Corregirlo en el pedido</u></div></div>
+<div class="marco pc"><div class="etq">Estado: una pantalla desactualizada envió otro precio</div>
+<div class="warn">Se usó el precio del pedido ($ 2.500). El precio que se escribió ($ 2.000) no se aplicó. Si estaba mal, corrígelo en el pedido y vuelve a cerrar.</div>
+<div class="nota">El cierre se completa igual; el aviso queda en el resultado del cierre.</div></div>
+</div>
+
+<h2>3 · Administración de usuarios: casilla «Puede modificar precios»</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">Quien VE la pantalla tiene el permiso (puede dar o quitar)</div><div class="modal">
+<b>Editar usuario · Asistente</b>
+<div class="chk"><span class="box on">✓</span><span>Puede autorizar excepciones de crédito</span></div>
+<div class="chk"><span class="box">&nbsp;</span><span>Puede confirmar pagos</span></div>
+<div class="chk"><span class="box on">✓</span><span><b>Puede modificar precios</b><br><span class="m">Pone o corrige precios a mano. Solo quien ya lo tiene puede darlo o quitarlo.</span></span></div>
+<p><span class="btn p">Guardar</span> <span class="btn">Cancelar</span></p></div></div>
+<div class="marco pc"><div class="etq">Quien ve la pantalla NO tiene el permiso (casilla bloqueada)</div><div class="modal">
+<b>Editar usuario · Asistente</b>
+<div class="chk"><span class="box on dis">✓</span><span><b>Puede modificar precios</b><br><span class="m">Solo quien ya tiene este permiso puede darlo o quitarlo.</span></span></div>
+<p><span class="btn p">Guardar</span> <span class="btn">Cancelar</span></p></div></div>
+</div>
+<div class="fila" style="margin-top:14px">
+<div class="marco tel"><div class="etq">Confirmar (dar o quitar)</div><div class="modal">
+<b>¿Dar el permiso de modificar precios?</b><div class="m" style="margin:8px 0">Esta persona podrá poner y corregir precios a mano. Queda registrado quién lo dio y cuándo.</div>
+<p><span class="btn p">Dar permiso</span> <span class="btn">Cancelar</span></p></div></div>
+<div class="marco tel"><div class="etq">Error: último titular</div><div class="modal">
+<b>No se pudo guardar</b>
+<div class="err">No se puede quitar el permiso, ni desactivar, a la última persona que puede modificar precios.</div>
+<p><span class="btn p">Cerrar</span></p></div></div>
+<div class="marco tel"><div class="etq">Error: rol no permitido</div><div class="modal">
+<b>Editar usuario · Repartidor</b>
+<div class="chk"><span class="box dis">&nbsp;</span><span>Puede modificar precios<br><span class="m">Solo un Admin o un Asistente puede recibirlo.</span></span></div></div></div>
+<div class="marco tel"><div class="etq">Guardando (carga)</div><div class="modal"><b>Guardando…</b><div class="skel"></div><p class="nota">Los botones se desactivan mientras se guarda.</p></div></div>
+</div>
+<div class="fila" style="margin-top:14px"><div class="marco tel"><div class="etq">Móvil · hoja de edición</div><div class="sheet">
+<b>Editar usuario</b>
+<div class="chk"><span class="box on">✓</span><span><b>Puede modificar precios</b><br><span class="m">Solo quien ya lo tiene puede darlo o quitarlo.</span></span></div>
+<p><span class="btn p">Guardar</span> <span class="btn">Cancelar</span></p></div></div></div>
+
+<h2>4 · Ventas ya hechas con precio a mano sin autorización (llegaron de la cola sin conexión)</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">Se muestra en las alertas que ya existen (sin pantalla nueva)</div>
+<table class="tabla"><tr><th>Pedido</th><th>Alerta</th><th></th></tr>
+<tr><td>#1601 · Venta libre</td><td><span class="badge">Precio a mano sin autorizar</span><br><span class="m">Paca de agua: $ 2.000 (tabla $ 2.500)</span></td><td><span class="btn">Revisar</span></td></tr></table>
+<div class="nota">«Revisar» abre el pedido. Quien tiene el permiso usa «Corregir precio» (el panel de hoy); quien no, lo ve en solo lectura. La venta no se pierde ni se bloquea.</div></div>
+<div class="marco tel"><div class="etq">Móvil</div>
+<div class="item"><div class="t"><span>#1601 · Venta libre</span><span class="btn">Revisar</span></div><div class="m"><span class="badge">Precio a mano sin autorizar</span><br>Paca de agua: $ 2.000 (tabla $ 2.500)</div></div></div>
+</div>
+
+<h2>5 · Qué NO cambia · y preguntas para aprobar</h2>
+<ul>
+<li><b>No cambia:</b> el resto de las pantallas; los precios de tabla y los especiales; los pedidos y cierres ya guardados; quién puede confirmar pagos o autorizar crédito.</li>
+<li><b>Pregunta 1:</b> ¿para quien no tiene el permiso se <u>oculta</u> el campo «Precio manual» (maqueta 1, «Después»)?</li>
+<li><b>Pregunta 2:</b> ¿el texto del cierre «¿Precio equivocado? Corregirlo en el pedido» y el aviso de «se usó el precio del pedido» son los que quieres?</li>
+<li><b>Pregunta 3:</b> ¿la casilla «Puede modificar precios» va en la pantalla de usuarios, bloqueada para quien no la tiene?</li>
+<li><b>Pregunta 4:</b> para las ventas pendientes de revisión, ¿basta con la alerta existente y «Corregir precio»? Hoy no hay «aprobar el mismo precio sin cambiarlo»; si lo quieres, es una acción nueva.</li>
+</ul>
+</body></html>

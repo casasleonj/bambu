@@ -6,6 +6,7 @@ import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { formatZodError } from '@/lib/utils'
 import { logger } from '@/lib/logger'
+import { usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio } from '@/lib/permiso-precios'
 import { SolicitarCorreccionPrecioUseCase } from '@/modules/pedidos/application/use-cases/CorreccionPrecioUseCases'
 import { mapCorreccionPrecioError } from '@/modules/pedidos/presentation/correccion-precio-http'
 
@@ -26,6 +27,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (auth instanceof Response) return auth
   const role = await requireRole([ROLES.ADMIN], auth)
   if (role instanceof Response) return role
+  // #1057: además del rol ADMIN, hace falta el permiso por usuario (se lee de la base).
+  if (!(await usuarioPuedeModificarPrecios(auth.user?.id))) return respuestaSinPermisoPrecio()
   const { id } = await params
 
   try {

@@ -39,6 +39,8 @@ interface UserSeed {
   apellido: string
   /** If set, the user will be linked to the Trabajador with this nombre (and rol) */
   linkToTrabajador?: { nombre: string; rol: string }
+  /** #1057: titular inicial del permiso de modificar precios (solo datos de desarrollo). */
+  puedeModificarPrecios?: boolean
 }
 
 interface TrabajadorSeed {
@@ -60,6 +62,7 @@ const USERS: UserSeed[] = [
     nombre: 'Jhonnatan',
     apellido: 'Quispe',
     linkToTrabajador: { nombre: 'Jhonnatan Quispe', rol: 'ADMIN' },
+    puedeModificarPrecios: true,
   },
   {
     username: 'asistente',
@@ -260,6 +263,7 @@ async function seedUsers() {
         apellido: u.apellido,
         mustChangePassword: false,
         activo: true,
+        ...(u.puedeModificarPrecios !== undefined ? { puedeModificarPrecios: u.puedeModificarPrecios } : {}),
       },
       create: {
         username: u.username,
@@ -269,6 +273,7 @@ async function seedUsers() {
         apellido: u.apellido,
         mustChangePassword: false,
         activo: true,
+        puedeModificarPrecios: u.puedeModificarPrecios ?? false,
       },
     })
   }
@@ -495,7 +500,7 @@ async function seedPreciosVolumen() {
     const producto = await prisma.producto.findUnique({ where: { codigo: pv.codigo } })
     if (!producto) continue
     await prisma.precioVolumen.upsert({
-      where: { productoId_cantMin: { productoId: producto.id, cantMin: pv.cantMin } },
+      where: { productoId_canal_cantMin: { productoId: producto.id, canal: 'AMBOS', cantMin: pv.cantMin } },
       update: { precio: pv.precio, cantMax: pv.cantMax },
       create: {
         productoId: producto.id,

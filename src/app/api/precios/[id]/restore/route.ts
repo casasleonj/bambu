@@ -4,6 +4,10 @@ import { requireAuth, requireRole } from '@/lib/auth-check'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { fijarUsuarioDeCambio } from '@/lib/precios-escritura'
+import { buscarCruce, etiquetaRango, type RangoPrecio } from '@/lib/precios-rangos'
+import type { CanalTarifa } from '@/modules/pedidos/domain/types'
 
 export async function PATCH(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authResult = await requireAuth()
@@ -46,6 +50,17 @@ export async function PATCH(_request: NextRequest, { params }: { params: Promise
         throw new Error('TIER_YA_ACTIVO')
       }
 
+      // #1056: reactivar no puede crear dos precios para la misma cantidad y canal
+      // (antes no se revisaba: un rango nuevo podía haber ocupado ese lugar).
+      await acquireAdvisoryLockTx(tx, 'SECUENCIA', `precio-volumen:${existing.productoId}`)
+      await fijarUsuarioDeCambio(tx, (authResult.user as { id?: string } | undefined)?.id)
+      const activos = await tx.precioVolumen.findMany({ where: { productoId: existing.productoId, activo: true } })
+      const cruce = buscarCruce(
+        { canal: existing.canal as CanalTarifa, cantMin: existing.cantMin, cantMax: existing.cantMax },
+        activos.map((a): RangoPrecio => ({ id: a.id, canal: a.canal as CanalTarifa, cantMin: a.cantMin, cantMax: a.cantMax })),
+      )
+      if (cruce) throw new Error(`RANGO_SOLAPADO:${etiquetaRango(cruce)}`)
+
       return tx.precioVolumen.update({
         where: { id },
         data: { activo: true },
@@ -60,6 +75,7 @@ export async function PATCH(_request: NextRequest, { params }: { params: Promise
       datos: {
         productoId: restored.productoId,
         productoCodigo: restored.producto.codigo,
+        canal: restored.canal,
         cantMin: restored.cantMin,
         cantMax: restored.cantMax,
         precio: Number(restored.precio),
@@ -77,6 +93,9 @@ export async function PATCH(_request: NextRequest, { params }: { params: Promise
     // FIX F-N23: mapear errores thrown desde la tx
     if (message === 'TIER_NOT_FOUND') {
       return apiError('Rango de precio no encontrado', 404)
+    }
+    if (message.startsWith('RANGO_SOLAPADO:')) {
+      return apiError(`No se puede reactivar: se cruza con el rango activo (${message.slice('RANGO_SOLAPADO:'.length)}). Ajusta o desactiva ese rango primero.`, 409)
     }
     if (message === 'TIER_YA_ACTIVO') {
       return apiError('Este rango ya esta activo', 409)
