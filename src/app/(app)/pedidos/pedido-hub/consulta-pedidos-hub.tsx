@@ -91,12 +91,17 @@ export function ConsultaPedidosHub(props: Props) {
     !consulta.error,
     props.initial,
   );
+  const claveSinOrden = (f: FiltrosConsultaPedidos) => parametrosConsulta({ ...f, recorrido: [] }).toString();
+  const conservandoRecorrido = modoRecorrido && cambiando && !!lectura &&
+    claveSinOrden(lectura.filtros) === claveSinOrden(filtrosEfectivos) &&
+    lectura.filtros.soloGestionesPendientes === filtrosEfectivos.soloGestionesPendientes;
   const scroll = useScrollInfinitoPedidos({
     activo: scrollActivo,
     base: lectura?.datos ?? null,
     filtros: filtrosEfectivos,
     cambiando,
     pendienteBase: pendiente,
+    conservarRecorrido: conservandoRecorrido,
   });
   // Nunca mostrar la instantánea General mientras se espera el resultado filtrado.
   const datos = scrollActivo ? scroll.datos : lectura?.datos,
@@ -202,7 +207,7 @@ export function ConsultaPedidosHub(props: Props) {
     lectura: lectura
       ? { filtros: lectura.filtros, total: lectura.datos.total }
       : null,
-    cambiando,
+    cambiando: cambiando && !conservandoRecorrido,
     hayError: !!error,
     filasVisibles: filas.length,
     filtrosPrevios:
@@ -351,7 +356,7 @@ export function ConsultaPedidosHub(props: Props) {
                 counts={props.counts}
                 loading={!hayDatos && pendiente}
                 refetching={hayDatos && pendiente}
-                error={error}
+                error={conservandoRecorrido ? null : error}
                 userRole={props.userRole}
                 onAccion={props.onAccion}
                 onNuevaOperacion={props.onNuevaOperacion}
@@ -499,7 +504,7 @@ export function ConsultaPedidosHub(props: Props) {
         </div>
       ) : (
         <>
-          {cambiando && !enExpansion && (
+          {cambiando && !conservandoRecorrido && !enExpansion && (
             <p
               role="status"
               className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900"
@@ -511,6 +516,7 @@ export function ConsultaPedidosHub(props: Props) {
               respuesta completa.
             </p>
           )}
+          {conservandoRecorrido && error && <p role="alert" className="text-xs text-amber-800">No se pudo confirmar el orden. <button type="button" onClick={refresh} className="underline">Reintentar</button></p>}
           {!muestraHub && entregasNode}
           {datos?.resumen && filtrosLeidos && (
             <ResumenConsulta resumen={datos.resumen} filtros={filtrosLeidos} onReintentar={() => void refetch()} />

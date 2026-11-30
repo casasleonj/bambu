@@ -320,11 +320,6 @@ export function OperacionList({
       actual.splice(posicion - 1, 0, clave)
       aplicarRecorrido(actual)
     }
-    const mover = (clave: string, desplazamiento: number) => {
-      const indice = ordenEfectivo.indexOf(clave)
-      if (indice < 0) return
-      moverAPosicion(clave, indice + desplazamiento + 1)
-    }
     const alternarBarrio = (clave: string) => {
       if (modoRecorrido) {
         setAbiertosRecorrido(actual => {
@@ -414,19 +409,7 @@ export function OperacionList({
                 abierto={abierto}
                 posicion={modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA ? ordenEfectivo.indexOf(b.clave) + 1 : undefined}
                 asa={asa}
-                onAlternar={() => alternarBarrio(b.clave)}
-                onSoloEste={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(b.clave) : undefined}
-                onTodos={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(null) : undefined}
-              />
-              {modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA && (
-                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-                  <button type="button" onClick={() => mover(b.clave, -1)} aria-label={`Subir ${b.etiqueta}`} disabled={ordenEfectivo.indexOf(b.clave) === 0}
-                    className="min-h-10 rounded border px-3 py-1 text-xs disabled:pointer-events-none disabled:opacity-40">↑ Subir</button>
-                  <button type="button" onClick={() => mover(b.clave, 1)} aria-label={`Bajar ${b.etiqueta}`} disabled={ordenEfectivo.indexOf(b.clave) === ordenEfectivo.length - 1}
-                    className="min-h-10 rounded border px-3 py-1 text-xs disabled:pointer-events-none disabled:opacity-40">↓ Bajar</button>
-                  <label className="flex items-center gap-1 text-stone-700">
-                    Posición
-                    <select aria-label={`Mover ${b.etiqueta} a la posición`}
+                selectorPosicion={modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA ? (<select aria-label={`Mover ${b.etiqueta} a la posición`}
                       data-testid={`recorrido-posicion-${b.clave}`}
                       value={ordenEfectivo.indexOf(b.clave) + 1}
                       onChange={e => moverAPosicion(b.clave, Number(e.target.value))}
@@ -434,10 +417,11 @@ export function OperacionList({
                       {ordenEfectivo.map((_, indice) => (
                         <option key={indice} value={indice + 1}>{indice + 1}</option>
                       ))}
-                    </select>
-                  </label>
-                </div>
-              )}
+                    </select>) : undefined}
+                onAlternar={() => alternarBarrio(b.clave)}
+                onSoloEste={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(b.clave) : undefined}
+                onTodos={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(null) : undefined}
+              />
               {abierto && b.filas.length > 0 && (
                 <OperacionConsulta pedidos={b.filas} viewport={viewport} hoyBogota={hoyBogota} onAccion={onAccion} onOpen={onOpen} acciones={consulta} arrastre={arrastre} seleccion={seleccion}/>
               )}
