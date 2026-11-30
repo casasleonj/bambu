@@ -10,6 +10,7 @@ import { EmptyState } from '@/components/empty-state'
 import { Modal } from '@/components/modal'
 import type { PrecioVolumen, PreciosClientProps, HistorialEntry } from './types'
 import { formatCOP, tierLabel } from './types'
+import { buscarCruce, etiquetaRango, huecosParaMostrar, textoHuecos, vistaPorCanal, type RangoPrecio } from '@/lib/precios-rangos'
 
 /** Extrae el primer mensaje de error de fieldErrors (Record<string, string[]>) */
 function firstFieldError(fieldErrors?: Record<string, string[]>): string | undefined {
@@ -29,32 +30,19 @@ function extractErrorMessage(data: { error?: { message?: string; formErrors?: st
     || fallback
 }
 
-/** Calcula huecos (gaps) entre rangos ordenados. Retorna array de {desde, hasta} */
-function calculateGaps(tiers: { cantMin: number; cantMax: number | null }[]): { desde: number; hasta: number }[] {
-  if (tiers.length === 0) return []
-  const sorted = [...tiers].sort((a, b) => a.cantMin - b.cantMin)
-  const gaps: { desde: number; hasta: number }[] = []
-
-  // Gap antes del primer tier (si cantMin > 1)
-  if (sorted[0].cantMin > 1) {
-    gaps.push({ desde: 1, hasta: sorted[0].cantMin - 1 })
-  }
-
-  // Gaps entre tiers
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const current = sorted[i]
-    const next = sorted[i + 1]
-    if (current.cantMax !== null && current.cantMax + 1 < next.cantMin) {
-      gaps.push({ desde: current.cantMax + 1, hasta: next.cantMin - 1 })
-    }
-  }
-
-  return gaps
+/** Rangos del producto en el formato de las reglas puras (#1056). */
+function aRangos(precios: PrecioVolumen[]): RangoPrecio[] {
+  return precios.map((t) => ({ id: t.id, canal: t.canal ?? 'AMBOS', cantMin: t.cantMin, cantMax: t.cantMax }))
 }
 
-/** Valida si un cantMin ya existe en los tiers del producto */
-function cantMinExists(tiers: PrecioVolumen[], cantMin: number): boolean {
-  return tiers.some(t => t.cantMin === cantMin)
+/** Valida si ya existe un rango activo que empieza en esa cantidad y canal. */
+function cantMinExists(tiers: PrecioVolumen[], cantMin: number, canal: PrecioVolumen['canal']): boolean {
+  return tiers.some(t => t.cantMin === cantMin && (t.canal ?? 'AMBOS') === canal)
+}
+
+/** Canal con nombre corto; «Ambos» no se muestra para no sumar ruido. */
+function nombreCanal(canal: PrecioVolumen['canal'] | undefined): string | null {
+  return canal === 'PUNTO' ? 'Punto' : canal === 'DOMICILIO' ? 'Domicilio' : null
 }
 
 export default function ProductosClient({ productos: initialProductos, isAdmin = false }: PreciosClientProps) {
@@ -74,6 +62,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
   const [modalProductoId, setModalProductoId] = useState<string | null>(null)
   const [modalCantMin, setModalCantMin] = useState('')
   const [modalCantMax, setModalCantMax] = useState('')
+  const [modalCanal, setModalCanal] = useState<PrecioVolumen['canal']>('AMBOS')
   const [modalPrecio, setModalPrecio] = useState('')
 
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -306,10 +295,10 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
       return
     }
 
-    // Validación cliente: cantMin duplicado
+    // Validación cliente: cantMin duplicado en el mismo canal
     const producto = productos.find(p => p.id === modalProductoId)
-    if (producto && cantMinExists(producto.precios, cantMin)) {
-      toast.error(`Ya existe un rango que empieza en ${cantMin} para este producto. Usa un valor diferente o edita el rango existente.`)
+    if (producto && cantMinExists(producto.precios, cantMin, modalCanal)) {
+      toast.error(`Ya existe un rango que empieza en ${cantMin} para este canal. Usa un valor diferente o edita el rango existente.`)
       return
     }
 
@@ -319,26 +308,35 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
       return
     }
 
-    await doAddTier(modalProductoId, cantMin, cantMax, precio)
+    // Aviso inmediato si se cruza con un rango activo (el servidor lo vuelve a comprobar)
+    const cruce = producto ? buscarCruce({ canal: modalCanal, cantMin, cantMax }, aRangos(producto.precios)) : null
+    if (cruce) {
+      toast.error(`El rango se cruza con «${etiquetaRango(cruce)}». Ajusta «Desde» y «Hasta», o edita ese rango.`)
+      return
+    }
+
+    await doAddTier(modalProductoId, cantMin, cantMax, precio, false, modalCanal)
   }
 
-  async function doAddTier(productoId: string, cantMin: number, cantMax: number | null, precio: number, force = false) {
+  async function doAddTier(productoId: string, cantMin: number, cantMax: number | null, precio: number, force = false, canal: PrecioVolumen['canal'] = 'AMBOS') {
     try {
       const res = await fetch('/api/precios', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productoId, cantMin, cantMax, precio, force }),
+        body: JSON.stringify({ productoId, cantMin, cantMax, precio, force, canal }),
       })
       if (res.ok) {
         const data = await res.json()
         toast.success('Rango agregado')
         setProductos(prev => prev.map(p => p.id === productoId ? {
           ...p,
-          precios: [...p.precios, data.tier]
+          // si se reactivó una fila existente, se reemplaza en lugar de duplicarla
+        precios: [...p.precios.filter(t => t.id !== data.tier.id), data.tier].sort((a, b) => a.cantMin - b.cantMin)
         } : p))
         setModalOpen(false)
         setModalProductoId(null)
         setModalCantMin('')
+        setModalCanal('AMBOS')
         setModalCantMax('')
         setModalPrecio('')
       } else {
@@ -346,9 +344,9 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
 
         // Handle inactive tier blocking: prompt user to force delete
         if (res.status === 409 && data.error?.code === 'INACTIVE_TIER_BLOCKING') {
-          const ok = await confirm(data.error.message || '¿Deseas eliminar el rango eliminado permanentemente y crear el nuevo?')
+          const ok = await confirm(data.error.message || '¿Deseas reactivar el rango desactivado con los valores nuevos? No se borra nada.')
           if (ok) {
-            await doAddTier(productoId, cantMin, cantMax, precio, true)
+            await doAddTier(productoId, cantMin, cantMax, precio, true, canal)
           }
           return
         }
@@ -458,7 +456,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                     <Button size="sm" variant="outline" data-testid={`history-btn-${producto.id}`} onClick={() => openHistory(producto.id, producto.codigo)}>
                       📋 Historial
                     </Button>
-                    <Button size="sm" variant="outline" data-testid={`add-range-btn-${producto.id}`} onClick={() => { setModalProductoId(producto.id); setModalOpen(true) }}>
+                    <Button size="sm" variant="outline" data-testid={`add-range-btn-${producto.id}`} onClick={() => { setModalProductoId(producto.id); setModalCanal('AMBOS'); setModalOpen(true) }}>
                       + Agregar rango
                     </Button>
                   </div>
@@ -537,7 +535,12 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                       <tbody>
                         {producto.precios.map((precio) => (
                           <tr key={precio.id} className="border-b last:border-b-0 hover:bg-muted/50" data-precio-id={precio.id}>
-                            <td className="py-2.5 px-3">{precio.cantMin}</td>
+                            <td className="py-2.5 px-3">
+                              {precio.cantMin}
+                              {nombreCanal(precio.canal) && (
+                                <span data-testid={`canal-chip-${precio.id}`} className="ml-2 text-[10px] rounded-full border px-1.5 py-0.5 text-muted-foreground">{nombreCanal(precio.canal)}</span>
+                              )}
+                            </td>
                             <td className="py-2.5 px-3 text-muted-foreground">{precio.cantMax ?? '—'}</td>
                             <td className="py-2.5 px-3 text-right">
                               {editingId === precio.id ? (
@@ -637,19 +640,42 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                 {/* Gap warning: cantidades sin rango */}
                 {(() => {
                   if (producto.precios.length === 0) return null
-                  const gaps = calculateGaps(producto.precios)
-                  if (gaps.length === 0) return null
+                  const huecos = huecosParaMostrar(aRangos(producto.precios))
+                  if (huecos.length === 0) return null
                   const base = Number(producto.precioBase)
                   return (
                     <div data-testid={`gap-warning-${producto.id}`} className="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg flex items-start gap-2">
                       <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
                       <span>
-                        Cantidades sin rango: {gaps.map(g => g.desde === g.hasta ? `${g.desde}` : `${g.desde}-${g.hasta}`).join(', ')}.
+                        Cantidades sin rango: {textoHuecos(huecos)}.
                         Usarán precio base ({base > 0 ? formatCOP(base) : 'no configurado'}).
                       </span>
                     </div>
                   )
                 })()}
+                {producto.precios.some(t => (t.canal ?? 'AMBOS') !== 'AMBOS') && (
+                  <details data-testid={`vista-canal-${producto.id}`} className="mt-3 text-xs">
+                    <summary className="cursor-pointer text-muted-foreground">Ver qué paga el cliente</summary>
+                    <table className="mt-2 w-full max-w-sm">
+                      <thead>
+                        <tr className="text-muted-foreground">
+                          <th className="text-left font-medium py-1">Cantidad</th>
+                          <th className="text-right font-medium py-1">Punto</th>
+                          <th className="text-right font-medium py-1">Domicilio</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {vistaPorCanal(producto.precios.map(t => ({ id: t.id, canal: t.canal ?? 'AMBOS', cantMin: t.cantMin, cantMax: t.cantMax, precio: Number(t.precio) }))).map(f => (
+                          <tr key={f.desde} className="border-t">
+                            <td className="py-1">{f.hasta === null ? `${f.desde} o más` : f.hasta === f.desde ? `${f.desde}` : `${f.desde} – ${f.hasta}`}</td>
+                            <td className="py-1 text-right">{f.punto === null ? '—' : formatCOP(f.punto)}</td>
+                            <td className="py-1 text-right">{f.domicilio === null ? '—' : formatCOP(f.domicilio)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </details>
+                )}
               </CardContent>
             </Card>
           ))}
@@ -672,7 +698,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                     .sort((a, b) => a.cantMin - b.cantMin)
                     .map(t => (
                       <span key={t.id} className="inline-flex items-center gap-1 text-xs bg-white border rounded px-2 py-0.5">
-                        <span className="font-medium">{tierLabel(t.cantMin, t.cantMax)}</span>
+                        <span className="font-medium">{tierLabel(t.cantMin, t.cantMax)}{nombreCanal(t.canal) ? ` ${nombreCanal(t.canal)}` : ''}</span>
                         <span className="text-muted-foreground">→</span>
                         <span className="font-semibold text-blue-600">{formatCOP(Number(t.precio))}</span>
                       </span>
@@ -686,13 +712,13 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
           {(() => {
             const producto = productos.find(p => p.id === modalProductoId)
             if (!producto) return null
-            const gaps = calculateGaps(producto.precios)
-            if (gaps.length === 0) return null
+            const huecos = huecosParaMostrar(aRangos(producto.precios))
+            if (huecos.length === 0) return null
             return (
               <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg flex items-start gap-2">
                 <svg className="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" /></svg>
                 <span>
-                  Huecos sin rango: {gaps.map(g => g.desde === g.hasta ? `${g.desde}` : `${g.desde}-${g.hasta}`).join(', ')}.
+                  Huecos sin rango: {textoHuecos(huecos)}.
                   Estas cantidades usarán el precio base ({formatCOP(Number(producto.precioBase)) || 'no configurado'}).
                 </span>
               </div>
@@ -701,18 +727,32 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
 
           <div className="space-y-3">
             <div>
+              <label className="text-sm text-muted-foreground" htmlFor="modal-canal">Aplica a</label>
+              <select
+                id="modal-canal"
+                data-testid="modal-canal"
+                value={modalCanal}
+                onChange={(e) => setModalCanal(e.target.value as PrecioVolumen['canal'])}
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="AMBOS">Punto y Domicilio</option>
+                <option value="PUNTO">Solo Punto</option>
+                <option value="DOMICILIO">Solo Domicilio</option>
+              </select>
+            </div>
+            <div>
               <label className="text-sm text-muted-foreground">
                 Cantidad mínima
-                <span className="ml-1 text-xs text-amber-600">(debe ser única por producto)</span>
+                <span className="ml-1 text-xs text-amber-600">(única en su canal)</span>
               </label>
               <Input type="number" min="1" data-testid="modal-cant-min" value={modalCantMin} onChange={(e) => setModalCantMin(e.target.value)} />
               {(() => {
                 const producto = productos.find(p => p.id === modalProductoId)
                 const cantMin = parseInt(modalCantMin)
-                if (producto && !isNaN(cantMin) && cantMinExists(producto.precios, cantMin)) {
+                if (producto && !isNaN(cantMin) && cantMinExists(producto.precios, cantMin, modalCanal)) {
                   return (
                     <p className="text-xs text-red-600 mt-1">
-                      ⚠ Ya existe un rango que empieza en {cantMin}. Usa un valor diferente.
+                      ⚠ Ya existe un rango que empieza en {cantMin} para este canal. Usa un valor diferente.
                     </p>
                   )
                 }

@@ -44,6 +44,7 @@ export async function GET(request: NextRequest) {
         puedeAutorizarExcepcionCredito: true,
         puedeAutorizarReduccionComercial: true,
         puedeConfirmarPagos: true,
+        puedeModificarPrecios: true,
         createdAt: true,
         trabajador: { select: { nombre: true } },
       },

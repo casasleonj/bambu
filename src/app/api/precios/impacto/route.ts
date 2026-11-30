@@ -94,8 +94,9 @@ export async function GET(request: NextRequest) {
           cantMin: true,
           cantMax: true,
           precio: true,
+          canal: true,
         },
-        orderBy: { cantMin: 'asc' },
+        orderBy: [{ cantMin: 'asc' }, { canal: 'asc' }],
       }),
     ])
 
@@ -131,6 +132,7 @@ export async function GET(request: NextRequest) {
           cantMin: r.cantMin,
           cantMax: r.cantMax,
           precio: Number(r.precio),
+          canal: r.canal,
         })),
       },
     })

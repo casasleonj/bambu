@@ -271,7 +271,8 @@ async function doSyncWithServer(): Promise<SyncResult> {
     try {
       const res = await fetch(req.url, {
         method: req.method,
-        headers: { 'Content-Type': 'application/json' },
+        // #1057: le dice al servidor que es un reenvío de la cola sin conexión (la venta ya ocurrió).
+        headers: { 'Content-Type': 'application/json', 'X-Bambu-Replay': 'offline' },
         credentials: 'include',
         body: req.body,
         signal: controller.signal,

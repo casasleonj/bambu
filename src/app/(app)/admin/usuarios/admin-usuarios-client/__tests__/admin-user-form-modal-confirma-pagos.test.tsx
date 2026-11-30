@@ -42,7 +42,7 @@ describe('AdminUserFormModal: permiso de confirmar pagos', () => {
     fireEvent.click(screen.getByTestId('check-confirma-pagos'))
     fireEvent.submit(screen.getByTestId('check-confirma-pagos').closest('form')!)
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
-    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit]
+    const [, init] = (f.mock.calls as unknown as Array<[string, RequestInit]>).find(([u]) => String(u).startsWith('/api/users/'))!
     expect(JSON.parse(String(init.body))).toEqual({ puedeConfirmarPagos: true })
   })
 
@@ -54,7 +54,7 @@ describe('AdminUserFormModal: permiso de confirmar pagos', () => {
     fireEvent.click(check)
     fireEvent.submit(check.closest('form')!)
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
-    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit]
+    const [, init] = (f.mock.calls as unknown as Array<[string, RequestInit]>).find(([u]) => String(u).startsWith('/api/users/'))!
     expect(JSON.parse(String(init.body))).toEqual({ puedeConfirmarPagos: false })
   })
 

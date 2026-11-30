@@ -19,7 +19,7 @@ export async function GET(_request: NextRequest) {
       include: {
         precios: {
           where: { activo: true },
-          orderBy: { cantMin: 'asc' },
+          orderBy: [{ cantMin: 'asc' }, { canal: 'asc' }],
         },
       },
       orderBy: { codigo: 'asc' },

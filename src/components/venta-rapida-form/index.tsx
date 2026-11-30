@@ -13,6 +13,7 @@ import { DEFAULT_PRICES, PRODUCTO_INFO, getProductosForCanal } from '@/lib/price
 import { matchCliente } from '@/lib/cliente-search'
 import { usePriceSync } from '@/hooks/use-price-sync'
 import type { Cliente, Tier, VentaRapidaFormProps, VentaRapidaData, VentaRapidaItem } from './types'
+import { tramosDelCanal } from '@/lib/precios-rangos'
 
 export type { VentaRapidaFormProps, VentaRapidaData, Cliente }
 
@@ -91,8 +92,8 @@ export function VentaRapidaForm({ clientes, onSubmit }: VentaRapidaFormProps) {
 
   const getPrecioBase = (codigo: string): number => {
     if (preciosResueltos[codigo]) return preciosResueltos[codigo]
-    const tiers = tablaPrecios[codigo]
-    const hayTramo = !!tiers && tiers.length > 0
+    const tiers = tramosDelCanal(tablaPrecios[codigo], canal)
+    const hayTramo = tiers.length > 0
     let precio = hayTramo ? tiers[0].precio : (DEFAULT_PRICES[codigo] || 0)
     // El precio por volumen es final; solo el precio base lleva recargo (#493).
     if (canal === 'DOMICILIO' && !hayTramo) {

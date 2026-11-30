@@ -19,6 +19,7 @@ import { ROLES, CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { ensureConsumidorFinalCanonical, isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { logger } from '@/lib/logger'
+import { hayPrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio } from '@/lib/permiso-precios'
 import { uploadBase64Foto, isBase64Image } from '@/lib/storage'
 import { getConfigBool, getConfig } from '@/lib/config'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -116,6 +117,15 @@ export async function POST(request: NextRequest) {
       if (hasPrecioManual) {
         return apiError('Los repartidores no pueden modificar precios', 403)
       }
+    }
+    // #1057: un precio a mano solo lo pone quien tiene el permiso. Una venta que llega de la cola sin
+    // conexión ya ocurrió (el cliente ya pagó): no se descarta; se guarda sin la marca de autorización
+    // (`autorizadoPorAdmin=false`), las alertas la señalan y un titular la revisa o la corrige.
+    if (hayPrecioManual(items) && !(await usuarioPuedeModificarPrecios(authResult.user?.id))) {
+      const esReenvioOffline = request.headers.get('x-bambu-replay') === 'offline' || clasificacionTemporal !== 'NORMAL'
+      if (!esReenvioOffline) return respuestaSinPermisoPrecio()
+      incrementMetric('venta_libre_precio_manual_sin_permiso_count')
+      logger.warn({ userId: authResult.user?.id }, 'Venta libre con precio a mano sin permiso: guardada para revisión')
     }
     const pagosData = pagos || []
     const totalPagado = pagosData.reduce((sum, p) => sum + p.monto, 0)

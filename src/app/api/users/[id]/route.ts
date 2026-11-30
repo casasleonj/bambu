@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { resolverCambioTitularPrecios } from '@/lib/permiso-precios'
 import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -50,6 +51,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
         puedeAutorizarExcepcionCredito: true,
         puedeAutorizarReduccionComercial: true,
         puedeConfirmarPagos: true,
+        puedeModificarPrecios: true,
         createdAt: true,
         trabajador: { select: { id: true, nombre: true } },
       },
@@ -77,7 +79,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return apiError('Datos invalidos', 400, { formErrors: [parsed.error.issues.map(e => e.message).join(', ')] })
     }
 
-    const { username, rol, activo, password, nombre, apellido, puedeAutorizarExcepcionCredito, puedeAutorizarReduccionComercial, puedeConfirmarPagos } = parsed.data
+    const { username, rol, activo, password, nombre, apellido, puedeAutorizarExcepcionCredito, puedeAutorizarReduccionComercial, puedeConfirmarPagos, puedeModificarPrecios } = parsed.data
 
     // FIX F-27a/F-27b: read+check+update DENTRO de tx con optimistic lock.
     // Antes: findUnique (línea 58) + update directo. Dos races:
@@ -118,6 +120,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       if (puedeConfirmarPagos !== undefined) {
         data.puedeConfirmarPagos = puedeConfirmarPagos
       }
+      // #1057: se valida más abajo (quién puede darlo o quitarlo) antes de escribir.
+      if (puedeModificarPrecios !== undefined) {
+        data.puedeModificarPrecios = puedeModificarPrecios
+      }
 
       if (Object.keys(data).length === 0) {
         throw new Error('USER_NO_DATA')
@@ -126,7 +132,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // Read updatedAt para optimistic lock (+ estado actual para las reglas del autorizador)
       const existingTarget = await tx.user.findUnique({
         where: { id },
-        select: { updatedAt: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true },
+        select: { updatedAt: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true, puedeModificarPrecios: true },
       })
       if (!existingTarget) throw new Error('USER_NOT_FOUND')
 
@@ -166,6 +172,36 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         data.puedeConfirmarPagos = false
       }
 
+      // #1057: permiso «puede modificar precios». Solo lo da o quita quien ya lo tiene, nunca a sí
+      // mismo, solo a Admin/Asistente activos, y el sistema nunca queda sin un titular activo.
+      const cambiaPermisoPrecios = puedeModificarPrecios !== undefined && puedeModificarPrecios !== existingTarget.puedeModificarPrecios
+      const desactivaTitular = activo === false && existingTarget.activo && existingTarget.puedeModificarPrecios
+      if (cambiaPermisoPrecios || desactivaTitular) {
+        await acquireAdvisoryLockTx(tx, 'SECUENCIA', 'permiso-precios')
+        const actor = await tx.user.findUnique({ where: { id: adminId }, select: { activo: true, puedeModificarPrecios: true } })
+        const otrosTitulares = await tx.user.count({ where: { activo: true, puedeModificarPrecios: true, id: { not: id } } })
+        if (cambiaPermisoPrecios) {
+          if (puedeModificarPrecios === true && rolFinal !== 'ADMIN' && rolFinal !== 'ASISTENTE') {
+            throw new Error('PRECIOS_ROL_NO_PUEDE')
+          }
+          const r = resolverCambioTitularPrecios({
+            actorId: adminId,
+            actorEsTitular: !!actor && actor.activo && actor.puedeModificarPrecios,
+            destinoId: id,
+            destinoActivo: activo ?? existingTarget.activo,
+            destinoEraTitular: existingTarget.puedeModificarPrecios,
+            destinoSeraTitular: puedeModificarPrecios === true,
+            otrosTitularesActivos: otrosTitulares,
+          })
+          if (r.error) throw new Error(`PRECIOS_${r.error}`)
+          data.puedeModificarPrecios = puedeModificarPrecios
+        }
+        const seguiraTitularActivo = Boolean(data.puedeModificarPrecios ?? existingTarget.puedeModificarPrecios) && (activo ?? existingTarget.activo)
+        if (existingTarget.puedeModificarPrecios && existingTarget.activo && !seguiraTitularActivo && otrosTitulares === 0) {
+          throw new Error('PRECIOS_ULTIMO_TITULAR')
+        }
+      }
+
       // Update con condición sobre updatedAt
       const updateResult = await tx.user.updateMany({
         where: { id, updatedAt: existingTarget.updatedAt },
@@ -180,7 +216,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // Re-leer para devolver el estado final
       return tx.user.findUnique({
         where: { id },
-        select: { id: true, username: true, nombre: true, apellido: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true },
+        select: { id: true, username: true, nombre: true, apellido: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true, puedeModificarPrecios: true },
       })
     })
 
@@ -196,6 +232,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         puedeAutorizarExcepcionCredito: user.puedeAutorizarExcepcionCredito,
         puedeAutorizarReduccionComercial: user.puedeAutorizarReduccionComercial,
         puedeConfirmarPagos: user.puedeConfirmarPagos,
+        puedeModificarPrecios: user.puedeModificarPrecios,
       },
       usuarioId: adminId,
     }).catch(() => {})
@@ -222,6 +259,14 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       for (const codigo of ['ROL_NO_PUEDE_AUTORIZAR', 'ULTIMO_AUTORIZADOR'] as ErrorAutorizador[]) {
         if (error.message === `AUTORIZADOR_${codigo}`) return apiError(MENSAJES_AUTORIZADOR[codigo], 409)
       }
+      const preciosError: Record<string, [string, number]> = {
+        PRECIOS_ACTOR_NO_TITULAR: ['Solo quien ya tiene el permiso de modificar precios puede darlo o quitarlo.', 403],
+        PRECIOS_AUTOCONCESION: ['Nadie puede darse a sí mismo el permiso de modificar precios.', 403],
+        PRECIOS_ULTIMO_TITULAR: ['No se puede quitar el permiso, ni desactivar, a la última persona que puede modificar precios.', 409],
+        PRECIOS_DESTINO_INACTIVO: ['No se puede dar el permiso de modificar precios a un usuario inactivo.', 409],
+        PRECIOS_ROL_NO_PUEDE: ['Solo un Admin o un Asistente puede recibir el permiso de modificar precios.', 409],
+      }
+      if (preciosError[error.message]) return apiError(preciosError[error.message][0], preciosError[error.message][1])
       if (error.message === 'USER_MODIFICADO_POR_OTRO_USUARIO') {
         return apiError('El usuario fue modificado por otro admin. Recarga y vuelve a intentar.', 409)
       }

@@ -1,6 +1,8 @@
 export interface PrecioVolumen {
   id: string
   productoId: string
+  /** #1056: canal del rango. `AMBOS` = Punto y Domicilio. */
+  canal: 'AMBOS' | 'PUNTO' | 'DOMICILIO'
   cantMin: number
   cantMax: number | null
   precio: string | number

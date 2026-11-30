@@ -1204,6 +1204,7 @@ export const UserUpdateSchema = z.object({
   puedeAutorizarExcepcionCredito: z.boolean().optional(),
   puedeAutorizarReduccionComercial: z.boolean().optional(),
   puedeConfirmarPagos: z.boolean().optional(),
+  puedeModificarPrecios: z.boolean().optional(),
 })
 
 // ====================

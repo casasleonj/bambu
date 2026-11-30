@@ -1239,3 +1239,62 @@ describe('filtrarAlertasIgnoradas', () => {
     expect(out2[0].severidadMasAlta).toBe('BAJA')
   })
 })
+
+// #1056 — el precio mínimo respeta el canal del rango
+describe('findPrecioMinimo por canal (#1056)', () => {
+  const rows = [
+    { producto: 'PACA_AGUA', cantMin: 1, cantMax: 3, precioMinimo: 2700, canal: 'PUNTO' as const },
+    { producto: 'PACA_AGUA', cantMin: 1, cantMax: 3, precioMinimo: 2900, canal: 'DOMICILIO' as const },
+    { producto: 'PACA_AGUA', cantMin: 4, cantMax: null, precioMinimo: 2200, canal: 'AMBOS' as const },
+  ]
+  it('con canal conocido usa el rango de ese canal', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2, 'PUNTO')).toBe(2700)
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2, 'DOMICILIO')).toBe(2900)
+  })
+  it('un rango AMBOS aplica a cualquier canal', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 5, 'PUNTO')).toBe(2200)
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 5, 'DOMICILIO')).toBe(2200)
+  })
+  it('sin canal y con rangos por canal usa el mínimo más bajo (prudente)', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2)).toBe(2700)
+  })
+  it('un canal desconocido se trata como sin canal', () => {
+    expect(findPrecioMinimo(rows, 'PACA_AGUA', 2, 'OTRO')).toBe(2700)
+  })
+  it('sin restricción en alguno de los rangos posibles, no alerta', () => {
+    const r = [{ producto: 'PACA_AGUA', cantMin: 1, cantMax: 3, precioMinimo: null, canal: 'PUNTO' as const }, rows[1]]
+    expect(findPrecioMinimo(r, 'PACA_AGUA', 2)).toBeNull()
+  })
+  it('un canal sin rango propio ni AMBOS no alerta', () => {
+    expect(findPrecioMinimo([rows[0]], 'PACA_AGUA', 2, 'DOMICILIO')).toBeNull()
+  })
+})
+
+// #1057 (F3 de #1060) — alerta «precio a mano sin autorizar», solo desde la fecha de corte
+describe('PRECIO_MANUAL_SIN_AUTORIZAR', () => {
+  const item = (autorizado?: boolean, origen = 'manual') => ({ producto: 'PACA_AGUA', cantPedido: 5, precio: 2000, precioOrigen: origen, autorizadoPorAdmin: autorizado })
+  const alertasDe = (p: Partial<PedidoBase>) => calcularAlertas([makePedido({ clienteId: 'c1', ...p })]).flatMap((r) => r.alertas)
+
+  it('un precio a mano sin autorizar, desde la fecha de corte, alerta (ALTA) con el pedido', () => {
+    const a = alertasDe({ id: 'p1', fecha: '2026-12-02T15:00:00.000Z', items: [item(false)] }).filter((x) => x.tipo === 'PRECIO_MANUAL_SIN_AUTORIZAR')
+    expect(a).toHaveLength(1)
+    expect(a[0]).toMatchObject({ severidad: 'ALTA', pedidoId: 'p1' })
+  })
+
+  it('un precio a mano YA autorizado por quien tiene el permiso no alerta', () => {
+    const a = alertasDe({ fecha: '2026-12-02T15:00:00.000Z', items: [item(true)] })
+    expect(a.some((x) => x.tipo === 'PRECIO_MANUAL_SIN_AUTORIZAR')).toBe(false)
+  })
+
+  it('los pedidos anteriores a la fecha de corte no alertan (no se llena de alertas viejas)', () => {
+    const a = alertasDe({ fecha: '2026-11-29T15:00:00.000Z', items: [item(false)] })
+    expect(a.some((x) => x.tipo === 'PRECIO_MANUAL_SIN_AUTORIZAR')).toBe(false)
+  })
+
+  it('un precio que no es a mano (tabla, tramo, especial) no alerta', () => {
+    for (const origen of ['base', 'volumen', 'cliente']) {
+      const a = alertasDe({ fecha: '2026-12-02T15:00:00.000Z', items: [item(false, origen)] })
+      expect(a.some((x) => x.tipo === 'PRECIO_MANUAL_SIN_AUTORIZAR')).toBe(false)
+    }
+  })
+})
