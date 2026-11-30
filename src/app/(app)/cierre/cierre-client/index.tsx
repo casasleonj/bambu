@@ -873,7 +873,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         {arqueoRestaurado && <ArqueoCaja key={`${fecha}:${usuarioArqueo ?? 'anon'}:${arqueoRevision}`} initialArqueo={arqueoData.arqueo} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onEdit={() => {
           arqueoConfirmadoRef.current = false
           setArqueoConfirmado(false)
-        }} onClose={() => {
+        }} onConfirm={() => {
           const latest = arqueoRef.current
           arqueoConfirmadoRef.current = true
           setArqueoConfirmado(true)
