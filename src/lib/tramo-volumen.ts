@@ -5,6 +5,8 @@ export interface TramoVolumen {
 
 export interface TramoConfig extends TramoVolumen {
   precio: number
+  /** #1056: canal del rango; ausente = `AMBOS`. */
+  canal?: 'AMBOS' | 'PUNTO' | 'DOMICILIO'
 }
 
 /**
@@ -21,10 +23,13 @@ export function resolverTramoVolumen(
   cantidad: number,
   precioGuardado: number,
   sobreCostoDomicilio = 0,
+  /** #1056: canal del pedido; solo cuentan los rangos de ese canal y los `AMBOS`. */
+  canal?: 'PUNTO' | 'DOMICILIO',
 ): TramoVolumen | null {
   const candidato = tramos
+    .filter((t) => !canal || (t.canal ?? 'AMBOS') === 'AMBOS' || t.canal === canal)
     .filter((t) => t.cantMin <= cantidad && (t.cantMax === null || t.cantMax >= cantidad))
-    .sort((a, b) => b.cantMin - a.cantMin)[0]
+    .sort((a, b) => b.cantMin - a.cantMin || Number((b.canal ?? 'AMBOS') !== 'AMBOS') - Number((a.canal ?? 'AMBOS') !== 'AMBOS'))[0]
   if (!candidato) return null
   // Desde #493 el precio por volumen es final; los pedidos anteriores lo guardaron
   // con el recargo sumado, así que se aceptan ambos.

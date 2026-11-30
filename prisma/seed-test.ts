@@ -13,7 +13,8 @@ async function main() {
 
   // 1. Usuarios
   const users = [
-    { username: 'admin', password: 'admin123', rol: RolUsuario.ADMIN, nombre: 'Administrador', apellido: 'Sistema' },
+    // #1057: el admin de prueba es el titular inicial del permiso de modificar precios.
+    { username: 'admin', password: 'admin123', rol: RolUsuario.ADMIN, nombre: 'Administrador', apellido: 'Sistema', puedeModificarPrecios: true },
     { username: 'asistente', password: 'asist123', rol: RolUsuario.ASISTENTE, nombre: 'Asistente', apellido: 'General' },
     { username: 'contador', password: 'cont123', rol: RolUsuario.CONTADOR, nombre: 'Contador', apellido: 'Principal' },
     { username: 'repartidor', password: 'rep123', rol: RolUsuario.REPARTIDOR, nombre: 'Repartidor', apellido: 'Movil' },
@@ -168,7 +169,7 @@ async function main() {
     const producto = await prisma.producto.findUnique({ where: { codigo: p.codigo } })
     if (!producto) continue
     await prisma.precioVolumen.upsert({
-      where: { productoId_cantMin: { productoId: producto.id, cantMin: p.cantMin } },
+      where: { productoId_canal_cantMin: { productoId: producto.id, canal: 'AMBOS', cantMin: p.cantMin } },
       update: { precio: p.precio, cantMax: p.cantMax },
       create: { productoId: producto.id, cantMin: p.cantMin, cantMax: p.cantMax, precio: p.precio },
     })

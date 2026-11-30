@@ -117,16 +117,6 @@ function toNumber(value: number | { toNumber: () => number } | null | undefined)
   return typeof value === 'number' ? value : value.toNumber()
 }
 
-/**
- * Precio enviado por el cierre solo cuenta si es un número finito mayor que 0.
- * Un campo vacío llega como `0` (la pantalla y la ruta convierten vacío/null en 0): tomarlo como
- * precio dejaba el pedido en $0 y la comisión en 0 (#487). `0`, negativos, NaN o ausentes
- * significan «sin corrección»: se conserva el precio del pedido.
- */
-function precioEnviado(valor: number | null | undefined): number | undefined {
-  return typeof valor === 'number' && Number.isFinite(valor) && valor > 0 ? valor : undefined
-}
-
 // N2, guard I-11 (docs/pedidos/AGUA_BAMBU_N2_ALS_v2.0.md §3.4bis): traduce las
 // columnas legacy per-producto (cXPed/cXEnt) al shape genérico que espera el
 // guard compartido con EntregarPedidoUseCase. `BOTELLON` suma Fab+Dom porque
@@ -306,7 +296,7 @@ export class ProcesarPedidoService {
       return this.procesarEntregaParcial(client, pedido, entProd, cuadre, userRole, userId, pedidosActualizados, metodosRequieren)
     }
 
-    // Resolve prices (frozen original prices, ADMIN override only)
+    // Resolve prices (frozen original prices)
     const preciosOriginales: PreciosPedido = {
       pacaAgua: toNumber(pedido.precioPacaAgua),
       pacaHielo: toNumber(pedido.precioPacaHielo),
@@ -316,16 +306,10 @@ export class ProcesarPedidoService {
       bolsaHielo: toNumber(pedido.precioBolsaHielo),
     }
 
-    const precios: PreciosPedido = (cuadre.preciosReales && userRole === 'ADMIN')
-      ? {
-          pacaAgua: precioEnviado(cuadre.preciosReales['pacaAgua']) ?? preciosOriginales.pacaAgua,
-          pacaHielo: precioEnviado(cuadre.preciosReales['pacaHielo']) ?? preciosOriginales.pacaHielo,
-          botellonFab: precioEnviado(cuadre.preciosReales['botellonFab']) ?? preciosOriginales.botellonFab,
-          botellonDom: precioEnviado(cuadre.preciosReales['botellonDom']) ?? preciosOriginales.botellonDom,
-          bolsaAgua: precioEnviado(cuadre.preciosReales['bolsaAgua']) ?? preciosOriginales.bolsaAgua,
-          bolsaHielo: precioEnviado(cuadre.preciosReales['bolsaHielo']) ?? preciosOriginales.bolsaHielo,
-        }
-      : preciosOriginales
+    // #1057 (F3 de #1060): el precio del cierre es de solo lectura para todos. Se usa SIEMPRE el
+    // precio congelado del pedido; `cuadre.preciosReales` se ignora (el cierre avisa si difería).
+    // Corregir un precio se hace desde el pedido, con el permiso por usuario (ADR-CIERRE-004).
+    const precios: PreciosPedido = preciosOriginales
 
     // Valor entregado EN ESTE cierre (comisión / totalVentas / auditoría de
     // precio). NO es la obligación económica del pedido — ver más abajo.
@@ -492,7 +476,7 @@ export class ProcesarPedidoService {
     pedido: PedidoRawInput,
     entProd: ProductosEntregados,
     cuadre: CerrarEmbarqueInput['pedidos'][number],
-    userRole: string | undefined,
+    _userRole: string | undefined,
     userId: string | undefined,
     pedidosActualizados: Array<{ id: string; estado: string }>,
     metodosRequieren?: string[],
@@ -565,18 +549,8 @@ export class ProcesarPedidoService {
     // `chk_pedido_estadopago_proyectado` fue diseñado para atrapar.
     const estadoPago = calcularEstadoPago(totalObligacionPed, nuevoTotalPagado, completo ? 'ENTREGADO' : 'PENDIENTE')
 
-    // ADMIN puede corregir precios congelados también en un cierre parcial;
-    // se persisten para el registro pero NO alteran `total` (PR-1).
-    const precios = (cuadre.preciosReales && userRole === 'ADMIN')
-      ? {
-          precioPacaAgua: precioEnviado(cuadre.preciosReales['pacaAgua']) ?? toNumber(pedido.precioPacaAgua),
-          precioPacaHielo: precioEnviado(cuadre.preciosReales['pacaHielo']) ?? toNumber(pedido.precioPacaHielo),
-          precioBotellonFab: precioEnviado(cuadre.preciosReales['botellonFab']) ?? toNumber(pedido.precioBotellonFab),
-          precioBotellonDom: precioEnviado(cuadre.preciosReales['botellonDom']) ?? toNumber(pedido.precioBotellonDom),
-          precioBolsaAgua: precioEnviado(cuadre.preciosReales['bolsaAgua']) ?? toNumber(pedido.precioBolsaAgua),
-          precioBolsaHielo: precioEnviado(cuadre.preciosReales['bolsaHielo']) ?? toNumber(pedido.precioBolsaHielo),
-        }
-      : {}
+    // #1057: el precio del cierre es de solo lectura; se usa el precio congelado del pedido.
+    const precios: Record<string, number | undefined> = {}
 
     const precioPorProducto: Record<string, number> = {
       PACA_AGUA: precios.precioPacaAgua ?? toNumber(pedido.precioPacaAgua),
@@ -696,13 +670,8 @@ export class ProcesarPedidoService {
       bolsaAgua: toNumber(pedido.precioBolsaAgua), bolsaHielo: toNumber(pedido.precioBolsaHielo),
     }, pedido, entProd)
 
-    // B-11 (revisión de PR-1A): un cambio de precio unitario con autoridad se
-    // audita también en la entrega PARCIAL (antes solo la rama COMPLETO lo hacía,
-    // aunque ambas persisten los precios corregidos). Solo antes/después; no se
-    // tocan `total`, saldos ni facturas (obligación económica intacta, PR-1).
-    const hayOverride = !!cuadre.preciosReales && userRole === 'ADMIN'
-    const aplicar = (clave: string, original: number): number =>
-      hayOverride ? (precioEnviado(cuadre.preciosReales?.[clave]) ?? original) : original
+    // B-11: ya no hay cambio de precio en el cierre (#1057); `logPrecioCierre` solo registra el valor
+    // entregado y no audita ningún antes/después porque los precios son los del pedido.
     const originales: PreciosPedido = {
       pacaAgua: toNumber(pedido.precioPacaAgua),
       pacaHielo: toNumber(pedido.precioPacaHielo),
@@ -711,15 +680,7 @@ export class ProcesarPedidoService {
       bolsaAgua: toNumber(pedido.precioBolsaAgua),
       bolsaHielo: toNumber(pedido.precioBolsaHielo),
     }
-    const aplicados: PreciosPedido = {
-      pacaAgua: aplicar('pacaAgua', originales.pacaAgua),
-      pacaHielo: aplicar('pacaHielo', originales.pacaHielo),
-      botellonFab: aplicar('botellonFab', originales.botellonFab),
-      botellonDom: aplicar('botellonDom', originales.botellonDom),
-      bolsaAgua: aplicar('bolsaAgua', originales.bolsaAgua),
-      bolsaHielo: aplicar('bolsaHielo', originales.bolsaHielo),
-    }
-    await this.logPrecioCierre(client, pedido, originales, aplicados, valorEntregadoEnCierre, userId)
+    await this.logPrecioCierre(client, pedido, originales, originales, valorEntregadoEnCierre, userId)
 
     return valorEntregadoEnCierre
   }

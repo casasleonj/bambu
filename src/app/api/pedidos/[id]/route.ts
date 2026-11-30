@@ -4,6 +4,7 @@ import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedi
 import { Prisma } from '@prisma/client'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
+import { hayPrecioManual, hayCambioDePrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { PedidoUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
 import { ROLES } from '@/lib/constants'
@@ -218,7 +219,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       const filas = await prisma.precioVolumen.findMany({
         where: { activo: true, producto: { codigo: { in: productosVolumen } } },
         select: {
-          cantMin: true, cantMax: true, precio: true,
+          cantMin: true, cantMax: true, precio: true, canal: true,
           producto: { select: { codigo: true, aplicaDomicilio: true, sobreCostoDomicilio: true } },
         },
       })
@@ -227,7 +228,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
           tramos: [],
           sobreCosto: dto.canal === 'DOMICILIO' && f.producto.aplicaDomicilio ? Number(f.producto.sobreCostoDomicilio) : 0,
         }
-        entrada.tramos.push({ cantMin: f.cantMin, cantMax: f.cantMax, precio: Number(f.precio) })
+        entrada.tramos.push({ cantMin: f.cantMin, cantMax: f.cantMax, precio: Number(f.precio), canal: f.canal as TramoConfig['canal'] })
         tramosPorProducto.set(f.producto.codigo, entrada)
       }
     }
@@ -236,7 +237,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       return {
         ...i,
         autorizadoPorAdmin: autorizadoPorProducto.get(i.producto) ?? false,
-        tramoVolumen: cfg ? resolverTramoVolumen(cfg.tramos, i.cantPedido, Number(i.precio), cfg.sobreCosto) : null,
+        tramoVolumen: cfg ? resolverTramoVolumen(cfg.tramos, i.cantPedido, Number(i.precio), cfg.sobreCosto, dto.canal === 'DOMICILIO' ? 'DOMICILIO' : dto.canal === 'PUNTO' ? 'PUNTO' : undefined) : null,
       }
     })
     // Dirección de texto efectiva (regla única pickDireccionTexto): el
@@ -334,6 +335,20 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return apiError('`estado` y `estadoEntrega` no coinciden.', 422, { code: 'CONFLICTO_ESTADO' })
     }
 
+    // #1057: poner o cambiar un precio a mano exige el permiso; reenviar el que el pedido ya tiene no.
+    let productosAutorizar: string[] = []
+    if (hayPrecioManual(parsed.data.items)) {
+      const { prisma } = await import('@/lib/prisma')
+      const actuales = await prisma.pedidoItem.findMany({ where: { pedidoId: id }, select: { producto: true, precio: true, precioOrigen: true } })
+      const hayCambio = hayCambioDePrecioManual(
+        parsed.data.items,
+        actuales.map((a) => ({ producto: a.producto, precio: Number(a.precio), precioOrigen: a.precioOrigen })),
+      )
+      if (hayCambio && !(await usuarioPuedeModificarPrecios(getUserFromSession(authResult).id))) return respuestaSinPermisoPrecio()
+      // quien tiene el permiso fija el precio: esa línea queda marcada como autorizada
+      if (hayCambio) productosAutorizar = (parsed.data.items ?? []).filter((i) => typeof i.precioManual === 'number' && i.precioManual > 0).map((i) => i.producto)
+    }
+
     const result = await actualizarPedidoUseCase.execute({
       pedidoId: id,
       items: parsed.data.items?.map(i => ({
@@ -361,6 +376,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // atómico. Ya no se audita post-commit acá (F3, review PR #147).
       casoId: casoId ?? undefined,
     })
+
+    if (productosAutorizar.length > 0) await marcarPreciosManualesAutorizados(id, getUserFromSession(authResult).id, productosAutorizar)
 
     if (!result.aplicado.sinCambios) publishRealtimeEvent('pedido.updated', id).catch(() => {})
 

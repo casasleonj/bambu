@@ -11,6 +11,7 @@ import { DEFAULT_PRICES, PRODUCTO_INFO, getProductosForCanal, type ProductoId } 
 import type { Tier } from '@/components/pedido-form/types'
 import { usePriceSync } from '@/hooks/use-price-sync'
 import { fetchResilient } from '@/lib/fetch-resilient'
+import { tramosDelCanal } from '@/lib/precios-rangos'
 
 export interface UseResolverPreciosOptions {
   canal: 'PUNTO' | 'DOMICILIO'
@@ -108,12 +109,12 @@ export function useResolverPrecios(options: UseResolverPreciosOptions) {
     if (preciosResueltos[info.codigo] && preciosResueltos[info.codigo] > 0) {
       return preciosResueltos[info.codigo]
     }
-    const tiers = tablaPrecios[info.codigo]
-    if (tiers && tiers.length > 0) {
+    const tiers = tramosDelCanal(tablaPrecios[info.codigo], canal)
+    if (tiers.length > 0) {
       return tiers[0].precio
     }
     return preciosBase[info.codigo] || DEFAULT_PRICES[info.codigo] || 0
-  }, [preciosResueltos, tablaPrecios, preciosBase])
+  }, [preciosResueltos, tablaPrecios, preciosBase, canal])
 
   const getEffectivePrice = useCallback((codigo: string, preciosManuales: Record<string, number>): number => {
     if (preciosManuales[codigo] !== undefined) return preciosManuales[codigo]
@@ -137,8 +138,8 @@ export function useResolverPrecios(options: UseResolverPreciosOptions) {
   }
 
   const getActiveTier = (codigo: string, cant: number): Tier | undefined => {
-    const tiers = tablaPrecios[codigo]
-    if (!tiers) return undefined
+    const tiers = tramosDelCanal(tablaPrecios[codigo], canal)
+    if (tiers.length === 0) return undefined
     return tiers.find(t => cant >= t.cantMin && (t.cantMax === null || cant <= t.cantMax))
   }
 

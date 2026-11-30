@@ -3,6 +3,8 @@ import { Modal } from '@/components/modal'
 import type { AdminUser } from './types'
 import { rolPuedeAutorizar, MENSAJES_AUTORIZADOR } from '@/lib/autorizador-credito'
 import { rolPuedeConfirmarPagos } from '@/lib/confirmador-roles'
+import { useConfirm } from '@/components/confirm-modal'
+import { usePuedeModificarPrecios } from '@/hooks/use-puede-modificar-precios'
 
 const ROL_OPTIONS = ['ADMIN', 'ASISTENTE', 'CONTADOR', 'REPARTIDOR', 'SELLADOR']
 const ROL_LABELS: Record<string, string> = {
@@ -36,6 +38,10 @@ export function AdminUserFormModal({
   const [puedeAutorizar, setPuedeAutorizar] = useState(false)
   const [puedeAutorizarReduccion, setPuedeAutorizarReduccion] = useState(false)
   const [puedeConfirmar, setPuedeConfirmar] = useState(false)
+  const [puedeModificarPrecios, setPuedeModificarPrecios] = useState(false)
+  // #1057: solo quien ya tiene el permiso de precios puede darlo o quitarlo (el servidor lo vuelve a exigir).
+  const quienMiraPuede = usePuedeModificarPrecios()
+  const { confirm, modal: confirmModal } = useConfirm()
   const [password, setPassword] = useState('')
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -58,6 +64,7 @@ export function AdminUserFormModal({
       setPuedeAutorizar(false)
       setPuedeAutorizarReduccion(false)
       setPuedeConfirmar(false)
+      setPuedeModificarPrecios(false)
       setPassword('')
     } else {
       setIsCreate(false)
@@ -69,6 +76,7 @@ export function AdminUserFormModal({
       setPuedeAutorizar(user.puedeAutorizarExcepcionCredito === true)
       setPuedeAutorizarReduccion(user.puedeAutorizarReduccionComercial === true)
       setPuedeConfirmar(user.puedeConfirmarPagos === true)
+      setPuedeModificarPrecios(user.puedeModificarPrecios === true)
       setPassword('')
     }
     setFormError('')
@@ -124,6 +132,22 @@ export function AdminUserFormModal({
         if (confirmarFinal !== (user!.puedeConfirmarPagos === true) && rolPuedeConfirmarPagos(rol)) {
           body.puedeConfirmarPagos = confirmarFinal
         }
+        const rolRecibePrecios = rol === 'ADMIN' || rol === 'ASISTENTE'
+        const preciosFinal = rolRecibePrecios && puedeModificarPrecios
+        if (preciosFinal !== (user!.puedeModificarPrecios === true)) {
+          const ok = await confirm({
+            title: preciosFinal ? '¿Dar el permiso de modificar precios?' : '¿Quitar el permiso de modificar precios?',
+            message: preciosFinal
+              ? 'Esta persona podrá poner y corregir precios a mano. Queda registrado quién lo dio y cuándo.'
+              : 'Esta persona ya no podrá poner ni corregir precios a mano. Queda registrado quién lo quitó y cuándo.',
+            confirmLabel: preciosFinal ? 'Dar permiso' : 'Quitar permiso',
+          })
+          if (!ok) {
+            setSubmitting(false)
+            return
+          }
+          body.puedeModificarPrecios = preciosFinal
+        }
         if (password) body.password = password
 
         if (Object.keys(body).length === 0) {
@@ -153,6 +177,7 @@ export function AdminUserFormModal({
   }
 
   return (
+    <>
     <Modal open={open} onClose={onClose} className="bg-white rounded-xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
       <h2 className="text-xl font-bold mb-4">{isCreate ? 'Nuevo Usuario' : 'Editar Usuario'}</h2>
       {formError && (
@@ -284,6 +309,29 @@ export function AdminUserFormModal({
             )}
           </div>
         )}
+        {!isCreate && (
+          <div data-testid="bloque-modifica-precios" className="space-y-1">
+            <div className="flex items-center gap-2">
+              <input
+                id="user-modifica-precios"
+                data-testid="check-modifica-precios"
+                type="checkbox"
+                checked={(rol === 'ADMIN' || rol === 'ASISTENTE') && puedeModificarPrecios}
+                disabled={!quienMiraPuede || !(rol === 'ADMIN' || rol === 'ASISTENTE')}
+                onChange={(e) => setPuedeModificarPrecios(e.target.checked)}
+                className="h-4 w-4 text-blue-600 border-gray-300 rounded"
+              />
+              <label htmlFor="user-modifica-precios" className="text-sm font-medium text-gray-700">
+                Puede modificar precios
+              </label>
+            </div>
+            <p className="text-xs text-gray-500">
+              {rol === 'ADMIN' || rol === 'ASISTENTE'
+                ? 'Pone o corrige precios a mano. Solo quien ya lo tiene puede darlo o quitarlo.'
+                : 'Solo un Admin o un Asistente puede recibirlo.'}
+            </p>
+          </div>
+        )}
         {!isCreate && !rolPuedeAutorizar(rol) && user?.puedeAutorizarExcepcionCredito && (
           <p data-testid="aviso-quita-permiso" className="text-xs text-amber-700">
             Con este rol se quita el permiso de autorizar excepciones de crédito.
@@ -342,5 +390,7 @@ export function AdminUserFormModal({
         </div>
       </form>
     </Modal>
+    {confirmModal}
+    </>
   )
 }

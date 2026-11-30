@@ -59,6 +59,7 @@ const TIPO_LABELS: Record<string, string> = {
   CLIENTE_NO_VERIFICADO: 'Cliente no verificado',
   MULTIPLES_PEDIDOS_RAPIDO: 'Pedidos muy seguidos',
   CAMBIO_PRECIO_BRUSCO: 'Cambio de precio brusco',
+  PRECIO_MANUAL_SIN_AUTORIZAR: 'Precio a mano sin autorizar',
 }
 
 function getSolucionesFiltradas(tipo: AlertaTipo, ctx?: ContextData): string[] {

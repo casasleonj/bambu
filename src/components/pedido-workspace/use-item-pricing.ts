@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_PRICES } from '@/lib/prices'
 import type { Tier } from '@/components/pedido-form-unified/types'
+import { tramosDelCanal } from '@/lib/precios-rangos'
 
 export interface ProductoConfig {
   codigo: string
@@ -54,8 +55,8 @@ export function useItemPricing(): ItemPricingData {
   }, [])
 
   const precioBaseFor = (codigo: string, canal: 'PUNTO' | 'DOMICILIO'): number => {
-    const tiers = tabla[codigo]
-    const hayTramo = !!tiers && tiers.length > 0
+    const tiers = tramosDelCanal(tabla[codigo], canal)
+    const hayTramo = tiers.length > 0
     let precio = hayTramo ? tiers[0].precio : (DEFAULT_PRICES[codigo] || 0)
     // El precio por volumen es final; solo el precio base lleva recargo (#493).
     if (canal === 'DOMICILIO' && !hayTramo) {

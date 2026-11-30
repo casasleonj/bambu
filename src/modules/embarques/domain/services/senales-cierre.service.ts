@@ -23,6 +23,7 @@ export type CodigoSenal =
   | 'CAMBIO_A_CLIENTE_SIN_PEDIDO'
   | 'CAMBIO_SIN_DESTINO'
   | 'PEDIDO_CORREGIDO_A_LA_BAJA'
+  | 'PRECIO_CIERRE_IGNORADO'
 
 export interface SenalCierre {
   codigo: CodigoSenal
@@ -37,6 +38,36 @@ export interface VentaLibreResumen {
   unidades: Record<string, number>
 }
 
+type PreciosPedido = {
+  precioPacaAgua: unknown; precioPacaHielo: unknown; precioBotellonFab: unknown
+  precioBotellonDom: unknown; precioBolsaAgua: unknown; precioBolsaHielo: unknown
+}
+
+/**
+ * #1057: números de los pedidos cuyo precio escrito en el cierre difiere del precio del pedido.
+ * El cierre ya no aplica precios (solo lectura); esto sirve únicamente para avisar.
+ */
+export function preciosIgnoradosDelCierre(
+  cuadres: ReadonlyArray<{ pedidoId: string; preciosReales?: Record<string, number> | null }>,
+  pedidos: ReadonlyArray<PreciosPedido & { id: string; numero: number }>,
+): number[] {
+  const numeros: number[] = []
+  for (const c of cuadres) {
+    const p = pedidos.find((x) => x.id === c.pedidoId)
+    if (!p || !c.preciosReales) continue
+    const actuales: Record<string, unknown> = {
+      pacaAgua: p.precioPacaAgua, pacaHielo: p.precioPacaHielo, botellonFab: p.precioBotellonFab,
+      botellonDom: p.precioBotellonDom, bolsaAgua: p.precioBolsaAgua, bolsaHielo: p.precioBolsaHielo,
+    }
+    const difiere = Object.entries(actuales).some(([clave, actual]) => {
+      const v = c.preciosReales?.[clave]
+      return typeof v === 'number' && Number.isFinite(v) && v > 0 && Math.abs(v - Number(actual)) > 0.005
+    })
+    if (difiere) numeros.push(p.numero)
+  }
+  return numeros
+}
+
 export function calcularSenales(args: {
   /** Discrepancia firmada por producto (>0 faltante, <0 sobrante), con todas las ventas incluidas. */
   discrepanciasPorProducto: Array<{ producto: string; discrepancia: number }>
@@ -49,6 +80,8 @@ export function calcularSenales(args: {
   cambios?: { aClienteSinPedido: number; sinDestino: number }
   /** #712: pedidos del embarque cuyo total bajó (reducción o precio) después de la salida. */
   correccionesALaBaja?: { pedidos: number; monto: number }
+  /** #1057: números de los pedidos cuyo precio escrito en el cierre no se aplicó (el cierre es de solo lectura). */
+  preciosIgnorados?: number[]
 }): SenalCierre[] {
   const senales: SenalCierre[] = []
 
@@ -114,6 +147,16 @@ export function calcularSenales(args: {
       mensaje:
         `${pedidos} pedido(s) bajaron su total en $${monto.toLocaleString('es-CO')} después de que el embarque salió ` +
         '(reducción comercial o corrección de precio). Revisa que el cobro y la mercancía cuadren con eso.',
+    })
+  }
+
+  // 5. Precio escrito en el cierre que no se aplicó (#1057, F3 de #1060).
+  if (args.preciosIgnorados && args.preciosIgnorados.length > 0) {
+    senales.push({
+      codigo: 'PRECIO_CIERRE_IGNORADO',
+      mensaje:
+        `Se usó el precio del pedido en ${args.preciosIgnorados.map((n) => `#${n}`).join(', ')}: el precio escrito en el cierre no se aplicó. ` +
+        'Si el precio estaba mal, corrígelo en el pedido (solo quien tiene el permiso) y vuelve a cerrar.',
     })
   }
 
