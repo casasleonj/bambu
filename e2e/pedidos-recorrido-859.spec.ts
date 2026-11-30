@@ -268,7 +268,13 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       if (entrada === 'teclado') {
         await origen.focus()
         await page.keyboard.press('Space')
+        await expect(origen).toHaveAttribute('aria-pressed', 'true')
         await page.keyboard.press('ArrowUp')
+        await expect.poll(async () => {
+          const a = await origen.boundingBox()
+          const d = await destino.boundingBox()
+          return !!a && !!d && a.y < d.y
+        }).toBe(true)
         await page.keyboard.press('Space')
       } else {
         const a = (await origen.boundingBox())!
