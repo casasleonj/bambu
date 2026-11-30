@@ -207,7 +207,7 @@ export function ConsultaPedidosHub(props: Props) {
     lectura: lectura
       ? { filtros: lectura.filtros, total: lectura.datos.total }
       : null,
-    cambiando,
+    cambiando: cambiando && !conservandoRecorrido,
     hayError: !!error,
     filasVisibles: filas.length,
     filtrosPrevios:
@@ -356,7 +356,7 @@ export function ConsultaPedidosHub(props: Props) {
                 counts={props.counts}
                 loading={!hayDatos && pendiente}
                 refetching={hayDatos && pendiente}
-                error={error}
+                error={conservandoRecorrido ? null : error}
                 userRole={props.userRole}
                 onAccion={props.onAccion}
                 onNuevaOperacion={props.onNuevaOperacion}
