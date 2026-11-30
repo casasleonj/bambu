@@ -55,3 +55,6 @@
 
 # #1056 F2: canal por rango de precio (CHECK), índice único nuevo y diario de versiones con triggers
 20261129_precio_volumen_canal_1056
+
+# #1060 F4a: pedidoId opcional en ResponsibilityCase (índice único tipo+pedido)
+20261201_responsibility_case_pedido_1060
