@@ -266,28 +266,30 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await origen.scrollIntoViewIfNeeded()
       await expect(destino).toBeVisible()
       if (entrada === 'teclado') {
-        // #1022: este caso sólo tiene sentido si el arrastre por teclado arranca. En su forma
-        // anterior exigía `aria-pressed=true` y fallaba en TODOS los intentos —el botón nunca
-        // llega a ese estado (verificado también fuera del CI, con un diagnóstico directo), así
-        // que la causa real del rojo no era la carga de la base sino un requisito no cumplido.
-        // Se comprueba primero si el asa entra en modo arrastre; si no, se falla de inmediato
-        // con un mensaje que dice qué falta, en vez de dejar que el timeout de geometría dé un
-        // veredicto engañoso.
+        // #1022: se comprueba primero que el asa entre en modo arrastre. Si no, se falla de
+        // inmediato con un mensaje que dice qué falta, en vez de dejar que el timeout de
+        // geometría dé un veredicto engañoso.
         await origen.focus()
         await page.keyboard.press('Space')
         await expect(origen, 'el asa no entra en modo arrastre con Space: el arrastre por teclado no arranca')
           .toHaveAttribute('aria-pressed', 'true')
-        // dnd-kit resuelve el destino con sortableKeyboardCoordinates, que depende de los rects
-        // medidos de los droppables. Reintentar es seguro y auto-limitado: al llegar arriba,
+        // Cada ArrowUp mueve UNA posición (verificado: con 10 pulsaciones el último barrio llegó
+        // al primero). Suponer que un solo ArrowUp basta equivale a suponer que los dos barrios
+        // del fixture quedan adyacentes, y eso NO se cumple en la base compartida del CI: otras
+        // pruebas dejan sus barrios y la distancia entre Centro y Villa Nueva crece (medido con
+        // 12 barrios: 11 posiciones, y el caso fallaba de forma reproducible). Mientras estén
+        // más lejos, el rojo es azaroso y, en `main`, congela el alias de producción (#1022).
+        // Se pulsa hasta que se mueva, con tope igual al número de barrios: al llegar arriba,
         // dnd-kit ignora las pulsaciones restantes, así que el orden no puede pasarse de largo.
         const villaSobreCentro = async () => {
           const a = await origen.boundingBox()
           const d = await destino.boundingBox()
           return !!a && !!d && a.y < d.y
         }
-        for (let intento = 0; intento < 6 && !(await villaSobreCentro()); intento++) {
+        const maximo = await page.locator('button[aria-label^="Arrastrar barrio"]').count()
+        for (let intento = 0; intento < maximo && !(await villaSobreCentro()); intento++) {
           await page.keyboard.press('ArrowUp')
-          await page.waitForTimeout(150)
+          await page.waitForTimeout(100)
         }
         await expect.poll(villaSobreCentro, { timeout: 10_000 }).toBe(true)
         await page.keyboard.press('Space')
