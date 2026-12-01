@@ -46,13 +46,13 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#
 <div class="pagos"><span class="pill">Pagado en efectivo</span><span class="pill">Transferencia</span><span class="pill">Pago parcial</span></div>
 <div class="nota">Igual que hoy. No se toca.</div></div>
 
-<div class="marco pc"><div class="etq">B · Al abrir, sin comprador todavía</div>
+<div class="marco pc"><div class="etq">B · Al abrir, sin comprador (Domicilio elegido; la tabla ya cargó) — REVISADO tras #1105</div>
 <div class="grid">
-<div class="item"><div class="t"><span>Paca de Agua</span><span class="m">—</span></div></div>
-<div class="item"><div class="t"><span>Paca de Hielo</span><span class="m">—</span></div></div>
-<div class="item"><div class="t"><span>Botellón 20LT</span><span class="m">—</span></div></div>
-<div class="item"><div class="t"><span>Bolsa de Agua</span><span class="m">—</span></div></div></div>
-<div class="nota">«—» en lugar de «$0». Aparece el precio en cuanto hay comprador y cantidad. Sin textos nuevos.</div></div>
+<div class="item"><div class="t"><span>Paca de Agua</span><span>$3.000</span></div></div>
+<div class="item"><div class="t"><span>Paca de Hielo</span><span>precio de tabla</span></div></div>
+<div class="item"><div class="t"><span>Botellón 20LT</span><span>precio de tabla</span></div></div>
+<div class="item"><div class="t"><span>Bolsa de Agua</span><span>precio de tabla</span></div></div></div>
+<div class="nota"><b>Revisado:</b> desde #1105 el precio sin comprador ya sale de la tabla del canal (Domicilio $3.000 · Punto $2.800), no «$0». «—» queda solo mientras la tabla no ha cargado o no tiene precio para ese producto.</div></div>
 </div>
 <div class="fila" style="margin-top:16px">
 <div class="marco pc"><div class="etq">C · Con cantidades y sin precios (tabla o cotización caídas)</div>
@@ -70,9 +70,9 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#
 
 <h2>3 · Después · móvil (390 × 844)</h2>
 <div class="fila">
-<div class="marco tel"><div class="etq">B · sin comprador</div>
-<div class="item"><div class="t"><span>Paca de Agua</span><span class="m">—</span></div></div>
-<div class="item"><div class="t"><span>Paca de Hielo</span><span class="m">—</span></div></div></div>
+<div class="marco tel"><div class="etq">B · sin comprador (tabla cargada)</div>
+<div class="item"><div class="t"><span>Paca de Agua</span><span>$3.000</span></div></div>
+<div class="item"><div class="t"><span>Paca de Hielo</span><span>precio de tabla</span></div></div></div>
 <div class="marco tel"><div class="etq">C · sin precios</div>
 <div class="item"><div class="t"><span>Paca de Agua</span><span class="m">—</span></div><div class="m"><span class="qty">3</span> · precio al confirmar</div></div>
 <div class="tot"><span>Total</span><span class="m" style="font-size:12px">Al confirmar</span></div>
@@ -94,7 +94,7 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#
 
 <h2>5 · Qué necesito que decidas</h2>
 <ul>
-<li><b>«—» en lugar de «$0» al abrir (estado B):</b> recomendado. Es un cambio pequeño y se ve siempre, no solo cuando algo falla.</li>
+<li><b>Estado B (revisado):</b> con la tabla cargada se muestra el precio real del canal (ya entregado en #1105); «—» solo si la tabla no cargó. Así «$0» nunca aparece como precio.</li>
 <li><b>Sin precio (estado C):</b> «Se calcula al confirmar» y «Crear pedido» activo (recomendado, porque la app debe poder vender sin red). <i>Alternativa:</i> bloquear «Crear» hasta que haya precio.</li>
 <li><b>Pago completo sin precio:</b> no se toca (V2 lo completa cuando llega el total). <i>Por comprobar antes de implementar:</i> qué pasa si se crea el pedido sin conexión con esa marca puesta; si resulta ser un problema, se te presentará como decisión aparte.</li>
 </ul>
