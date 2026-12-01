@@ -80,3 +80,28 @@ describe('#1104 · formulario sin comprador', () => {
     await waitFor(() => expect(textoCalculo()).toMatch(/10[.,]000/))
   })
 })
+
+/** #1075 — sin tabla de precios (carga caída) no se muestra «$0»: «—» y «Se calcula al confirmar». */
+describe('#1075 · sin precio disponible', () => {
+  it('con la tabla caída: la línea y el total no inventan $0', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/api/precios/tabla')) return { ok: false, status: 500, json: async () => ({ success: false }) }
+      if (url.includes('/api/productos/configs')) return { ok: true, json: async () => ({ success: true, productos: [] }) }
+      return { ok: true, json: async () => ({ success: true, data: [] }) }
+    }))
+    render(<PedidosWorkspace clientes={[]} onSubmit={vi.fn()} />)
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/precios/tabla'))
+    fireEvent.click(screen.getByTestId('workspace-inc-PACA_AGUA'))
+    fireEvent.click(screen.getByTestId('workspace-inc-PACA_AGUA'))
+    await waitFor(() => expect(screen.getByTestId('resumen-total-pendiente').textContent).toBe('Se calcula al confirmar'))
+    expect(textoCalculo()).not.toContain('$0,00')
+    expect(operacion().textContent).not.toMatch(/\$\s?0(?![.,\d])/)
+  })
+
+  it('con la tabla cargada y sin cantidades se ve el precio del canal, no $0', async () => {
+    render(<PedidosWorkspace clientes={[]} onSubmit={vi.fn()} />)
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/precios/tabla'))
+    await waitFor(() => expect(operacion().textContent).toMatch(/3[.,]000/))
+    expect(operacion().textContent).not.toMatch(/\$\s?0(?![.,\d])/)
+  })
+})
