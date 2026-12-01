@@ -3,7 +3,7 @@
 // REVERSION, recalcula Factura + Pedido, y (tipo NO_RECIBIDO) abre un
 // ResponsibilityCase. Append-only: el Abono original nunca se toca.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, uniqueId, numeroUnico } from './setup'
 
 // Holder mutable: el id real del admin se resuelve en beforeAll (FK real a User).
 const authUser: { id: string; role: string } = { id: 'placeholder', role: 'ADMIN' }
@@ -42,7 +42,7 @@ async function seedAbono(monto: number, opts?: { estadoEntrega?: string; total?:
   })
   const factura = await testPrisma.factura.create({
     data: {
-      numero: `FAC-${uniqueId('f').slice(0, 8)}`,
+      numero: numeroUnico('FAC'),
       clienteId: cliente.id,
       pedidoId: pedido.id,
       subtotal: total,
@@ -54,7 +54,7 @@ async function seedAbono(monto: number, opts?: { estadoEntrega?: string; total?:
   })
   const abono = await testPrisma.abono.create({
     data: {
-      numero: `ABO-${uniqueId('a').slice(0, 8)}`,
+      numero: numeroUnico('ABO'),
       facturaId: factura.id,
       clienteId: cliente.id,
       pedidoId: pedido.id,

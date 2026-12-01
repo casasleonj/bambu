@@ -4,7 +4,7 @@
 // PAGADA y el pedido seguía PENDIENTE (y seguía contando como fiado).
 // Se ejecuta el route real contra Postgres.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, numeroUnico } from './setup'
 
 const authUser: { id: string; role: string } = { id: 'placeholder', role: 'ADMIN' }
 vi.mock('@/lib/auth-check', () => ({
@@ -40,7 +40,7 @@ async function seedFiado(total: number) {
   })
   const factura = await testPrisma.factura.create({
     data: {
-      numero: `FAC-${uniqueId('f').slice(0, 8)}`,
+      numero: numeroUnico('FAC'),
       clienteId: cliente.id,
       pedidoId: pedido.id,
       subtotal: total,

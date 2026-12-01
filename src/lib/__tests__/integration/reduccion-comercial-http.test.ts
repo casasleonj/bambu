@@ -14,7 +14,7 @@ vi.mock('@/lib/realtime', () => ({ publishRealtimeEvent: vi.fn().mockResolvedVal
 vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefined) }))
 
-import { testPrisma, resetAndSeed, disconnect, getSeededCliente, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, getSeededCliente, uniqueId, numeroUnico } from './setup'
 import { POST as reducir } from '@/app/api/pedidos/[id]/reducir-pedido/route'
 import { GET as listar } from '@/app/api/pedidos/[id]/reducciones-comerciales/route'
 import { PATCH as resolverRuta } from '@/app/api/pedidos/reducciones-comerciales/[id]/route'
@@ -39,7 +39,7 @@ async function crearPedido() {
     },
   })
   await testPrisma.factura.create({
-    data: { numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId, pedidoId: p.id, subtotal: 50000, total: 50000, saldo: 50000, estado: 'EMITIDA' },
+    data: { numero: numeroUnico('FAC'), clienteId, pedidoId: p.id, subtotal: 50000, total: 50000, saldo: 50000, estado: 'EMITIDA' },
   })
   return p.id
 }

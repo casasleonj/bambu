@@ -1,6 +1,6 @@
 // @tests #796 / ADR-CORRECCION-MONETARIA-002 — corregir un Pago que no tiene Abono (PostgreSQL real)
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, uniqueId, numeroUnico } from './setup'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { resumirAbonosDelDia } from '@/lib/cobro-cartera'
 import { verificarIntegridad } from '@/lib/integridad/verificar'
@@ -41,11 +41,11 @@ describe('#796 · POST /api/pagos/[id]/corregir', () => {
     // Un pedido anulado o cancelado tiene totalPagado 0 (su flujo ya emitió la reversión) aunque sus Pago sigan existiendo.
     const cerrado = ['ANULADO', 'CANCELADO'].includes(o.estadoEntrega ?? '')
     const pedido = await testPrisma.pedido.create({ data: { clienteId: c.id, canal: 'DOMICILIO', total: 46000, totalPagado: cerrado ? 0 : 35000, saldo: cerrado ? 0 : 11000, estadoEntrega: estado, estado, estadoPago: cerrado ? 'ANULADO' : 'PARCIAL' } })
-    const factura = o.sinFactura ? null : await testPrisma.factura.create({ data: { numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId: c.id, pedidoId: pedido.id, subtotal: 46000, total: 46000, saldo: 11000, montoPagado: 35000, estado: 'PARCIAL' } })
+    const factura = o.sinFactura ? null : await testPrisma.factura.create({ data: { numero: numeroUnico('FAC'), clienteId: c.id, pedidoId: pedido.id, subtotal: 46000, total: 46000, saldo: 11000, montoPagado: 35000, estado: 'PARCIAL' } })
     const efectivo = await testPrisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'EFECTIVO', monto: 20000, confirmacion: 'CONFIRMADO' } })
     const nequi = await testPrisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'NEQUI', monto: 15000, confirmacion: 'REPORTADO' } })
     if (o.conEspejo && factura) {
-      await testPrisma.abono.create({ data: { numero: `ABO-${uniqueId('a').slice(0, 8)}`, facturaId: factura.id, clienteId: c.id, pedidoId: pedido.id, monto: 15000, metodoPago: 'NEQUI', origenCobro: 'ESPEJO_PAGO', pagoOrigenId: nequi.id } })
+      await testPrisma.abono.create({ data: { numero: numeroUnico('ABO'), facturaId: factura.id, clienteId: c.id, pedidoId: pedido.id, monto: 15000, metodoPago: 'NEQUI', origenCobro: 'ESPEJO_PAGO', pagoOrigenId: nequi.id } })
     }
     return { c, pedido, factura, efectivo, nequi }
   }
