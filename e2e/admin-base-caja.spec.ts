@@ -37,9 +37,9 @@ test.describe('Admin - Base de caja', () => {
     await expect(page).toHaveURL(/\/(dashboard|reportes)/)
   })
 
-  test('el modal pre-llena con la base global configurada', async ({ browser }) => {
-    // Use a dedicated context so the init script from skipBaseCaja does not
-    // re-seed localStorage on every navigation in the fresh context below.
+  test('el modal NO pre-llena ningún valor por defecto, aunque exista una base global configurada (#1099)', async ({ browser }) => {
+    // Decisión del PO (1-dic-2026): la persona debe contar el efectivo y escribirlo; reemplaza el
+    // antiguo comportamiento de pre-llenar con la base global. El ajuste global sigue existiendo.
     const adminContext = await browser.newContext()
     const adminPage = await adminContext.newPage()
     await adminPage.goto(`${BASE}/login`)
@@ -56,11 +56,11 @@ test.describe('Admin - Base de caja', () => {
 
     const input = freshPage.locator('#base-dia-input')
     await expect(input).toBeVisible({ timeout: 10000 })
-    await expect(input).toHaveValue('77777')
-
+    await expect(input).toHaveValue('')
     const submitBtn = freshPage.locator('button[type="submit"]').filter({ hasText: /Continuar|Guardar/ })
-    await submitBtn.click()
-    await expect(input).not.toBeVisible({ timeout: 5000 })
+    await expect(submitBtn).toBeDisabled()
+    // El ADMIN conserva «Ahora no».
+    await expect(freshPage.getByTestId('base-caja-modal-skip')).toBeVisible()
 
     await adminContext.close()
     await freshContext.close()
