@@ -15,7 +15,7 @@ import { logger } from '@/lib/logger'
 export async function GET(_request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const permCheck = await requirePermission('view:productos', authResult)
+  const permCheck = await requirePermission('view:pedidos', authResult)
   if (permCheck instanceof Response) return permCheck
 
   try {

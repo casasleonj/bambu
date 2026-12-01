@@ -310,4 +310,38 @@ test.describe('#859 Recorrido temporal por barrios', () => {
     })
   }
 
+  test('#1067 conserva barrios durante reordenaciones consecutivas con red lenta', async ({page}) => {
+    await page.setViewportSize({width:390,height:844})
+    const centro = 'b:' + await generarPedidoEnBarrio('Centro')
+    const villa = 'b:' + await generarPedidoEnBarrio('Villa Nueva')
+    await loginAs(page,'admin')
+    await goto(page,'/pedidos?all=true&agrupar=barrio&pageSize=25')
+    const app = appMain(page)
+    await app.getByTestId('recorrido-toggle').click()
+    const a = app.getByTestId('recorrido-posicion-' + centro)
+    const b = app.getByTestId('recorrido-posicion-' + villa)
+    await expect(a).toBeVisible()
+    await expect(b).toBeVisible()
+    await expect(app.getByTestId('grupo-barrio-' + centro).getByTestId('recorrido-posicion-' + centro)).toBeVisible()
+    await expect(app.getByRole('button',{name:/^(Subir|Bajar) /})).toHaveCount(0)
+    await app.getByTestId('grupo-barrio-toggle-' + centro).click()
+    await page.route('**/api/pedidos/consulta?**', async route => {
+      await new Promise(resolve => setTimeout(resolve, 1800))
+      await route.continue().catch(() => {})
+    })
+    const primero = (await a.inputValue()) === '1' ? b : a
+    const segundo = primero === a ? b : a
+    await primero.selectOption('1')
+    await expect(primero).toHaveValue('1',{timeout:1000})
+    await expect(segundo).toBeVisible({timeout:1000})
+    await segundo.selectOption('1')
+    await expect(segundo).toHaveValue('1',{timeout:1000})
+    await expect(primero).toBeVisible()
+    await expect(app.getByTestId('grupo-barrio-toggle-' + centro)).toHaveAttribute('aria-expanded','true')
+    await expect(app.getByTestId('scroll-infinito-pedidos')).toContainText('Mostrando 2 de 2 pedidos')
+    await page.waitForTimeout(2200)
+    await expect(segundo).toHaveValue('1')
+    await expect(primero).toHaveValue('2')
+  })
+
 })
