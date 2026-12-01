@@ -248,6 +248,9 @@ model User {
   puedeAutorizarReduccionComercial Boolean    @default(false)
   /// #406: permiso por usuario (no por rol) para confirmar pagos digitales. El Repartidor no puede tenerlo.
   puedeConfirmarPagos              Boolean    @default(false)
+  /// #1057 (F3 de #1060): permiso por usuario para poner o corregir un precio a mano. Solo lo
+  /// conceden quienes ya lo tienen (nunca a sí mismos); el primer alta la hace el PO en la base.
+  puedeModificarPrecios            Boolean    @default(false)
   createdAt                        DateTime   @default(now()) @db.Timestamptz()
   updatedAt                        DateTime   @updatedAt @db.Timestamptz()
 
@@ -1010,6 +1013,7 @@ model Pedido {
   clienteId               String
   cliente                 Cliente           @relation(fields: [clienteId], references: [id])
   deudasTrabajador        DeudaTrabajador[] @relation("DeudaTrabajadorPedido")
+  responsibilityCases     ResponsibilityCase[]
   negocioId               String?
   negocio                 Negocio?          @relation(fields: [negocioId], references: [id])
   embarqueId              String?
@@ -1856,6 +1860,10 @@ model ResponsibilityCase {
   // valida en aplicación (validarContextoResponsibilityCase), no en BD.
   clienteId    String?
   cliente      Cliente?    @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  // #1060 F4a: pedido concreto al que se refiere el caso (hoy solo FIADO_NO_COBRADO). Un caso por
+  // (tipo, pedido); los `null` no chocan entre sí en el índice único.
+  pedidoId     String?
+  pedido       Pedido?     @relation(fields: [pedidoId], references: [id], onDelete: SetNull)
 
   // DISCREPANCIA_INVENTARIO | FALTANTE_CAJA | FIADO_NO_COBRADO | PAGO_NO_CONFIRMADO
   // PAGO_NO_CONFIRMADO (ADR-PAGO-REPORTADO-CONFIRMADO-001 / ADR-CORRECCION-MONETARIA-001 D.7):
@@ -1884,9 +1892,11 @@ model ResponsibilityCase {
   // abrieron este caso.
   correccionesAbono CorreccionAbono[]
 
+  @@unique([tipo, pedidoId])
   @@index([embarqueId])
   @@index([trabajadorId])
   @@index([clienteId])
+  @@index([pedidoId])
   @@index([estado])
 }
 
@@ -2514,6 +2524,11 @@ model PrecioVolumen {
   productoId String
   producto   Producto @relation(fields: [productoId], references: [id])
 
+  /// #1056 (F2 de #1060): canal al que aplica el rango. `AMBOS` (por defecto) = Punto y
+  /// Domicilio, como antes. Un rango de canal específico gana sobre uno `AMBOS` solo si
+  /// ambos cubren la cantidad, pero la aplicación impide que se solapen (ver CHECK en la
+  /// migración 20261129_precio_volumen_canal_1056).
+  canal   String  @default("AMBOS")
   cantMin Int     @default(1)
   cantMax Int?
   precio  Decimal @db.Decimal(10, 2)
@@ -2528,9 +2543,36 @@ model PrecioVolumen {
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
 
-  @@unique([productoId, cantMin])
+  versiones PrecioVolumenVersion[]
+
+  @@unique([productoId, canal, cantMin])
   @@index([productoId])
   @@index([productoId, activo])
+}
+
+/// #1056 (F2 de #1060) — diario solo-inserción de cada cambio de un rango de precio.
+/// Lo escribe un trigger de la base en la MISMA transacción que el cambio (también si
+/// alguien edita por SQL). Permite saber qué tarifa regía en una fecha. No es PrecioHistorial.
+model PrecioVolumenVersion {
+  id              BigInt        @id @default(autoincrement())
+  precioVolumenId String
+  precioVolumen   PrecioVolumen @relation(fields: [precioVolumenId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  productoId      String
+  canal           String
+  cantMin         Int
+  cantMax         Int?
+  precio          Decimal       @db.Decimal(10, 2)
+  precioMinimo    Decimal?      @db.Decimal(10, 2)
+  activo          Boolean
+  /// BASELINE | ALTA | CAMBIO | DESACTIVACION | REACTIVACION
+  origen          String
+  registradoAt    DateTime      @default(now()) @db.Timestamptz()
+  rolDb           String
+  /// Usuario de la aplicación (`app.user_id` de la transacción); null si el cambio no vino de la app.
+  usuarioId       String?
+
+  @@index([precioVolumenId, registradoAt, id], map: "PrecioVolumenVersion_rango_idx")
+  @@index([productoId, canal, registradoAt], map: "PrecioVolumenVersion_consulta_idx")
 }
 
 // ====================

@@ -321,12 +321,12 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
     })
   })
 
-  describe('B-11 — prueba 8: cambio autorizado del precio unitario', () => {
-    it('ADMIN cambia el precio de PACA_AGUA de $1.000 a $1.200 → 1 PRECIO_CIERRE con antes/después; el valor entregado va aparte', async () => {
+  describe('B-11 — prueba 8 (#1057): el precio del cierre es de solo lectura', () => {
+    it('ADMIN escribe $1.200 en el cierre → NO se aplica: el pedido conserva $1.000, no hay PRECIO_CIERRE y el cierre avisa', async () => {
       const emb = await crearEmbarque({ PACA_AGUA: 10 })
       const { pedido } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 10 })
 
-      await buildUseCase().execute({
+      const resultado = await buildUseCase().execute({
         id: emb.id,
         pedidos: [{
           pedidoId: pedido.id, entregado: 'COMPLETO', productosEntregados: entregaDe('PACA_AGUA', 10),
@@ -336,12 +336,12 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
       })
 
       const filas = await testPrisma.historial.findMany({ where: { entidad: 'Pedido', registroId: pedido.id, accion: 'PRECIO_CIERRE' } })
-      expect(filas).toHaveLength(1)
-      const datos = JSON.parse(String(filas[0].datos))
-      expect(datos.cambios).toEqual([{ producto: 'PACA_AGUA', antes: 1_000, despues: 1_200 }])
-      expect(datos.valorEntregadoEnCierre).toBe(12_000)
-      // el valor entregado NO se presenta como "precio del pedido"
-      expect(datos).not.toHaveProperty('precioCierre')
+      expect(filas).toHaveLength(0)
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id } })
+      expect(Number(p.precioPacaAgua)).toBe(1_000)
+      expect(Number(p.total)).toBe(10_000)
+      expect(resultado.totalVentas).toBe(10_000) // se vende al precio del pedido, no a $1.200
+      expect(resultado.senales?.map((sn) => sn.codigo)).toContain('PRECIO_CIERRE_IGNORADO')
     })
   })
 
@@ -453,11 +453,11 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
 
   // ── Revisión de PR-1A: auditoría de precio también en PARCIAL ───────────
   describe('B-11 — auditoría de precio unitario en entrega PARCIAL', () => {
-    it('ADMIN cambia $1.000 -> $1.200 en una entrega PARCIAL (4 de 10): 1 PRECIO_CIERRE antes/después; total, saldo y factura NO cambian', async () => {
+    it('#1057: ADMIN escribe $1.200 en una entrega PARCIAL (4 de 10) → no se aplica: 0 PRECIO_CIERRE; total, saldo, factura y precio NO cambian; el cierre avisa', async () => {
       const emb = await crearEmbarque({ PACA_AGUA: 4 })
       const { pedido, factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 10 })
 
-      await buildUseCase().execute({
+      const resultado = await buildUseCase().execute({
         id: emb.id,
         pedidos: [{
           pedidoId: pedido.id, entregado: 'PARCIAL', productosEntregados: entregaDe('PACA_AGUA', 4),
@@ -467,13 +467,13 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
       })
 
       const filas = await testPrisma.historial.findMany({ where: { entidad: 'Pedido', registroId: pedido.id, accion: 'PRECIO_CIERRE' } })
-      expect(filas).toHaveLength(1)
-      const datos = JSON.parse(String(filas[0].datos))
-      expect(datos.cambios).toEqual([{ producto: 'PACA_AGUA', antes: 1_000, despues: 1_200 }])
-      expect(datos.valorEntregadoEnCierre).toBe(4_000)
+      expect(filas).toHaveLength(0)
+      expect(resultado.totalVentas).toBe(4_000) // 4 unidades al precio del pedido ($1.000)
+      expect(resultado.senales?.map((sn) => sn.codigo)).toContain('PRECIO_CIERRE_IGNORADO')
 
       // Contrato aprobado: la obligación económica NO se toca por la entrega parcial.
       const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id } })
+      expect(Number(p.precioPacaAgua)).toBe(1_000)
       expect(Number(p.total)).toBe(10_000)
       expect(Number(p.totalPagado)).toBe(10_000)
       expect(Number(p.saldo)).toBe(0)

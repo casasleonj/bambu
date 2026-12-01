@@ -1,11 +1,16 @@
 'use client'
 
+import { DndContext, MouseSensor, TouchSensor, KeyboardSensor, useSensor, useSensors, closestCenter } from '@dnd-kit/core'
+import { SortableContext, useSortable, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import type { ReactNode } from 'react'
 import { EmptyState } from '@/components/empty-state'
 import { pedidoItemsResumen } from '../pedido-items'
 import { deriveOperacion, origenLabel, embarqueLinea } from './derive-operacion'
 import type { AccionKey, DeriveContext, Pedido } from './types'
 import { OperacionConsulta, type AccionesConsulta, type SeleccionConsulta } from './operacion-consulta'
 import { useEffect, useRef, useState } from 'react'
+import { destinoArrastre } from './recorrido-arrastre'
 import { GrupoBarrioEncabezado } from './grupo-barrio-encabezado'
 import { EntregasDestacadas } from './entregas-destacadas'
 import type { EntregaDestacada } from '@/lib/pedidos-entregas-historial'
@@ -211,12 +216,21 @@ function ListaPorFranja({
   )
 }
 
+function BarrioSortable({ id, etiqueta, children }: { id: string; etiqueta: string; children: (handle: ReactNode) => ReactNode }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id })
+  return <section ref={setNodeRef} aria-label={`Barrio ${etiqueta}`} style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.65 : undefined, position: 'relative', zIndex: isDragging ? 10 : undefined }}>
+    {children(<button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={`Arrastrar barrio ${etiqueta}`} className="min-h-11 min-w-11 touch-none rounded-lg border border-stone-300 bg-white text-xl text-stone-600">⠿</button>)}
+  </section>
+}
+
 export function OperacionList({
   pedidos: pedidosEntrada, viewport, hoyBogota, contextByPedido, onAccion, onOpen, consulta, arrastre, modoRecorridoExterno, seleccion,
 }: OperacionListProps) {
   // #859: recorrido manual temporal de la vista, sin alterar FIFO del servidor.
   const [modoRecorridoLocal, setModoRecorrido] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('recorrido'))
   const modoRecorrido = modoRecorridoExterno ?? modoRecorridoLocal
+  const ordenInicioArrastre = useRef<string | null>(null)
+  const sensoresBarrio = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 8 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
   // #1052: defensa en la UI también para listados de pendientes locales/offline.
   // La vista General conserva sus ventas anónimas sin modificaciones.
   const pedidos = modoRecorrido ? pedidosEntrada.filter(esGestionPendientePedido) : pedidosEntrada
@@ -258,8 +272,8 @@ export function OperacionList({
     const bloques: Array<{ clave: string; etiqueta: string; filas: Pedido[] }> = []
     for (const p of pedidos) {
       const g = p.grupoBarrio
-      const ultimo = bloques[bloques.length - 1]
-      if (ultimo && g && ultimo.clave === g.clave) ultimo.filas.push(p)
+      const ultimo = modoRecorrido ? bloques.find(b => b.clave === (g?.clave ?? 'sin-barrio')) : bloques[bloques.length - 1]
+      if (ultimo && (modoRecorrido || (g && ultimo.clave === g.clave))) ultimo.filas.push(p)
       else bloques.push({ clave: g?.clave ?? 'sin-barrio', etiqueta: g?.etiqueta ?? 'Sin barrio', filas: [p] })
     }
     // #915: las entregas de pedidos anteriores van dentro del grupo de su barrio; un barrio que solo tiene
@@ -286,14 +300,15 @@ export function OperacionList({
       if (b.clave !== CLAVE_VENTA_ANONIMA && !gruposRecorrido.some(g => g.clave === b.clave)) gruposRecorrido.push({ clave: b.clave, etiqueta: b.etiqueta, total: b.filas.length })
     }
     const clavesGlobales = gruposRecorrido.map(g => g.clave)
-    const ordenEfectivo = [
+    const ordenEfectivo = [...new Set([
       ...clavesManuales.filter(clave => clavesGlobales.includes(clave)),
       ...clavesGlobales.filter(clave => !clavesManuales.includes(clave)),
-    ]
+    ])]
     // #913: el orden se ve al instante: los bloques visibles siguen las prioridades de la URL y el servidor
     // confirma después con el mismo orden. Sin prioridades se respeta el orden FIFO que ya trae el servidor.
     const posManual = (clave: string) => { const i = clavesManuales.indexOf(clave); return i < 0 ? Number.MAX_SAFE_INTEGER : i }
     const bloquesVisibles = clavesManuales.length ? [...bloques].sort((a, b) => posManual(a.clave) - posManual(b.clave)) : bloques
+    const contextoArrastre = JSON.stringify([ordenEfectivo, urlParams.toString(), bloquesVisibles.map(b => b.clave)])
     const priorizar = (clave: string) => aplicarRecorrido(sugerirRecorridoBarrios(gruposRecorrido, clave).claves)
     const restablecer = () => aplicarRecorrido(sugerirRecorridoBarrios(gruposRecorrido).claves)
     const sinCentro = gruposRecorrido.filter(g => g.unidadesPendientes !== 0 && !centroCartograficoProvisional(g.etiqueta)).length
@@ -304,11 +319,6 @@ export function OperacionList({
       actual.splice(indice, 1)
       actual.splice(posicion - 1, 0, clave)
       aplicarRecorrido(actual)
-    }
-    const mover = (clave: string, desplazamiento: number) => {
-      const indice = ordenEfectivo.indexOf(clave)
-      if (indice < 0) return
-      moverAPosicion(clave, indice + desplazamiento + 1)
     }
     const alternarBarrio = (clave: string) => {
       if (modoRecorrido) {
@@ -379,29 +389,27 @@ export function OperacionList({
             </>
           )}
         </div>
+        <DndContext sensors={sensoresBarrio} collisionDetection={closestCenter} onDragStart={() => { ordenInicioArrastre.current = contextoArrastre }} onDragCancel={() => { ordenInicioArrastre.current = null }} onDragEnd={({ active, over }) => {
+          const inicio = ordenInicioArrastre.current
+          ordenInicioArrastre.current = null
+          if (!modoRecorrido) return
+          const destino = destinoArrastre(ordenEfectivo, inicio, contextoArrastre, String(active.id), over ? String(over.id) : null)
+          if (destino !== null) moverAPosicion(String(active.id), destino)
+        }}>
+        <SortableContext items={modoRecorrido ? bloquesVisibles.filter(b => b.clave !== CLAVE_VENTA_ANONIMA).map(b => b.clave) : []} strategy={verticalListSortingStrategy}>
         {bloquesVisibles.map((b, i) => {
           const total = consulta.grupos?.find((g) => g.clave === b.clave)?.total ?? b.filas.length
           const abierto = modoRecorrido ? abiertosRecorrido.has(b.clave) : !plegadosGeneral.has(b.clave)
-          return (
-            <section key={b.clave} aria-label={`Barrio ${b.etiqueta}`}>
+          const contenido = (asa?: ReactNode) => (
+            <>
               <GrupoBarrioEncabezado
                 grupo={consulta.grupos?.find((g) => g.clave === b.clave) ?? { clave: b.clave, etiqueta: b.etiqueta, total }}
                 enPagina={b.filas.length}
                 soloEste={consulta.grupoActivo === b.clave}
                 abierto={abierto}
-                onAlternar={() => alternarBarrio(b.clave)}
-                onSoloEste={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(b.clave) : undefined}
-                onTodos={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(null) : undefined}
-              />
-              {modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA && (
-                <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-                  <button type="button" onClick={() => mover(b.clave, -1)} aria-label={`Subir ${b.etiqueta}`} disabled={ordenEfectivo.indexOf(b.clave) === 0}
-                    className="min-h-10 rounded border px-3 py-1 text-xs disabled:pointer-events-none disabled:opacity-40">↑ Subir</button>
-                  <button type="button" onClick={() => mover(b.clave, 1)} aria-label={`Bajar ${b.etiqueta}`} disabled={ordenEfectivo.indexOf(b.clave) === ordenEfectivo.length - 1}
-                    className="min-h-10 rounded border px-3 py-1 text-xs disabled:pointer-events-none disabled:opacity-40">↓ Bajar</button>
-                  <label className="flex items-center gap-1 text-stone-700">
-                    Posición
-                    <select aria-label={`Mover ${b.etiqueta} a la posición`}
+                posicion={modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA ? ordenEfectivo.indexOf(b.clave) + 1 : undefined}
+                asa={asa}
+                selectorPosicion={modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA ? (<select aria-label={`Mover ${b.etiqueta} a la posición`}
                       data-testid={`recorrido-posicion-${b.clave}`}
                       value={ordenEfectivo.indexOf(b.clave) + 1}
                       onChange={e => moverAPosicion(b.clave, Number(e.target.value))}
@@ -409,10 +417,11 @@ export function OperacionList({
                       {ordenEfectivo.map((_, indice) => (
                         <option key={indice} value={indice + 1}>{indice + 1}</option>
                       ))}
-                    </select>
-                  </label>
-                </div>
-              )}
+                    </select>) : undefined}
+                onAlternar={() => alternarBarrio(b.clave)}
+                onSoloEste={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(b.clave) : undefined}
+                onTodos={consulta.onGrupoBarrio ? () => consulta.onGrupoBarrio!(null) : undefined}
+              />
               {abierto && b.filas.length > 0 && (
                 <OperacionConsulta pedidos={b.filas} viewport={viewport} hoyBogota={hoyBogota} onAccion={onAccion} onOpen={onOpen} acciones={consulta} arrastre={arrastre} seleccion={seleccion}/>
               )}
@@ -430,9 +439,12 @@ export function OperacionList({
                   />
                 </div>
               )}
-            </section>
+            </>
           )
+          return modoRecorrido && b.clave !== CLAVE_VENTA_ANONIMA ? <BarrioSortable key={b.clave} id={b.clave} etiqueta={b.etiqueta}>{contenido}</BarrioSortable> : <section key={b.clave} aria-label={`Barrio ${b.etiqueta}`}>{contenido()}</section>
         })}
+        </SortableContext>
+        </DndContext>
       </div>
     )
   }

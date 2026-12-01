@@ -257,12 +257,14 @@ describe("#913 — Recorrido inmediato y sin viaje al servidor", () => {
     expect(new URLSearchParams(window.location.search).getAll("recorrido")).toEqual(["b:centro","b:villa","sin-barrio"]);
   });
 
-  it("Bajar y Subir mueven un barrio y lo reflejan en la lista sin esperar al servidor", () => {
+  it("El selector integrado mueve un barrio y lo refleja sin esperar al servidor", () => {
     montar([fila("a", 1, CENTRO), fila("b", 2, VILLA)]);
     fireEvent.click(screen.getByRole("button", { name: "Recorrido" }));
-    fireEvent.click(screen.getByLabelText("Bajar Centro"));
+    expect(screen.queryByLabelText("Bajar Centro")).toBeNull();
+    expect(screen.queryByLabelText("Subir Centro")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Mover Centro a la posición"), { target: { value: "2" } });
     expect(orden()).toEqual(["Barrio Villa Nueva", "Barrio Centro"]);
-    fireEvent.click(screen.getByLabelText("Subir Centro"));
+    fireEvent.change(screen.getByLabelText("Mover Centro a la posición"), { target: { value: "1" } });
     expect(orden()).toEqual(["Barrio Centro", "Barrio Villa Nueva"]);
   });
 
@@ -279,6 +281,7 @@ describe("#913 — Recorrido inmediato y sin viaje al servidor", () => {
     expect(screen.queryByTestId("grupo-barrio-venta-anonima")).toBeNull();
     expect(screen.queryByLabelText("Subir Ventas en punto sin cliente")).toBeNull();
     expect(screen.queryByLabelText("Bajar Ventas en punto sin cliente")).toBeNull();
+    expect(screen.queryByTestId("recorrido-posicion-venta-anonima")).toBeNull();
     const select = screen.getByTestId("recorrido-barrio-select") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "b:centro", "sin-barrio"]);
     fireEvent.click(screen.getByRole("button", { name: "Desplegar pedidos de Sin barrio" }));

@@ -168,8 +168,10 @@ describe('resolverPrecio', () => {
           producto: { codigo: 'PACA_AGUA' },
           cantMin: { lte: 10 },
           activo: true,
+          // #1056: solo rangos del canal o de ambos
+          canal: { in: ['AMBOS', 'PUNTO'] },
         }),
-        orderBy: { cantMin: 'desc' },
+        orderBy: [{ cantMin: 'desc' }, { canal: 'desc' }],
       }),
     )
   })

@@ -8,6 +8,7 @@ export interface AdminUser {
   puedeAutorizarExcepcionCredito?: boolean
   puedeAutorizarReduccionComercial?: boolean
   puedeConfirmarPagos?: boolean
+  puedeModificarPrecios?: boolean
   createdAt: string
   trabajador?: { nombre: string } | null
 }

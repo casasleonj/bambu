@@ -45,6 +45,7 @@ const mockPrismaConfig = {
 const mockResolverPreciosPedido = vi.fn()
 const mockGetNextNumero = vi.fn()
 const mockLogAudit = vi.fn()
+const mockPuedePrecios = vi.fn()
 
 vi.mock('@/lib/auth', () => ({
   auth: () => mockAuth(),
@@ -67,6 +68,11 @@ vi.mock('@/lib/config', () => ({
   // cae al defaultValue que le pasa el caller (LIMITE_FIADOS_DEFAULT).
   getConfigInt: async (_clave: string, defaultValue = 0) => defaultValue,
 }))
+// #1057: el permiso por usuario se lee de la base; aquí se controla por prueba.
+vi.mock('@/lib/permiso-precios', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/permiso-precios')>()
+  return { ...real, usuarioPuedeModificarPrecios: (...a: unknown[]) => mockPuedePrecios(...a) }
+})
 vi.mock('@/lib/storage', () => ({
   uploadBase64Foto: (...args: unknown[]) => mockUploadBase64Foto(...args),
   isBase64Image: (...args: unknown[]) => mockIsBase64Image(...args),
@@ -147,10 +153,10 @@ const { POST } = await import('@/app/api/pedidos/venta-libre/route')
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function makeRequest(body: unknown): NextRequest {
+function makeRequest(body: unknown, extraHeaders: Record<string, string> = {}): NextRequest {
   return new NextRequest('http://localhost/api/pedidos/venta-libre', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...extraHeaders },
     body: JSON.stringify(body),
   })
 }
@@ -181,6 +187,8 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
   beforeEach(() => {
     mockAuth.mockReset()
     mockGetConfigBool.mockReset()
+    mockPuedePrecios.mockReset()
+    mockPuedePrecios.mockResolvedValue(true)
     mockUploadBase64Foto.mockReset()
     mockIsBase64Image.mockReset()
     mockPrismaEmbarque.findUnique.mockReset()
@@ -246,7 +254,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       expect(res.status).toBe(201)
     })
 
-    it('allows ADMIN with precioManual (rule is repartidor-only)', async () => {
+    it('allows ADMIN with precioManual when it has the price permission (BLOQUEAR rule is repartidor-only)', async () => {
       mockAuth.mockResolvedValue({ user: { id: 'u-admin', role: 'ADMIN' } })
       mockPrismaEmbarque.findUnique.mockResolvedValue({
         id: 'emb1',
@@ -258,7 +266,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       expect(res.status).toBe(201)
     })
 
-    it('allows ASISTENTE with precioManual (rule is repartidor-only)', async () => {
+    it('allows ASISTENTE with precioManual when it has the price permission (BLOQUEAR rule is repartidor-only)', async () => {
       mockAuth.mockResolvedValue({ user: { id: 'u-asis', role: 'ASISTENTE' } })
       mockPrismaEmbarque.findUnique.mockResolvedValue({
         id: 'emb1',
@@ -274,9 +282,38 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
   describe('when BLOQUEAR is OFF', () => {
     beforeEach(() => mockGetConfigBool.mockResolvedValue(false))
 
-    it('allows REPARTIDOR with precioManual', async () => {
+    it('allows REPARTIDOR with precioManual when it has the price permission', async () => {
       mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
       const res = await POST(makeRequest(bodyWithPrecioManual))
+      expect(res.status).toBe(201)
+    })
+  })
+
+  // #1057 (F3 de #1060): el precio a mano exige el permiso por usuario, también con BLOQUEAR apagado.
+  describe('#1057: permiso para modificar precios', () => {
+    beforeEach(() => {
+      mockGetConfigBool.mockResolvedValue(false)
+      mockPuedePrecios.mockResolvedValue(false)
+      mockPrismaEmbarque.findUnique.mockResolvedValue({ id: 'emb1', estado: 'ABIERTO', trabajadorId: 't1', trabajador: { user: null } })
+    })
+
+    it('rejects a precioManual from someone without the permission (403 PRECIO_SIN_PERMISO)', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'u-asis', role: 'ASISTENTE' } })
+      const res = await POST(makeRequest(bodyWithPrecioManual))
+      expect(res.status).toBe(403)
+      expect(JSON.stringify(await res.json())).toContain('personas autorizadas')
+    })
+
+    it('a sale replayed from the offline queue already happened: it is saved (not discarded)', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
+      const res = await POST(makeRequest(bodyWithPrecioManual, { 'x-bambu-replay': 'offline' }))
+      expect(res.status).toBe(201)
+    })
+
+    it('a sale without manual price is not affected by the permission', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'u-asis', role: 'ASISTENTE' } })
+      const res = await POST(makeRequest(validBody))
+      expect(mockPuedePrecios).not.toHaveBeenCalled()
       expect(res.status).toBe(201)
     })
   })

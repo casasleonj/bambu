@@ -122,7 +122,8 @@ export async function GET(request: NextRequest) {
       const cantMin = datos.cantMin as number | undefined
       const cantMax = datos.cantMax as number | null | undefined
       const precio = datos.precio as number | undefined
-      const tierLabelStr = (cantMin !== undefined && cantMax !== undefined) ? tierLabel(cantMin, cantMax) : undefined
+      const canalTxt = datos.canal === 'PUNTO' ? ' · Punto' : datos.canal === 'DOMICILIO' ? ' · Domicilio' : ''
+      const tierLabelStr = (cantMin !== undefined && cantMax !== undefined) ? `${tierLabel(cantMin, cantMax)}${canalTxt}` : undefined
 
       // Check if tier still exists in DB
       const tierExists = tierMap.has(entry.registroId)

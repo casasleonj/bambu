@@ -152,5 +152,6 @@ export const ESCRITORES_ITEMS_PEDIDO: readonly EscritorItemsPedido[] = [
   },
   { archivo: "src/modules/embarques/domain/services/procesar-pedido.service.ts", efecto: "ENTREGA" },
   { archivo: "src/modules/pedidos/application/services/aplicar-correccion-precio.service.ts", efecto: "PRECIO" },
+  { archivo: "src/lib/permiso-precios.ts", efecto: "PRECIO" },
   { archivo: "src/app/api/produccion/[id]/route.ts", efecto: "AJENO" },
 ];

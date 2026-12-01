@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#1060 · F2 · Precios por rango y canal (maqueta para aprobación)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f4f6;color:#111827}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 8px}p.n{color:#6b7280;font-size:13px;margin:4px 0 12px;max-width:940px}
+.fila{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}.marco{background:#fff;border:1px solid #d1d5db;border-radius:14px;padding:16px}
+.pc{width:760px}.tel{width:360px}.etq{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#374151;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:#6b7280;font-weight:600;padding:6px 8px;border-bottom:1px solid #e5e7eb}td{padding:8px;border-bottom:1px solid #f3f4f6}
+.chip{display:inline-block;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:700;border:1px solid}
+.amb{background:#f3f4f6;border-color:#d1d5db;color:#374151}.pun{background:#eff6ff;border-color:#93c5fd;color:#1e40af}.dom{background:#fff7ed;border-color:#fdba74;color:#9a3412}
+.nuevo{background:#dcfce7;border-radius:3px;padding:0 3px}
+.btn{display:inline-block;border:1px solid #9ca3af;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;background:#fff}.btn.p{background:#111827;color:#fff;border-color:#111827}.btn.d{color:#991b1b;border-color:#fca5a5}.btn.x{opacity:.5}
+.ok{border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.warn{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.err{border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.modal{border:1px solid #9ca3af;border-radius:12px;padding:14px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.15);font-size:13px}
+.modal label{display:block;font-weight:600;margin:10px 0 3px}.in{border:1px solid #9ca3af;border-radius:6px;padding:6px 8px;width:100%;background:#fff}.in.bad{border-color:#dc2626;background:#fef2f2}
+.seg{display:flex;gap:6px}.seg span{flex:1;text-align:center;border:1px solid #d1d5db;border-radius:6px;padding:5px;font-size:12px}.seg .on{background:#111827;color:#fff;border-color:#111827;font-weight:700}
+.skel{background:linear-gradient(90deg,#e5e7eb,#f3f4f6,#e5e7eb);border-radius:6px;height:16px;margin:10px 0}
+.cards .c{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin:8px 0}.c .t{display:flex;justify-content:space-between;font-weight:700}.c .m{color:#6b7280;font-size:12px;margin-top:2px}
+.sheet{border:1px solid #9ca3af;border-radius:16px 16px 0 0;padding:14px;background:#fff;box-shadow:0 -6px 20px rgba(0,0,0,.15);font-size:13px}
+.nota{font-size:12px;color:#6b7280;margin-top:8px}ul{margin:6px 0;padding-left:18px;font-size:13px}
+.grid td,.grid th{text-align:center}
+</style></head><body>
+<h1>#1060 · F2 · Precios por rango y canal (Punto / Domicilio)</h1>
+<p class="n"><b>Estado: PENDIENTE DE APROBACIÓN del PO.</b> Maqueta HTML estática hecha a mano; no es la aplicación. Cambia la pantalla <b>Productos → Precios por rango</b> (la que ya existe: tabla de rangos, aviso de huecos, «Agregar rango», «Historial»). <b>Datos de ejemplo</b> con la matriz de #1060 (pacas de agua 1–3: Punto 2.800 / Domicilio 3.000; 4–9: 2.500; 10+: 2.300); <u>no se cargan datos reales</u>: los precios los carga el PO en producción con su autorización. <b>Regla:</b> cada rango dice a qué canal aplica (<i>Ambos</i> por defecto, igual que hoy). Dentro de un canal, los rangos no se cruzan ni dejan huecos desde 1. Un rango desactivado no se borra: se puede reactivar.</p>
+
+<h2>1 · Escritorio · tabla de rangos con canal (después)</h2>
+<div class="fila"><div class="marco pc"><div class="etq">Paca de agua · Precios por rango</div>
+<table><tr><th>Desde</th><th>Hasta</th><th>Canal</th><th>Precio</th><th>Mínimo (alerta)</th><th></th></tr>
+<tr><td>1</td><td>3</td><td><span class="chip pun">Punto</span></td><td>$ 2.800</td><td>— sin restricción</td><td>Editar · Desactivar</td></tr>
+<tr><td>1</td><td>3</td><td><span class="chip dom">Domicilio</span></td><td>$ 3.000</td><td>— sin restricción</td><td>Editar · Desactivar</td></tr>
+<tr><td>4</td><td>9</td><td><span class="chip amb">Ambos</span></td><td>$ 2.500</td><td>— sin restricción</td><td>Editar · Desactivar</td></tr>
+<tr><td>10</td><td>—</td><td><span class="chip amb">Ambos</span></td><td>$ 2.300</td><td>— sin restricción</td><td>Editar · Desactivar</td></tr></table>
+<div class="ok">✔ Cobertura completa: Punto y Domicilio cubren desde 1 hasta sin límite, sin cruces.</div>
+<div class="etq" style="margin-top:12px">Vista «qué paga el cliente» (calculada, solo lectura)</div>
+<table class="grid"><tr><th>Cantidad</th><th>Punto</th><th>Domicilio</th></tr>
+<tr><td>1 – 3</td><td>$ 2.800</td><td>$ 3.000</td></tr><tr><td>4 – 9</td><td>$ 2.500</td><td>$ 2.500</td></tr><tr><td>10 o más</td><td>$ 2.300</td><td>$ 2.300</td></tr></table>
+<div class="nota">El precio de un rango ya incluye el domicilio; el recargo de domicilio del producto solo se usa si el producto no tiene rangos. Los precios especiales de cliente/negocio siguen mandando sobre estos.</div>
+<p style="margin-top:10px"><span class="btn p">+ Agregar rango</span> <span class="btn">📋 Historial</span></p></div></div>
+
+<h2>2 · Escritorio · «Agregar rango»: confirmación, validación, carga y error</h2>
+<div class="fila">
+<div class="marco" style="width:380px"><div class="etq">A · Formulario válido → confirmar</div><div class="modal">
+<b>Agregar rango · Paca de agua</b>
+<label>Canal</label><div class="seg"><span class="on">Ambos</span><span>Punto</span><span>Domicilio</span></div>
+<label>Desde</label><div class="in">4</div><label>Hasta (vacío = sin límite)</label><div class="in">9</div><label>Precio por unidad</label><div class="in">2500</div>
+<div class="ok">Antes de guardar: con este rango, 4–9 unidades cuestan <b class="nuevo">$ 2.500</b> en Punto y en Domicilio. Quedará en el historial con tu usuario y la fecha.</div>
+<p><span class="btn p">Guardar rango</span> <span class="btn">Cancelar</span></p></div></div>
+
+<div class="marco" style="width:380px"><div class="etq">B · Error de validación (rangos cruzados)</div><div class="modal">
+<b>Agregar rango · Paca de agua</b>
+<label>Canal</label><div class="seg"><span>Ambos</span><span class="on">Punto</span><span>Domicilio</span></div>
+<label>Desde</label><div class="in bad">3</div><label>Hasta</label><div class="in">5</div><label>Precio por unidad</label><div class="in">2600</div>
+<div class="err">⚠ Se cruza con «4–9 · Ambos» en la cantidad 4 y 5, y con «1–3 · Punto» en la 3. Ajusta «Desde» y «Hasta» o edita el rango existente.</div>
+<p><span class="btn p x">Guardar rango</span> <span class="btn">Cancelar</span></p></div></div>
+
+<div class="marco" style="width:380px"><div class="etq">C · Guardando (carga)</div><div class="modal">
+<b>Guardando rango…</b><div class="skel"></div><div class="skel" style="width:70%"></div>
+<p class="nota">Los botones quedan desactivados mientras se guarda; un doble clic no crea dos rangos.</p></div></div>
+
+<div class="marco" style="width:380px"><div class="etq">D · Error al guardar (red / otro admin cambió precios)</div><div class="modal">
+<b>No se pudo guardar</b>
+<div class="err">Otra persona modificó los rangos de este producto mientras editabas. No se guardó nada. Recarga la tabla y vuelve a intentarlo.</div>
+<p><span class="btn p">Recargar rangos</span> <span class="btn">Cerrar</span></p></div></div>
+</div>
+
+<h2>3 · Escritorio · desactivar un rango (no se borra) y avisos de cobertura</h2>
+<div class="fila">
+<div class="marco" style="width:380px"><div class="etq">Confirmar desactivar</div><div class="modal">
+<b>Desactivar «1–3 · Domicilio»</b>
+<div class="warn">Sin este rango, 1–3 unidades a Domicilio quedarían sin precio de rango y se usaría el precio base del producto. El rango no se borra: podrás reactivarlo desde «Inactivos».</div>
+<p><span class="btn d">Desactivar</span> <span class="btn">Cancelar</span></p></div></div>
+<div class="marco" style="width:380px"><div class="etq">Aviso de huecos (extiende el actual, por canal)</div>
+<div class="warn">⚠ Domicilio no tiene precio de rango para 1–3 unidades. Se cobrará el precio base ($ 2.800 + recargo de domicilio).</div>
+<div class="warn">⚠ Punto no tiene precio de rango desde 10 unidades.</div></div>
+<div class="marco" style="width:380px"><div class="etq">Historial (con rango y canal)</div>
+<table><tr><th>Fecha</th><th>Rango</th><th>Cambio</th></tr>
+<tr><td>29/11</td><td>1–3 · Domicilio</td><td>$ 2.800 → <b>$ 3.000</b></td></tr><tr><td>29/11</td><td>4–9 · Ambos</td><td>creado $ 2.500</td></tr></table>
+<div class="nota">Hoy el historial no guarda el rango ni el canal. El nuevo registro se escribe junto con el cambio, no después.</div></div>
+</div>
+
+<h2>4 · Móvil · lista de rangos y hoja «Agregar rango»</h2>
+<div class="fila">
+<div class="marco tel cards"><div class="etq">Rangos (después)</div>
+<div class="c"><div class="t"><span>1 – 3 unidades</span><span>$ 2.800</span></div><div class="m"><span class="chip pun">Punto</span> · Mínimo: sin restricción</div></div>
+<div class="c"><div class="t"><span>1 – 3 unidades</span><span>$ 3.000</span></div><div class="m"><span class="chip dom">Domicilio</span> · Mínimo: sin restricción</div></div>
+<div class="c"><div class="t"><span>4 – 9 unidades</span><span>$ 2.500</span></div><div class="m"><span class="chip amb">Ambos</span> · Mínimo: sin restricción</div></div>
+<div class="c"><div class="t"><span>10 o más</span><span>$ 2.300</span></div><div class="m"><span class="chip amb">Ambos</span> · Mínimo: sin restricción</div></div>
+<div class="ok">✔ Cobertura completa en ambos canales.</div><p><span class="btn p">+ Agregar rango</span></p></div>
+<div class="marco tel"><div class="etq">Hoja «Agregar rango» · error</div><div class="sheet">
+<b>Agregar rango</b><label style="display:block;font-weight:600;margin:8px 0 3px">Canal</label><div class="seg"><span>Ambos</span><span class="on">Punto</span><span>Domicilio</span></div>
+<label style="display:block;font-weight:600;margin:8px 0 3px">Desde</label><div class="in bad">3</div>
+<div class="err">⚠ Se cruza con «4–9 · Ambos». Ajusta los límites.</div>
+<p><span class="btn p x">Guardar</span> <span class="btn">Cancelar</span></p></div></div>
+<div class="marco tel"><div class="etq">Hoja · guardando y confirmado</div><div class="sheet"><b>Guardando…</b><div class="skel"></div></div>
+<div class="ok" style="margin-top:12px">✔ Rango guardado. Registrado en el historial.</div></div>
+</div>
+
+<h2>5 · Qué NO cambia · y preguntas para aprobar</h2>
+<ul>
+<li><b>No cambia:</b> la pantalla, el flujo y los colores actuales; los precios especiales de cliente/negocio; los pedidos, facturas e historial ya existentes; la alerta de «precio mínimo» (se conserva por rango, ahora también por canal).</li>
+<li><b>Datos existentes:</b> todos los rangos actuales pasan a canal <i>Ambos</i> y se comportan igual que hoy.</li>
+<li><b>Pregunta 1:</b> ¿el canal se elige con tres botones (Ambos / Punto / Domicilio) como en la maqueta?</li>
+<li><b>Pregunta 2:</b> ¿te sirve la «vista qué paga el cliente» (solo lectura) bajo la tabla?</li>
+<li><b>Pregunta 3:</b> ¿«Desactivar» con confirmación y sección «Inactivos» para reactivar, en lugar de borrar?</li>
+</ul>
+</body></html>

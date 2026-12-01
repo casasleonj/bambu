@@ -172,14 +172,14 @@ describe('#487 — precio vacío/0 no sobrescribe el precio del pedido en el cie
     expect(Number(item.precio)).toBe(PRECIO)
   })
 
-  it('un precio real distinto sigue guardándose como hasta ahora (su efecto en el total es #326 / ADR-MONETARIO-002)', async () => {
+  it('#1057: un precio real distinto TAMPOCO se guarda: el cierre es de solo lectura y usa el precio del pedido', async () => {
     const emb = await crearEmbarque()
     const ped = await crearPedido(emb.id)
     await cerrar(emb.id, ped.id, { precio: 1_100 })
 
     const { p, item, hist } = await estado(ped.id)
-    expect(Number(p.precioPacaAgua)).toBe(1_100)
-    expect(Number(item.precio)).toBe(1_100)
-    expect(hist).toHaveLength(1)
+    expect(Number(p.precioPacaAgua)).toBe(1_000)
+    expect(Number(item.precio)).toBe(1_000)
+    expect(hist).toHaveLength(0) // ya no hay PRECIO_CIERRE: no hay cambio de precio en el cierre
   })
 })

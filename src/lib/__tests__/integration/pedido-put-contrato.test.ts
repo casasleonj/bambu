@@ -409,16 +409,17 @@ describe('PR-1 — contrato PUT /api/pedidos/[id] (Postgres real)', () => {
     await expectConservadas(antes, despues)
   })
 
-  it('un precio manual NUEVO sobre una línea autorizada retira la marca de autorización (era del precio anterior)', async () => {
+  it('un precio manual NUEVO no hereda la autorización del precio anterior: la marca la pone quien tiene el permiso, ahora (#1057)', async () => {
     const id = await crearPedidoPoblado()
     const r = await put(id, { items: [{ producto: 'PACA_AGUA', cantidad: 4, precioManual: 1234 }, { producto: 'PACA_HIELO', cantidad: 2 }] })
     expect(r.status).toBe(200)
     const agua = (await fila(id)).items.find((i) => i.producto === 'PACA_AGUA')!
     expect(agua.precioOrigen).toBe('manual')
     expect(Number(agua.precio)).toBe(1234)
-    expect(agua.autorizadoPorAdmin).toBe(false)
-    expect(agua.autorizadoPorId).toBeNull()
-    expect(agua.autorizadoEn).toBeNull()
+    // El actor del test (admin) es el titular del permiso: autoriza el precio nuevo en este momento.
+    expect(agua.autorizadoPorAdmin).toBe(true)
+    expect(agua.autorizadoPorId).not.toBeNull()
+    expect(agua.autorizadoEn).not.toBeNull()
   })
 
   it('con pago registrado, un total nuevo MENOR al pagado → 409 TOTAL_MENOR_A_PAGADO con el impacto, sin persistir', async () => {

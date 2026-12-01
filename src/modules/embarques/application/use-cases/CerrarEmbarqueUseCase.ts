@@ -39,7 +39,7 @@ import { CierreDedupService } from '../../domain/services/cierre-dedup.service'
 import { validarCoberturaPedidos } from '../../domain/services/cobertura-pedidos.service'
 import { resolverCambiosDelCierre, type CambiosAgregados } from '../../domain/services/cambios-sustituciones.service'
 import { leerCorreccionesALaBaja, type CorreccionesReader } from '../../domain/services/correcciones-a-la-baja.service'
-import { calcularSenales, type VentaLibreResumen } from '../../domain/services/senales-cierre.service'
+import { calcularSenales, preciosIgnoradosDelCierre, type VentaLibreResumen } from '../../domain/services/senales-cierre.service'
 import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
 import { RegistrarMovimientosCierre } from '../../domain/services/registrar-movimientos-cierre.service'
 import type { PedidoRawInput } from '../../domain/services/procesar-pedido.service'
@@ -334,7 +334,7 @@ export class CerrarEmbarqueUseCase {
           notaCaja: input.justificacionFaltante,
           umbralCaja: UMBRAL_MINIMO_FALTANTE_CAJA,
           cambios: cambiosAgregados,
-          correccionesALaBaja,
+          correccionesALaBaja, preciosIgnorados: preciosIgnoradosDelCierre(input.pedidos, pedidosRaw),
         }),
         // FASE 6 (§13): el cierre detecta y crea ResponsibilityCase pendientes de
         // resolución autorizada; ya NO crea el cargo económico automáticamente.

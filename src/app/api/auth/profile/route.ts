@@ -21,6 +21,7 @@ export async function GET() {
         apellido: true,
         rol: true,
         activo: true,
+        puedeModificarPrecios: true,
         createdAt: true,
         trabajador: { select: { nombre: true } },
       },

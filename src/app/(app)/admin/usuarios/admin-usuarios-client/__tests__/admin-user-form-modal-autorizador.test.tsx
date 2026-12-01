@@ -34,7 +34,7 @@ describe('AdminUserFormModal: permiso de autorizar excepciones de crédito', () 
     fireEvent.click(screen.getByTestId('check-autoriza-credito'))
     fireEvent.submit(screen.getByTestId('check-autoriza-credito').closest('form')!)
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit]
+    const [url, init] = (f.mock.calls as unknown as Array<[string, RequestInit]>).find(([u]) => String(u).startsWith('/api/users/'))!
     expect(url).toBe('/api/users/u1')
     expect(JSON.parse(String(init.body))).toEqual({ puedeAutorizarExcepcionCredito: true })
   })
