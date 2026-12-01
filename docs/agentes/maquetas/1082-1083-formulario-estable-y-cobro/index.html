@@ -38,8 +38,8 @@ p.n{color:var(--mut);font-size:13px;line-height:1.5;margin:4px 0 12px;max-width:
 .cobro .cab{display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
 .cobro .cab .k{font-size:12px;font-weight:700;color:var(--mut);letter-spacing:.04em;text-transform:uppercase}
 .cobro .cab .total{font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1}
-.seg{display:flex;gap:6px;margin:14px 0 12px;overflow:hidden}
-.seg span{flex:1 1 0;min-width:0;text-align:center;border:1px solid var(--line);border-radius:12px;padding:9px 4px;font-size:12px;font-weight:600;background:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:14px 0 8px}
+.seg span{min-width:0;text-align:center;border:1px solid var(--line);border-radius:12px;padding:9px 2px;font-size:11.5px;font-weight:600;background:#f8fafc;white-space:nowrap;letter-spacing:-.01em}
 .seg span.on{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}
 .campo{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:#fff;margin-bottom:10px;min-width:0}
 .campo .e{font-size:11px;font-weight:700;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
@@ -47,6 +47,8 @@ p.n{color:var(--mut);font-size:13px;line-height:1.5;margin:4px 0 12px;max-width:
 .campo .v em{font-style:normal;color:#94a3b8;font-weight:600}.campo .v span{min-width:0}
 .campo.foco{border-color:var(--azul);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
 .campo.mal{border-color:#fca5a5;background:#fff7f7}
+.mixto{font-size:12px;font-weight:700;color:var(--azul);margin:0 0 12px}.mixto.on{color:#1d4ed8}
+.agregar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;font-size:12px;color:var(--mut)}.agregar span.b{border:1px dashed #93c5fd;border-radius:99px;padding:4px 10px;font-weight:700;color:#1d4ed8;background:#f8fbff}
 .billetes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .billetes span{border:1px solid var(--line);border-radius:99px;padding:5px 11px;font-size:12px;font-weight:700;background:#f8fafc}
 .billetes span.on{background:#0f172a;color:#fff;border-color:#0f172a}
@@ -141,7 +143,7 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="marco tel"><div class="etq">1 · Efectivo, pago completo (estado normal)</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
-<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transf.</span><span>🔀 Mixto</span></div>
+<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
 <div class="campo"><div class="e"><span>MONTO COBRADO</span><span class="chip ok">Cobro completo</span></div><div class="v"><em>$</em><span>10.000</span></div></div>
 <div class="campo foco"><div class="e"><span>¿CON CUÁNTO PAGÓ?</span><span>solo para el cambio</span></div><div class="v"><em>$</em><span>20.000</span></div>
 <div class="billetes"><span>Justo</span><span>$10.000</span><span class="on">$20.000</span><span>$50.000</span></div></div>
@@ -154,7 +156,7 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="marco tel"><div class="etq">2 · Cargando (calculando el total)</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="sk" style="width:110px;height:28px"></span></div>
-<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transf.</span><span>🔀 Mixto</span></div>
+<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
 <div class="campo"><div class="e"><span>MONTO COBRADO</span></div><div class="v"><span class="sk" style="width:120px;height:26px"></span></div></div>
 <div class="prog"><span style="width:0"></span></div>
 <div class="res"><span>Calculando total…</span><span class="chip act"><span class="pul"></span>Espera</span></div>
@@ -164,7 +166,7 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="marco tel"><div class="etq">3 · Error: el efectivo no alcanza</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
-<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transf.</span><span>🔀 Mixto</span></div>
+<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
 <div class="campo"><div class="e"><span>MONTO COBRADO</span></div><div class="v"><em>$</em><span>10.000</span></div></div>
 <div class="campo mal"><div class="e"><span>¿CON CUÁNTO PAGÓ?</span></div><div class="v"><em>$</em><span>5.000</span></div></div>
 <div class="cambio am"><span>Faltan</span><span>$5.000</span></div>
@@ -174,12 +176,13 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 </div>
 
 <div class="fila" style="margin-top:16px">
-<div class="marco tel"><div class="etq">4 · Pago mixto (parcial o combinado)</div>
+<div class="marco tel"><div class="etq">4 · Pago mixto (parcial o combinado) · cualquiera de los 5 métodos</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
-<div class="seg"><span>💵 Efectivo</span><span>🏦 Transf.</span><span class="on">🔀 Mixto</span></div>
+<div class="seg"><span>💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto on">✓ Pago mixto (parcial o combinado)</div>
 <div class="campo"><div class="e"><span>💵 EFECTIVO</span><span class="m">✕ quitar</span></div><div class="v"><em>$</em><span>6.000</span></div></div>
 <div class="campo"><div class="e"><span>🏦 TRANSFERENCIA</span><span class="m">✕ quitar</span></div><div class="v"><em>$</em><span>2.000</span></div></div>
+<div class="agregar">Agregar método: <span class="b">📱 Nequi</span><span class="b">📲 Daviplata</span><span class="b">🎫 Bono</span></div>
 <div class="prog"><span style="width:80%"></span></div>
 <div class="res"><span>Aplicado <b>$8.000</b> de $10.000</span><span class="chip er">Saldo $2.000</span></div>
 <span class="btn">Cobrar $8.000</span></div></div>
@@ -190,7 +193,7 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="marco pc"><div class="etq">Efectivo, pago completo</div>
 <div class="cobro" style="max-width:520px">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
-<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Otro</span><span>🔀 Mixto</span></div>
+<div class="seg" style="grid-template-columns:repeat(5,minmax(0,1fr))"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
 <div class="campo" style="margin:0"><div class="e"><span>MONTO COBRADO</span></div><div class="v"><em>$</em><span>10.000</span></div></div>
 <div class="campo foco" style="margin:0"><div class="e"><span>¿CON CUÁNTO PAGÓ?</span></div><div class="v"><em>$</em><span>20.000</span></div></div></div>
@@ -205,7 +208,7 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="dec"><b>Dentro del alcance:</b>
 <ul>
 <li>#1082: conservar entre ediciones la última dirección con su enlace de ubicación y los avisos de riesgo (atenuados, «actualizando»); reemplazar «Calculando…» por una barra fina que no cambia la altura.</li>
-<li>#1083: rediseño de la tarjeta «Cobro» (método como botones segmentados, monto en tarjeta propia, «¿con cuánto pagó?» con atajos de billetes, barra de progreso, estado «Pagado»/«Saldo»). Arregla el desborde en móvil.</li>
+<li>#1083: rediseño de la tarjeta «Cobro» (los cinco métodos actuales —Efectivo, Transferencia, Nequi, Daviplata, Bono— como botones; «Pago mixto» permite combinar cualquiera de ellos, monto en tarjeta propia, «¿con cuánto pagó?» con atajos de billetes, barra de progreso, estado «Pagado»/«Saldo»). Arregla el desborde en móvil.</li>
 </ul>
 <b>Fuera de alcance:</b> cálculo de totales y precios, qué se envía como pago, reglas de crédito/antifraude, orden de las secciones del formulario.</div>
 <div class="dec"><b>Criterios de éxito:</b> (1) al pulsar «+» ninguna sección cambia de altura ni de posición durante el recálculo (medido con `layout-shift` ≈ 0, escritorio y móvil); (2) el botón de crear solo se activa con el cálculo vigente; (3) en móvil de 360 px nada de la tarjeta de cobro sale de su caja y el monto siempre se ve; (4) lo registrado como pago es igual que hoy; (5) teclado y lector de pantalla: campos con etiqueta, contraste suficiente.</div>
