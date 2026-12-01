@@ -1,8 +1,9 @@
-# Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0, revisión 2.1)
+# Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0, revisión 2.3)
 
-- **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. **Pendiente de aprobación del PO.** No autoriza implementación, migración, merge ni despliegue.
+- **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. El PO autorizó en conversación, fase por fase, la ejecución de F1, F2, F3 y F4a; **F5 y la interfaz de F2/F3 siguen pendientes** y requieren su aprobación expresa (maquetas y merge). La aprobación del PO sobre cada fase no se extiende a las siguientes. Este plan no autoriza implementación, migración, merge ni despliegue de lo pendiente.
 - **Revisión 2.1 (decisión del PO en conversación):** P6 resuelta como **traslado (B)**; ver D9 y F4b. Las demás secciones no cambian.
 - **Revisión 2.2 (30-nov-2026, el PO delegó la decisión):** F4b **sale de #1060 y pasa a #865** (su F2b–F4); ver «Traspaso de F4b a #865» en la sección F4. D9 queda sin la cláusula de reversión.
+- **Revisión 2.3 (1-dic-2026, solo estado de ejecución; el diseño no cambia):** se agrega la sección «Estado de ejecución» con lo realmente fusionado en `main` @ `17255b7`. No sustituye ninguna decisión; no modifica el Contexto Maestro. Evidencia: PR #1064, #1068, #1071 y #1072 fusionados; #1073 abierto en borrador.
 - **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
 - **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
 
@@ -113,6 +114,19 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 ### F5 · Pruebas transversales (#1058, #1059)
 Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos canales; offline con cambio de tarifa y con permiso revocado; reintentos idempotentes; comisión idéntica para las mismas unidades con precios distintos, en cierre completo y parcial y en nómina; QA en navegador con datos sintéticos y roles reales (`.qa/pr-<N>.md`).
 
+## Estado de ejecución (1-dic-2026, `main` @ `17255b7`)
+
+| Fase | Estado | Evidencia |
+|---|---|---|
+| F1 · Un solo algoritmo (#1058) | `IMPLEMENTADO` | PR #1064 |
+| F2 · Tarifas por tramo y canal (#1056) | `IMPLEMENTADO` (servidor y migración); interfaz pendiente | PR #1064 |
+| F3 · Permiso por identidad (#1057) | `IMPLEMENTADO` (servidor, permiso por usuario); interfaz y corrección en cierre pendientes | PR #1068 |
+| F4a · Cron apagado y caso «fiado no cobrado» (#865) | `IMPLEMENTADO`, migración aplicada con autorización | PR #1071 |
+| F4b · Traslado de deuda | Pasó a #865 (rev. 2.2) | PR #1072 |
+| F5 · Pruebas transversales (#1058, #1059) | PR en borrador, sin fusionar; QA pendiente de repetir tras #1076 | PR #1073 |
+
+Estado global: **PARCIAL**. No se declara 100%. Falta: F5, interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable) y #1089 (pruebas que dependen de la hora).
+
 ## 5. Orden y compuertas
 
 `F1 → F2 → F3`, con `F4a` en paralelo tras F1 si el PO lo aprueba; `F4b` **reubicada en #865** (rev. 2.2); `F5` al final. F3 y F2 se pueden solapar solo en pruebas.
@@ -129,9 +143,9 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 ## 6. Pendientes del PO
 
 - **P1:** retirado como criterio automático (R7). Confirmar que la apertura de casos es una acción explícita.
-- **P2:** contraste de D5 con el Contexto Maestro y carga de la matriz.
+- **P2:** ~~contraste de D5 con el Contexto Maestro y carga de la matriz~~ **Resuelta en conversación:** el PO confirmó D5 (3000 a domicilio) y autorizó la carga de la matriz. El contraste con el Contexto Maestro sigue sin acceso; la carga en producción no se reverificó en esta revisión.
 - **P3:** D6, identidades (privado).
-- **P4:** ¿algo externo ejecuta `generar-deudas-trabajador`?
+- **P4:** ¿algo externo ejecuta `generar-deudas-trabajador`? El PO cree que no se programó o no se ejecutó, sin certeza; F4a lo deja desactivado en el código, pero sigue sin confirmarse que nada externo lo invoque.
 - **P5:** aprobar este plan y, por fase, las maquetas.
 - ~~P6~~ **Resuelta (D9): traslado.** La práctica vigente del negocio ya era esa y los jefes la autorizaron.
 - **P7:** si se quiere «medianoche», habrá que añadir un proceso programado; no está en este plan.
