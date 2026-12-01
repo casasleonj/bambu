@@ -32,8 +32,12 @@ test.describe('Base de caja obligatoria para el ASISTENTE (#1099)', () => {
     await page.locator('#base-dia-input').fill('120000')
     await page.getByRole('button', { name: 'Guardar y continuar' }).click()
     await expect(page.locator('#base-dia-input')).not.toBeVisible({ timeout: 10000 })
+    // Tras recargar la app comprueba la base de hoy (GET /api/config?clave=BASE_DIA_<hoy>); con base guardada no hay diálogo.
+    // No se depende de la barra lateral: en móvil está colapsada.
+    const comprobacion = page.waitForResponse(r => r.url().includes('/api/config') && r.url().includes('BASE_DIA_'))
     await page.reload()
-    await expect(page.getByText('Caja base')).toBeVisible({ timeout: 10000 })
+    await comprobacion
+    await page.waitForLoadState('networkidle')
     await expect(page.locator('#base-dia-input')).toHaveCount(0)
   })
 })
