@@ -368,9 +368,11 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       const previewItem = calc?.items.find((c) => c.producto === codigo)
       const localItem = preciosLocales?.find((c) => c.producto === codigo)
       // #1104: sin comprador no hay carga de precios exactos; mientras tanto se usa la tabla del canal.
-      const referencia = (draftItem?.cantidad ?? 0) > 0
-        ? precioUnitarioReferencia({ producto: codigo, cantidad: draftItem?.cantidad ?? 0, precioManual: draftItem?.precioManual }, state.draft.canal, tabla)
-        : null
+      // #1075: con cantidad 0 se muestra el precio del primer tramo (nunca «$0»).
+      const referencia = precioUnitarioReferencia(
+        { producto: codigo, cantidad: Math.max(1, draftItem?.cantidad ?? 0), precioManual: draftItem?.precioManual },
+        state.draft.canal, tabla,
+      )
       // El precio de referencia (placeholder/tachado) también corresponde
       // al tramo ACTUAL, nunca al primero de la lista de volumen.
       const precioBase = (() => {
@@ -389,7 +391,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         prodId,
         cantidad: draftItem?.cantidad ?? 0,
         cantidadRegalo: draftItem?.cantidadRegalo,
-        precio: localItem?.precio ?? previewItem?.precioUnitario ?? draftItem?.precioManual ?? referencia ?? 0,
+        precio: localItem?.precio ?? previewItem?.precioUnitario ?? draftItem?.precioManual ?? referencia,
         precioBase,
         precioManual: draftItem?.precioManual,
         precioOrigen: localItem?.origen ?? previewItem?.precioOrigen,
@@ -415,7 +417,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           prodId: CODIGO_TO_PRODID[i.producto] ?? i.producto,
           cantidad: i.cantidad,
           precio: localItem?.precio ?? previewItem?.precioUnitario
-            ?? precioUnitarioReferencia(i, state.draft.canal, tabla) ?? 0,
+            ?? precioUnitarioReferencia(i, state.draft.canal, tabla),
         }
       }),
     [state.draft.items, state.draft.canal, calc, preciosLocales, tabla],
@@ -902,7 +904,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       <section data-testid="workspace-calculo">
         <PedidoPricingSummary
           lineas={pricingLineas}
-          total={totalLocal ?? calc?.total ?? totalReferencia ?? 0}
+          total={totalLocal ?? calc?.total ?? totalReferencia ?? (pricingLineas.length === 0 ? 0 : null)}
           // #1082: mientras el servidor recalcula se usa lo aplicado en el borrador, para que
           // las filas «Pagado»/«Saldo» no aparezcan y desaparezcan en cada edición.
           totalPagado={calc?.totalPagado ?? pagadoBorrador}

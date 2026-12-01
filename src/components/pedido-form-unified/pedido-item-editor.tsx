@@ -11,7 +11,8 @@ export interface PedidoItemEditorItem {
   cantidad: number
   cantidadRegalo?: number
   /** Precio efectivo (manual si existe, si no el resuelto/base) — ya calculado por el padre (`getPrecio`). */
-  precio: number
+  /** `null` = todavía no hay precio (tabla sin cargar): se muestra «—», nunca «$0» (#1075). */
+  precio: number | null
   /** Precio de tabla/base, sin manual — usado como referencia tachada y como placeholder del input de precio manual. */
   precioBase: number
   precioManual?: number
@@ -93,7 +94,7 @@ export function PedidoItemEditor({
                       <span className="text-xs font-bold text-amber-600">{formatPrecioUnitario(precioManual)}</span>
                     </>
                   ) : (
-                    <span className="text-xs text-gray-500">{formatPrecioUnitario(precio)}</span>
+                    <span className="text-xs text-gray-500" data-testid={`${testIdPrefix}-precio-unitario-${info.codigo}`}>{precio === null ? '—' : formatPrecioUnitario(precio)}</span>
                   )}
                   {precioOrigen === 'cliente' && (
                     <span className="text-[9px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">Especial</span>
@@ -110,7 +111,7 @@ export function PedidoItemEditor({
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                   </button>
                 </div>
-                {cant > 0 && <span className="text-sm font-bold">{formatImportePedido(importeLineaEditable(precio, cant))}</span>}
+                {cant > 0 && <span className="text-sm font-bold">{precio === null ? '—' : formatImportePedido(importeLineaEditable(precio, cant))}</span>}
               </div>
               {cant > 0 && !puedeModificarPrecios && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
