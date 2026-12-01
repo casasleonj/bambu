@@ -7,6 +7,7 @@ import { ReprogramarPedidoUseCase } from '@/modules/pedidos/application/use-case
 import { consultarPedidos } from '@/lib/pedidos-consulta.repository'
 import { leerFiltrosConsulta } from '@/lib/pedidos-consulta'
 import { todayStringBogota } from '@/lib/dates'
+import { dayInBogota } from '@/lib/date-helpers'
 
 const HOY = todayStringBogota()
 const en = (d: string, h = '12:00:00') => new Date(`${d}T${h}-05:00`)
@@ -79,7 +80,12 @@ describe('#836 F2b — hora acordada (Postgres real)', () => {
         // `creado` escalonado: el orden por defecto (más reciente primero) decide entre pedidos sin hora.
         ids[k] = (await crear({ prometido: en(HOY), hora, creado: new Date(base.getTime() + Object.keys(ids).length * 1000) })).id
       }
-      ids.ayer = (await crear({ prometido: en(todayStringBogota().replace(/\d{2}$/, (d) => String(Number(d) - 1).padStart(2, '0'))), creado: new Date(base.getTime() - 5000) })).id
+      // Ayer como instante real, no restando 1 al número de día: el día 1 de cada
+      // mes `String(Number(d) - 1)` producía «…-00», `new Date` devolvía Invalid
+      // Date y Prisma abortaba la suite entera. -24 h siempre cae en un día válido.
+      const ayer = dayInBogota(new Date(Date.now() - 86_400_000))
+      ids.ayer = (await crear({ prometido: en(ayer), creado: new Date(base.getTime() - 5000) })).id
+
     })
     const consulta = (extra = '') => consultarPedidos(leerFiltrosConsulta(new URLSearchParams(`foco=paraHoy&pageSize=100${extra}`)), 'ADMIN')
     const mios = (r: { pedidos: Array<{ id: string }> }) => r.pedidos.map((p) => p.id).filter((id) => Object.values(ids).includes(id))
