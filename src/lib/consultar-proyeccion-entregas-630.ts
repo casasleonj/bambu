@@ -6,6 +6,7 @@ import type { PrismaClient } from '@prisma/client'
 import { adaptarEvidenciaCruda630 } from './evidencia-entregas-630'
 import { CAPTURA_ENTREGA_PEDIDO, CAPTURA_REGALO_LEGADO } from './entrega-fisica-viva'
 import { proyectarLineaEntrega630 } from './proyeccion-entregas-630'
+import { adaptarVentaNacimiento630 } from './venta-nacimiento-630'
 import { unidadesFisicasEntregadas } from './unidades-entregadas-dia'
 
 const MAX_PEDIDOS = 100
@@ -19,13 +20,15 @@ export async function consultarProyeccionEntregas630(db: Pick<PrismaClient, '$tr
   const ids = [...new Set(pedidoIds)].sort()
   if (ids.length > MAX_PEDIDOS || ids.some(id => !id.trim())) throw new Error('ALCANCE_PROYECCION_630_INVALIDO')
   return db.$transaction(async tx => {
-    const [pedidos, auditorias, movimientos] = await Promise.all([
+    const [pedidos, auditorias, movimientos, declaraciones] = await Promise.all([
       tx.pedido.findMany({
         where: { id: { in: ids } },
         select: {
-          id: true, estadoEntrega: true, cPacaAguaEnt: true, cPacaHieloEnt: true,
+          id: true, estadoEntrega: true, origen: true, canal: true, fecha: true, entregadoAt: true,
+          embarqueOrigenId: true, occurredAt: true, capturedAt: true, serverReceivedAt: true, clasificacionTemporal: true,
+          cPacaAguaEnt: true, cPacaHieloEnt: true,
           cBotellonFabEnt: true, cBotellonDomEnt: true, cBolsaAguaEnt: true, cBolsaHieloEnt: true,
-          items: { select: { producto: true, cantEntrega: true, cantRegaloEntrega: true } },
+          items: { select: { producto: true, cantEntrega: true, cantRegaloEntrega: true, cantPedido: true, cantRegaloPedido: true } },
           _count: { select: { ajustesCantidad: true, reduccionesComerciales: true } },
         },
       }),
@@ -46,8 +49,13 @@ export async function consultarProyeccionEntregas630(db: Pick<PrismaClient, '$tr
         select: { id: true, producto: true, tipo: true, cantidad: true, metadata: true },
         take: MAX_EVIDENCIAS + 1,
       }) : Promise.resolve([]),
+      tx.historial.findMany({
+        where: { entidad: 'Pedido', accion: 'CREATE', registroId: { in: ids }, datos: { contains: 'DECLARACION_FECHA_VENTA_LIBRE_630' } },
+        select: { id: true, registroId: true, datos: true, fecha: true },
+        take: MAX_EVIDENCIAS + 1,
+      }),
     ])
-    if (auditorias.length > MAX_EVIDENCIAS || movimientos.length > MAX_EVIDENCIAS)
+    if (auditorias.length > MAX_EVIDENCIAS || movimientos.length > MAX_EVIDENCIAS || declaraciones.length > MAX_EVIDENCIAS)
       throw new Error('EVIDENCIA_PROYECCION_630_EXCEDE_LIMITE')
     const evidencia = adaptarEvidenciaCruda630(auditorias, movimientos)
     const encontrados = new Set(pedidos.map(p => p.id))
@@ -55,25 +63,28 @@ export async function consultarProyeccionEntregas630(db: Pick<PrismaClient, '$tr
       modo: 'SOLO_LECTURA' as const,
       cobertura: 'IDS_EXPLICITOS_NO_CERTIFICAN_DIA' as const,
       consistencia: 'SNAPSHOT_REPEATABLE_READ' as const,
-      alcance: 'AUDITORIA_Y_MOVIMIENTOS_ENTREGA_SIN_SUSTITUCION' as const,
+      alcance: 'AUDITORIA_MOVIMIENTOS_SIN_SUSTITUCION_Y_VENTA_NACIDA_ENTREGADA' as const,
       pedidosNoEncontrados: ids.filter(id => !encontrados.has(id)),
       incidencias: evidencia.incidencias,
       // También conservar evidencia huérfana si la fila actual ya no existe.
       evidenciaSinPedido: evidencia.lineas.filter(l => !encontrados.has(l.pedidoId)),
+      declaracionesSinPedido: declaraciones.filter(d => !encontrados.has(d.registroId)).map(d => ({ id: d.id, pedidoId: d.registroId })),
       pedidos: pedidos.sort((a, b) => a.id.localeCompare(b.id)).map(p => {
         const fisicas = unidadesFisicasEntregadas(p)
         const acumulados = [fisicas.agua, fisicas.hielo, fisicas.botellon, fisicas.bolsaAgua, fisicas.bolsaHielo]
         const fuentes = evidencia.lineas.filter(l => l.pedidoId === p.id)
         const incidencias = evidencia.incidencias.filter(i => i.pedidoId === p.id)
+        const venta = adaptarVentaNacimiento630(p, declaraciones, fuentes.length > 0 || incidencias.length > 0)
         const motivos = [
+          ...venta.motivos,
           ...(['ANULADO', 'CANCELADO'].includes(p.estadoEntrega) ? ['ESTADO_TERMINAL_REVISAR_COMPENSACION'] : []),
           ...(p._count.ajustesCantidad || p._count.reduccionesComerciales ? ['AJUSTES_O_REDUCCIONES_REVISAR_COMPARABILIDAD'] : []),
           ...(incidencias.length ? ['EVIDENCIA_CON_INCIDENCIAS'] : []),
         ]
         return {
-          pedidoId: p.id, estadoActual: p.estadoEntrega, motivos, fuentes, incidencias,
+          pedidoId: p.id, estadoActual: p.estadoEntrega, motivos, fuentes, incidencias, ventaNacimiento: venta,
           lineas: PRODUCTOS.flatMap((producto, i) => {
-            const hechos = fuentes.filter(l => l.producto === producto).map(l => l.hecho)
+            const hechos = [...fuentes, ...venta.lineas].filter(l => l.producto === producto).map(l => l.hecho)
             // No convertir un acumulado corrupto en cero; informarlo aparte.
             if (!Number.isSafeInteger(acumulados[i]) || acumulados[i] < 0) return []
             if (!acumulados[i] && !hechos.length) return []
