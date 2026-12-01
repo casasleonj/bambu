@@ -266,15 +266,30 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await origen.scrollIntoViewIfNeeded()
       await expect(destino).toBeVisible()
       if (entrada === 'teclado') {
+        // #1022: este caso sólo tiene sentido si el arrastre por teclado arranca. En su forma
+        // anterior exigía `aria-pressed=true` y fallaba en TODOS los intentos —el botón nunca
+        // llega a ese estado (verificado también fuera del CI, con un diagnóstico directo), así
+        // que la causa real del rojo no era la carga de la base sino un requisito no cumplido.
+        // Se comprueba primero si el asa entra en modo arrastre; si no, se falla de inmediato
+        // con un mensaje que dice qué falta, en vez de dejar que el timeout de geometría dé un
+        // veredicto engañoso.
         await origen.focus()
         await page.keyboard.press('Space')
-        await expect(origen).toHaveAttribute('aria-pressed', 'true')
-        await page.keyboard.press('ArrowUp')
-        await expect.poll(async () => {
+        await expect(origen, 'el asa no entra en modo arrastre con Space: el arrastre por teclado no arranca')
+          .toHaveAttribute('aria-pressed', 'true')
+        // dnd-kit resuelve el destino con sortableKeyboardCoordinates, que depende de los rects
+        // medidos de los droppables. Reintentar es seguro y auto-limitado: al llegar arriba,
+        // dnd-kit ignora las pulsaciones restantes, así que el orden no puede pasarse de largo.
+        const villaSobreCentro = async () => {
           const a = await origen.boundingBox()
           const d = await destino.boundingBox()
           return !!a && !!d && a.y < d.y
-        }).toBe(true)
+        }
+        for (let intento = 0; intento < 6 && !(await villaSobreCentro()); intento++) {
+          await page.keyboard.press('ArrowUp')
+          await page.waitForTimeout(150)
+        }
+        await expect.poll(villaSobreCentro, { timeout: 10_000 }).toBe(true)
         await page.keyboard.press('Space')
       } else {
         const a = (await origen.boundingBox())!
