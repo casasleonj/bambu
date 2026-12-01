@@ -1,9 +1,10 @@
-# Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0, revisión 2.3)
+# Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0, revisión 2.4)
 
 - **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. El PO autorizó en conversación, fase por fase, la ejecución de F1, F2, F3, F4a y F5; **la interfaz de F2/F3 sigue pendiente** y requiere su aprobación expresa (maquetas y merge). La aprobación del PO sobre cada fase no se extiende a las siguientes. Este plan no autoriza implementación, migración, merge ni despliegue de lo pendiente.
 - **Revisión 2.1 (decisión del PO en conversación):** P6 resuelta como **traslado (B)**; ver D9 y F4b. Las demás secciones no cambian.
 - **Revisión 2.2 (30-nov-2026, el PO delegó la decisión):** F4b **sale de #1060 y pasa a #865** (su F2b–F4); ver «Traspaso de F4b a #865» en la sección F4. D9 queda sin la cláusula de reversión.
 - **Revisión 2.3 (1-dic-2026, solo estado de ejecución; el diseño no cambia):** se agrega la sección «Estado de ejecución» con lo realmente fusionado en `main` @ `17255b7`. No sustituye ninguna decisión; no modifica el Contexto Maestro. Evidencia: PR #1064, #1068, #1071 y #1072 fusionados; #1073 (F5) fusionado el 1-dic-2026 tras #1105; la tabla de abajo refleja ese estado.
+- **Revisión 2.4 (1-dic-2026, decisiones del PO en conversación y estado de ejecución; no cambia el diseño aprobado):** (1) **D5, D7 y D8 confirmadas** por el PO. (2) Se registra la **aclaración del PO sobre la regla de los 7 días** (D10) como **PENDIENTE de decisión**: no reemplaza todavía la decisión del 18-nov. (3) Se corrige D9: se quita la frase sobre revertir, ya retirada por el PO el 29-nov (rev. 2.2). (4) Estado de ejecución al día, con el trabajo de #865 que consume este plan. No modifica el Contexto Maestro, al que el agente no tiene acceso.
 - **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
 - **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
 
@@ -34,11 +35,12 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 | D2 | Se desactiva el cron `generar-deudas-trabajador`; su función pasa a `ResponsibilityCase` `FIADO_NO_COBRADO` resuelto con autorización y responsable elegido por pedido. | APROBADA (detalle ⚠ R7/R8) |
 | D3 | Unificar resolvers y añadir `canal` a `PrecioVolumen` (migración aditiva y reversible). | APROBADA (detalle ⚠ R3: valor `AMBOS` en lugar de nulo) |
 | D4 | Permiso por usuario `puedeModificarPrecios`, verificado en servidor. | APROBADA (gobierno del permiso: R6) |
-| D5 | Matriz de pacas de agua por unidad: 1–3 PUNTO 2800 / DOMICILIO 3000; 4–9 ambos 2500; 10+ ambos 2300. | PENDIENTE: contrastar con Contexto Maestro |
+| D5 | Matriz de pacas de agua por unidad: 1–3 PUNTO 2800 / DOMICILIO 3000; 4–9 ambos 2500; 10+ ambos 2300. | **CONFIRMADA por el PO** (1-dic-2026, «correcta»). El agente no pudo contrastarla con el Contexto Maestro. **Pendiente:** el `precioMinimo` de cada fila (el PO indica que hay casos especiales con mínimo 0) y la ejecución de la carga en producción por un ADMIN |
 | D6 | Las tres identidades las define el PO en privado. | PENDIENTE (PO) |
-| D7 | El tramo se calcula sobre las **unidades cobradas del producto en el pedido**; las unidades de regalo no cuentan. Es el comportamiento actual; se documenta. | PROPUESTA |
-| D8 | Venta ejecutada nunca se descarta por permisos: se guarda con marca de revisión (R1). | PROPUESTA |
-| D9 | **P6 = traslado (B).** Con autorización de los jefes, la deuda del cliente se **elimina** y la asume el trabajador responsable; la empresa la trata como no cobrada al cliente. Si el trabajador le cobra al cliente, ocurre fuera de los libros de la empresa. Monto: **el saldo completo exigible del fiado**. Si el cliente paga a la empresa después del traslado, ese dinero **baja la deuda del trabajador**. Solo quien puede autorizar un traslado puede revertirlo. El pago de la deuda se registra **en la deuda del trabajador** (`/api/deudas/[id]/abonar`); Fiados y el pedido solo lo muestran. | APROBADA por el PO en conversación (reemplaza la recomendación de «garantía (A)») |
+| D7 | El tramo se calcula sobre las **unidades cobradas del producto en el pedido**; las unidades de regalo no cuentan. Es el comportamiento actual; se documenta. | **CONFIRMADA por el PO** (1-dic-2026) |
+| D8 | Venta ejecutada nunca se descarta por permisos: se guarda con marca de revisión (R1). | **CONFIRMADA por el PO** (1-dic-2026) |
+| D9 | **P6 = traslado (B).** Con autorización de los jefes, la deuda del cliente se **elimina** y la asume el trabajador responsable; la empresa la trata como no cobrada al cliente. Si el trabajador le cobra al cliente, ocurre fuera de los libros de la empresa. Monto: **el saldo completo exigible del fiado**. Si el cliente paga a la empresa después del traslado, ese dinero **baja la deuda del trabajador**. **Sin reversión dentro del sistema** (decisión del PO del 29-nov-2026; las devoluciones excepcionales se resuelven fuera de él). El pago de la deuda se registra **en la deuda del trabajador** (`/api/deudas/[id]/abonar`); Fiados y el pedido solo lo muestran. | APROBADA por el PO en conversación (reemplaza la recomendación de «garantía (A)») |
+| D10 | **Regla de los 7 días y responsable del traslado (aclaración del PO, 1-dic-2026).** Los dueños requieren recoger las deudas cada semana. Hoy falla por olvidos en dos puntos: el repartidor no cobra y, a veces, el administrativo no se lo recuerda al repartidor. Un traslado automático a los 7 días podría ser injusto cuando el olvido fue del administrativo; por eso **el responsable debe seleccionarse** y puede ser un repartidor o un administrativo (el motor ya exige solo un trabajador activo, sin restringir el rol; falta comprobar que el administrativo exista como trabajador). **Estado de la decisión del 18-nov** (traslado automático a los 7 días desde la promesa de pago): **se mantiene vigente hasta que el PO apruebe un reemplazo**; hoy el proceso automático está apagado (F4a, #1071). **Opciones propuestas, sin aprobar:** **A** (recomendada) no trasladar solo: lista semanal de fiados con 7 o más días, aviso a repartidores y administrativos, y una persona autorizada elige al responsable con un motivo categorizado («no cobró el repartidor», «no se avisó desde administración», «otro»); **B** trasladar solo al que entregó, con reasignación posterior; **C** trasladar solo a un grupo «administración». Cualquiera requiere maquetas aprobadas y, si descuenta de nómina, la autorización legal. Choca con «No quiere: cobro o deuda automáticos al repartidor» (sección 2). | **ACLARACIÓN REGISTRADA; decisión PENDIENTE (PO)** |
 
 ## 2. Alcance, preservaciones y exclusiones
 
@@ -114,7 +116,7 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 ### F5 · Pruebas transversales (#1058, #1059)
 Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos canales; offline con cambio de tarifa y con permiso revocado; reintentos idempotentes; comisión idéntica para las mismas unidades con precios distintos, en cierre completo y parcial y en nómina; QA en navegador con datos sintéticos y roles reales (`.qa/pr-<N>.md`).
 
-## Estado de ejecución (1-dic-2026, `main` @ `17255b7`)
+## Estado de ejecución (1-dic-2026, `main` @ `56eaca2`)
 
 | Fase | Estado | Evidencia |
 |---|---|---|
@@ -125,7 +127,19 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 | F4b · Traslado de deuda | Pasó a #865 (rev. 2.2) | PR #1072 |
 | F5 · Pruebas transversales (#1058, #1059) | FUSIONADO (PR #1073, 1-dic-2026); QA en navegador PASÓ | PR #1073 |
 
-Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
+**Trabajo de #865 que consume este plan (F4b reubicada):**
+
+| Parte | Estado | Evidencia |
+|---|---|---|
+| F1 · Diagnóstico y pruebas sintéticas | `IMPLEMENTADO` | PR #1021 |
+| F2a · Contrato sintético | `IMPLEMENTADO` | PR #1070 |
+| Botón «Convertir» de Fiados desactivado con aviso (el formulario antiguo daba error 400 y reabría el traslado agregado) | `IMPLEMENTADO`; QA en navegador PASÓ | PR #1090 |
+| F2b · Motor transaccional (migración idempotente, bloqueos, idempotencia global, 14 pruebas en PostgreSQL real; escritor cerrado por código y por la base) | EN CURSO: borrador, sin revisión independiente, atrasado respecto de `main` | PR #1087 |
+| F2c · Cartera, reportes y nómina; F2d · carreras y reversión técnica; F3 · pantallas (maquetas aprobadas); F4 · recuperación por nómina | PENDIENTES | #865 |
+
+El traslado **no está activado** en producción.
+
+Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, **D10 (regla de los 7 días)**, el `precioMinimo` de cada fila de D5 y la **ejecución de la carga de la matriz** en producción por un ADMIN, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
 
 ## 5. Orden y compuertas
 
@@ -143,13 +157,15 @@ Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se 
 ## 6. Pendientes del PO
 
 - **P1:** retirado como criterio automático (R7). Confirmar que la apertura de casos es una acción explícita.
-- **P2:** ~~contraste de D5 con el Contexto Maestro y carga de la matriz~~ **Resuelta en conversación:** el PO confirmó D5 (3000 a domicilio) y autorizó la carga de la matriz. El contraste con el Contexto Maestro sigue sin acceso; la carga en producción no se reverificó en esta revisión.
+- **P2:** ~~contraste de D5 con el Contexto Maestro y carga de la matriz~~ **Resuelta en conversación:** el PO confirmó D5 (3000 a domicilio) y autorizó la carga de la matriz. El contraste con el Contexto Maestro sigue sin acceso; la carga en producción no se reverificó en esta revisión. **Rev. 2.4:** el PO confirmó de nuevo que D5 es correcta y delegó el resto; la carga la ejecuta un ADMIN y falta el `precioMinimo` de cada fila (P10).
 - **P3:** D6, identidades (privado).
 - **P4:** ¿algo externo ejecuta `generar-deudas-trabajador`? El PO cree que no se programó o no se ejecutó, sin certeza; F4a lo deja desactivado en el código, pero sigue sin confirmarse que nada externo lo invoque.
 - **P5:** aprobar este plan y, por fase, las maquetas.
 - ~~P6~~ **Resuelta (D9): traslado.** La práctica vigente del negocio ya era esa y los jefes la autorizaron.
 - **P7:** si se quiere «medianoche», habrá que añadir un proceso programado; no está en este plan.
-- **P8:** confirmar D7 y D8.
+- ~~P8~~ **Resuelta (1-dic-2026):** el PO confirmó D7 y D8.
+- **P9:** decidir la regla de los 7 días (D10): opciones A, B o C, y confirmar que el administrativo existe como trabajador.
+- **P10:** definir el `precioMinimo` de cada fila de D5 (hay casos especiales con mínimo 0) y quién ejecuta la carga y cuándo.
 
 ## 7. Riesgos residuales y límites
 
