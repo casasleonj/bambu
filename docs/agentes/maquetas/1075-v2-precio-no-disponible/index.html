@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#1075 · V2 · Precio no disponible: «—» en vez de «$0» (maqueta para aprobación)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f4f6;color:#111827}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#6b7280;font-size:13px;margin:4px 0 12px;max-width:980px}
+.fila{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}.marco{background:#fff;border:1px solid #d1d5db;border-radius:14px;padding:16px}
+.pc{width:600px}.tel{width:360px}.etq{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#374151;margin-bottom:8px}
+.btn{display:inline-block;border:1px solid #9ca3af;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;background:#fff}
+.btn.p{background:#1d4ed8;color:#fff;border-color:#1d4ed8}.btn.off{background:#e5e7eb;color:#6b7280;border-color:#d1d5db}
+.warn{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.item{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin:8px 0;font-size:13px}.item .t{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.m{color:#6b7280;font-size:12px}.qty{display:inline-block;border:1px solid #9ca3af;border-radius:6px;padding:3px 10px;font-size:13px;min-width:44px;text-align:center}
+.tot{display:flex;justify-content:space-between;font-weight:700;font-size:15px;margin:10px 0 6px}.sep{height:1px;background:#e5e7eb;margin:10px 0}
+.toast{border:1px solid #86efac;background:#fff;border-radius:10px;padding:10px 12px;font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,.15);display:flex;gap:8px;align-items:center}
+.nota{font-size:12px;color:#6b7280;margin-top:8px}.mal{color:#b91c1c;font-weight:700}ul{margin:6px 0;padding-left:18px;font-size:13px}
+.pagos{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.pill{border:1px solid #9ca3af;border-radius:99px;padding:3px 10px;font-size:12px;background:#fff}.pill.off{opacity:.4}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+</style></head><body>
+<h1>#1075 · Espacio de pedido (V2): si no hay precio, no se muestra «$0»</h1>
+<p class="n"><b>Estado: PENDIENTE DE APROBACIÓN del PO.</b> Maqueta HTML estática hecha a mano; no es la aplicación. Sustituye a la del formulario antiguo (#1077, cerrada), porque producción usa el espacio de pedido nuevo (V2). Los importes son de ejemplo con la tabla vigente (Paca de agua a domicilio: 1–3 → $3.000, 4–9 → $2.500, 10+ → $2.300).
+<br><b>Qué QUIERE:</b> que ninguna cifra en pantalla sea un precio que no existe: hoy V2 muestra «$0» y «$0,00» cuando todavía no hay precio. <b>Qué NO QUIERE:</b> bloquear la venta ni añadir ventanas; ni tocar nada cuando los precios sí están (la velocidad actual, 13–15 ms, se conserva). <b>Qué PRESERVA:</b> el cálculo local instantáneo, el aviso «Sin conexión — se recalcula al confirmar» que ya existe, y que el servidor calcula el precio real al guardar.</p>
+
+<h2>1 · Hoy (lo observado en V2)</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">Hoy · al abrir, antes de elegir comprador</div>
+<div class="grid">
+<div class="item"><div class="t"><span>Paca de Agua</span><span class="mal">$0</span></div></div>
+<div class="item"><div class="t"><span>Paca de Hielo</span><span class="mal">$0</span></div></div>
+<div class="item"><div class="t"><span>Botellón 20LT</span><span class="mal">$0</span></div></div>
+<div class="item"><div class="t"><span>Bolsa de Agua</span><span class="mal">$0</span></div></div></div>
+<div class="nota">Cada producto dice «$0» aunque el precio existe: depende de la cantidad y del comprador.</div></div>
+<div class="marco pc"><div class="etq">Hoy · con cantidades pero los precios no cargaron</div>
+<div class="item"><div class="t"><span>Paca de Agua</span><span class="mal">$0</span></div><div class="m">Cantidad <span class="qty">3</span> · <span class="mal">$0,00</span></div></div>
+<div class="tot"><span>Total</span><span class="mal">$0,00</span></div>
+<div class="warn">Sin conexión — se recalcula al confirmar</div>
+<div class="pagos"><span class="pill">Pagado en efectivo</span><span class="pill">Transferencia</span><span class="pill">Pago parcial</span></div>
+<div class="nota">V2 ya trata bien «Pagado en efectivo» sin total: deja la marca y la completa cuando llega el total (no registra $0).</div></div>
+</div>
+
+<h2>2 · Después · escritorio</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">A · Con precio (comprador elegido) — SIN CAMBIOS</div>
+<div class="item"><div class="t"><span>Paca de Agua</span><span>$3.000</span></div><div class="m">Cantidad <span class="qty">3</span> · <b>$9.000,00</b> · Precio de la tabla</div></div>
+<div class="tot"><span>Total</span><span>$9.000,00</span></div>
+<div class="pagos"><span class="pill">Pagado en efectivo</span><span class="pill">Transferencia</span><span class="pill">Pago parcial</span></div>
+<div class="nota">Igual que hoy. No se toca.</div></div>
+
+<div class="marco pc"><div class="etq">B · Al abrir, sin comprador todavía</div>
+<div class="grid">
+<div class="item"><div class="t"><span>Paca de Agua</span><span class="m">—</span></div></div>
+<div class="item"><div class="t"><span>Paca de Hielo</span><span class="m">—</span></div></div>
+<div class="item"><div class="t"><span>Botellón 20LT</span><span class="m">—</span></div></div>
+<div class="item"><div class="t"><span>Bolsa de Agua</span><span class="m">—</span></div></div></div>
+<div class="nota">«—» en lugar de «$0». Aparece el precio en cuanto hay comprador y cantidad. Sin textos nuevos.</div></div>
+</div>
+<div class="fila" style="margin-top:16px">
+<div class="marco pc"><div class="etq">C · Con cantidades y sin precios (tabla o cotización caídas)</div>
+<div class="item"><div class="t"><span>Paca de Agua</span><span class="m">—</span></div><div class="m">Cantidad <span class="qty">3</span> · <b>—</b> · precio al confirmar</div></div>
+<div class="tot"><span>Total</span><span class="m" style="font-size:13px;font-weight:600">Se calcula al confirmar</span></div>
+<div class="warn">Sin conexión — se recalcula al confirmar</div>
+<div class="pagos"><span class="pill">Pagado en efectivo</span><span class="pill">Transferencia</span><span class="pill">Pago parcial</span></div>
+<span class="btn p" style="margin-top:8px">Crear pedido</span>
+<div class="nota">El aviso que ya existe se queda tal cual, y la sección de cobro no cambia. «Crear pedido» sigue activo: el servidor pone el precio real.</div></div>
+
+<div class="marco pc"><div class="etq">D · Confirmación tras crear en el estado C</div>
+<div class="toast"><span style="color:#15803d;font-size:18px">✔</span><span><b>Pedido creado.</b> Total: <b>$9.000,00</b></span></div>
+<div class="nota">Con el pedido ya guardado, el aviso dice el total real que calculó el servidor. Sin conexión no cambia nada: se mantiene el aviso ámbar que ya existe.</div></div>
+</div>
+
+<h2>3 · Después · móvil (390 × 844)</h2>
+<div class="fila">
+<div class="marco tel"><div class="etq">B · sin comprador</div>
+<div class="item"><div class="t"><span>Paca de Agua</span><span class="m">—</span></div></div>
+<div class="item"><div class="t"><span>Paca de Hielo</span><span class="m">—</span></div></div></div>
+<div class="marco tel"><div class="etq">C · sin precios</div>
+<div class="item"><div class="t"><span>Paca de Agua</span><span class="m">—</span></div><div class="m"><span class="qty">3</span> · precio al confirmar</div></div>
+<div class="tot"><span>Total</span><span class="m" style="font-size:12px">Al confirmar</span></div>
+<div class="warn">Sin conexión — se recalcula al confirmar</div>
+<div class="pagos"><span class="pill">Pagado en efectivo</span><span class="pill">Pago parcial</span></div>
+<span class="btn p" style="display:block;text-align:center;margin-top:8px">Crear pedido</span></div>
+<div class="marco tel"><div class="etq">D · confirmación</div>
+<div class="toast"><span style="color:#15803d;font-size:18px">✔</span><span><b>Pedido creado.</b> Total <b>$9.000,00</b></span></div></div>
+</div>
+
+<h2>4 · Alcance, criterios de éxito y riesgos</h2>
+<ul>
+<li><b>Alcance:</b> el espacio de pedido (V2): tarjetas de producto, resumen, sección de cobro y confirmación al crear. <b>Fuera de alcance:</b> el cálculo local y del servidor, los permisos de precios (#1074, ya resuelto), el formulario antiguo y la pantalla del repartidor.</li>
+<li><b>Criterios de éxito:</b> (1) nunca aparece «$0» ni «$0,00» como si fuera un precio, solo cuando de verdad no hay productos; (2) con precio, la pantalla es idéntica a la de hoy y el precio sigue apareciendo en menos de ~100 ms; (3) sin precio se puede crear y la confirmación muestra el total real; (4) la sección de cobro se comporta como hoy; (5) todo se entiende en escritorio y móvil.</li>
+<li><b>Consumidores afectados:</b> el editor de ítems y el resumen compartidos con el formulario antiguo, la sección de cobro de V2, el aviso «Sin conexión» y la cola sin conexión. No cambian caja, cierre, facturación, nómina ni cartera.</li>
+<li><b>Riesgos:</b> que alguien cree el pedido sin ver el total (mitigación: el aviso lo dice y la confirmación muestra el total real); que «—» se confunda con un error (mitigación: aparece junto al aviso existente y solo sin precio). Comparte componentes con el formulario antiguo, por eso se prueba en ambos.</li>
+<li><b>Pruebas previstas:</b> componentes del editor y el resumen con y sin precio, el espacio de pedido con las rutas de precios caídas (403, 500 y sin red), y recorrido en navegador con asistente y administrador en escritorio y móvil, con V2 encendido.</li>
+</ul>
+
+<h2>5 · Qué necesito que decidas</h2>
+<ul>
+<li><b>«—» en lugar de «$0» al abrir (estado B):</b> recomendado. Es un cambio pequeño y se ve siempre, no solo cuando algo falla.</li>
+<li><b>Sin precio (estado C):</b> «Se calcula al confirmar» y «Crear pedido» activo (recomendado, porque la app debe poder vender sin red). <i>Alternativa:</i> bloquear «Crear» hasta que haya precio.</li>
+<li><b>Pago completo sin precio:</b> no se toca (V2 lo completa cuando llega el total). <i>Por comprobar antes de implementar:</i> qué pasa si se crea el pedido sin conexión con esa marca puesta; si resulta ser un problema, se te presentará como decisión aparte.</li>
+</ul>
+<p class="nota">Ejemplo cotidiano: abres el formulario en una zona con mala señal, eliges 3 pacas y hoy ves «$0,00». Con este cambio ves «Se calcula al confirmar», creas el pedido y la confirmación te dice «Total: $9.000,00».</p>
+</body></html>
