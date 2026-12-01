@@ -1,9 +1,9 @@
 # Plan Maestro #1060 · Control de precios y responsabilidad económica (v2.0, revisión 2.3)
 
-- **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. El PO autorizó en conversación, fase por fase, la ejecución de F1, F2, F3 y F4a; **F5 y la interfaz de F2/F3 siguen pendientes** y requieren su aprobación expresa (maquetas y merge). La aprobación del PO sobre cada fase no se extiende a las siguientes. Este plan no autoriza implementación, migración, merge ni despliegue de lo pendiente.
+- **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. El PO autorizó en conversación, fase por fase, la ejecución de F1, F2, F3, F4a y F5; **la interfaz de F2/F3 sigue pendiente** y requiere su aprobación expresa (maquetas y merge). La aprobación del PO sobre cada fase no se extiende a las siguientes. Este plan no autoriza implementación, migración, merge ni despliegue de lo pendiente.
 - **Revisión 2.1 (decisión del PO en conversación):** P6 resuelta como **traslado (B)**; ver D9 y F4b. Las demás secciones no cambian.
 - **Revisión 2.2 (30-nov-2026, el PO delegó la decisión):** F4b **sale de #1060 y pasa a #865** (su F2b–F4); ver «Traspaso de F4b a #865» en la sección F4. D9 queda sin la cláusula de reversión.
-- **Revisión 2.3 (1-dic-2026, solo estado de ejecución; el diseño no cambia):** se agrega la sección «Estado de ejecución» con lo realmente fusionado en `main` @ `17255b7`. No sustituye ninguna decisión; no modifica el Contexto Maestro. Evidencia: PR #1064, #1068, #1071 y #1072 fusionados; #1073 abierto en borrador.
+- **Revisión 2.3 (1-dic-2026, solo estado de ejecución; el diseño no cambia):** se agrega la sección «Estado de ejecución» con lo realmente fusionado en `main` @ `17255b7`. No sustituye ninguna decisión; no modifica el Contexto Maestro. Evidencia: PR #1064, #1068, #1071 y #1072 fusionados; #1073 (F5) fusionado el 1-dic-2026 tras #1105; la tabla de abajo refleja ese estado.
 - **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
 - **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
 
@@ -123,9 +123,9 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 | F3 · Permiso por identidad (#1057) | `IMPLEMENTADO` (servidor, permiso por usuario); interfaz y corrección en cierre pendientes | PR #1068 |
 | F4a · Cron apagado y caso «fiado no cobrado» (#865) | `IMPLEMENTADO`, migración aplicada con autorización | PR #1071 |
 | F4b · Traslado de deuda | Pasó a #865 (rev. 2.2) | PR #1072 |
-| F5 · Pruebas transversales (#1058, #1059) | PR en borrador, sin fusionar; QA pendiente de repetir tras #1076 | PR #1073 |
+| F5 · Pruebas transversales (#1058, #1059) | FUSIONADO (PR #1073, 1-dic-2026); QA en navegador PASÓ | PR #1073 |
 
-Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: F5, interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable) y #1089 (pruebas que dependen de la hora).
+Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
 
 ## 5. Orden y compuertas
 
