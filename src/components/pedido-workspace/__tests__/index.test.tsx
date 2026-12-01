@@ -131,8 +131,8 @@ describe('PedidosWorkspace (Composición)', () => {
     fireEvent.click(screen.getByTestId('dinero-pagar-completo-EFECTIVO'))
     await waitFor(() => expect(commit()).toHaveTextContent(/^Cobrar \$9[.,]000$/), { timeout: 3000 })
 
-    // quita el pago → vuelve a «Crear pedido»
-    fireEvent.click(screen.getByTestId('dinero-quitar-0'))
+    // quita el pago (tocar de nuevo el método elegido) → vuelve a «Crear pedido»
+    fireEvent.click(screen.getByTestId('dinero-pagar-completo-EFECTIVO'))
     await waitFor(() => expect(commit()).toHaveTextContent(/^Crear pedido \$9[.,]000$/), { timeout: 3000 })
 
     // pago parcial → queda saldo → «Crear pedido»
