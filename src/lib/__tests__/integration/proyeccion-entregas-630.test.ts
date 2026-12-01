@@ -83,6 +83,37 @@ describe('#630 F1-B2 snapshot de evidencia cruda por IDs', () => {
     expect(conAuditoria.pedidos[0].lineas[0].totalIdentificado).toBe(6)
     expect(conAuditoria.pedidos[0].ventaNacimiento.lineas).toEqual([])
   })
+  it('retorno y sustitución vinculados conservan entrega original y no generan cumplimiento adicional', async () => {
+    const p = await pedido(10)
+    await evento(p.id, 10, martes)
+    const trabajador = await db.trabajador.create({ data: { nombre: 'Prueba compensación ' + randomUUID(), rol: 'REPARTIDOR', usaMoto: true } })
+    const e = await db.embarque.create({ data: { trabajadorId: trabajador.id, fecha: martes, estado: 'EN_RUTA', baseDinero: 0 } })
+    const mov = (tipo: 'RETORNO' | 'ENTREGA', cantidad: number, destino: string) => db.embarqueMovimiento.create({
+      data: { embarqueId: e.id, tipo, cantidad, producto: 'PACA_AGUA', origen: 'VEHICULO', destino },
+    })
+    const [mr, me, retornoMov] = await Promise.all([mov('RETORNO', 2, 'INSPECCION'), mov('ENTREGA', 2, 'CLIENTE'), mov('RETORNO', 3, 'INSPECCION')])
+    const s = await db.sustitucion.create({ data: { embarqueId: e.id, pedidoId: p.id, movimientoRecepcionId: mr.id, movimientoEntregaId: me.id } })
+    await db.retorno.create({ data: { embarqueId: e.id, pedidoId: p.id, producto: 'PACA_AGUA', cantidad: 3, movimientoId: retornoMov.id } })
+    const antes = await unidadesEntregadasDelDia(db, rango)
+    const resultado = await consultarProyeccionEntregas630(db, [p.id])
+    const pedidoResultado = resultado.pedidos[0]
+    expect(pedidoResultado.lineas[0]).toMatchObject({ totalIdentificado: 10, residualSinFecha: null,
+      porDiaVerificado: [{ dia: '2032-04-13', cantidad: 10 }] })
+    expect(pedidoResultado.compensacion.cambios).toMatchObject([{ id: s.id, estado: 'PAR_FISICO_VINCULADO',
+      recepcion: { cantidad: 2 }, reemplazo: { cantidad: 2 } }])
+    expect(pedidoResultado.compensacion.devoluciones).toMatchObject([{ estado: 'RETORNO_CUSTODIA_VEHICULO', cantidadDeclarada: 3 }])
+    expect(await unidadesEntregadasDelDia(db, rango)).toEqual(antes)
+  })
+  it('auditoría de anulación y nota monetaria no constituyen retorno ni borran entrega', async () => {
+    const p = await pedido(3, 'ANULADO')
+    await evento(p.id, 3, martes)
+    await db.historial.create({ data: { entidad: 'Pedido', registroId: p.id, accion: 'UPDATE',
+      datos: JSON.stringify({ modo: 'ANULAR', notaCredito: true, reversion: 6900 }) } })
+    const resultado = (await consultarProyeccionEntregas630(db, [p.id])).pedidos[0]
+    expect(resultado.compensacion.anulaciones).toMatchObject([{ tipo: 'ANULAR', efectoFisico: 'NO_ACREDITADO' }])
+    expect(resultado.compensacion.devoluciones).toEqual([])
+    expect(resultado.lineas[0]).toMatchObject({ totalIdentificado: 3, residualSinFecha: null })
+  })
   it('no acepta alcance excesivo ni IDs vacíos', async () => {
     await expect(consultarProyeccionEntregas630(db, [' '])).rejects.toThrow('ALCANCE_PROYECCION_630_INVALIDO')
     await expect(consultarProyeccionEntregas630(db, Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('ALCANCE_PROYECCION_630_INVALIDO')
