@@ -154,8 +154,7 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
 <div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
-<div class="campo foco"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><em>$</em><span>20.000</span></div>
-<div class="billetes"><span>Justo</span><span>$10.000</span><span class="on">$20.000</span><span>$50.000</span></div></div>
+<div class="campo foco"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><em>$</em><span>20.000</span></div></div>
 <div class="cambio ok"><span>Devolver al cliente</span><span>$10.000</span></div>
 <div class="prog"><span style="width:100%"></span></div>
 <div class="res"><span>Se registra <b>$10.000</b> de $10.000</span><span class="chip ok">Pagado</span></div>
@@ -213,7 +212,6 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
 <div class="seg" style="grid-template-columns:repeat(5,minmax(0,1fr))"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
 <div class="campo foco"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><em>$</em><span>20.000</span></div></div>
-<div class="billetes"><span>Justo</span><span>$10.000</span><span class="on">$20.000</span><span>$50.000</span></div>
 <div class="cambio ok" style="margin-top:10px"><span>Devolver al cliente</span><span>$10.000</span></div>
 <div class="prog"><span style="width:100%"></span></div>
 <div class="res"><span>Se registra <b>$10.000</b> de $10.000</span><span class="chip ok">Pagado</span></div></div>
@@ -224,7 +222,7 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="dec"><b>Dentro del alcance:</b>
 <ul>
 <li>#1082: conservar entre ediciones la última dirección con su enlace de ubicación y los avisos de riesgo (atenuados, «actualizando»); reemplazar «Calculando…» por una barra fina que no cambia la altura.</li>
-<li>#1083: rediseño de la tarjeta «Cobro» (los cinco métodos actuales —Efectivo, Transferencia, Nequi, Daviplata, Bono— como botones; «Pago mixto» permite combinar cualquiera de ellos, un solo campo «Recibido» que al elegir el método ya trae el monto completo; más del total muestra «Devolver», menos muestra «Saldo pendiente»; atajos de billetes, barra de progreso, estado «Pagado»/«Saldo»). Arregla el desborde en móvil.</li>
+<li>#1083: rediseño de la tarjeta «Cobro» (los cinco métodos actuales —Efectivo, Transferencia, Nequi, Daviplata, Bono— como botones; «Pago mixto» permite combinar cualquiera de ellos, un solo campo «Recibido» que al elegir el método ya trae el monto completo; más del total muestra «Devolver», menos muestra «Saldo pendiente»; barra de progreso, estado «Pagado»/«Saldo»). Arregla el desborde en móvil.</li>
 </ul>
 <b>Fuera de alcance:</b> cálculo de totales y precios, reglas de crédito/antifraude, orden de las secciones del formulario.</div>
 <div class="dec"><b>Criterios de éxito:</b> (1) al pulsar «+» ninguna sección cambia de altura ni de posición durante el recálculo (medido con `layout-shift` ≈ 0, escritorio y móvil); (2) el botón de crear solo se activa con el cálculo vigente; (3) en móvil de 360 px nada de la tarjeta de cobro sale de su caja y el monto siempre se ve; (4) lo que se registra como pago es: recibido ≥ total → el total; recibido < total → el monto recibido como pago parcial, con saldo (solo con cliente identificado); el excedente nunca se guarda como saldo a favor; (5) teclado y lector de pantalla: campos con etiqueta, contraste suficiente.</div>
@@ -232,7 +230,6 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 <div class="dec"><b>Decisiones (ya delegadas al agente; el PO puede cambiarlas):</b>
 <ul>
 <li><b>Avisos durante el recálculo:</b> atenuados y «actualizando» (elegido) — alternativa: ocultar su contenido y solo reservar el espacio.</li>
-<li><b>Atajos de billetes ($10.000 / $20.000 / $50.000 y «Justo»):</b> se incluyen porque aceleran el cambio. Son una adición pequeña; si no los quieres, se quitan sin afectar el resto.</li>
 <li><b>Otros métodos (Transferencia, Nequi, Daviplata, Bono) con más del total:</b> no hay «cambio» en dinero electrónico; se limita al total y se avisa «El pago no puede superar el total». Solo Efectivo muestra «Devolver».</li>
 <li><b>Prioridad y orden:</b> #1083 (P1) antes que #1082 (P2), en PR separados.</li>
 </ul></div>
