@@ -13,6 +13,7 @@ import { testPrisma as db, resetAndSeed, disconnect, getAdminUser } from './setu
 import { POST } from '@/app/api/pedidos/pagar-fiado/route'
 import { verificarIntegridad } from '@/lib/integridad/verificar'
 import { CLAVE_GESTION_ADMIN_SIN_EMBARQUE } from '@/lib/gestion-admin'
+import { startOfDayBogota } from '@/lib/dates'
 
 let adminId = ''
 let repartidorId = ''
@@ -20,7 +21,8 @@ const HORA = 3600_000
 
 async function escenario() {
   const c = await db.cliente.create({ data: { nombre: 'Oficina sin espejo 796', telefono: randomUUID() } })
-  const entregado = new Date(Date.now() - 2 * HORA)
+  // «Hace 2 horas», pero sin salirse del día de Bogotá (#1089): entre las 00:00 y las 02:00 caía en el día anterior y el cobro se trataba como retroactivo.
+  const entregado = new Date(Math.max(Date.now() - 2 * HORA, startOfDayBogota().getTime() + 1000))
   const p = await db.pedido.create({ data: { clienteId: c.id, canal: 'DOMICILIO', origen: 'PEDIDO', estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO',
     estadoPago: 'PENDIENTE', total: 10000, saldo: 10000, totalPagado: 0, fecha: entregado, createdAt: entregado, entregadoAt: entregado } })
   await db.factura.create({ data: { pedidoId: p.id, clienteId: c.id, numero: 'O-' + randomUUID(), subtotal: 10000, total: 10000, montoPagado: 0, saldo: 10000 } })
