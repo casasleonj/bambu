@@ -85,5 +85,13 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#
 <li><b>Dónde se aplica:</b> los tres formularios que hoy caen al respaldo: Pedido con Envío (espacio de pedido y formulario unificado) y Venta Rápida. La pantalla del repartidor no se toca (no muestra precios). Los demás formularios no cambian.</li>
 <li><b>Mismo estilo que el aviso de «Sin conexión» que ya existe</b> (cuadro ámbar, letra pequeña): no se introduce un estilo nuevo.</li>
 </ul>
+<h2>5 · Alcance, criterios de éxito y riesgos</h2>
+<ul>
+<li><b>Alcance:</b> los formularios de Pedido con Envío y Venta Rápida cuando la tabla de precios no se pudo cargar. <b>Fuera de alcance:</b> permisos (ya resueltos en #1074), la pantalla del repartidor, la lógica de cálculo del servidor y los precios en sí.</li>
+<li><b>Criterios de éxito:</b> (1) con la tabla caída, el formulario no muestra ninguna cifra de respaldo; (2) con la tabla cargada o con copia guardada, la pantalla es idéntica a la de hoy; (3) crear sin tabla funciona y el aviso final muestra el total que calculó el servidor; (4) el aviso se entiende en escritorio y móvil sin tapar el botón de crear.</li>
+<li><b>Consumidores afectados:</b> el resumen y el botón «Crear» de ambos formularios, la vista previa de pedido y la cola sin conexión. No cambian: caja, cierre, facturación, nómina ni cartera (el importe guardado lo sigue calculando el servidor).</li>
+<li><b>Riesgos:</b> que una persona cree un pedido sin ver el total y se lo cobre mal al cliente (mitigación: el aviso lo dice y la confirmación muestra el total real); que el aviso se confunda con el de «Sin conexión» (mitigación: mismo estilo y textos distintos).</li>
+<li><b>Pruebas previstas:</b> unitarias del hook de precios con tabla caída (403, 500 y sin red), prueba del formulario sin cifras de respaldo, y recorrido en navegador con el asistente y el administrador en escritorio y móvil.</li>
+</ul>
 <p class="nota">Ejemplo cotidiano: abres el formulario en una zona sin señal. Hoy ves $ 19.500 por 3 pacas y se lo dices al cliente; al sincronizar, el pedido queda en $ 9.000. Con este cambio ves «El total se calcula al guardar», creas el pedido, y al confirmarse te muestra $ 9.000.</p>
 </body></html>
