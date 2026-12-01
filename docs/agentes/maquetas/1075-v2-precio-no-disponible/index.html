@@ -98,5 +98,10 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#
 <li><b>Sin precio (estado C):</b> «Se calcula al confirmar» y «Crear pedido» activo (recomendado, porque la app debe poder vender sin red). <i>Alternativa:</i> bloquear «Crear» hasta que haya precio.</li>
 <li><b>Pago completo sin precio:</b> no se toca (V2 lo completa cuando llega el total). <i>Por comprobar antes de implementar:</i> qué pasa si se crea el pedido sin conexión con esa marca puesta; si resulta ser un problema, se te presentará como decisión aparte.</li>
 </ul>
+<h2>6 · Nota técnica (no forma parte del cambio)</h2>
+<ul>
+<li><b>Hipótesis sin verificar en un build de producción:</b> en modo desarrollo, los indicadores de carga de los cinco productos se quedan encendidos al abrir. El hook de precios de referencia (`use-item-pricing`) usa un seguro `doneRef` que, con el doble montaje del modo desarrollo, deja la carga encendida. En producción no hay doble montaje, así que no se espera ese síntoma. Si el PO lo ve en producción, se registra como hallazgo aparte.</li>
+<li><b>Velocidad medida (local, V2 encendido):</b> el precio aparece 13–15 ms después de cambiar la cantidad. Este cambio no debe empeorarlo.</li>
+</ul>
 <p class="nota">Ejemplo cotidiano: abres el formulario en una zona con mala señal, eliges 3 pacas y hoy ves «$0,00». Con este cambio ves «Se calcula al confirmar», creas el pedido y la confirmación te dice «Total: $9.000,00».</p>
 </body></html>
