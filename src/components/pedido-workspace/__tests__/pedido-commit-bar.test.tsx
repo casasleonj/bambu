@@ -63,6 +63,13 @@ describe('PedidoCommitBar — sin conexión (B-20)', () => {
     expect(btn).toHaveTextContent(/Guardar sin conexión/)
   })
 
+  it('#1088: bloqueado sin conexión muestra el motivo y deja el botón inactivo', () => {
+    render(<PedidoCommitBar phase="DRAFTING" total={null} previewPending={false} canCommit={false} blockedReason="Con saldo pendiente hace falta elegir un cliente." sinConexion onCommit={vi.fn()} />)
+    expect(screen.getByTestId('workspace-commit')).toBeDisabled()
+    expect(screen.getByTestId('workspace-commit')).toHaveTextContent(/Guardar sin conexión/)
+    expect(screen.getByTestId('workspace-commit-hint')).toHaveTextContent('Con saldo pendiente hace falta elegir un cliente.')
+  })
+
   it('etiquetaCrear reemplaza «Crear pedido» (entregar después, P2-2)', () => {
     renderBar({ phase: 'PREVIEW_READY', canCommit: true, etiquetaCrear: 'Registrar venta pagada' })
     expect(screen.getByTestId('workspace-commit')).toHaveTextContent(/Registrar venta pagada \$27[.,]000/)

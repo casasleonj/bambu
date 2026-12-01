@@ -305,6 +305,18 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 }
 
 /** ¿el commit está permitido en el estado actual? (se cruza con allowedActions del preview) */
+/**
+ * #1088: sin conexión, una venta a CONSUMIDOR_FINAL (sin cliente) no puede quedar con saldo:
+ * el servidor la rechazaría al sincronizar (DEUDOR_REQUERIDO) cuando ya nadie está frente al cliente.
+ * `totalEstimado` es el total local; sin total (tabla sin cargar) solo se bloquea si no hay ningún pago.
+ */
+export function ventaAnonimaConSaldo(draft: WorkspaceState['draft'], totalEstimado: number | null): boolean {
+  if (draft.clienteId !== 'CONSUMIDOR_FINAL') return false
+  const pagado = draft.pagos.reduce((s, p) => s + (p.monto || 0), 0)
+  if (totalEstimado === null) return pagado <= 0
+  return Math.round(pagado * 100) < Math.round(totalEstimado * 100)
+}
+
 export function canCommit(state: WorkspaceState, accion: 'crear' | 'actualizar' = 'crear'): boolean {
   // B-20: sin red no hay preview. Solo se puede GUARDAR un pedido nuevo (la
   // edición es un PUT que no se encola) y el servidor valida al sincronizar.
