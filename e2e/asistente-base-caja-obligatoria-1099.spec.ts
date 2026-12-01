@@ -37,7 +37,9 @@ test.describe('Base de caja obligatoria para el ASISTENTE (#1099)', () => {
     const comprobacion = page.waitForResponse(r => r.url().includes('/api/config') && r.url().includes('BASE_DIA_'))
     await page.reload()
     await comprobacion
-    await page.waitForLoadState('networkidle')
+    // La app mantiene conexiones abiertas (tiempo real): no existe «red inactiva». Se cede el turno a React
+    // (dos cuadros) para que procese la respuesta antes de comprobar que NO apareció el diálogo.
+    await page.evaluate(() => new Promise<void>(res => requestAnimationFrame(() => requestAnimationFrame(() => res()))))
     await expect(page.locator('#base-dia-input')).toHaveCount(0)
   })
 })
