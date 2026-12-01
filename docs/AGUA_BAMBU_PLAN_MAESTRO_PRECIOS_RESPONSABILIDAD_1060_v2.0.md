@@ -125,7 +125,7 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 | F4b · Traslado de deuda | Pasó a #865 (rev. 2.2) | PR #1072 |
 | F5 · Pruebas transversales (#1058, #1059) | PR en borrador, sin fusionar; QA pendiente de repetir tras #1076 | PR #1073 |
 
-Estado global: **PARCIAL**. No se declara 100%. Falta: F5, interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable) y #1089 (pruebas que dependen de la hora).
+Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: F5, interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable) y #1089 (pruebas que dependen de la hora).
 
 ## 5. Orden y compuertas
 
