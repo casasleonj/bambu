@@ -4,6 +4,7 @@
 - **Revisión 2.1 (decisión del PO en conversación):** P6 resuelta como **traslado (B)**; ver D9 y F4b. Las demás secciones no cambian.
 - **Revisión 2.2 (30-nov-2026, el PO delegó la decisión):** F4b **sale de #1060 y pasa a #865** (su F2b–F4); ver «Traspaso de F4b a #865» en la sección F4. D9 queda sin la cláusula de reversión.
 - **Revisión 2.3 (1-dic-2026, solo estado de ejecución; el diseño no cambia):** se agrega la sección «Estado de ejecución» con lo realmente fusionado en `main` @ `17255b7`. No sustituye ninguna decisión; no modifica el Contexto Maestro. Evidencia: PR #1064, #1068, #1071 y #1072 fusionados; #1073 (F5) fusionado el 1-dic-2026 tras #1105; la tabla de abajo refleja ese estado.
+- **Revisión 2.4 (1-dic-2026, solo estado y decisiones del PO; el diseño no cambia):** D6 resuelta (una sola identidad), P4 cerrada por mitigación, F5 fusionada y maquetas de F2 y F3 aprobadas por el PO. La interfaz de F2 y F3 sigue sin implementar.
 - **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
 - **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
 
@@ -35,7 +36,7 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 | D3 | Unificar resolvers y añadir `canal` a `PrecioVolumen` (migración aditiva y reversible). | APROBADA (detalle ⚠ R3: valor `AMBOS` en lugar de nulo) |
 | D4 | Permiso por usuario `puedeModificarPrecios`, verificado en servidor. | APROBADA (gobierno del permiso: R6) |
 | D5 | Matriz de pacas de agua por unidad: 1–3 PUNTO 2800 / DOMICILIO 3000; 4–9 ambos 2500; 10+ ambos 2300. | PENDIENTE: contrastar con Contexto Maestro |
-| D6 | Las tres identidades las define el PO en privado. | PENDIENTE (PO) |
+| D6 | Las identidades con permiso de precio las define el PO en privado. | **RESUELTA (1-dic-2026, PO en conversación): es UNA sola identidad, no tres.** El nombre no se escribe en el repositorio ni en GitHub; el primer alta la hace el PO fuera del repositorio. |
 | D7 | El tramo se calcula sobre las **unidades cobradas del producto en el pedido**; las unidades de regalo no cuentan. Es el comportamiento actual; se documenta. | PROPUESTA |
 | D8 | Venta ejecutada nunca se descarta por permisos: se guarda con marca de revisión (R1). | PROPUESTA |
 | D9 | **P6 = traslado (B).** Con autorización de los jefes, la deuda del cliente se **elimina** y la asume el trabajador responsable; la empresa la trata como no cobrada al cliente. Si el trabajador le cobra al cliente, ocurre fuera de los libros de la empresa. Monto: **el saldo completo exigible del fiado**. Si el cliente paga a la empresa después del traslado, ese dinero **baja la deuda del trabajador**. Solo quien puede autorizar un traslado puede revertirlo. El pago de la deuda se registra **en la deuda del trabajador** (`/api/deudas/[id]/abonar`); Fiados y el pedido solo lo muestran. | APROBADA por el PO en conversación (reemplaza la recomendación de «garantía (A)») |
@@ -90,7 +91,7 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 - **Offline (R1, R9):** una venta ya ejecutada nunca se descarta; se guarda marcada «pendiente de revisión» (permiso no vigente) o «diferencia de tarifa»; un titular la aprueba o la corrige con `corregir-precio`. Si el titular la rechaza, el precio vuelve a la tarifa mediante `corregir-precio` y el dinero de diferencia sigue los flujos existentes.
 - **Cierre (R2):** `preciosReales` se ignora; se usa el precio vigente del pedido; la respuesta incluye aviso y se registra el intento. La UI muestra el precio en solo lectura con el enlace «corregir en el pedido» (ADR-CIERRE-004).
 - **UI:** cierre de solo lectura, cola de «precio pendiente de revisión», mensajes de rechazo → maquetas de escritorio y móvil aprobadas antes.
-- **Antes de implementar:** D6.
+- **Antes de implementar:** D6 (resuelta el 1-dic-2026: una sola identidad). Con un único titular la guarda «no se concede a sí mismo» y «no se revoca al último» implica que añadir o cambiar al titular se hace fuera de la aplicación; el aviso de «más de tres titulares» queda sin efecto práctico y se revisa en la interfaz de F3.
 
 ### F4 · Responsabilidad económica (#865, #614, #796)
 - **F4a (sin P6):** desactivar el cron (respuesta que lo indica, sin crear deudas; las ya creadas no se tocan; antes se confirma si algo externo lo ejecuta). Migración aditiva: `ResponsibilityCase.pedidoId` nullable y `@@unique([tipo, pedidoId])` (los `null` no chocan). Caso creado por una **acción explícita** de ADMIN/ASISTENTE sobre un pedido; idempotente por pedido. Resolución `SIN_CARGO` sin cambios.
@@ -125,7 +126,7 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 | F4b · Traslado de deuda | Pasó a #865 (rev. 2.2) | PR #1072 |
 | F5 · Pruebas transversales (#1058, #1059) | FUSIONADO (PR #1073, 1-dic-2026); QA en navegador PASÓ | PR #1073 |
 
-Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: interfaz de F2/F3 (con maquetas aprobadas), P3 y P4, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
+Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: interfaz de F2 (maqueta aprobada el 1-dic-2026) y de F3 (maqueta aprobada; D6 resuelta), integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
 
 ## 5. Orden y compuertas
 
@@ -144,8 +145,8 @@ Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se 
 
 - **P1:** retirado como criterio automático (R7). Confirmar que la apertura de casos es una acción explícita.
 - **P2:** ~~contraste de D5 con el Contexto Maestro y carga de la matriz~~ **Resuelta en conversación:** el PO confirmó D5 (3000 a domicilio) y autorizó la carga de la matriz. El contraste con el Contexto Maestro sigue sin acceso; la carga en producción no se reverificó en esta revisión.
-- **P3:** D6, identidades (privado).
-- **P4:** ¿algo externo ejecuta `generar-deudas-trabajador`? El PO cree que no se programó o no se ejecutó, sin certeza; F4a lo deja desactivado en el código, pero sigue sin confirmarse que nada externo lo invoque.
+- **P3:** ~~D6, identidades (privado)~~ **Resuelta (1-dic-2026):** una sola identidad, nombre fuera del repositorio.
+- **P4:** ¿algo externo ejecuta `generar-deudas-trabajador`? El PO cree que no se programó o no se ejecutó, sin certeza. **Decisión (1-dic-2026, el PO delegó la decisión en el agente): se cierra por mitigación.** F4a deja la ruta inerte (responde `deshabilitado: true`, no lee pedidos ni crea deudas), por lo que aunque un programador externo la invoque no hay efecto. Riesgo residual: ninguno funcional; si se quiere, retirar la ruta es una limpieza futura. Sigue sin confirmarse que no exista un programador externo.
 - **P5:** aprobar este plan y, por fase, las maquetas.
 - ~~P6~~ **Resuelta (D9): traslado.** La práctica vigente del negocio ya era esa y los jefes la autorizaron.
 - **P7:** si se quiere «medianoche», habrá que añadir un proceso programado; no está en este plan.
