@@ -28,6 +28,14 @@ describe('PedidoItemEditor sin precio verificable (#1075)', () => {
     expect(screen.getByText('Precio al guardar')).toBeInTheDocument()
   })
 
+  it('mientras la tabla carga muestra un marcador discreto, no «—» ni «$0»', () => {
+    render(<PedidoItemEditor {...props([item({ cargandoPrecio: true })])} />)
+    expect(screen.getAllByTestId('marcador-precio').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('—')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/\$ ?0/)
+    expect(screen.getByText('Cargando precio…')).toBeInTheDocument()
+  })
+
   it('con precio disponible (por defecto) todo se ve como siempre', () => {
     render(<PedidoItemEditor {...props([item({ precio: 3000, precioBase: 3000, precioDisponible: undefined })])} />)
     expect(screen.queryByText('—')).toBeNull()

@@ -5,6 +5,11 @@ import { MAX_UNIT_PRICE } from '@/shared/domain/unit-price'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import type { Tier } from './types'
 
+/** Marcador gris que ocupa el lugar de un importe mientras la tabla de precios carga (#1075). */
+function MarcadorPrecio() {
+  return <span data-testid="marcador-precio" aria-hidden className="inline-block h-3 w-10 animate-pulse rounded bg-gray-200 align-middle" />
+}
+
 export interface PedidoItemEditorItem {
   /** Clave interna del producto (id de `PRODUCTO_INFO`), no el `codigo` canónico. */
   prodId: string
@@ -19,6 +24,8 @@ export interface PedidoItemEditorItem {
    * ninguna cifra inventada: «—» y «precio al guardar». Por defecto `true`.
    */
   precioDisponible?: boolean
+  /** #1075: la tabla todavía está cargando: se muestra un marcador discreto en vez de «—» (dura una fracción de segundo). */
+  cargandoPrecio?: boolean
   precioManual?: number
   /** `'cliente' | 'base' | ...` — origen del precio resuelto por `/api/precios/resolver`. */
   precioOrigen?: string
@@ -77,7 +84,7 @@ export function PedidoItemEditor({
     <div className="bg-white border rounded-xl p-4">
       <h3 className="font-semibold text-gray-700 text-sm mb-3">Productos</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioDisponible = true, precioManual, precioOrigen, tiers, precioBajoConfirmado }) => {
+        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioDisponible = true, cargandoPrecio = false, precioManual, precioOrigen, tiers, precioBajoConfirmado }) => {
           const info = PRODUCTO_INFO[prodId]
           const sinPrecio = !precioDisponible && !(precioManual !== undefined && precioManual > 0)
           const Icon = getProductoIconConfig(info.codigo).Icon
@@ -100,7 +107,7 @@ export function PedidoItemEditor({
                     </>
                   ) : (
                     <span className="text-xs text-gray-500" data-testid={sinPrecio ? `${testIdPrefix}-sin-precio-${info.codigo}` : undefined}>
-                      {sinPrecio ? '—' : formatPrecioUnitario(precio)}
+                      {sinPrecio ? (cargandoPrecio ? <MarcadorPrecio /> : '—') : formatPrecioUnitario(precio)}
                     </span>
                   )}
                   {precioOrigen === 'cliente' && (
@@ -118,11 +125,11 @@ export function PedidoItemEditor({
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                   </button>
                 </div>
-                {cant > 0 && <span className="text-sm font-bold">{sinPrecio ? '—' : formatImportePedido(importeLineaEditable(precio, cant))}</span>}
+                {cant > 0 && <span className="text-sm font-bold">{sinPrecio ? (cargandoPrecio ? <MarcadorPrecio /> : '—') : formatImportePedido(importeLineaEditable(precio, cant))}</span>}
               </div>
               {cant > 0 && !puedeModificarPrecios && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
-                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : sinPrecio ? 'Precio al guardar' : 'Precio de la tabla'}
+                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : sinPrecio ? (cargandoPrecio ? 'Cargando precio…' : 'Precio al guardar') : 'Precio de la tabla'}
                 </div>
               )}
               {cant > 0 && puedeModificarPrecios && (

@@ -70,6 +70,7 @@ const PedidoFormUnified = dynamic(() => import('@/components/pedido-form-unified
 import type { PedidoInicial, PedidoUnifiedData } from '@/components/pedido-form-unified'
 import type { Cliente as WorkspaceCliente } from '@/components/pedido-form-unified/types'
 import { formatImportePedido } from '@/lib/precio-formato'
+import { precargarTablaPrecios } from '@/hooks/use-tabla-precios'
 
 interface PedidosClientProps {
   /** Initial pedidos data from server component (SSR). Used as display fallback
@@ -668,6 +669,10 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   }, [refreshPedidos, refetchFiados, refetchAlertas, refetchCounts])
 
   // Polling: refetch active tab dataset + counts every 60s.
+  // #1075: la tabla de precios se pide al entrar a Pedidos, para que al abrir el formulario los precios ya estén
+  // listos y no se espere a la red. El formulario la vuelve a pedir en segundo plano, así que un cambio de tarifa se ve.
+  useEffect(() => { void precargarTablaPrecios() }, [])
+
   // Fiados/alertas datasets are lazy-loaded and only polled when their tab is active.
   // Clientes/embarques have their own polling (60s default) in their respective components.
   usePollingRefetch(() => {

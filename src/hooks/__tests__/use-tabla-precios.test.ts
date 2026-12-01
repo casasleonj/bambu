@@ -1,12 +1,13 @@
 // @tests #1075 — el hook distingue cargando / lista / fallo y nunca inventa precios.
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import { useTablaPrecios } from '../use-tabla-precios'
+import { useTablaPrecios, precargarTablaPrecios, reiniciarTablaPreciosEnMemoria } from '../use-tabla-precios'
 import type { Tier } from '@/components/pedido-form-unified/types'
 
 const TABLA: Record<string, Tier[]> = { PACA_AGUA: [{ cantMin: 1, cantMax: 3, precio: 3000, canal: 'DOMICILIO' }] }
 const json = (cuerpo: unknown) => Promise.resolve({ ok: true, json: async () => cuerpo })
 
+beforeEach(() => reiniciarTablaPreciosEnMemoria())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('useTablaPrecios', () => {
@@ -62,6 +63,51 @@ describe('useTablaPrecios', () => {
     await act(async () => { await Promise.resolve() })
     expect(result.current.tabla).toEqual(TABLA)
     expect(result.current.estado).not.toBe('fallo')
+  })
+
+  it('con la tabla ya precargada, el formulario nace «lista» (sin esperar la red) y la renueva en segundo plano', async () => {
+    const f = vi.fn(() => json({ success: true, tabla: TABLA }))
+    vi.stubGlobal('fetch', f)
+    await precargarTablaPrecios()
+    expect(f).toHaveBeenCalledTimes(1)
+    const { result } = renderHook(() => useTablaPrecios())
+    expect(result.current.estado).toBe('lista') // desde el primer render
+    expect(result.current.tabla).toEqual(TABLA)
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(2)) // revalidación silenciosa
+    expect(result.current.estado).toBe('lista')
+  })
+
+  it('una precarga fallida no deja nada en memoria: el formulario empieza «cargando»', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => json({ success: false })))
+    expect(await precargarTablaPrecios()).toBeNull()
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    const { result } = renderHook(() => useTablaPrecios())
+    expect(result.current.estado).toBe('cargando')
+  })
+
+  it('con la tabla precargada y la red caída después, el formulario sigue «lista»', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => json({ success: true, tabla: TABLA })))
+    await precargarTablaPrecios()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    const { result } = renderHook(() => useTablaPrecios())
+    await act(async () => { await Promise.resolve() })
+    expect(result.current.estado).toBe('lista')
+    expect(result.current.tabla).toEqual(TABLA)
+  })
+
+  it('varias precargas a la vez hacen UNA sola petición', async () => {
+    const f = vi.fn(() => json({ success: true, tabla: TABLA }))
+    vi.stubGlobal('fetch', f)
+    await Promise.all([precargarTablaPrecios(), precargarTablaPrecios(), precargarTablaPrecios()])
+    expect(f).toHaveBeenCalledTimes(1)
+  })
+
+  it('en memoria solo quedan los tramos: el umbral antifraude (precioMinimo) no se conserva', async () => {
+    const conUmbral = { PACA_AGUA: [{ cantMin: 1, cantMax: 3, precio: 3000, precioMinimo: 2000, canal: 'DOMICILIO' }] }
+    vi.stubGlobal('fetch', vi.fn(() => json({ success: true, tabla: conUmbral })))
+    const guardada = await precargarTablaPrecios()
+    expect(JSON.stringify(guardada)).not.toContain('precioMinimo')
+    expect(guardada?.PACA_AGUA[0].precio).toBe(3000)
   })
 
   it('actualizar reemplaza la tabla y deja «lista»', async () => {

@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { PedidoFormUnified } from '../index'
+import { precargarTablaPrecios, reiniciarTablaPreciosEnMemoria } from '@/hooks/use-tabla-precios'
 
 type ModoTabla = 'ok' | 'sin-permiso' | 'sin-red' | 'pendiente'
 
@@ -42,7 +43,7 @@ const ESPERA = { timeout: 4000 }
 /** El formulario resuelve el precio con retardo (debounce + fetch): se espera a que termine antes de mirar el botón. */
 const esperarBotonListo = () => waitFor(() => expect(screen.getByTestId('submit-pedido')).not.toHaveTextContent('Actualizando'), ESPERA)
 
-beforeEach(() => { vi.useRealTimers() })
+beforeEach(() => { vi.useRealTimers(); reiniciarTablaPreciosEnMemoria() })
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('#1075 · formulario de pedido con la tabla de precios caída', () => {
@@ -103,6 +104,17 @@ describe('#1075 · estados que NO cambian', () => {
     await waitFor(() => expect(screen.getByTestId('submit-pedido')).toHaveTextContent(/\$9[.,]000/), ESPERA)
     expect(screen.queryByTestId('aviso-tabla-precios')).toBeNull()
     expect(screen.queryByTestId('resumen-total-al-guardar')).toBeNull()
+  })
+
+  it('con la tabla precargada al entrar a Pedidos, el formulario abre con los precios listos: nunca muestra «Cargando precios…»', async () => {
+    simularRed(['ok'])
+    await precargarTablaPrecios()
+    montar()
+    sumar(3)
+    expect(screen.getByTestId('submit-pedido')).not.toHaveTextContent('Cargando precios')
+    expect(screen.queryByTestId('aviso-tabla-precios')).toBeNull()
+    expect(screen.queryByTestId('marcador-precio')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('submit-pedido')).toHaveTextContent(/\$9[.,]000/), ESPERA)
   })
 
   it('mientras carga la tabla, el botón espera: «Cargando precios…» y deshabilitado, sin aviso', async () => {

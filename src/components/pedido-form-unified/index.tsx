@@ -996,6 +996,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
               precio: getPrecio(info.codigo),
               precioBase: getPrecioBase(info.codigo),
               precioDisponible: precioDisponible(info.codigo),
+              cargandoPrecio: tablaCargando && !precioDisponible(info.codigo),
               precioManual: preciosManuales[info.codigo],
               precioOrigen: preciosOrigen[info.codigo],
               tiers: tramosDelCanal(tablaPrecios[info.codigo], canal),
