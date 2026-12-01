@@ -31,6 +31,17 @@ export function uniqueId(prefix = 'test'): string {
   return `${prefix}-${randomUUID()}`
 }
 
+/**
+ * Número único para Factura / Abono / CorreccionAbono de prueba (#1098).
+ * Antes se armaba con `uniqueId(x).slice(0, 8)`, que deja solo 6 caracteres
+ * hexadecimales del UUID (≈ 16,7 millones de valores) y chocaba de forma
+ * intermitente (`Unique constraint failed on the fields: (numero)`).
+ * Aquí quedan 16 caracteres hexadecimales (64 bits).
+ */
+export function numeroUnico(prefijo: 'FAC' | 'ABO' | 'COR'): string {
+  return `${prefijo}-${randomUUID().replace(/-/g, '').slice(0, 16)}`
+}
+
 
 /**
  * Limpieza de fixtures entre casos #673/#834. La evidencia de un pago real

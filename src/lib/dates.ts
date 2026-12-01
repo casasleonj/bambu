@@ -39,6 +39,19 @@ export function todayStringBogota(): string {
 }
 
 /**
+ * #1094: día anterior como string YYYY-MM-DD, con aritmética de fecha real.
+ *
+ * Restar 1 al número de día del string (`replace(/\d{2}$/, d => d-1)`) produce
+ * «2026-12-00» el día 1 de cada mes, que es un `Invalid Date`. La cuenta se
+ * hace aquí, sobre una fecha UTC a medianoche, donde el calendario resuelve
+ * el cambio de mes y de año solo.
+ */
+export function yesterdayStringBogota(): string {
+  const [anio, mes, dia] = getTodayString().split('-').map(Number)
+  return new Date(Date.UTC(anio, mes - 1, dia - 1)).toISOString().slice(0, 10)
+}
+
+/**
  * FIX Fase 2 §3.3: inicio del día en Bogotá a partir de un string YYYY-MM-DD.
  * Si no se pasa fecha, usa hoy en Bogotá.
  */

@@ -8,7 +8,7 @@
 //   3. Pagó de más → se rechaza y no cambia nada.
 //   4. Precio raro se marca; idempotencia; una pendiente por línea; obsoleta; cancelado.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, getAdminUser, getSeededCliente, uniqueId, sembrarSolicitudPendiente } from './setup'
+import { testPrisma, resetAndSeed, disconnect, getAdminUser, getSeededCliente, uniqueId, sembrarSolicitudPendiente, numeroUnico } from './setup'
 import {
   SolicitarCorreccionPrecioUseCase,
   ResolverCorreccionPrecioUseCase,
@@ -40,7 +40,7 @@ async function crearPedido(pagado = 0, extra: Record<string, unknown> = {}) {
   })
   await testPrisma.factura.create({
     data: {
-      numero: `FAC-${uniqueId('f').slice(0, 8)}`,
+      numero: numeroUnico('FAC'),
       clienteId,
       pedidoId: pedido.id,
       subtotal: total,

@@ -1,12 +1,9 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { buscarDifuso } from '@/lib/busqueda-fuzzy'
 import { useShallowSearchParams } from '@/hooks/use-shallow-search-params'
 import { getEstadoFiados, resolverLimiteFiados } from '@/lib/pedido-utils'
-import { generateUUID } from '@/lib/uuid'
-import { fetchResilient } from '@/lib/fetch-resilient'
-import { toast } from 'sonner'
 import { MoneyDisplay } from '@/components/money-display'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
 import { filtrarPorPeriodo, PERIODOS, type PeriodoFiltro } from './date-utils'
@@ -81,12 +78,9 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
   // clienteId legacy solo aparece en enlaces directos: el cambio de pestaña
   // guarda el cliente de Pedidos en pedidosCliente antes de salir de esa vista.
   const clienteSolicitado = params.get('fiadosCliente') || params.get('clienteId')
-  const [convertir, setConvertir] = useState<FiadoRow | null>(null)
-  const [trabajadores, setTrabajadores] = useState<Array<{ id: string; nombre: string; rol: string }>>([])
-  const [trabajadorId, setTrabajadorId] = useState('')
-  const [montoDeuda, setMontoDeuda] = useState('')
-  const [descripcion, setDescripcion] = useState('')
-  const [guardandoDeuda, setGuardandoDeuda] = useState(false)
+  // #865: la conversión agregada a deuda de trabajador está desactivada hasta el traslado por pedido.
+  const [avisoConvertir, setAvisoConvertir] = useState('')
+  const mostrarAviso = useCallback((el: HTMLDivElement | null) => { el?.scrollIntoView?.({ block: 'center' }) }, [])
   const puedeCobrar = userRole === 'ADMIN' || userRole === 'ASISTENTE'
 
   const rows = useMemo(() => filasFiados(pedidos, periodo, entregadoPor), [pedidos, periodo, entregadoPor])
@@ -110,23 +104,6 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
   const hayFiltros = periodo !== 'todos' || Boolean(search || min || max || clienteSolicitado || entregadoPor) || dias !== 'todos'
   const limpiar = () => params.set({ fiadosPeriodo: undefined, fiadosBuscar: undefined, fiadosMin: undefined,
     fiadosMax: undefined, fiadosDias: undefined, fiadosEntrego: undefined, fiadosCliente: undefined, clienteId: undefined }, { history: 'replace' })
-  const abrirConversion = async (row: FiadoRow) => {
-    setConvertir(row); setTrabajadorId(''); setMontoDeuda(String(row.deuda))
-    setDescripcion(`Fiado convertido: ${row.nombreCli}${row.nombreNegocioCli ? ' - ' + row.nombreNegocioCli : ''}`)
-    try { const res = await fetch('/api/trabajadores'); if (res.ok) { const data = await res.json(); setTrabajadores(data.trabajadores || data.data || []) } }
-    catch { toast.error('No se pudieron consultar los trabajadores') }
-  }
-  const crearDeuda = async () => {
-    if (!convertir || !trabajadorId || !(Number(montoDeuda) > 0)) { toast.error('Selecciona un trabajador y un monto válido'); return }
-    setGuardandoDeuda(true)
-    try {
-      const r = await fetchResilient('/api/deudas', { method: 'POST', body: { trabajadorId, tipo: 'FIADO',
-        monto: Number(montoDeuda), descripcion, offlineId: generateUUID() }, localEndpoint: 'deudas' })
-      if (r.status === 'error') { toast.error(r.error); return }
-      toast[r.status === 'offline' ? 'info' : 'success'](r.status === 'offline' ? 'Sin conexión. Deuda guardada, pendiente de sincronizar.' : 'Deuda de trabajador creada')
-      setConvertir(null); onPedidosChange?.()
-    } finally { setGuardandoDeuda(false) }
-  }
   const limiteBadge = (row: FiadoRow) => {
     const cliente = clientes.find(c => c.id === row.clienteId)
     const limite = resolverLimiteFiados(cliente ?? {}, limiteGlobal == null ? null : String(limiteGlobal))
@@ -149,7 +126,12 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
     <button type="button" className="min-h-11 rounded-lg border px-3 text-sm text-blue-700" aria-expanded={expandido === row.clienteId}
       onClick={() => setExpandido(expandido === row.clienteId ? '' : row.clienteId)}>{expandido === row.clienteId ? 'Ocultar' : 'Ver pedidos'}</button>
     {puedeCobrar && <button type="button" className="min-h-11 rounded-lg bg-blue-600 px-3 text-sm text-white" onClick={() => onCobrar?.({ id: row.clienteId, nombre: row.nombreCli })}>Registrar pago</button>}
-    {puedeCobrar && <button type="button" className="min-h-11 rounded-lg bg-amber-600 px-3 text-sm text-white" onClick={() => void abrirConversion(row)}>Convertir</button>}
+    {puedeCobrar && <button type="button" aria-disabled="true" aria-describedby={avisoConvertir === row.clienteId ? `convertir-aviso-${row.clienteId}` : undefined}
+      className="min-h-11 rounded-lg border border-dashed border-gray-400 bg-gray-200 px-3 text-sm text-gray-600" onClick={() => setAvisoConvertir(row.clienteId)}>Convertir</button>}
+    {puedeCobrar && avisoConvertir === row.clienteId && <div id={`convertir-aviso-${row.clienteId}`} ref={mostrarAviso} role="status" className="w-full rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <p><strong>Convertir no está disponible por ahora.</strong> Para pasar un fiado a un trabajador hay que elegir un pedido concreto y su responsable; esa opción está en desarrollo. El saldo del cliente no cambió. Mientras tanto puedes registrar el pago o consultar quién entregó cada pedido en «Ver pedidos».</p>
+      <button type="button" className="mt-2 min-h-11 rounded-lg border border-amber-400 bg-white px-4" onClick={() => setAvisoConvertir('')}>Entendido</button>
+    </div>}
   </div>
   return <section className="space-y-4" aria-label="Consulta de Fiados">
     <div className="rounded-xl border border-red-200 bg-red-50 p-4"><h2 className="text-lg font-bold text-red-900">Control de Fiados</h2>
@@ -202,6 +184,5 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
         </table></div>
         <div className="space-y-4 md:hidden" data-testid="fiados-mobile">{filtrados.map(row => <article key={row.clienteId} className="space-y-3 border-b pb-4 last:border-0"><div className="flex justify-between gap-2"><div><PedidoClienteDisplay {...row} variant="row" /><small className="text-gray-500">{row.telefonoCli}</small></div><strong className="text-red-600"><MoneyDisplay value={row.deuda} userRole={userRole} /></strong></div><p className="text-sm text-gray-600">{row.pedidos.length} pedidos{pedidosPorClasificar(row) > 0 && <>, {pedidosPorClasificar(row)} por clasificar</>} · {diasFiadoDesde(row.antigua)} días</p>{limiteBadge(row)}{acciones(row)}{expandido === row.clienteId && detalle(row)}</article>)}</div>
       </div>}
-    {convertir && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4"><h3 className="font-semibold">Crear deuda de trabajador</h3><p className="text-sm">Se creará una deuda de trabajador tipo FIADO. Se descontará de nómina según el plan configurado.</p><label className="block text-sm">Trabajador responsable<select value={trabajadorId} onChange={e => setTrabajadorId(e.target.value)} className="mt-1 min-h-11 w-full rounded border p-2"><option value="">Seleccionar…</option>{trabajadores.map(t => <option key={t.id} value={t.id}>{t.nombre} · {t.rol}</option>)}</select></label><label className="block text-sm">Monto<input type="number" value={montoDeuda} onChange={e => setMontoDeuda(e.target.value)} className="mt-1 min-h-11 w-full rounded border p-2" /></label><label className="block text-sm">Descripción<input value={descripcion} onChange={e => setDescripcion(e.target.value)} className="mt-1 min-h-11 w-full rounded border p-2" /></label><div className="flex gap-2"><button className="min-h-11 rounded border px-4" onClick={() => setConvertir(null)}>Cancelar</button><button className="min-h-11 rounded bg-amber-600 px-4 text-white" disabled={guardandoDeuda} onClick={() => void crearDeuda()}>{guardandoDeuda ? 'Procesando…' : 'Crear deuda'}</button></div></div>}
   </section>
 }

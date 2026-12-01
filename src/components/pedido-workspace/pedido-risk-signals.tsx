@@ -15,6 +15,12 @@ const WARNING_BLOQUEANTE = new Set(['CLIENTE_BLOQUEADO', 'FIADO_SOBRE_LIMITE'])
 export interface PedidoRiskSignalsProps {
   warnings: PreviewPedidoResult['warnings']
   riskSignals: PreviewPedidoResult['riskSignals']
+  /**
+   * `vigente`: del preview actual. `actualizando` / `sin-confirmar`: lo último
+   * conocido del mismo comprador mientras se recalcula o falló la red (#1082):
+   * se muestra atenuado para que el formulario no cambie de altura.
+   */
+  estado?: 'vigente' | 'actualizando' | 'sin-confirmar'
 }
 
 /**
@@ -28,15 +34,22 @@ export interface PedidoRiskSignalsProps {
  * vía `preview.allowedActions`. Sin `[Solicitar autorización]` mientras
  * `requiresAuthorization` sea siempre `false` (política PENDIENTE DE NEGOCIO).
  */
-export function PedidoRiskSignals({ warnings, riskSignals }: PedidoRiskSignalsProps) {
+export function PedidoRiskSignals({ warnings, riskSignals, estado = 'vigente' }: PedidoRiskSignalsProps) {
   if (warnings.length === 0 && riskSignals.length === 0) return null
+  const atenuado = estado !== 'vigente'
+  const etiquetaEstado = estado === 'sin-confirmar' ? 'SIN CONFIRMAR' : 'ACTUALIZANDO'
 
   const señales = [...riskSignals].sort(
     (a, b) => (SEVERIDAD_ORDEN[a.severidad] ?? 3) - (SEVERIDAD_ORDEN[b.severidad] ?? 3),
   )
 
   return (
-    <section data-testid="workspace-risk-signals" className="space-y-2">
+    <section
+      data-testid="workspace-risk-signals"
+      data-estado={estado}
+      aria-busy={estado === 'actualizando'}
+      className={`space-y-2 transition-opacity ${atenuado ? 'opacity-55' : ''}`}
+    >
       {warnings.map((w) => {
         const bloqueante = WARNING_BLOQUEANTE.has(w.code)
         return (
@@ -64,7 +77,7 @@ export function PedidoRiskSignals({ warnings, riskSignals }: PedidoRiskSignalsPr
             <summary className="flex cursor-pointer list-none items-center gap-2">
               <span>{guia?.icono ?? '•'}</span>
               <span className="font-semibold">{guia?.nombre ?? s.tipo}</span>
-              <span className="ml-auto text-[10px] font-bold uppercase tracking-wide">{s.severidad}</span>
+              <span className="ml-auto text-[10px] font-bold uppercase tracking-wide">{atenuado ? etiquetaEstado : s.severidad}</span>
             </summary>
             <div className="mt-2 space-y-1.5 border-t border-black/10 pt-2 text-[11px]">
               <p><span className="font-medium">Qué se detectó:</span> {s.detalle}</p>
