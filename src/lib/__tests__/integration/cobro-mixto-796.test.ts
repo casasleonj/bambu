@@ -1,6 +1,6 @@
 // @tests #796 paso 0 — cobro mixto (entrega anterior + entrega de hoy) y prepago, con PostgreSQL real
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, numeroUnico } from './setup'
 
 const authUser = { id: 'placeholder', role: 'ADMIN' }
 vi.mock('@/lib/auth-check', () => ({
@@ -23,14 +23,14 @@ describe('#796 paso 0 · Cartera muestra y suma solo la deuda de jornadas anteri
     })
     for (const e of o.entregas) await testPrisma.entregaExigible.create({ data: { pedidoId: pedido.id, entregadoAt: at(e.at), valorEntregado: e.valor } })
     const factura = await testPrisma.factura.create({
-      data: { numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId, pedidoId: pedido.id, subtotal: o.total, total: o.total, saldo: o.total - pagado, montoPagado: pagado, estado: pagado >= o.total ? 'PAGADA' : 'PARCIAL' },
+      data: { numero: numeroUnico('FAC'), clienteId, pedidoId: pedido.id, subtotal: o.total, total: o.total, saldo: o.total - pagado, montoPagado: pagado, estado: pagado >= o.total ? 'PAGADA' : 'PARCIAL' },
     })
     let i = 0
     for (const c of o.cobros) {
       const pago = await testPrisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'EFECTIVO', monto: c.monto, createdAt: at(c.at), confirmacion: 'CONFIRMADO' } })
       if (c.espejo !== false) {
         const a = await testPrisma.abono.create({
-          data: { numero: `ABO-${uniqueId('a').slice(0, 8)}`, facturaId: factura.id, clienteId, pedidoId: pedido.id, monto: c.monto, metodoPago: 'EFECTIVO', fecha: at(c.at), origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id },
+          data: { numero: numeroUnico('ABO'), facturaId: factura.id, clienteId, pedidoId: pedido.id, monto: c.monto, metodoPago: 'EFECTIVO', fecha: at(c.at), origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id },
         })
         abono[`${clave}${i}`] = a.id
       }

@@ -10,7 +10,7 @@
 //   4. Permiso explícito por usuario: ser ADMIN no basta.
 //   5. Idempotencia, una pendiente por línea, obsoleta, cancelado, botellón Fab/Dom.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, getAdminUser, getSeededCliente, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, getAdminUser, getSeededCliente, uniqueId, numeroUnico } from './setup'
 import {
   SolicitarReduccionComercialUseCase,
   ResolverReduccionComercialUseCase,
@@ -45,7 +45,7 @@ async function crearPedido(pagado = 0, extra: Record<string, unknown> = {}) {
   })
   await testPrisma.factura.create({
     data: {
-      numero: `FAC-${uniqueId('f').slice(0, 8)}`,
+      numero: numeroUnico('FAC'),
       clienteId,
       pedidoId: pedido.id,
       subtotal: total,
@@ -342,7 +342,7 @@ describe('Reducción comercial (#451)', () => {
       },
     })
     await testPrisma.factura.create({
-      data: { numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId, pedidoId: p.id, subtotal: 80000, total: 80000, saldo: 80000, estado: 'EMITIDA' },
+      data: { numero: numeroUnico('FAC'), clienteId, pedidoId: p.id, subtotal: 80000, total: 80000, saldo: 80000, estado: 'EMITIDA' },
     })
     await solicitar.execute({ ...base, producto: 'BOTELLON', cantidadReducida: 3, pedidoId: p.id, actorId: autorizadorId })
     const fin = await testPrisma.pedido.findUniqueOrThrow({ where: { id: p.id }, include: { items: true } })
