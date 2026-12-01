@@ -24,9 +24,10 @@ const PrecioResolverSchema = z.object({
 })
 
 export async function POST(request: NextRequest) {
-  // FIX CRITICAL (C-SEC-6c): Only users with view:productos can resolve prices
-  // Previously: requireAuth() only — REPARTIDOR could compute prices
-  const authResult = await requirePermission('view:productos')
+  // FIX CRITICAL (C-SEC-6c): solo quien arma pedidos (view:pedidos) puede resolver precios.
+  // Antes: requireAuth() — el REPARTIDOR podía calcular precios. #1074: con `view:productos` se le cerraba
+  // también al ASISTENTE, que crea pedidos, y su formulario caía a precios de respaldo.
+  const authResult = await requirePermission('view:pedidos')
   if (authResult instanceof Response) return authResult
 
   try {
