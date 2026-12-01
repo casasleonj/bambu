@@ -25,6 +25,11 @@ const prisma = new PrismaClient({
 const TRUNCATE_LOCK_TIMEOUT_MS = 3_000
 const TRUNCATE_MAX_RETRIES = 4
 
+// #737: tablas que se omitieron por contención de locks agotada. Se acumulan
+// para que el script pueda avisar al final en vez de imprimir «Database cleaned»
+// como si la limpieza hubiera sido completa.
+const tablasOmitidas: string[] = []
+
 // FIX: causa raíz del lock-contention (no solo el síntoma). El lock_timeout
 // de arriba acotaba la espera, pero seguía dependiendo del timeout propio
 // (15s) de la transacción bloqueante para liberar el lock. Esto ataca la
@@ -66,7 +71,35 @@ function isLockTimeoutError(err: unknown): boolean {
   return err instanceof Error && /lock timeout|55P03/i.test(err.message)
 }
 
+/**
+ * #737: el mensaje de un error de Prisma puede llegar vacío (`message: ""`) y
+ * traer la causa real en `meta.message`; así el log de CI se quedaba con
+ * `No se pudo truncar "Cliente":` y sin el motivo. Esto arma un texto útil
+ * con lo que haya, sin inventar nada.
+ */
+function describirError(err: unknown): string {
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    const meta = err.meta as { code?: string; message?: string } | undefined
+    // `meta.message` es el error real del driver («relation "X" does not exist»);
+    // `err.message` de P2010 sólo repite la invocación de Prisma, sin la causa.
+    const detalle = (meta?.message?.trim() || err.message.trim()).replace(/\s+/g, ' ')
+    if (detalle) return `[${err.code}${meta?.code ? `/${meta.code}` : ''}] ${detalle}`
+    return `[${err.code}] sin mensaje del driver`
+  }
+  if (err instanceof Error) return err.message.trim() || err.name
+  return String(err)
+}
+
 async function truncateWithRetry(table: string): Promise<void> {
+  // #737: TRUNCATE puede fallar de dos formas que NO son equivalentes, y hasta
+  // ahora las dos se toleraban igual (`console.log('Skipped …')` y a seguir),
+  // así que el script salía con código 0 sobre una base que no limpió. Medido:
+  // con las 51 tablas omitidas imprimía «Database cleaned» y exit 0.
+  //   - Contención de locks agotada → transitoria y ya conocida (b3162bbf): se
+  //     omite esa tabla y se sigue con las demás para no colgar el reset. Se
+  //     acumula al final para no reportar éxito con la base a medio limpiar.
+  //   - Cualquier otro error (sin conexión, tabla ausente, permisos) → la base
+  //     queda inconsistente y el reset no puede darse por bueno.
   for (let attempt = 0; attempt < TRUNCATE_MAX_RETRIES; attempt++) {
     try {
       await prisma.$transaction(
@@ -86,8 +119,16 @@ async function truncateWithRetry(table: string): Promise<void> {
         await new Promise((r) => setTimeout(r, backoffMs))
         continue
       }
-      console.log(`Skipped ${table}: ${e instanceof Error ? e.message : 'unknown'}`)
-      return
+      if (isLockTimeoutError(e)) {
+        // Contención agotada: se omite la tabla para no colgar el reset (decisión
+        // de b3162bbf), pero se registra para que clean() no reporte éxito.
+        console.log(`Skipped ${table} (lock contention agotada tras ${TRUNCATE_MAX_RETRIES} intentos)`)
+        tablasOmitidas.push(`${table} (lock contention)`)
+        return
+      }
+      // Cualquier otro error deja la base sin limpiar y el reset no puede
+      // considerarse bueno: se propaga para que el proceso salga ≠ 0.
+      throw new Error(`No se pudo truncar "${table}": ${describirError(e)}`)
     }
   }
 }
@@ -162,9 +203,24 @@ async function clean() {
   for (const table of tables) {
     await truncateWithRetry(table)
   }
+  if (tablasOmitidas.length > 0) {
+    // #737: no se puede afirmar «Database cleaned» si alguna tabla quedó sin
+    // truncar. Se avisa explícitamente y se sale ≠ 0: el reset que llama
+    // (reset-locked.ts) ya propaga el código, así que el E2E/integración se
+    // detiene en vez de correr sobre una base a medio limpiar.
+    throw new Error(
+      `Limpieza incompleta: ${tablasOmitidas.length} tabla(s) no truncada(s) por contención de locks: ${tablasOmitidas.join(', ')}`,
+    )
+  }
   console.log('Database cleaned')
 }
 
 clean()
-  .catch(console.error)
+  .catch((err) => {
+    // #737: salir ≠ 0 ante un error real. `catch(console.error)` registraba el
+    // error y dejaba el proceso en 0, así que `clean.ts` mentía sobre haber
+    // limpiado la base. Mismo patrón que prisma/seed.ts.
+    console.error('Clean error:', err instanceof Error ? err.message : err)
+    process.exitCode = 1
+  })
   .finally(() => prisma.$disconnect())
