@@ -69,6 +69,7 @@ import { coincideContactoPedido, coincidePedidoBusqueda } from '@/lib/pedido-bus
 const PedidoFormUnified = dynamic(() => import('@/components/pedido-form-unified').then(m => m.PedidoFormUnified), { ssr: false })
 import type { PedidoInicial, PedidoUnifiedData } from '@/components/pedido-form-unified'
 import type { Cliente as WorkspaceCliente } from '@/components/pedido-form-unified/types'
+import { formatImportePedido } from '@/lib/precio-formato'
 
 interface PedidosClientProps {
   /** Initial pedidos data from server component (SSR). Used as display fallback
@@ -1199,7 +1200,9 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
         // CrearPedidoPayload lo exige -- el servidor resuelve/crea el
         // canónico si falta (ver CrearPedidoUseCase lookup-or-create).
         envioEncoladoRef.current = false
-        const result = await crearPedido(data as unknown as CrearPedidoPayload)
+        // #1075: `totalDesconocido` es solo de pantalla; no se envía al servidor.
+        const { totalDesconocido: totalSinConfirmar, ...datosEnvio } = data
+        const result = await crearPedido(datosEnvio as unknown as CrearPedidoPayload)
         if (!result) return envioEncoladoRef.current // null: error u offline (encolado)
         // Corrección de un pedido rechazado: ya se registró con su clave original.
         if (correccion) {
@@ -1253,7 +1256,9 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
             toast.success(msg)
           }
         } else {
-          toast.success(msg)
+          // #1075: si el formulario no pudo mostrar el total, el aviso dice el que calculó el servidor.
+          const totalReal = Number((result.pedido as { total?: number | string } | null)?.total)
+          toast.success(totalSinConfirmar && Number.isFinite(totalReal) && totalReal > 0 ? `${msg}. Total: ${formatImportePedido(totalReal)}` : msg)
         }
         avisarUbicacionGuardada(result.ubicacionGuardada)
         return true

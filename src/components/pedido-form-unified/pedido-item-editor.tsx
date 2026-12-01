@@ -14,6 +14,11 @@ export interface PedidoItemEditorItem {
   precio: number
   /** Precio de tabla/base, sin manual — usado como referencia tachada y como placeholder del input de precio manual. */
   precioBase: number
+  /**
+   * #1075: `false` si no hay un precio verificable (la tabla no cargó y nadie resolvió el precio). Entonces no se muestra
+   * ninguna cifra inventada: «—» y «precio al guardar». Por defecto `true`.
+   */
+  precioDisponible?: boolean
   precioManual?: number
   /** `'cliente' | 'base' | ...` — origen del precio resuelto por `/api/precios/resolver`. */
   precioOrigen?: string
@@ -72,8 +77,9 @@ export function PedidoItemEditor({
     <div className="bg-white border rounded-xl p-4">
       <h3 className="font-semibold text-gray-700 text-sm mb-3">Productos</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioManual, precioOrigen, tiers, precioBajoConfirmado }) => {
+        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioDisponible = true, precioManual, precioOrigen, tiers, precioBajoConfirmado }) => {
           const info = PRODUCTO_INFO[prodId]
+          const sinPrecio = !precioDisponible && !(precioManual !== undefined && precioManual > 0)
           const Icon = getProductoIconConfig(info.codigo).Icon
 
           return (
@@ -93,7 +99,9 @@ export function PedidoItemEditor({
                       <span className="text-xs font-bold text-amber-600">{formatPrecioUnitario(precioManual)}</span>
                     </>
                   ) : (
-                    <span className="text-xs text-gray-500">{formatPrecioUnitario(precio)}</span>
+                    <span className="text-xs text-gray-500" data-testid={sinPrecio ? `${testIdPrefix}-sin-precio-${info.codigo}` : undefined}>
+                      {sinPrecio ? '—' : formatPrecioUnitario(precio)}
+                    </span>
                   )}
                   {precioOrigen === 'cliente' && (
                     <span className="text-[9px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">Especial</span>
@@ -110,11 +118,11 @@ export function PedidoItemEditor({
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                   </button>
                 </div>
-                {cant > 0 && <span className="text-sm font-bold">{formatImportePedido(importeLineaEditable(precio, cant))}</span>}
+                {cant > 0 && <span className="text-sm font-bold">{sinPrecio ? '—' : formatImportePedido(importeLineaEditable(precio, cant))}</span>}
               </div>
               {cant > 0 && !puedeModificarPrecios && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
-                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : 'Precio de la tabla'}
+                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : sinPrecio ? 'Precio al guardar' : 'Precio de la tabla'}
                 </div>
               )}
               {cant > 0 && puedeModificarPrecios && (

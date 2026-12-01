@@ -14,6 +14,8 @@ export interface PedidoPricingSummaryProps {
   total: number
   totalPagado: number
   saldoPendiente: number
+  /** #1075: la tabla de precios no cargó y no hay precio verificable → no se muestra un total ni un saldo inventados. */
+  totalDesconocido?: boolean
 }
 
 /**
@@ -29,7 +31,7 @@ export interface PedidoPricingSummaryProps {
  * pieza primero por ser la de menor riesgo: sin debounce, sin refs, sin
  * efectos async, a diferencia del panel de cliente o el editor de items.
  */
-export function PedidoPricingSummary({ lineas, total, totalPagado, saldoPendiente }: PedidoPricingSummaryProps) {
+export function PedidoPricingSummary({ lineas, total, totalPagado, saldoPendiente, totalDesconocido = false }: PedidoPricingSummaryProps) {
   const lineasConCantidad = lineas.filter(l => l.cantidad > 0)
 
   return (
@@ -42,7 +44,7 @@ export function PedidoPricingSummary({ lineas, total, totalPagado, saldoPendient
           return (
             <div key={prodId} className="flex justify-between text-sm">
               <span className="text-gray-600"><Icon size={16} className="inline-block align-text-bottom" /> {cantidad} x {info.nombre}</span>
-              <span className="font-medium">{formatImportePedido(importeLineaEditable(precio, cantidad))}</span>
+              <span className="font-medium">{totalDesconocido && !(precio > 0) ? '—' : formatImportePedido(importeLineaEditable(precio, cantidad))}</span>
             </div>
           )
         })}
@@ -53,7 +55,11 @@ export function PedidoPricingSummary({ lineas, total, totalPagado, saldoPendient
       <div className="border-t pt-2 space-y-1">
         <div className="flex justify-between text-sm">
           <span className="text-gray-500">Total:</span>
-          <span className="font-bold text-lg">{formatImportePedido(total)}</span>
+          {totalDesconocido ? (
+            <span className="text-xs font-semibold text-gray-500" data-testid="resumen-total-al-guardar">Se calcula al guardar</span>
+          ) : (
+            <span className="font-bold text-lg">{formatImportePedido(total)}</span>
+          )}
         </div>
         {totalPagado > 0 && (
           <div className="flex justify-between text-sm">
@@ -61,7 +67,7 @@ export function PedidoPricingSummary({ lineas, total, totalPagado, saldoPendient
             <span className="font-medium text-green-600">{formatImportePedido(totalPagado)}</span>
           </div>
         )}
-        {saldoPendiente > 0 && (
+        {!totalDesconocido && saldoPendiente > 0 && (
           <div className="flex justify-between text-sm">
             <span className="text-gray-500">Saldo:</span>
             <span className="font-medium text-red-600">{formatImportePedido(saldoPendiente)}</span>

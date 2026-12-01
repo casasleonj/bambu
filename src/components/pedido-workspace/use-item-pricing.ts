@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { DEFAULT_PRICES } from '@/lib/prices'
 import type { Tier } from '@/components/pedido-form-unified/types'
 import { tramosDelCanal } from '@/lib/precios-rangos'
 
@@ -9,6 +8,8 @@ export interface ProductoConfig {
   codigo: string
   aplicaDomicilio: boolean
   sobreCostoDomicilio: number
+  /** Precio base del producto (solo se usa cuando no hay tramo en la tabla cargada). */
+  precioBase?: number | string
 }
 
 export interface ItemPricingData {
@@ -18,8 +19,9 @@ export interface ItemPricingData {
   loading: boolean
   /**
    * Precio de tabla/base (sin precio manual) para un producto y canal —
-   * misma regla que `getPrecioBase` de pedido-form-unified: primer tier +
-   * recargo de domicilio si aplica. Solo para MOSTRAR la referencia tachada
+   * misma regla que `getPrecioBase` de pedido-form-unified: primer tier; sin tramo y con la
+   * tabla cargada, el precio base del producto (+ recargo de domicilio si aplica); y 0 si no hay
+   * un precio verificable — nunca un precio de respaldo inventado (#1075). Solo para MOSTRAR la referencia tachada
    * y el placeholder del input de precio manual en `PedidoItemEditor`.
    * El precio efectivo y el total autoritativos vienen del preview del backend.
    */
@@ -56,14 +58,14 @@ export function useItemPricing(): ItemPricingData {
 
   const precioBaseFor = (codigo: string, canal: 'PUNTO' | 'DOMICILIO'): number => {
     const tiers = tramosDelCanal(tabla[codigo], canal)
-    const hayTramo = tiers.length > 0
-    let precio = hayTramo ? tiers[0].precio : (DEFAULT_PRICES[codigo] || 0)
-    // El precio por volumen es final; solo el precio base lleva recargo (#493).
-    if (canal === 'DOMICILIO' && !hayTramo) {
-      const cfg = configs.find((c) => c.codigo === codigo)
-      if (cfg?.aplicaDomicilio) precio += Number(cfg.sobreCostoDomicilio)
-    }
-    return precio
+    if (tiers.length > 0) return tiers[0].precio
+    // Sin tramo: solo con la tabla cargada se usa el precio base del producto. El precio por volumen es final y solo
+    // el precio base lleva recargo de domicilio (#493).
+    if (Object.keys(tabla).length === 0) return 0
+    const cfg = configs.find((c) => c.codigo === codigo)
+    const base = Number(cfg?.precioBase)
+    if (!Number.isFinite(base) || base <= 0) return 0
+    return canal === 'DOMICILIO' && cfg?.aplicaDomicilio ? base + Number(cfg.sobreCostoDomicilio) : base
   }
 
   return { tabla, configs, loading, precioBaseFor }

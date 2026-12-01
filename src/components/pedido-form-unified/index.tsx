@@ -7,7 +7,7 @@ import { cantidadesRegaloValidas } from '@/shared/domain/cantidades-regalo'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { generateUUID } from '@/lib/uuid'
 import { toast } from 'sonner'
-import { DEFAULT_PRICES, PRODUCTO_INFO, getProductosForCanal } from '@/lib/prices'
+import { PRODUCTO_INFO, getProductosForCanal } from '@/lib/prices'
 import { METODOS_PAGO, METODO_PAGO_ICONS } from '@/lib/metodos-pago'
 import { useClienteSearch } from '@/hooks/use-cliente-search'
 import type { NegocioPreseleccionado } from '@/lib/cliente-coincidencia'
@@ -19,9 +19,11 @@ import { ProgramarEntrega } from './programar-entrega'
 import { resolverProgramacion } from '@/lib/programar-entrega'
 import { todayStringBogota } from '@/lib/dates'
 import { usePriceSync } from '@/hooks/use-price-sync'
+import { useTablaPrecios } from '@/hooks/use-tabla-precios'
+import { AvisoTablaPrecios } from '@/components/aviso-tabla-precios'
 import { Money, calcularSaldo } from '@/shared/domain'
 import type { FiadoStatus } from '@/modules/pedidos/domain/types'
-import type { Cliente, Tier } from './types'
+import type { Cliente } from './types'
 import { fetchClienteDetailFresh } from '@/lib/cliente-detail-cache'
 import { tramosDelCanal } from '@/lib/precios-rangos'
 
@@ -142,6 +144,11 @@ export interface PedidoUnifiedData {
   ventaRepetidaConfirmada?: boolean
   /** #426: guardar también la ubicación del pedido en la tienda/cliente. `reemplazar` solo si ya había otra y se eligió cambiarla. */
   guardarUbicacion?: { reemplazar?: boolean }
+  /**
+   * #1075: solo de pantalla, NO viaja al servidor. `true` si el formulario no pudo mostrar el total (la tabla de precios no
+   * cargó): al crear, el aviso de confirmación muestra el total real que calculó el servidor.
+   */
+  totalDesconocido?: boolean
 }
 
 // ADR-VENTA-RUTA-ENTREGA-POSTERIOR-001: el toggle "entregar después" de la
@@ -188,7 +195,9 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
   const [claveBorrador] = useState(generateUUID)
   const [preciosResueltos, setPreciosResueltos] = useState<Record<string, number>>({})
   const [preciosOrigen, setPreciosOrigen] = useState<Record<string, string>>({})
-  const [tablaPrecios, setTablaPrecios] = useState<Record<string, Tier[]>>({})
+  // #1075: la tabla distingue cargando / lista / fallo; nunca se completa con precios de respaldo.
+  const { tabla: tablaPrecios, estado: estadoTabla, reintentar: reintentarTabla, actualizar: setTablaPrecios } = useTablaPrecios()
+  const [reintentoTablaHecho, setReintentoTablaHecho] = useState(false)
   const [preciosManuales, setPreciosManuales] = useState<Record<string, number>>({})
   const [preciosLoading, setPreciosLoading] = useState(false)
   const [observaciones, setObservaciones] = useState('')
@@ -208,7 +217,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
   const [progHora, setProgHora] = useState('')
   const [progError, setProgError] = useState<string | null>(null)
   const resolverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [productosConfig, setProductosConfig] = useState<Array<{ codigo: string; aplicaDomicilio: boolean; sobreCostoDomicilio: number }>>([])
+  const [productosConfig, setProductosConfig] = useState<Array<{ codigo: string; aplicaDomicilio: boolean; sobreCostoDomicilio: number; precioBase?: number | string }>>([])
   const [fiadosStatus, setFiadosStatus] = useState<FiadoStatus | null>(null)
   const [precioBajoConfirmado, setPrecioBajoConfirmado] = useState<Record<string, boolean>>({})
   // Patrón de consumo (guía): banner de solo lectura + botón opt-in para
@@ -234,13 +243,6 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
     fetch(`/api/productos/configs`)
       .then(r => r.json())
       .then(d => { if (d.success && d.productos) setProductosConfig(d.productos) })
-      .catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    fetch(`/api/precios/tabla`)
-      .then(r => r.json())
-      .then(d => { if (d.tabla) setTablaPrecios(d.tabla) })
       .catch(() => {})
   }, [])
 
@@ -326,7 +328,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
     } catch (error) {
       console.error('Error refreshing prices:', error)
     }
-  }, [resolverPrecios, clienteSeleccionado?.id, negocioSeleccionado])
+  }, [resolverPrecios, setTablaPrecios, clienteSeleccionado?.id, negocioSeleccionado])
 
   const { stale: preciosStale, refresh: refreshPrecios } = usePriceSync(handlePriceRefresh)
 
@@ -519,20 +521,23 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pedidoInicial?.id])
 
-  const getPrecioBase = (codigo: string): number => {
+  /**
+   * Precio de referencia de un producto, o `null` si no hay uno verificable (#1075). Orden: el precio que resolvió el
+   * servidor → el tramo de la tabla → el precio base del producto (solo con la tabla cargada, igual que el servidor; el
+   * precio por volumen es final y solo el base lleva recargo de domicilio, #493). Nunca un precio de respaldo.
+   */
+  const precioDeReferencia = (codigo: string): number | null => {
     if (preciosResueltos[codigo]) return preciosResueltos[codigo]
     const tiers = tramosDelCanal(tablaPrecios[codigo], canal)
-    const hayTramo = tiers.length > 0
-    let precio = hayTramo ? tiers[0].precio : (DEFAULT_PRICES[codigo] || 0)
-    // El precio por volumen es final; solo el precio base lleva recargo (#493).
-    if (canal === 'DOMICILIO' && !hayTramo) {
-      const prod = productosConfig.find(p => p.codigo === codigo)
-      if (prod?.aplicaDomicilio) {
-        precio += Number(prod.sobreCostoDomicilio)
-      }
-    }
-    return precio
+    if (tiers.length > 0) return tiers[0].precio
+    if (estadoTabla !== 'lista') return null
+    const prod = productosConfig.find(p => p.codigo === codigo)
+    const base = Number(prod?.precioBase)
+    if (!Number.isFinite(base) || base <= 0) return null
+    return canal === 'DOMICILIO' && prod?.aplicaDomicilio ? base + Number(prod.sobreCostoDomicilio) : base
   }
+  const getPrecioBase = (codigo: string): number => precioDeReferencia(codigo) ?? 0
+  const precioDisponible = (codigo: string): boolean => precioDeReferencia(codigo) !== null
 
   const getPrecio = (codigo: string) => {
     if (preciosManuales[codigo] !== undefined) return preciosManuales[codigo]
@@ -551,6 +556,11 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
   }
 
   const total = calcularTotal()
+  // #1075: si alguna línea no tiene precio verificable (ni a mano), el total no se puede mostrar: se calcula al guardar.
+  const hayProductos = productosActuales.some(id => (cantidades[id] || 0) > 0)
+  const totalDesconocido = productosActuales.some(id => (cantidades[id] || 0) > 0
+    && preciosManuales[PRODUCTO_INFO[id].codigo] === undefined && !precioDisponible(PRODUCTO_INFO[id].codigo))
+  const tablaCargando = estadoTabla === 'cargando' && !reintentoTablaHecho
   const totalPagado = pagos.reduce((sum, p) => sum + (p.monto || 0), 0)
   const saldoPendiente = calcularSaldo(
     Money.fromDecimal(total),
@@ -645,7 +655,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
 
   const cancelarMonto = () => { setModoPagoActivo(null); setMontoInput('') }
   const eliminarPago = (idx: number) => { setPagos(prev => prev.filter((_, i) => i !== idx)) }
-  const pagarCompleto = () => { if (total > 0) setPagos([{ metodo: 'EFECTIVO', monto: total }]) }
+  const pagarCompleto = () => { if (total > 0 && !totalDesconocido) setPagos([{ metodo: 'EFECTIVO', monto: total }]) }
 
   const {
     resultados: filteredClientes,
@@ -762,7 +772,11 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
       toast.info('Espera a que se actualicen los precios...')
       return
     }
-    if (!Number.isFinite(total) || total <= 0) { toast.error('Agrega al menos un producto'); return }
+    if (tablaCargando) {
+      toast.info('Espera a que carguen los precios...')
+      return
+    }
+    if (!hayProductos || (!totalDesconocido && (!Number.isFinite(total) || total <= 0))) { toast.error('Agrega al menos un producto'); return }
     if (requiereCliente && !clienteSeleccionado && !mostrarNuevo) {
       toast.error(
         canal === 'DOMICILIO'
@@ -825,6 +839,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
 
     const data: PedidoUnifiedData = {
       clienteId,
+      totalDesconocido: totalDesconocido || undefined,
       negocioId: negocioSeleccionado || undefined,
       canal,
       items,
@@ -961,6 +976,15 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           onNuevoClienteChange={setNuevoCliente}
         />
 
+        {/* #1075: si la tabla de precios no cargó, se dice y no se inventan importes */}
+        {(estadoTabla === 'fallo' || (estadoTabla === 'cargando' && reintentoTablaHecho)) && (
+          <AvisoTablaPrecios
+            onReintentar={() => { setReintentoTablaHecho(true); reintentarTabla() }}
+            reintentando={estadoTabla === 'cargando'}
+            sigueSinCargar={reintentoTablaHecho && estadoTabla === 'fallo'}
+          />
+        )}
+
         {/* Productos (extraído a PedidoItemEditor, ALS §5 — Fase 3c) */}
         <PedidoItemEditor
           items={productosActuales.map(prodId => {
@@ -971,6 +995,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
               cantidadRegalo: regalos[prodId],
               precio: getPrecio(info.codigo),
               precioBase: getPrecioBase(info.codigo),
+              precioDisponible: precioDisponible(info.codigo),
               precioManual: preciosManuales[info.codigo],
               precioOrigen: preciosOrigen[info.codigo],
               tiers: tramosDelCanal(tablaPrecios[info.codigo], canal),
@@ -1014,13 +1039,14 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           total={total}
           totalPagado={totalPagado}
           saldoPendiente={saldoPendiente}
+          totalDesconocido={totalDesconocido}
         />
 
         {/* Pagos */}
         <div className="bg-white border rounded-xl p-4 shadow-sm">
           <div className="flex justify-between items-center mb-3">
             <h3 className="font-semibold text-gray-700 text-sm">💳 Pagos</h3>
-            {total > 0 && (
+            {total > 0 && !totalDesconocido && (
               <button
                 type="button"
                 onClick={pagarCompleto}
@@ -1133,7 +1159,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           type="button"
           onClick={() => handleSubmit()}
           data-testid="submit-pedido"
-          disabled={submitting || preciosLoading || !Number.isFinite(total) || total <= 0 || (fiadosStatus?.nivel === 'limite' && saldoPendiente > 0)}
+          disabled={submitting || preciosLoading || tablaCargando || !Number.isFinite(total) || (totalDesconocido ? !hayProductos : total <= 0) || (fiadosStatus?.nivel === 'limite' && saldoPendiente > 0)}
           className={`w-full py-3 rounded-xl text-white font-bold text-lg shadow-lg transition ${
             canal === 'PUNTO'
               ? 'bg-green-600 hover:bg-green-700'
@@ -1142,9 +1168,14 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
         >
           {submitting
             ? 'Procesando...'
-            : preciosLoading
-              ? 'Actualizando precios...'
-              : pedidoInicial?.id ? `📝 Actualizar Pedido $${total.toLocaleString()}` : canal === 'PUNTO' ? `💰 Cobrar $${total.toLocaleString()}` : `📦 Crear Pedido $${total.toLocaleString()}`}
+            : tablaCargando
+              ? 'Cargando precios…'
+              : preciosLoading
+                ? 'Actualizando precios...'
+                : (() => {
+                    const importe = totalDesconocido ? '' : ` $${total.toLocaleString()}`
+                    return pedidoInicial?.id ? `📝 Actualizar Pedido${importe}` : canal === 'PUNTO' ? `💰 Cobrar${importe}` : `📦 Crear Pedido${importe}`
+                  })()}
         </button>
       </div>
     </form>
