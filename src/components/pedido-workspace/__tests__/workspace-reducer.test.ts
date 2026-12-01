@@ -471,3 +471,45 @@ describe('#891 F2 — snapshot de presentación y cambio de comprador', () => {
     expect(failed.entregaVisual).toBeUndefined()
   })
 })
+
+describe('#1082 — las señales de riesgo no desaparecen mientras se recalcula', () => {
+  const senales = [{ tipo: 'FIADO_RECURRENTE', severidad: 'MEDIA', detalle: 'Fiado recurrente' }] as PreviewPedidoResult['riskSignals']
+  const aviso = [{ code: 'PRECIO_MANUAL_APLICADO', message: 'Precio manual aplicado' }] as PreviewPedidoResult['warnings']
+  const listo = () => {
+    const a = initWorkspace({ clienteId: 'c1', items: [{ producto: 'PACA_AGUA', cantidad: 3 }] })
+    return workspaceReducer(a, { type: 'PREVIEW_RECEIVED', revision: a.previewRevision, preview: previewOk({ riskSignals: senales, warnings: aviso }) })
+  }
+
+  it('cambiar la cantidad conserva lo último solo para presentar; el preview y el commit siguen bloqueados', () => {
+    const pending = workspaceReducer(listo(), { type: 'SET_ITEM_CANTIDAD', producto: 'PACA_AGUA', cantidad: 4 })
+    expect(pending.riesgoVisual).toEqual({ warnings: aviso, riskSignals: senales })
+    expect(pending.preview).toBeNull()
+    expect(canCommit(pending)).toBe(false)
+  })
+
+  it('dos ediciones seguidas siguen conservándolo', () => {
+    let s = workspaceReducer(listo(), { type: 'SET_ITEM_CANTIDAD', producto: 'PACA_AGUA', cantidad: 4 })
+    s = workspaceReducer(s, { type: 'SET_ITEM_CANTIDAD', producto: 'PACA_AGUA', cantidad: 5 })
+    expect(s.riesgoVisual?.riskSignals).toEqual(senales)
+  })
+
+  it('cambiar de comprador borra lo conservado (las señales son del cliente anterior)', () => {
+    const otro = workspaceReducer(listo(), { type: 'SET_CLIENTE', clienteId: 'c2' })
+    expect(otro.riesgoVisual).toBeUndefined()
+  })
+
+  it('un preview nuevo reemplaza lo conservado', () => {
+    const pending = workspaceReducer(listo(), { type: 'SET_ITEM_CANTIDAD', producto: 'PACA_AGUA', cantidad: 4 })
+    const nuevo = workspaceReducer(pending, { type: 'PREVIEW_RECEIVED', revision: pending.previewRevision, preview: previewOk({ riskSignals: [], warnings: [] }) })
+    expect(nuevo.riesgoVisual).toBeUndefined()
+    expect(nuevo.preview?.riskSignals).toEqual([])
+  })
+
+  it('un fallo de red lo conserva (se muestra «sin confirmar»); lo permitido sigue lo de siempre (B-20)', () => {
+    const pending = workspaceReducer(listo(), { type: 'SET_ITEM_CANTIDAD', producto: 'PACA_AGUA', cantidad: 4 })
+    const red = workspaceReducer(pending, { type: 'PREVIEW_ERROR', revision: pending.previewRevision, kind: 'NETWORK_ERROR', message: 'offline' })
+    expect(red.riesgoVisual?.riskSignals).toEqual(senales)
+    expect(red.preview).toBeNull()
+  })
+})
+

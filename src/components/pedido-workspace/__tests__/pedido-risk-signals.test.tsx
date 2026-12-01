@@ -53,4 +53,30 @@ describe('PedidoRiskSignals', () => {
     fireEvent.click(el.querySelector('summary')!)
     expect(screen.getByText(/algo/)).toBeInTheDocument()
   })
+
+  it('#1082: mientras se recalcula queda atenuado y marcado, sin cambiar lo mostrado', () => {
+    render(
+      <PedidoRiskSignals
+        warnings={[]}
+        riskSignals={[{ tipo: '1ER_PEDIDO', severidad: 'BAJA', detalle: 'Primer pedido del cliente' }]}
+        estado="actualizando"
+      />,
+    )
+    const sec = screen.getByTestId('workspace-risk-signals')
+    expect(sec).toHaveAttribute('data-estado', 'actualizando')
+    expect(sec).toHaveAttribute('aria-busy', 'true')
+    expect(sec.className).toContain('opacity-55')
+    expect(screen.getByTestId('risk-signal-1ER_PEDIDO')).toHaveTextContent('ACTUALIZANDO')
+  })
+
+  it('#1082: tras un fallo de red se marca «sin confirmar»; vigente no se atenúa', () => {
+    const { rerender } = render(
+      <PedidoRiskSignals warnings={[]} riskSignals={[{ tipo: '1ER_PEDIDO', severidad: 'BAJA', detalle: 'x' }]} estado="sin-confirmar" />,
+    )
+    expect(screen.getByTestId('risk-signal-1ER_PEDIDO')).toHaveTextContent('SIN CONFIRMAR')
+    rerender(<PedidoRiskSignals warnings={[]} riskSignals={[{ tipo: '1ER_PEDIDO', severidad: 'BAJA', detalle: 'x' }]} />)
+    expect(screen.getByTestId('workspace-risk-signals').className).not.toContain('opacity-55')
+    expect(screen.getByTestId('risk-signal-1ER_PEDIDO')).toHaveTextContent('BAJA')
+  })
 })
+
