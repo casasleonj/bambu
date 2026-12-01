@@ -186,3 +186,14 @@ describe('PedidoItemEditor · permiso para modificar precios', () => {
     expect(screen.getByTestId('item-precio-tabla-PACA_AGUA')).toHaveTextContent('solo lo cambia quien tiene el permiso')
   })
 })
+
+describe('PedidoItemEditor · sin precio (#1075)', () => {
+  it('precio null: muestra «—», no «$0», y el campo de precio no sugiere un valor', () => {
+    const props = baseProps([makeItem({ cantidad: 2, precio: null, precioBase: 0 })])
+    render(<PedidoItemEditor {...props} puedeModificarPrecios />)
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
+    expect(document.body.textContent).not.toMatch(/\$\s?0(?![.,\d])/)
+    const campo = screen.getByTestId('item-precio-PACA_AGUA') as HTMLInputElement
+    expect(campo.placeholder).toBe('')
+  })
+})
