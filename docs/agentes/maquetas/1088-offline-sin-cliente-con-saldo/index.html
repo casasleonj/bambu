@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#1088 · Offline · venta sin cliente con saldo (maqueta para aprobación)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f4f6;color:#111827}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#6b7280;font-size:13px;margin:4px 0 12px;max-width:960px}
+.fila{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}.marco{background:#fff;border:1px solid #d1d5db;border-radius:14px;padding:16px}
+.pc{width:560px}.tel{width:360px}.etq{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#374151;margin-bottom:8px}
+.btn{display:inline-block;border:1px solid #9ca3af;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;background:#fff}.btn.p{background:#111827;color:#fff;border-color:#111827}.btn.x{opacity:.5}.btn.d{color:#991b1b;border-color:#fca5a5}
+.ok{border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.warn{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.err{border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.in{border:1px solid #9ca3af;border-radius:6px;padding:5px 8px;background:#fff;font-size:13px;display:inline-block;min-width:80px;text-align:right}.in.ro{background:#f3f4f6;color:#374151;border-color:#e5e7eb}
+.item{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin:8px 0;font-size:13px}.item .t{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.m{color:#6b7280;font-size:12px}.tabla{width:100%;border-collapse:collapse;font-size:13px}.tabla th{text-align:left;color:#6b7280;font-weight:600;padding:6px;border-bottom:1px solid #e5e7eb}.tabla td{padding:7px 6px;border-bottom:1px solid #f3f4f6}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13px}.chk .box{width:16px;height:16px;border:1px solid #6b7280;border-radius:3px;margin-top:2px;flex:none;text-align:center;font-size:12px;line-height:14px}.chk .box.on{background:#111827;color:#fff;border-color:#111827}.chk .box.dis{opacity:.45}
+.modal{border:1px solid #9ca3af;border-radius:12px;padding:14px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.15);font-size:13px}
+.skel{background:linear-gradient(90deg,#e5e7eb,#f3f4f6,#e5e7eb);border-radius:6px;height:16px;margin:10px 0}
+.badge{display:inline-block;border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:700}
+.sheet{border:1px solid #9ca3af;border-radius:16px 16px 0 0;padding:14px;background:#fff;box-shadow:0 -6px 20px rgba(0,0,0,.15);font-size:13px}
+.sep{height:1px;background:#e5e7eb;margin:10px 0}ul{margin:6px 0;padding-left:18px;font-size:13px}.nota{font-size:12px;color:#6b7280;margin-top:8px}
+</style></head><body>
+<h1>#1088 · Sin conexión: venta sin cliente con saldo pendiente</h1>
+<p class="n"><b>Estado: PENDIENTE DE APROBACIÓN del PO.</b> Maqueta HTML estática hecha a mano; no es la aplicación. No autoriza implementar.
+<br><b>Problema comprobado:</b> sin conexión, una venta a «Consumidor final» con «Recibido» menor al total deja el botón activo («Guardar sin conexión»); en línea la misma venta se bloquea («No se puede crear», deudor requerido). Al sincronizar, el servidor la rechazaría y quien la capturó ya no está frente al cliente.
+<br><b>Qué QUIERE:</b> que nadie guarde sin conexión algo que luego se rechaza. <b>Qué NO QUIERE:</b> impedir vender sin conexión cuando el pago es completo o hay cliente. <b>Qué PRESERVA:</b> el cobro completo sin cliente, la venta con cliente y el aviso «Sin conexión — se recalcula al confirmar».</p>
+
+<h2>1 · Hoy (el problema)</h2>
+<div class="fila"><div class="marco tel"><div class="etq">Sin conexión · Consumidor final · total $8.400 · recibido $1.000</div>
+<div class="warn">Sin conexión — se recalcula al confirmar</div>
+<div class="item"><div class="t"><span>Saldo</span><span>$7.400</span></div></div>
+<div class="btn p" style="display:block;text-align:center">Guardar sin conexión</div>
+<div class="nota">Botón activo: se guarda y luego se rechaza al sincronizar.</div></div></div>
+
+<h2>2 · Propuesta (recomendada) · bloquear con el mismo motivo de «en línea»</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">A · Escritorio · saldo sin cliente</div>
+<div class="warn">Sin conexión — se recalcula al confirmar</div>
+<div class="item"><div class="t"><span>Recibido</span><span class="in">1.000</span></div><div class="m">Saldo pendiente: $7.400</div></div>
+<div class="err" data-estado="bloqueado">Con saldo pendiente hace falta elegir un cliente. Elige un cliente o cobra el total.</div>
+<div class="btn p x" style="display:block;text-align:center">Guardar sin conexión</div>
+<div class="nota">Mismo texto que en línea. Se desbloquea al elegir cliente o al recibir el total.</div></div>
+<div class="marco tel"><div class="etq">B · Móvil 390 · bloqueado</div>
+<div class="warn">Sin conexión — se recalcula al confirmar</div>
+<div class="item"><div class="t"><span>Recibido</span><span class="in">1.000</span></div><div class="m">Saldo pendiente: $7.400</div></div>
+<div class="err">Con saldo pendiente hace falta elegir un cliente.</div>
+<div class="btn p x" style="display:block;text-align:center">Guardar sin conexión</div></div>
+<div class="marco tel"><div class="etq">C · Desbloqueado · cobro total</div>
+<div class="warn">Sin conexión — se recalcula al confirmar</div>
+<div class="item"><div class="t"><span>Recibido</span><span class="in">8.400</span></div><div class="m">Sin saldo</div></div>
+<div class="btn p" style="display:block;text-align:center">Guardar sin conexión</div></div>
+</div>
+
+<h2>3 · Estados</h2>
+<div class="fila">
+<div class="marco tel"><div class="etq">Confirmación (guardado)</div><div class="ok">Guardada sin conexión. Se enviará al volver la señal.</div></div>
+<div class="marco tel"><div class="etq">Carga</div><div class="skel"></div><div class="m">Guardando…</div></div>
+<div class="marco tel"><div class="etq">Error</div><div class="err">No se pudo guardar en este dispositivo. Intenta de nuevo.</div></div>
+</div>
+
+<h2>4 · Alcance, criterios, riesgos y pruebas</h2>
+<ul>
+<li><b>Alcance:</b> solo el botón y el aviso del espacio de pedido V2 sin conexión. <b>Fuera de alcance:</b> el servidor, la cola sin conexión ya guardada, el formulario antiguo.</li>
+<li><b>Criterios de éxito:</b> (1) sin conexión, sin cliente y con saldo no se guarda; (2) con cliente o con pago completo sí; (3) mismo texto que en línea; (4) escritorio y móvil sin desbordes.</li>
+<li><b>Consumidores:</b> botón de guardar y regla B-20 (<code>canCommit</code>); no cambian caja, cartera ni la cola.</li>
+<li><b>Riesgos:</b> ventas ya guardadas antes del cambio quedan en la cola (se revisan por separado); el vendedor sin señal deberá cobrar el total o elegir cliente.</li>
+<li><b>Pruebas previstas:</b> unitaria de la regla, componente y recorrido en navegador sin conexión (escritorio y móvil).</li>
+</ul>
+
+<h2>5 · Qué necesito que decidas</h2>
+<p class="nota">Las tres decisiones pueden contestarse con «apruebo como está recomendado» o indicando qué cambiar.</p>
+<ul>
+<li><b>Pregunta 1 (recomendada):</b> bloquear el guardado sin conexión cuando no hay cliente y queda saldo. <i>Alternativa:</i> permitirlo con un aviso explícito de que se rechazará al sincronizar.</li>
+<li><b>Pregunta 2:</b> ¿te sirve el texto «Con saldo pendiente hace falta elegir un cliente»?</li>
+<li><b>Pregunta 3:</b> ¿qué hacemos con ventas ya guardadas en la cola con esta condición? Hoy no se tocan.</li>
+</ul>
+</body></html>
