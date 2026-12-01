@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { executeFiadoTransfer, type TransferRequest, type TransferTransaction, type TransferStore } from '../fiado-traslado-command'
 
-const request: TransferRequest = { pedidoId: 'p', caseId: 'c', workerId: 'w', actorId: 'a', key: 'k', version: 'v1' }
+const request: TransferRequest = { pedidoId: 'p', caseId: 'c', workerId: 'w', actorId: 'a', authorizerId: 'a', reason: 'Documented responsibility', key: 'k', version: 'v1' }
 function fixture() {
   const tx = {
     authorizeAndLock: vi.fn<TransferTransaction['authorizeAndLock']>().mockResolvedValue(undefined),
