@@ -1,0 +1,39 @@
+import { test, expect } from '@playwright/test'
+import { login, resetDatabase } from './fixtures'
+
+// #1099: el ASISTENTE debe ingresar la base de caja al iniciar el día; el ADMIN puede posponerla.
+test.describe('Base de caja obligatoria para el ASISTENTE (#1099)', () => {
+  test.describe.configure({ mode: 'serial' })
+  test.use({ storageState: { cookies: [], origins: [] } })
+
+  test.beforeEach(() => {
+    resetDatabase()
+  })
+
+  test('el ASISTENTE no puede posponerla: sin «Ahora no», reaparece al recargar y se cierra al guardar', async ({ page }) => {
+    await login(page, 'asistente', 'asist123')
+
+    const input = page.locator('#base-dia-input')
+    await expect(input).toBeVisible({ timeout: 10000 })
+    await expect(input).toHaveValue('')
+    await expect(page.getByTestId('base-caja-modal-skip')).toHaveCount(0)
+    await expect(page.getByTestId('base-caja-obligatoria')).toContainText('Es lo primero del día')
+
+    // Escape no la cierra.
+    await page.keyboard.press('Escape')
+    await expect(input).toBeVisible()
+
+    // Recargar sin guardar: vuelve a pedirla.
+    await page.reload()
+    await expect(page.locator('#base-dia-input')).toBeVisible({ timeout: 10000 })
+    await expect(page.getByTestId('base-caja-modal-skip')).toHaveCount(0)
+
+    // Guardar un valor válido cierra el diálogo y no vuelve a aparecer.
+    await page.locator('#base-dia-input').fill('120000')
+    await page.getByRole('button', { name: 'Guardar y continuar' }).click()
+    await expect(page.locator('#base-dia-input')).not.toBeVisible({ timeout: 10000 })
+    await page.reload()
+    await expect(page.getByText('Caja base')).toBeVisible({ timeout: 10000 })
+    await expect(page.locator('#base-dia-input')).toHaveCount(0)
+  })
+})
