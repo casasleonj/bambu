@@ -58,8 +58,19 @@ export function revisarGate(contexto, resultados) {
       errores.push('Plan E2E ausente o no coincide con el contexto')
     }
     const esperado = plan.e2e_run === 'true' ? 'success' : 'skipped'
-    for (const key of ['e2e', 'hub']) {
-      if (resultados[key] !== esperado) errores.push(`${key}: ${resultados[key] || 'ausente'}; esperado ${esperado}`)
+    // El Hub (V2 ON) NO es un check requerido en el ruleset: lo que se exige para fusionar es
+    // este gate. En `main` (push, no PR) Vercel lo lee como Deployment Check y lo usa para
+    // decidir si mueve el alias de producción; exigirlo ahí daba a una suite E2E el poder de
+    // congelar el portal (issue #1022: el Hub quedó en rojo y `portal.aguabambu.com` siguió
+    // sirviendo el deployment anterior durante horas).
+    // En PR sigue siendo obligatorio: ahí es retroalimentación accionable ANTES de fusionar,
+    // que es justo donde un rojo debe detener el cambio. Fuera de PR corre igual y deja su
+    // resultado en el run como diagnóstico, pero no veta la publicación.
+    if (resultados.e2e !== esperado) {
+      errores.push(`e2e: ${resultados.e2e || 'ausente'}; esperado ${esperado}`)
+    }
+    if (contexto.event === 'pull_request' && resultados.hub !== esperado) {
+      errores.push(`hub: ${resultados.hub || 'ausente'}; esperado ${esperado}`)
     }
     if (plan.draft_deferred === 'true') errores.push('Borrador: E2E diferido; al pasar a revisión se exige CI completo. NO certifica merge.')
   }
