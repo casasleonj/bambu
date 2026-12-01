@@ -61,6 +61,28 @@ describe('#630 F1-B2 snapshot de evidencia cruda por IDs', () => {
     expect(resultado.incidencias.map(i => i.codigo)).toContain('VERSIONES_EVIDENCIA_EN_CONFLICTO')
     expect(resultado.pedidos[0].lineas[0]).toMatchObject({ totalIdentificado: 0, residualSinFecha: null })
   })
+  it('venta libre offline conserva captura y registro sin duplicar ni cambiar cálculo oficial', async () => {
+    const p = await db.pedido.create({ data: {
+      clienteId, fecha: martes, entregadoAt: martes, serverReceivedAt: martes,
+      occurredAt: lunes, capturedAt: lunes, clasificacionTemporal: 'TARDIA',
+      canal: 'DOMICILIO', origen: 'VENTA_LIBRE', estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO',
+      estadoPago: 'PENDIENTE', total: 13800, saldo: 13800, totalPagado: 0, cPacaAguaPed: 6, cPacaAguaEnt: 6,
+      items: { create: [{ producto: 'PACA_AGUA', cantPedido: 6, cantEntrega: 6, precio: 2300, subtotal: 13800 }] },
+    } })
+    const antes = await unidadesEntregadasDelDia(db, rango)
+    const resultado = await consultarProyeccionEntregas630(db, [p.id])
+    expect(resultado.pedidos[0].lineas[0]).toMatchObject({
+      totalIdentificado: 6, cantidadDeclarada: 6, residualSinFecha: 0, porDiaVerificado: [],
+    })
+    expect(resultado.pedidos[0].ventaNacimiento.procedencia).toMatchObject({
+      occurredAt: lunes.toISOString(), serverReceivedAt: martes.toISOString(),
+    })
+    expect(await unidadesEntregadasDelDia(db, rango)).toEqual(antes)
+    await evento(p.id, 6, martes)
+    const conAuditoria = await consultarProyeccionEntregas630(db, [p.id])
+    expect(conAuditoria.pedidos[0].lineas[0].totalIdentificado).toBe(6)
+    expect(conAuditoria.pedidos[0].ventaNacimiento.lineas).toEqual([])
+  })
   it('no acepta alcance excesivo ni IDs vacíos', async () => {
     await expect(consultarProyeccionEntregas630(db, [' '])).rejects.toThrow('ALCANCE_PROYECCION_630_INVALIDO')
     await expect(consultarProyeccionEntregas630(db, Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('ALCANCE_PROYECCION_630_INVALIDO')
