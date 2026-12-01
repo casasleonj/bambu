@@ -196,5 +196,12 @@ async function main() {
 }
 
 main()
-  .catch(console.error)
+  .catch((err) => {
+    // #737: salir ≠ 0 ante un error real. `catch(console.error)` registraba el
+    // error y dejaba el proceso en 0, así que el seed "pasaba" sin haber
+    // sembrado (medido: stack de PrismaClientInitializationError + exit 0).
+    // Mismo patrón que prisma/seed.ts.
+    console.error('Seed error:', err)
+    process.exitCode = 1
+  })
   .finally(() => prisma.$disconnect())
