@@ -140,42 +140,60 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 
 <h3>Después · móvil</h3>
 <div class="fila">
-<div class="marco tel"><div class="etq">1 · Efectivo, pago completo (estado normal)</div>
+<div class="marco tel"><div class="etq">1 · Al elegir Efectivo: ya trae el monto completo</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
 <div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
-<div class="campo"><div class="e"><span>MONTO COBRADO</span><span class="chip ok">Cobro completo</span></div><div class="v"><em>$</em><span>10.000</span></div></div>
-<div class="campo foco"><div class="e"><span>¿CON CUÁNTO PAGÓ?</span><span>solo para el cambio</span></div><div class="v"><em>$</em><span>20.000</span></div>
-<div class="billetes"><span>Justo</span><span>$10.000</span><span class="on">$20.000</span><span>$50.000</span></div></div>
-<div class="cambio ok"><span>Devolver</span><span>$10.000</span></div>
+<div class="campo foco"><div class="e"><span>RECIBIDO EN EFECTIVO</span><span class="chip ok">Completo</span></div><div class="v"><em>$</em><span>10.000</span></div></div>
 <div class="prog"><span style="width:100%"></span></div>
-<div class="res"><span>Aplicado <b>$10.000</b> de $10.000</span><span class="chip ok">Pagado</span></div>
-<div class="explica">El monto cobrado es lo que se registra. «Con cuánto pagó» solo calcula el cambio; no se guarda.</div>
-<span class="btn">Cobrar $10.000</span></div></div>
+<div class="res"><span>Se registra <b>$10.000</b> de $10.000</span><span class="chip ok">Pagado</span></div>
+<span class="btn">Cobrar $10.000</span></div>
+<div class="nota">Un solo campo. Al elegir el método ya viene con el total; si no lo tocas, es pago completo. Sigue al total si cambias productos o precios.</div></div>
 
+<div class="marco tel"><div class="etq">1b · Si escribes MÁS del total: devolver</div>
+<div class="cobro">
+<div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
+<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
+<div class="campo foco"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><em>$</em><span>20.000</span></div>
+<div class="billetes"><span>Justo</span><span>$10.000</span><span class="on">$20.000</span><span>$50.000</span></div></div>
+<div class="cambio ok"><span>Devolver al cliente</span><span>$10.000</span></div>
+<div class="prog"><span style="width:100%"></span></div>
+<div class="res"><span>Se registra <b>$10.000</b> de $10.000</span><span class="chip ok">Pagado</span></div>
+<span class="btn">Cobrar $10.000</span></div>
+<div class="nota">Se registra el total; el excedente es solo cambio y no se guarda como saldo a favor.</div></div>
+
+<div class="marco tel"><div class="etq">1c · Si escribes MENOS del total: queda saldo</div>
+<div class="cobro">
+<div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
+<div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
+<div class="campo foco"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><em>$</em><span>6.000</span></div></div>
+<div class="cambio am"><span>Saldo pendiente</span><span>$4.000</span></div>
+<div class="prog"><span style="width:60%"></span></div>
+<div class="res"><span>Se registra <b>$6.000</b> de $10.000</span><span class="chip er">Saldo $4.000</span></div>
+<span class="btn">Cobrar $6.000</span></div>
+<div class="nota">Se registra un pago parcial y el resto queda como saldo del cliente (como hoy con «Pago parcial»).</div></div>
+</div>
+<div class="fila" style="margin-top:16px">
 <div class="marco tel"><div class="etq">2 · Cargando (calculando el total)</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="sk" style="width:110px;height:28px"></span></div>
 <div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
-<div class="campo"><div class="e"><span>MONTO COBRADO</span></div><div class="v"><span class="sk" style="width:120px;height:26px"></span></div></div>
+<div class="campo"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><span class="sk" style="width:120px;height:26px"></span></div></div>
 <div class="prog"><span style="width:0"></span></div>
 <div class="res"><span>Calculando total…</span><span class="chip act"><span class="pul"></span>Espera</span></div>
 <span class="btn off">Cobrar</span></div>
 <div class="nota">El botón queda desactivado hasta tener el total vigente.</div></div>
 
-<div class="marco tel"><div class="etq">3 · Error: el efectivo no alcanza</div>
+<div class="marco tel"><div class="etq">3 · Error: venta sin cliente con saldo</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
 <div class="seg"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
-<div class="campo"><div class="e"><span>MONTO COBRADO</span></div><div class="v"><em>$</em><span>10.000</span></div></div>
-<div class="campo mal"><div class="e"><span>¿CON CUÁNTO PAGÓ?</span></div><div class="v"><em>$</em><span>5.000</span></div></div>
-<div class="cambio am"><span>Faltan</span><span>$5.000</span></div>
-<div class="prog"><span style="width:100%"></span></div>
-<span class="btn">Cobrar $10.000</span></div>
-<div class="nota">Es un aviso, no un bloqueo (igual que hoy: el cambio es solo ayuda de caja).</div></div>
-</div>
+<div class="campo mal"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><em>$</em><span>6.000</span></div></div>
+<div class="cambio am"><span>Saldo pendiente</span><span>$4.000</span></div>
+<div class="riesgo" style="background:var(--rojo-b);border-color:#fecaca;color:#7f1d1d"><span>🔒</span><b>Venta sin cliente: registra el pago completo</b></div>
+<span class="btn off">Cobrar</span></div>
+<div class="nota">Igual que hoy: una venta de mostrador no puede quedar debiendo. El botón se desactiva hasta completar el monto o identificar al cliente.</div></div>
 
-<div class="fila" style="margin-top:16px">
 <div class="marco tel"><div class="etq">4 · Pago mixto (parcial o combinado) · cualquiera de los 5 métodos</div>
 <div class="cobro">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
@@ -190,33 +208,32 @@ ul{margin:6px 0;padding-left:18px;font-size:13px;line-height:1.5}
 
 <h3>Después · escritorio</h3>
 <div class="fila">
-<div class="marco pc"><div class="etq">Efectivo, pago completo</div>
+<div class="marco pc"><div class="etq">Efectivo · más del total</div>
 <div class="cobro" style="max-width:520px">
 <div class="cab"><span class="k">Cobro</span><span class="total">$10.000</span></div>
 <div class="seg" style="grid-template-columns:repeat(5,minmax(0,1fr))"><span class="on">💵 Efectivo</span><span>🏦 Transferencia</span><span>📱 Nequi</span><span>📲 Daviplata</span><span>🎫 Bono</span></div><div class="mixto">＋ Pago mixto (parcial o combinado)</div>
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-<div class="campo" style="margin:0"><div class="e"><span>MONTO COBRADO</span></div><div class="v"><em>$</em><span>10.000</span></div></div>
-<div class="campo foco" style="margin:0"><div class="e"><span>¿CON CUÁNTO PAGÓ?</span></div><div class="v"><em>$</em><span>20.000</span></div></div></div>
+<div class="campo foco"><div class="e"><span>RECIBIDO EN EFECTIVO</span></div><div class="v"><em>$</em><span>20.000</span></div></div>
 <div class="billetes"><span>Justo</span><span>$10.000</span><span class="on">$20.000</span><span>$50.000</span></div>
-<div class="cambio ok" style="margin-top:10px"><span>Devolver</span><span>$10.000</span></div>
+<div class="cambio ok" style="margin-top:10px"><span>Devolver al cliente</span><span>$10.000</span></div>
 <div class="prog"><span style="width:100%"></span></div>
-<div class="res"><span>Aplicado <b>$10.000</b> de $10.000</span><span class="chip ok">Pagado</span></div></div>
-<div class="nota">En escritorio los dos campos van lado a lado y ninguno se estira más de la cuenta.</div></div>
+<div class="res"><span>Se registra <b>$10.000</b> de $10.000</span><span class="chip ok">Pagado</span></div></div>
+<div class="nota">En escritorio el campo no se estira más de la cuenta. Con menos del total se ve «Saldo pendiente», como en 1c.</div></div>
 </div>
 
 <h2>Alcance, criterios, riesgos y decisiones</h2>
 <div class="dec"><b>Dentro del alcance:</b>
 <ul>
 <li>#1082: conservar entre ediciones la última dirección con su enlace de ubicación y los avisos de riesgo (atenuados, «actualizando»); reemplazar «Calculando…» por una barra fina que no cambia la altura.</li>
-<li>#1083: rediseño de la tarjeta «Cobro» (los cinco métodos actuales —Efectivo, Transferencia, Nequi, Daviplata, Bono— como botones; «Pago mixto» permite combinar cualquiera de ellos, monto en tarjeta propia, «¿con cuánto pagó?» con atajos de billetes, barra de progreso, estado «Pagado»/«Saldo»). Arregla el desborde en móvil.</li>
+<li>#1083: rediseño de la tarjeta «Cobro» (los cinco métodos actuales —Efectivo, Transferencia, Nequi, Daviplata, Bono— como botones; «Pago mixto» permite combinar cualquiera de ellos, un solo campo «Recibido» que al elegir el método ya trae el monto completo; más del total muestra «Devolver», menos muestra «Saldo pendiente»; atajos de billetes, barra de progreso, estado «Pagado»/«Saldo»). Arregla el desborde en móvil.</li>
 </ul>
-<b>Fuera de alcance:</b> cálculo de totales y precios, qué se envía como pago, reglas de crédito/antifraude, orden de las secciones del formulario.</div>
-<div class="dec"><b>Criterios de éxito:</b> (1) al pulsar «+» ninguna sección cambia de altura ni de posición durante el recálculo (medido con `layout-shift` ≈ 0, escritorio y móvil); (2) el botón de crear solo se activa con el cálculo vigente; (3) en móvil de 360 px nada de la tarjeta de cobro sale de su caja y el monto siempre se ve; (4) lo registrado como pago es igual que hoy; (5) teclado y lector de pantalla: campos con etiqueta, contraste suficiente.</div>
-<div class="dec"><b>Riesgos:</b> mostrar un aviso viejo por 0,7 s (mitigado: atenuado y «actualizando», y el botón sigue desactivado); que «¿con cuánto pagó?» se confunda con el monto (mitigado con el texto «solo para el cambio» y la nota; nada de eso se guarda); retoques en pruebas E2E que buscan textos o `data-testid` actuales (se conservan los `data-testid`).</div>
+<b>Fuera de alcance:</b> cálculo de totales y precios, reglas de crédito/antifraude, orden de las secciones del formulario.</div>
+<div class="dec"><b>Criterios de éxito:</b> (1) al pulsar «+» ninguna sección cambia de altura ni de posición durante el recálculo (medido con `layout-shift` ≈ 0, escritorio y móvil); (2) el botón de crear solo se activa con el cálculo vigente; (3) en móvil de 360 px nada de la tarjeta de cobro sale de su caja y el monto siempre se ve; (4) lo que se registra como pago es: recibido ≥ total → el total; recibido < total → el monto recibido como pago parcial, con saldo (solo con cliente identificado); el excedente nunca se guarda como saldo a favor; (5) teclado y lector de pantalla: campos con etiqueta, contraste suficiente.</div>
+<div class="dec"><b>Riesgos:</b> mostrar un aviso viejo por 0,7 s (mitigado: atenuado y «actualizando», y el botón sigue desactivado); <b>cambio de regla respecto a hoy:</b> hoy el campo «Recibido» no altera lo registrado y ahora sí (bajarlo crea un pago parcial); mitigado con el aviso «Saldo pendiente» visible antes de cobrar y el botón que muestra el monto exacto a registrar; retoques en pruebas E2E que buscan textos o `data-testid` actuales (se conservan los `data-testid`).</div>
 <div class="dec"><b>Decisiones (ya delegadas al agente; el PO puede cambiarlas):</b>
 <ul>
 <li><b>Avisos durante el recálculo:</b> atenuados y «actualizando» (elegido) — alternativa: ocultar su contenido y solo reservar el espacio.</li>
 <li><b>Atajos de billetes ($10.000 / $20.000 / $50.000 y «Justo»):</b> se incluyen porque aceleran el cambio. Son una adición pequeña; si no los quieres, se quitan sin afectar el resto.</li>
+<li><b>Otros métodos (Transferencia, Nequi, Daviplata, Bono) con más del total:</b> no hay «cambio» en dinero electrónico; se limita al total y se avisa «El pago no puede superar el total». Solo Efectivo muestra «Devolver».</li>
 <li><b>Prioridad y orden:</b> #1083 (P1) antes que #1082 (P2), en PR separados.</li>
 </ul></div>
 <p class="n">Aprobar esta maqueta autoriza implementar #1082 y #1083 en ramas y PR separados, con QA en navegador (escritorio y móvil) y sin fusionar sin tu aprobación aparte.</p>
