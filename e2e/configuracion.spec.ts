@@ -68,6 +68,22 @@ test.describe('Configuración', () => {
     await expect(appMain(page).locator('#empresa_nombre')).toHaveValue(uniqueName)
   })
 
+  test('Parámetros de Operación ya no muestra la base de caja por defecto (#1099)', async ({ page }) => {
+    // Decisión del PO (1-dic-2026): el diálogo de base de caja no precarga ningún valor, así que el ajuste
+    // «Base de Caja Diaria (valor por defecto)» ya no tiene efecto y se retira de la pantalla.
+    await login(page)
+    await page.goto(`${BASE_URL}/configuracion`)
+    await expect(appMain(page).locator('#empresa_nombre')).toBeVisible()
+    await page.click('button:has-text("Parámetros de Operación")')
+
+    // Los demás parámetros siguen ahí.
+    await expect(appMain(page).locator('#DIAS_ALERTA_NO_VERIFICADO')).toBeVisible()
+    await expect(appMain(page).locator('#MAX_UNIDADES_EMBARQUE')).toBeVisible()
+    // El retirado no aparece.
+    await expect(appMain(page).locator('#BASE_DIA')).toHaveCount(0)
+    await expect(appMain(page).getByText('Base de Caja Diaria')).toHaveCount(0)
+  })
+
   test('validación evita guardar email inválido', async ({ page }) => {
     await login(page)
     await page.goto(`${BASE_URL}/configuracion`)
