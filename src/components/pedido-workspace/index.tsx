@@ -32,7 +32,7 @@ import { ventaRutaEntregaPosteriorEnabled } from '@/lib/flags'
 import { PedidoItemEditor, type PedidoItemEditorItem } from '@/components/pedido-form-unified/pedido-item-editor'
 import { PedidoContextPanel, type NuevoClienteForm } from '@/components/pedido-form-unified/pedido-context-panel'
 import { resolveActualizarCliente } from '@/components/pedido-form-unified/resolve-actualizar-cliente'
-import { workspaceReducer, initWorkspace, canCommit, EMPTY_DRAFT } from './workspace-reducer'
+import { workspaceReducer, initWorkspace, canCommit, ventaAnonimaConSaldo, EMPTY_DRAFT } from './workspace-reducer'
 import { usePreview } from './use-preview'
 import { estimarTotalOffline, precioUnitarioReferencia } from './estimar-total'
 import { tramosDelCanal } from '@/lib/precios-rangos'
@@ -549,7 +549,9 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   const totalEstimado = sinConexion && !calc
     ? (totalLocal ?? estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs))
     : null
-  const commitEnabled = !precioDesactualizado && canCommit(state, accionCommit)
+  // #1088: sin conexión no se guarda una venta sin cliente que quedaría con saldo.
+  const anonimaConSaldoOffline = sinConexion && !modoEdicion && ventaAnonimaConSaldo(state.draft, totalLocal ?? totalEstimado)
+  const commitEnabled = !precioDesactualizado && !anonimaConSaldoOffline && canCommit(state, accionCommit)
     && (state.phase === 'PREVIEW_READY' || (sinConexion && state.phase === 'DRAFTING'))
     && !faltaCompradorParaDespues
     && !compradorSinResolver
@@ -557,6 +559,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     && !faltaElegirUbicacion
   const blockedReason = precioDesactualizado
     ? 'Los precios cambiaron. Espera la actualización antes de registrar el pedido.'
+    : anonimaConSaldoOffline
+    ? 'Con saldo pendiente hace falta elegir un cliente. Elige un cliente o cobra el total.'
     : compradorSinResolver
     ? 'No se ha podido cargar el comprador. Reintenta o vuelve a seleccionarlo.'
     : faltaCompradorParaDespues
