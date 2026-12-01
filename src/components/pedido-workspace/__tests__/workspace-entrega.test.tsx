@@ -43,6 +43,7 @@ describe('WorkspaceEntrega — zona adaptativa (F-ENTREGA-i)', () => {
   it('durante cambios de cantidad muestra destino estable sin aviso de cambio ni autorización ficticia', () => {
     render(<WorkspaceEntrega {...common} entrega={null} entregaAnterior={base()} previewPending />)
     expect(screen.getByTestId('workspace-entrega-suficiente')).toHaveTextContent('Cra 1 # 2-3 · Centro')
+    expect(screen.queryByTestId('workspace-entrega-ver-ubicacion')).not.toBeInTheDocument() // sin coordenadas no hay enlace
     expect(screen.queryByText(/Destino anterior|por verificar/i)).not.toBeInTheDocument()
     expect(screen.getByTestId('workspace-entrega')).not.toHaveAttribute('data-estado', 'SUFICIENTE')
   })
@@ -186,5 +187,13 @@ describe('WorkspaceEntrega — zona adaptativa (F-ENTREGA-i)', () => {
       render(<WorkspaceEntrega {...common} entrega={base({ estado: 'INSUFICIENTE', faltaBloqueante: ['direccion', 'ubicacion'] })} />)
       expect(screen.getByTestId('workspace-entrega-direccion')).toHaveAttribute('placeholder', 'Dirección de entrega')
     })
+  })
+
+  it('#1082: el enlace «Ver ubicación» no desaparece mientras se recalcula (evita que la línea cambie de alto)', () => {
+    const coords = { lat: 4.65, lng: -74.05, origen: 'MANUAL' as const }
+    const { rerender } = render(<WorkspaceEntrega {...common} entrega={base({ coords })} />)
+    expect(screen.getByTestId('workspace-entrega-ver-ubicacion')).toBeInTheDocument()
+    rerender(<WorkspaceEntrega {...common} entrega={null} entregaAnterior={base({ coords })} previewPending />)
+    expect(screen.getByTestId('workspace-entrega-ver-ubicacion')).toHaveAttribute('href', 'https://www.google.com/maps?q=4.65,-74.05')
   })
 })
