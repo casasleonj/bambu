@@ -7,7 +7,7 @@
 //   - idempotencia, solicitudes pendientes que cambian antes de autorizarse, concurrencia;
 //   - propiedad: tras cualquier secuencia, el dinero se conserva y el verificador V1–V16 no se queja.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, getAdminUser, createTestCliente, uniqueId, sembrarSolicitudPendiente } from './setup'
+import { testPrisma, resetAndSeed, disconnect, getAdminUser, createTestCliente, uniqueId, sembrarSolicitudPendiente, numeroUnico } from './setup'
 import { SolicitarCorreccionPrecioUseCase, ResolverCorreccionPrecioUseCase } from '@/modules/pedidos/application/use-cases/CorreccionPrecioUseCases'
 import { SolicitarReduccionComercialUseCase } from '@/modules/pedidos/application/use-cases/ReduccionComercialUseCases'
 import { AnularPedidoUseCase } from '@/modules/pedidos/application/use-cases/AnularPedidoUseCase'
@@ -49,7 +49,7 @@ async function crearPedido(clienteId: string, pagos: PagoFix[], extra: { estado?
   })
   const f = await testPrisma.factura.create({
     data: {
-      numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId, pedidoId: pedido.id, subtotal: total, total, saldo: total - pagado, montoPagado: pagado,
+      numero: numeroUnico('FAC'), clienteId, pedidoId: pedido.id, subtotal: total, total, saldo: total - pagado, montoPagado: pagado,
       estado: pagado === 0 ? 'EMITIDA' : pagado >= total ? 'PAGADA' : 'PARCIAL',
     },
   })

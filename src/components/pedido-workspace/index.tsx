@@ -274,6 +274,9 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   } = useClienteSearch(searchTerm, clientes)
 
   const calc = state.preview?.calculation
+  // #1082: avisos de riesgo a mostrar; los últimos conocidos del mismo comprador mientras no hay preview vigente.
+  const riesgoMostrado = state.preview ?? state.riesgoVisual
+  const pagadoBorrador = state.draft.pagos.reduce((s, p) => s + (p.monto || 0), 0)
   // #925: el precio se calcula en memoria usando EXACTAMENTE el algoritmo
   // compartido con el backend. La revisión del servidor sigue habilitando
   // (o bloqueando) el registro del pedido, sin esperar para mostrar el total.
@@ -888,10 +891,15 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         <PedidoPricingSummary
           lineas={pricingLineas}
           total={totalLocal ?? calc?.total ?? 0}
-          totalPagado={calc?.totalPagado ?? 0}
-          saldoPendiente={calc?.saldoProyectado ?? 0}
+          // #1082: mientras el servidor recalcula se usa lo aplicado en el borrador, para que
+          // las filas «Pagado»/«Saldo» no aparezcan y desaparezcan en cada edición.
+          totalPagado={calc?.totalPagado ?? pagadoBorrador}
+          saldoPendiente={calc?.saldoProyectado ?? Math.max(0, (totalLocal ?? 0) - pagadoBorrador)}
         />
-        {state.previewPending && <p className="mt-1 text-xs text-gray-400" data-testid="workspace-preview-pending">Calculando…</p>}
+        {/* Franja de estado con alto fijo (#1082): «Calculando…» no empuja el formulario. */}
+        <div className="mt-1 h-4" aria-live="polite">
+          {state.previewPending && <p className="text-xs text-gray-400" data-testid="workspace-preview-pending">Calculando…</p>}
+        </div>
         {state.error && (
           <p className="mt-1 text-xs text-amber-700" data-testid="workspace-error">{state.error.message}</p>
         )}
@@ -975,8 +983,10 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       {/* ── Zona: Señales de riesgo (blueprint §5.3) ── */}
       <PedidoRiskSignals
         // el panel de crédito ya explica el límite; no se repite el aviso rojo
-        warnings={(state.preview?.warnings ?? []).filter((w) => !(w.code === 'FIADO_SOBRE_LIMITE' && state.preview?.credito) && w.code !== 'VENTA_POSIBLE_DUPLICADA')}
-        riskSignals={state.preview?.riskSignals ?? []}
+        warnings={(riesgoMostrado?.warnings ?? []).filter((w) => !(w.code === 'FIADO_SOBRE_LIMITE' && state.preview?.credito) && w.code !== 'VENTA_POSIBLE_DUPLICADA')}
+        riskSignals={riesgoMostrado?.riskSignals ?? []}
+        // #1082: mientras se recalcula se conserva lo último (atenuado) en vez de quitarlo y ponerlo.
+        estado={state.preview ? 'vigente' : (state.error ? 'sin-confirmar' : 'actualizando')}
       />
 
       {ventaRepetida && (
