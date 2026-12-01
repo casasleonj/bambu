@@ -2,6 +2,7 @@
 
 - **Estado:** `DISEÑO CONVERGIDO CONDICIONADO` tras tres rondas de refutación. **Pendiente de aprobación del PO.** No autoriza implementación, migración, merge ni despliegue.
 - **Revisión 2.1 (decisión del PO en conversación):** P6 resuelta como **traslado (B)**; ver D9 y F4b. Las demás secciones no cambian.
+- **Revisión 2.2 (30-nov-2026, el PO delegó la decisión):** F4b **sale de #1060 y pasa a #865** (su F2b–F4); ver «Traspaso de F4b a #865» en la sección F4. D9 queda sin la cláusula de reversión.
 - **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
 - **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
 
@@ -96,8 +97,16 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 - **F4b (P6 resuelta: traslado):** resolución `CON_CARGO` con **responsable elegido** (trabajador activo; puede no ser el repartidor del embarque), autorizante y resolutor (ADR-RESPONSABILIDAD-001 §13) y registro de quién autorizó y cuándo. En **una sola transacción**: crea **una** `DeudaTrabajador` con `pedidoId` por el saldo completo exigible, y el saldo del pedido pasa a un componente **«trasladado»** (no es un pago: no entra a caja ni al cierre). El invariante del pedido pasa a `total = totalPagado + saldo + trasladado`: **requiere un campo nuevo en el pedido** (migración aditiva) y revisar los verificadores V1–V3 y los consumidores (cartera, fiados, factura, cierre, dashboard).
   - **Cobro:** el pago de la deuda se registra en la deuda del trabajador (abonos existentes y plan de pago); descontar de nómina es un paso aparte sujeto a autorización legal. Fiados y el pedido muestran el estado («trasladado a <trabajador> · pendiente $X / pagada») en solo lectura, para no tener dos lugares donde marcar el pago.
   - **Pago posterior del cliente a la empresa:** baja `montoPendiente` de la deuda del trabajador (hasta 0); si excede, queda como saldo a favor del cliente (ADR-SALDO-FAVOR-EXCEDENTE-001).
-  - **Reversión:** solo por quien puede autorizar; anula la deuda, devuelve el saldo al pedido y deja rastro; si el trabajador ya había pagado, se le devuelve lo pagado.
+  - ~~**Reversión** con devolución de lo pagado~~ — **RETIRADA** (decisión del PO del 29-nov en #865: sin subsistema de restitución; las devoluciones excepcionales se resuelven fuera del sistema; solo cabe deshacer una transacción técnica fallida).
   - **Idempotencia:** un traslado por pedido; el reintento no duplica la deuda ni mueve el saldo dos veces.
+- **Traspaso de F4b a #865 (rev. 2.2):** #865 ya planifica el mismo trabajo (F2b motor transaccional, F2c consumidores, F2d carreras, F3 pantallas y autorizaciones, F4 recuperación por nómina). Dos motores crearían doble deuda y dos fórmulas de saldo. **#1060 no implementa F4b.** Lo que #1060 entrega y #865 consume: `ResponsibilityCase.pedidoId` (único por tipo y pedido) y el cron apagado (F4a, #1071). Contrato para #865 (condiciones, no diseño):
+  1. **Un solo motor**: el traslado lo materializa una operación; el caso (`CON_CARGO`) no crea otra deuda por su cuenta. Hoy un caso de F4a nace sin trabajador, así que `CON_CARGO` falla con `RESPONSIBILITY_CASE_SIN_TRABAJADOR` y no genera deuda; esa barrera debe mantenerse hasta que exista el motor.
+  2. **Monto**: solo lo entregado y no pagado; nunca mercancía no entregada (regla que ya fija el contrato de #1070).
+  3. **Idempotencia y orden de locks**: un traslado por pedido; reintento y concurrencia no duplican deuda ni mueven el saldo dos veces; reutilizar los locks CARTERA→PEDIDO.
+  4. **Saldo**: una sola fórmula para pedido, cartera, factura, cierre y dashboard; el traslado no es un pago (no entra a caja ni a `totalPagado`).
+  5. **Casos ya resueltos**: el índice único `(tipo, pedidoId)` impide un segundo caso del mismo tipo para el mismo pedido; si #865 necesita reabrir o abrir un caso nuevo por hechos nuevos, debe decidirlo ella.
+  6. **Puerta laboral**: un fiado impago autorizado no se imputa al trabajador sin falta individual atribuible y revisión laboral previa (documentado en #865); la autorización del traslado no equivale a la autorización de descontar de nómina.
+  7. **Sin reversión** de un traslado consumado (ver arriba).
 - **UI:** la pantalla «Convertir» sigue en #865; esta fase entrega el contrato de servidor y sus pruebas. Si se añade pantalla de casos, maquetas antes.
 - **XMOD:** cartera, pedido, factura, ficha del trabajador, nómina, caja y cierre.
 
@@ -106,7 +115,7 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 
 ## 5. Orden y compuertas
 
-`F1 → F2 → F3`, con `F4a` en paralelo tras F1 si el PO lo aprueba; `F4b` tras P6; `F5` al final. F3 y F2 se pueden solapar solo en pruebas.
+`F1 → F2 → F3`, con `F4a` en paralelo tras F1 si el PO lo aprueba; `F4b` **reubicada en #865** (rev. 2.2); `F5` al final. F3 y F2 se pueden solapar solo en pruebas.
 
 | Compuerta | F1 | F2 | F3 | F4a | F4b | F5 |
 |---|---|---|---|---|---|---|
