@@ -967,6 +967,7 @@ test.describe('Pedido Hub (NEXT_PUBLIC_PEDIDOS_V2)', () => {
     await expect(page.getByTestId('dinero-saldo')).toHaveText('Pagado', { timeout: 10000 })
 
     // partir el cobro: 1000 en efectivo, el resto por Nequi
+    await page.getByTestId('dinero-pago-parcial').click() // «Pago mixto» (#1083)
     const total = Number(await page.getByTestId('dinero-pago-monto-0').inputValue())
     await page.getByTestId('dinero-pago-monto-0').fill(String(total - 1000))
     await page.getByTestId('dinero-agregar-EFECTIVO').click()
