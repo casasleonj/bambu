@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { workspaceReducer, initWorkspace, canCommit, EMPTY_DRAFT } from '../workspace-reducer'
+import { workspaceReducer, initWorkspace, canCommit, ventaAnonimaConSaldo, EMPTY_DRAFT } from '../workspace-reducer'
 import type { PreviewPedidoResult } from '@/modules/pedidos/application/dto'
 import type { WorkspaceState } from '../types'
 
@@ -513,3 +513,25 @@ describe('#1082 — las señales de riesgo no desaparecen mientras se recalcula'
   })
 })
 
+
+describe('#1088 — sin conexión, venta sin cliente no puede quedar con saldo', () => {
+  const anonima = (pagos: { metodo: 'EFECTIVO'; monto: number }[]) => ({ ...EMPTY_DRAFT, clienteId: 'CONSUMIDOR_FINAL', pagos })
+
+  it('recibido menor al total: hay saldo → se bloquea', () => {
+    expect(ventaAnonimaConSaldo(anonima([{ metodo: 'EFECTIVO', monto: 1000 }]), 8400)).toBe(true)
+  })
+  it('sin ningún pago también se bloquea (el servidor exige deudor)', () => {
+    expect(ventaAnonimaConSaldo(anonima([]), 8400)).toBe(true)
+    expect(ventaAnonimaConSaldo(anonima([]), null)).toBe(true)
+  })
+  it('cobro completo (o mayor, con vuelto) no bloquea', () => {
+    expect(ventaAnonimaConSaldo(anonima([{ metodo: 'EFECTIVO', monto: 8400 }]), 8400)).toBe(false)
+    expect(ventaAnonimaConSaldo(anonima([{ metodo: 'EFECTIVO', monto: 10000 }]), 8400)).toBe(false)
+  })
+  it('con cliente elegido no aplica, aunque quede saldo (fiado)', () => {
+    expect(ventaAnonimaConSaldo({ ...EMPTY_DRAFT, clienteId: 'c1', pagos: [] }, 8400)).toBe(false)
+  })
+  it('sin total conocido y con algún pago no se bloquea (no se puede saber el saldo)', () => {
+    expect(ventaAnonimaConSaldo(anonima([{ metodo: 'EFECTIVO', monto: 1000 }]), null)).toBe(false)
+  })
+})
