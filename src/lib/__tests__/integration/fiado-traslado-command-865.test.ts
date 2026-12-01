@@ -40,7 +40,7 @@ describe('F2b command with PostgreSQL fixture (not production adapter)', () => {
           }
         },
       }
-      const request: TransferRequest = { pedidoId: 'p', caseId: 'c', workerId: 'w', actorId: 'admin', key: 'k', version: 'v1' }
+      const request: TransferRequest = { pedidoId: 'p', caseId: 'c', workerId: 'w', actorId: 'admin', authorizerId: 'admin', reason: 'Documented responsibility', key: 'k', version: 'v1' }
       await expect(executeFiadoTransfer(store, request)).rejects.toThrow('INJECTED_FAILURE')
       expect(await db.$queryRaw`SELECT saldo, debt, fingerprint FROM transfer865_cmd`).toEqual([{ saldo: 50000, debt: 0, fingerprint: null }])
       fail = false
