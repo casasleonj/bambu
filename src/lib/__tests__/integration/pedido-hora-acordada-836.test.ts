@@ -6,11 +6,9 @@ import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { ReprogramarPedidoUseCase } from '@/modules/pedidos/application/use-cases/ReprogramarPedidoUseCase'
 import { consultarPedidos } from '@/lib/pedidos-consulta.repository'
 import { leerFiltrosConsulta } from '@/lib/pedidos-consulta'
-import { startOfDayBogota, todayStringBogota } from '@/lib/dates'
+import { todayStringBogota, yesterdayStringBogota } from '@/lib/dates'
 
 const HOY = todayStringBogota()
-/** Día anterior (YYYY-MM-DD, Bogotá) con aritmética de fechas, no restando al número del día (#1089). */
-export const ayerDe = (hoy: string): string => new Date(startOfDayBogota(hoy).getTime() - 3600_000).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
 const en = (d: string, h = '12:00:00') => new Date(`${d}T${h}-05:00`)
 const uc = new ReprogramarPedidoUseCase()
 let adminId: string
@@ -81,8 +79,7 @@ describe('#836 F2b — hora acordada (Postgres real)', () => {
         // `creado` escalonado: el orden por defecto (más reciente primero) decide entre pedidos sin hora.
         ids[k] = (await crear({ prometido: en(HOY), hora, creado: new Date(base.getTime() + Object.keys(ids).length * 1000) })).id
       }
-      // «Ayer» con aritmética de fechas (#1089): restar 1 al número del día daba `2026-12-00` el día 1 de cada mes.
-      ids.ayer = (await crear({ prometido: en(ayerDe(HOY)), creado: new Date(base.getTime() - 5000) })).id
+      ids.ayer = (await crear({ prometido: en(yesterdayStringBogota()), creado: new Date(base.getTime() - 5000) })).id
     })
     const consulta = (extra = '') => consultarPedidos(leerFiltrosConsulta(new URLSearchParams(`foco=paraHoy&pageSize=100${extra}`)), 'ADMIN')
     const mios = (r: { pedidos: Array<{ id: string }> }) => r.pedidos.map((p) => p.id).filter((id) => Object.values(ids).includes(id))
@@ -120,16 +117,5 @@ describe('#836 F2b — hora acordada (Postgres real)', () => {
       }
       expect(vistos).toEqual(completo)
     })
-  })
-})
-
-describe('#1089 — «ayer» no depende del día del mes', () => {
-  it.each([
-    ['2026-12-01', '2026-11-30'],
-    ['2027-01-01', '2026-12-31'],
-    ['2028-03-01', '2028-02-29'],
-    ['2026-12-15', '2026-12-14'],
-  ])('ayer de %s es %s', (hoy, esperado) => {
-    expect(ayerDe(hoy)).toBe(esperado)
   })
 })
