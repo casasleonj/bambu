@@ -90,7 +90,7 @@ export function PedidoItemEditor({
                   )}
                   {precioManual !== undefined && precioManual > 0 ? (
                     <>
-                      <span className="text-[9px] text-gray-400 line-through">{formatPrecioUnitario(precioBase)}</span>
+                      {precioBase > 0 && <span className="text-[9px] text-gray-400 line-through">{formatPrecioUnitario(precioBase)}</span>}
                       <span className="text-xs font-bold text-amber-600">{formatPrecioUnitario(precioManual)}</span>
                     </>
                   ) : (
@@ -131,7 +131,7 @@ export function PedidoItemEditor({
                     data-testid={`${testIdPrefix}-precio-${info.codigo}`}
                     value={precioManual ?? ''}
                     onChange={(e) => onPrecioManualChange(info.codigo, parseFloat(e.target.value) || 0)}
-                    placeholder={`${precioBase}`}
+                    placeholder={precioBase > 0 ? `${precioBase}` : ''}
                     className="w-28 text-xs border border-gray-300 rounded px-1 py-0.5 text-right focus:ring-1 focus:ring-amber-400 focus:border-amber-400"
                   />
                   {precioManual !== undefined && precioManual > 0 && (

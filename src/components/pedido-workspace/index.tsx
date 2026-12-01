@@ -376,7 +376,10 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       // El precio de referencia (placeholder/tachado) también corresponde
       // al tramo ACTUAL, nunca al primero de la lista de volumen.
       const precioBase = (() => {
-        if (!pricingSnapshot.data) return precioBaseFor(codigo, state.draft.canal)
+        if (!pricingSnapshot.data) {
+          // #1075: sin tabla no se inventan precios de respaldo (DEFAULT_PRICES no es el de producción).
+          return (tabla[codigo]?.length ?? 0) > 0 ? precioBaseFor(codigo, state.draft.canal) : 0
+        }
         try {
           return resolverPrecioUnitario(
             codigo, draftItem?.cantidad ?? 0, state.draft.canal, null, undefined,
