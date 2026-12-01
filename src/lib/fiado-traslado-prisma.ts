@@ -1,14 +1,29 @@
-import { Prisma, type PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { acquireAdvisoryLockTx } from './locks'
 import { authorizeTransferInTransaction } from './fiado-traslado-prisma-authorization'
-import { executeFiadoTransfer, type TransferRequest, type TransferStore } from './fiado-traslado-command'
+import { executeFiadoTransfer, type TransferRequest, type TransferStore, type TransferTransaction } from './fiado-traslado-command'
+import { writeTransferRows } from './fiado-traslado-writer'
+import { leerExigibles } from './entregas-exigibles-db'
+import { valorEntregadoPedidoCentavos } from './valor-entregado-pedido'
 
 const cents = (n: Prisma.Decimal) => n.mul(100).toNumber()
 
-/** Internal adapter. No route or production activation. */
-export function createFiadoTransferStore(prisma: PrismaClient, authenticatedActorId: string): TransferStore {
+/** Lo único que el adaptador necesita de la base: abrir una transacción y revertirla si algo lanza.
+ * PrismaClient lo cumple; las pruebas lo cumplen con un SAVEPOINT dentro de una transacción externa. */
+export interface TransactionRunner {
+  $transaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T>
+}
+
+type Persist = TransferTransaction['persist']
+type TransferAmountsResult = Parameters<Persist>[2]
+
+/** Compuerta de activación: SIEMPRE cerrada hasta un cambio de activación revisado aparte
+ * (consumidores, nómina y recuperación compatibles). Nunca se deriva de datos del llamador. */
+const activationApproved = (): boolean => false
+
+function buildStore(runner: TransactionRunner, authenticatedActorId: string, persist: (tx: Prisma.TransactionClient) => Persist): TransferStore {
   return {
-    transaction: fn => prisma.$transaction(async tx => fn({
+    transaction: fn => runner.$transaction(async tx => fn({
       authorizeAndLock: async request => {
         const initial = await tx.pedido.findUniqueOrThrow({ where: { id: request.pedidoId }, select: { clienteId: true } })
         await acquireAdvisoryLockTx(tx, 'CARTERA', initial.clienteId)
@@ -16,66 +31,48 @@ export function createFiadoTransferStore(prisma: PrismaClient, authenticatedActo
         const current = await tx.pedido.findUniqueOrThrow({ where: { id: request.pedidoId }, select: { clienteId: true } })
         if (current.clienteId !== initial.clienteId) throw new Error('STALE_TRANSFER_CLIENT')
         await authorizeTransferInTransaction(tx, request, authenticatedActorId)
+        // El trabajador no puede desactivarse y el caso no puede resolverse en paralelo mientras dura esta operación.
+        await tx.$queryRaw`SELECT id FROM "Trabajador" WHERE id = ${request.workerId} FOR SHARE`
+        await tx.$queryRaw`SELECT id FROM "ResponsibilityCase" WHERE id = ${request.caseId} FOR UPDATE`
       },
-      findCommitted: async pedidoId => {
-        const row = await tx.fiadoTraslado.findUnique({ where: { pedidoId } })
+      findCommitted: async (pedidoId, key) => {
+        // Idempotencia global: la clave identifica la operación aunque se reutilice con otro pedido.
+        const row = await tx.fiadoTraslado.findFirst({ where: { OR: [{ pedidoId }, { requestKey: key }] } })
         return row ? { fingerprint: row.fingerprint, result: { debtId: row.debtId, amount: cents(row.monto) } } : null
       },
       readEligible: async request => {
-        const pedido = await tx.pedido.findUniqueOrThrow({ where: { id: request.pedidoId } })
+        const pedido = await tx.pedido.findUniqueOrThrow({ where: { id: request.pedidoId }, include: { items: true } })
         const caso = await tx.responsibilityCase.findUniqueOrThrow({ where: { id: request.caseId } })
         const worker = await tx.trabajador.findUniqueOrThrow({ where: { id: request.workerId } })
         if (pedido.estadoEntrega !== 'ENTREGADO' || pedido.disputaAbierta ||
             caso.pedidoId !== pedido.id || caso.tipo !== 'FIADO_NO_COBRADO' ||
             caso.estado !== 'ABIERTA' || !worker.activo ||
             (caso.trabajadorId && caso.trabajadorId !== worker.id)) throw new Error('INELIGIBLE_TRANSFER')
-        return { total: cents(pedido.total), paid: cents(pedido.totalPagado), delivered: cents(pedido.total), transferred: cents(pedido.totalTrasladado), version: pedido.updatedAt.toISOString() }
+        // Reutiliza las definiciones vigentes de entregado y exigible. Si no coinciden no se asume
+        // deuda cero ni se traslada un importe dudoso: queda «Por conciliar».
+        const delivered = valorEntregadoPedidoCentavos(pedido)
+        const exigible = Math.round(((await leerExigibles(tx, { id: pedido.id })).get(pedido.id) ?? 0) * 100)
+        if (exigible !== Math.max(0, delivered - cents(pedido.totalPagado))) throw new Error('EXIGIBLE_MISMATCH')
+        return { total: cents(pedido.total), paid: cents(pedido.totalPagado), delivered, transferred: cents(pedido.totalTrasladado), version: pedido.updatedAt.toISOString() }
       },
-      persist: async (request, fingerprint, amounts) => {
-        // Keep the production entry point closed. The writer below is isolated
-        // for transaction tests until consumers and payroll are compatible.
-        return persistTransferBlocked(tx, request, fingerprint, amounts)
-      },
+      persist: persist(tx),
     })),
   }
 }
 
-export function executeInternalFiadoTransfer(prisma: PrismaClient, authenticatedActorId: string, request: TransferRequest) {
-  return executeFiadoTransfer(createFiadoTransferStore(prisma, authenticatedActorId), request)
+/** Adaptador interno. Sin ruta ni activación de producción: persistir lanza TRANSFER_ACTIVATION_BLOCKED. */
+export function createFiadoTransferStore(runner: TransactionRunner, authenticatedActorId: string): TransferStore {
+  return buildStore(runner, authenticatedActorId, tx => async (request: TransferRequest, fingerprint: string, amounts: TransferAmountsResult) => {
+    if (!activationApproved()) throw new Error('TRANSFER_ACTIVATION_BLOCKED')
+    return writeTransferRows(tx, request, fingerprint, amounts)
+  })
 }
 
-type CalculatedTransfer = ReturnType<typeof import('./fiado-traslado-contract').calculateFiadoTransfer>
+/** SOLO PRUEBAS: mismo adaptador con el escritor abierto. No importar desde código de producto. */
+export function createFiadoTransferStoreForTests(runner: TransactionRunner, authenticatedActorId: string): TransferStore {
+  return buildStore(runner, authenticatedActorId, tx => (request, fingerprint, amounts) => writeTransferRows(tx, request, fingerprint, amounts))
+}
 
-/** Internal writer; intentionally not exported or reachable for nonzero transfers. */
-async function persistTransferBlocked(
-  tx: Prisma.TransactionClient, request: TransferRequest, fingerprint: string, amounts: CalculatedTransfer,
-) {
-  // This query is intentionally always false until a separately reviewed
-  // activation change. Never derive activation from caller input.
-  const activationApproved = (): boolean => false
-  if (!activationApproved()) throw new Error('TRANSFER_ACTIVATION_BLOCKED')
-  const money = new Prisma.Decimal(amounts.amount).div(100)
-  const debt = await tx.deudaTrabajador.create({ data: {
-    trabajadorId: request.workerId, pedidoId: request.pedidoId,
-    createdById: request.actorId, tipo: 'FIADO_NO_COBRADO',
-    montoOriginal: money, montoPendiente: money, descripcion: request.reason,
-  } })
-  const changed = await tx.responsibilityCase.updateMany({
-    where: { id: request.caseId, pedidoId: request.pedidoId, estado: 'ABIERTA', tipo: 'FIADO_NO_COBRADO' },
-    data: { trabajadorId: request.workerId, estado: 'RESUELTA_CON_CARGO', autorizadoPorId: request.authorizerId,
-      resueltoPorId: request.actorId, resueltoAt: new Date(), hechoEconomicoId: debt.id, hechoEconomicoTipo: 'DEUDA' },
-  })
-  if (changed.count !== 1) throw new Error('STALE_TRANSFER_CASE')
-  await tx.fiadoTraslado.create({ data: {
-    pedidoId: request.pedidoId, caseId: request.caseId, debtId: debt.id, workerId: request.workerId,
-    actorId: request.actorId, authorizerId: request.authorizerId, requestKey: request.key,
-    fingerprint, motivo: request.reason, monto: money,
-  } })
-  const updated = await tx.pedido.updateMany({
-    where: { id: request.pedidoId, updatedAt: new Date(request.version), totalTrasladado: 0,
-      saldo: money, estadoEntrega: 'ENTREGADO', disputaAbierta: false },
-    data: { totalTrasladado: money, saldo: new Prisma.Decimal(amounts.saldo).div(100) },
-  })
-  if (updated.count !== 1) throw new Error('STALE_TRANSFER_VERSION')
-  return { debtId: debt.id, amount: amounts.amount }
+export function executeInternalFiadoTransfer(runner: TransactionRunner, authenticatedActorId: string, request: TransferRequest) {
+  return executeFiadoTransfer(createFiadoTransferStore(runner, authenticatedActorId), request)
 }

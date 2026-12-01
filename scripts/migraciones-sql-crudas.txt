@@ -58,3 +58,6 @@
 
 # #1060 F4a: pedidoId opcional en ResponsibilityCase (índice único tipo+pedido)
 20261201_responsibility_case_pedido_1060
+
+# #865 F2b: traslado de fiado por pedido (aditiva e idempotente, sin activación)
+20261201_fiado_traslado_865_additive

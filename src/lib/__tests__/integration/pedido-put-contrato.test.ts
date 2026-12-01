@@ -96,6 +96,8 @@ const PEDIDO_IDENTIDAD = new Set([
   'numeroColisionHistorica',
   // dinero ya cobrado: ninguna edición lo toca (solo pagos/abonos)
   'totalPagado',
+  // #865: dinero ya trasladado a un trabajador; solo lo escribe el comando de traslado, nunca una edición
+  'totalTrasladado',
 ])
 
 const ITEM_GESTIONADAS = new Set([

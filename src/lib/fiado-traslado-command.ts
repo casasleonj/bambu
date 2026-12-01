@@ -13,7 +13,7 @@ export interface TransferRequest {
 export interface TransferResult { debtId: string; amount: number }
 export interface TransferTransaction {
   authorizeAndLock(request: TransferRequest): Promise<void>
-  findCommitted(pedidoId: string): Promise<{ fingerprint: string; result: TransferResult } | null>
+  findCommitted(pedidoId: string, key: string): Promise<{ fingerprint: string; result: TransferResult } | null>
   readEligible(request: TransferRequest): Promise<TransferAmounts & { version: string }>
   persist(request: TransferRequest, fingerprint: string, amounts: ReturnType<typeof calculateFiadoTransfer>): Promise<TransferResult>
 }
@@ -30,7 +30,7 @@ export async function executeFiadoTransfer(store: TransferStore, request: Transf
   const fingerprint = JSON.stringify([request.pedidoId, request.caseId, request.workerId, request.actorId, request.authorizerId, request.reason, request.key, request.version])
   return store.transaction(async tx => {
     await tx.authorizeAndLock(request)
-    const committed = await tx.findCommitted(request.pedidoId)
+    const committed = await tx.findCommitted(request.pedidoId, request.key)
     if (committed) {
       if (committed.fingerprint !== fingerprint) throw new Error('TRANSFER_CONFLICT')
       return committed.result
