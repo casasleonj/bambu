@@ -5,6 +5,8 @@ export interface TransferRequest {
   caseId: string
   workerId: string
   actorId: string
+  authorizerId: string
+  reason: string
   key: string
   version: string
 }
@@ -21,10 +23,11 @@ export interface TransferStore {
 }
 /** Unwired orchestration. Database adapter and permission enforcement remain mandatory. */
 export async function executeFiadoTransfer(store: TransferStore, request: TransferRequest): Promise<TransferResult> {
-  if (![request.pedidoId, request.caseId, request.workerId, request.actorId, request.key, request.version].every(s => typeof s === 'string' && s.trim().length > 0)) {
+  if (![request.pedidoId, request.caseId, request.workerId, request.actorId, request.authorizerId, request.reason, request.key, request.version].every(s => typeof s === 'string' && s.trim().length > 0)) {
     throw new Error('INVALID_TRANSFER_REQUEST')
   }
-  const fingerprint = JSON.stringify([request.pedidoId, request.caseId, request.workerId, request.actorId, request.key, request.version])
+  if (request.key.length > 256 || request.reason.length > 4000) throw new Error('INVALID_TRANSFER_REQUEST')
+  const fingerprint = JSON.stringify([request.pedidoId, request.caseId, request.workerId, request.actorId, request.authorizerId, request.reason, request.key, request.version])
   return store.transaction(async tx => {
     await tx.authorizeAndLock(request)
     const committed = await tx.findCommitted(request.pedidoId)
