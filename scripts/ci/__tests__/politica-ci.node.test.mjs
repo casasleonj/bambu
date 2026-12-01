@@ -53,6 +53,22 @@ test('un borrador diferido no pasa el gate aunque el resto sea verde', () => {
   assert.equal(revisarGate(pr, { ...saltado, deferred: 'true' }).ok, false)
   assert.equal(revisarGate(pr, verde).ok, false)
 })
+// #1022 — El Hub no es check requerido en el ruleset: quien autoriza el merge es este gate.
+// En `main` Vercel lee este gate como Deployment Check y lo usa para mover el alias de
+// producción. Exigir ahí el Hub daba a una suite E2E inestable el poder de congelar el portal
+// (pasó cuatro veces en noviembre de 2026). En PR se mantiene obligatorio: ahí el rojo llega
+// antes de fusionar, que es donde sí debe detener el cambio.
+test('el Hub sólo veta el gate en PR; en main publica aunque esté rojo (#1022)', () => {
+  const enPr = { event: 'pull_request', draft: 'false', action: 'synchronize', fastDraft: 'false', required: 'true', diffOk: 'true' }
+  assert.equal(revisarGate(enPr, { ...verde, hub: 'failure' }).ok, false, 'en PR un Hub rojo debe bloquear')
+  for (const event of ['push', 'workflow_dispatch', 'workflow_call']) {
+    const fuera = { event, draft: 'false', action: '', fastDraft: 'false', required: 'true', diffOk: 'false' }
+    assert.equal(revisarGate(fuera, { ...verde, hub: 'failure' }).ok, true, `${event}: el Hub rojo no debe vetar la publicación`)
+    // Lo que sigue siendo obligatorio fuera de PR no cambia con esto.
+    assert.equal(revisarGate(fuera, { ...verde, e2e: 'failure' }).ok, false, `${event}: el E2E completo sigue siendo obligatorio`)
+    assert.equal(revisarGate(fuera, { ...verde, hub: 'failure', integrationOk: 'false' }).ok, false, `${event}: la integración sigue siendo obligatoria`)
+  }
+})
 test('candidato listo exige exactamente la suite completa e integración real', () => {
   const listo = { ...pr, draft: 'false' }
   assert.equal(revisarGate(listo, verde).ok, true)
