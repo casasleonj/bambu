@@ -1,6 +1,6 @@
 // @tests GET /api/cartera/abonos (ADR-CORRECCION-MONETARIA-001 D.5, g2.4)
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, numeroUnico } from './setup'
 
 const authUser = { id: 'placeholder', role: 'ADMIN' }
 vi.mock('@/lib/auth-check', () => ({
@@ -32,14 +32,14 @@ describe('GET /api/cartera/abonos', () => {
         data: { clienteId, canal: 'DOMICILIO', fecha: new Date(Date.now() - 5 * 86_400_000), total: 10000, totalPagado: 10000, saldo: 0, estadoEntrega: 'ENTREGADO', estado: 'ENTREGADO', estadoPago: 'PAGADO' },
       })
       const factura = await testPrisma.factura.create({
-        data: { numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId, pedidoId: pedido.id, subtotal: 10000, total: 10000, saldo: 0, montoPagado: 10000, estado: 'PAGADA' },
+        data: { numero: numeroUnico('FAC'), clienteId, pedidoId: pedido.id, subtotal: 10000, total: 10000, saldo: 0, montoPagado: 10000, estado: 'PAGADA' },
       })
       const abono = await testPrisma.abono.create({
-        data: { numero: `ABO-${uniqueId('a').slice(0, 8)}`, facturaId: factura.id, clienteId, pedidoId: pedido.id, monto: 10000, metodoPago: 'NEQUI' },
+        data: { numero: numeroUnico('ABO'), facturaId: factura.id, clienteId, pedidoId: pedido.id, monto: 10000, metodoPago: 'NEQUI' },
       })
       if (i === 0) {
         await testPrisma.correccionAbono.create({
-          data: { numero: `COR-${uniqueId('c').slice(0, 8)}`, abonoId: abono.id, tipo: 'MONTO', montoRevertido: 3000, motivo: 'de más', autorizadoPorId: adminId },
+          data: { numero: numeroUnico('COR'), abonoId: abono.id, tipo: 'MONTO', montoRevertido: 3000, motivo: 'de más', autorizadoPorId: adminId },
         })
       }
     }

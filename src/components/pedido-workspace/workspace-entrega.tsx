@@ -190,7 +190,10 @@ export function WorkspaceEntrega({
   const resumenTexto = entrega ? [entrega.direccion, entrega.barrio].filter(Boolean).join(' · ') : ''
   const coords = entrega?.coords ?? null
 
-  const VerUbicacion = !porVerificar && coords && (
+  // #1082: el destino conservado durante un recálculo es el mismo (misma clave de destino:
+  // si cambia la dirección o la ubicación, `entregaVisual` se descarta), así que el enlace
+  // se queda: al ocultarlo y volver a mostrarlo la línea cambiaba de alto en móvil.
+  const VerUbicacion = coords && (
     <a
       href={mapsHref(coords.lat, coords.lng)}
       target="_blank"
