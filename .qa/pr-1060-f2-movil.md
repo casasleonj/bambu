@@ -1,0 +1,14 @@
+### QA en navegador
+- Estado: PASÓ con límites — recorrido local con datos sintéticos en build de producción local; vista previa de Vercel pendiente.
+- Build/SHA y entorno: rama `ccr-1d9fc04d-pknnvc-1060-f2-movil` sobre `main` @ 6fb54ed; `next build` + `next start`; PostgreSQL 16 local; secreto de autenticación local de prueba.
+- Herramienta: Playwright (Chromium preinstalado), login real por formulario. No se usó agent-browser.
+- Rol y datos: ADMIN; Paca de agua con la matriz de producción (4 rangos).
+- Viewports: móvil 390×844 y escritorio 1280×900.
+- Pasos: Productos → tarjeta de Paca de agua → leer la lista de rangos → tocar el precio de un rango.
+- Esperado / Observado:
+  - Móvil: cada rango es una tarjeta (Desde, Hasta, Precio, Mínimo y «Desactivar»); encabezado de la tabla oculto; sin desplazamiento lateral dentro de la tarjeta; la tabla mide 260 px y cabe. ✔
+  - Móvil: tocar el precio abre el editor en la misma tarjeta. ✔
+  - Escritorio: sin cambios (encabezado visible, 894 px, 4 filas). ✔
+  - Sin desbordes de la página en ninguno de los dos. ✔
+- Incidencias / límites: el diseño es la misma tabla con estilos (etiqueta por celda) y no la tarjeta de una sola línea de la maqueta; se eligió así para no duplicar los controles de edición ni romper los E2E. No se probó el rol asistente ni la hoja «Agregar rango» en móvil.
+- Evidencia: capturas locales sin datos reales en la carpeta temporal de la sesión (`qaf2m-*.png`, no versionadas).
