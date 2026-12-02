@@ -67,8 +67,13 @@ function afterDraftChange(state: WorkspaceState, draft: DraftPedido): WorkspaceS
   const destinoRevision = state.destinoRevision + Number(compradorDestinoKey(state.draft) !== compradorDestinoKey(draft))
   if (previewRequestKey(state.draft, state.previewPedidoId) === previewRequestKey(draft, state.previewPedidoId)) return { ...state, draft, destinoRevision }
   const entregaVisual = mismoDestino && isPreviewable(draft) ? (state.preview?.entrega ?? state.entregaVisual) : undefined
+  // Las señales de riesgo son del comprador: solo se conservan si no cambió (#1082).
+  const mismoComprador = compradorDestinoKey(state.draft) === compradorDestinoKey(draft)
+  const riesgoVisual = mismoComprador && isPreviewable(draft)
+    ? (state.preview ? { warnings: state.preview.warnings, riskSignals: state.preview.riskSignals } : state.riesgoVisual)
+    : undefined
   if (state.phase === 'COMMITTING' || state.phase === 'COMMITTED') {
-    return { ...state, draft, destinoRevision, entregaVisual: undefined, previewRevision: state.previewRevision + 1, preview: null, previewPending: false, sinConexion: false, reviewMotivo: '' }
+    return { ...state, draft, destinoRevision, entregaVisual: undefined, riesgoVisual: undefined, previewRevision: state.previewRevision + 1, preview: null, previewPending: false, sinConexion: false, reviewMotivo: '' }
   }
   let phase: WorkspacePhase
   if (!draft.clienteId && !draft.clienteNuevo) phase = 'EMPTY'
@@ -80,7 +85,7 @@ function afterDraftChange(state: WorkspaceState, draft: DraftPedido): WorkspaceS
   const conservaOffline = state.sinConexion && !state.previewPedidoId && phase === 'DRAFTING' &&
     previewRequestKey({ ...state.draft, pagos: [] }) === previewRequestKey({ ...draft, pagos: [] })
   // un cambio en el draft invalida también el motivo de revisión capturado.
-  return { ...state, phase, draft, destinoRevision, entregaVisual, previewRevision: state.previewRevision + 1, preview: null, previewPending: false, sinConexion: conservaOffline, reviewMotivo: '', error: null }
+  return { ...state, phase, draft, destinoRevision, entregaVisual, riesgoVisual, previewRevision: state.previewRevision + 1, preview: null, previewPending: false, sinConexion: conservaOffline, reviewMotivo: '', error: null }
 }
 
 function acceptsPreview(state: WorkspaceState, revision: number): boolean {
@@ -248,12 +253,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           return {
             ...afterDraftChange({ ...state, sinConexion: false }, { ...state.draft, pagos: [{ metodo: metodoCompleto, monto: total }] }),
             entregaVisual: action.preview.entrega,
+            riesgoVisual: { warnings: action.preview.warnings, riskSignals: action.preview.riskSignals },
             previewPending: false,
           }
         }
       }
       const nextPhase: WorkspacePhase = action.preview.requiresAuthorization ? 'REVIEW_REQUIRED' : 'PREVIEW_READY'
-      return { ...state, phase: nextPhase, previewPending: false, preview: action.preview, entregaVisual: action.preview.entrega, error: null, sinConexion: false }
+      return { ...state, phase: nextPhase, previewPending: false, preview: action.preview, entregaVisual: action.preview.entrega, riesgoVisual: undefined, error: null, sinConexion: false }
     }
     case 'PREVIEW_ERROR':
       if (!acceptsPreview(state, action.revision)) return state
@@ -286,7 +292,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case 'COMMIT_SUCCESS':
       return { ...state, phase: 'COMMITTED' }
     case 'COMMIT_CONFLICT':
-      return { ...state, entregaVisual: undefined, phase: 'DRAFTING', previewRevision: state.previewRevision + 1, preview: null, previewPending: false, sinConexion: false, reviewMotivo: '', error: { kind: 'CONFLICT_ERROR', message: action.message } }
+      return { ...state, entregaVisual: undefined, riesgoVisual: undefined, phase: 'DRAFTING', previewRevision: state.previewRevision + 1, preview: null, previewPending: false, sinConexion: false, reviewMotivo: '', error: { kind: 'CONFLICT_ERROR', message: action.message } }
     case 'COMMIT_ERROR':
       return { ...state, phase: state.sinConexion || !state.preview ? 'DRAFTING' : 'PREVIEW_READY',
         previewRevision: !state.preview && !state.sinConexion ? state.previewRevision + 1 : state.previewRevision,
@@ -299,6 +305,18 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 }
 
 /** ¿el commit está permitido en el estado actual? (se cruza con allowedActions del preview) */
+/**
+ * #1088: sin conexión, una venta a CONSUMIDOR_FINAL (sin cliente) no puede quedar con saldo:
+ * el servidor la rechazaría al sincronizar (DEUDOR_REQUERIDO) cuando ya nadie está frente al cliente.
+ * `totalEstimado` es el total local; sin total (tabla sin cargar) solo se bloquea si no hay ningún pago.
+ */
+export function ventaAnonimaConSaldo(draft: WorkspaceState['draft'], totalEstimado: number | null): boolean {
+  if (draft.clienteId !== 'CONSUMIDOR_FINAL') return false
+  const pagado = draft.pagos.reduce((s, p) => s + (p.monto || 0), 0)
+  if (totalEstimado === null) return pagado <= 0
+  return Math.round(pagado * 100) < Math.round(totalEstimado * 100)
+}
+
 export function canCommit(state: WorkspaceState, accion: 'crear' | 'actualizar' = 'crear'): boolean {
   // B-20: sin red no hay preview. Solo se puede GUARDAR un pedido nuevo (la
   // edición es un PUT que no se encola) y el servidor valida al sincronizar.

@@ -19,7 +19,7 @@ import { ROLES, CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { ensureConsumidorFinalCanonical, isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { logger } from '@/lib/logger'
-import { hayPrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio } from '@/lib/permiso-precios'
+import { hayPrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { uploadBase64Foto, isBase64Image } from '@/lib/storage'
 import { getConfigBool, getConfig } from '@/lib/config'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -121,7 +121,9 @@ export async function POST(request: NextRequest) {
     // #1057: un precio a mano solo lo pone quien tiene el permiso. Una venta que llega de la cola sin
     // conexión ya ocurrió (el cliente ya pagó): no se descarta; se guarda sin la marca de autorización
     // (`autorizadoPorAdmin=false`), las alertas la señalan y un titular la revisa o la corrige.
-    if (hayPrecioManual(items) && !(await usuarioPuedeModificarPrecios(authResult.user?.id))) {
+    const hayManual = hayPrecioManual(items)
+    const actorPuedePrecios = hayManual && (await usuarioPuedeModificarPrecios(authResult.user?.id))
+    if (hayManual && !actorPuedePrecios) {
       const esReenvioOffline = request.headers.get('x-bambu-replay') === 'offline' || clasificacionTemporal !== 'NORMAL'
       if (!esReenvioOffline) return respuestaSinPermisoPrecio()
       incrementMetric('venta_libre_precio_manual_sin_permiso_count')
@@ -204,8 +206,10 @@ export async function POST(request: NextRequest) {
 
       const preciosResueltos = await resolverPreciosPedido(itemsParaPrecios, canal, clienteId, null, tx)
       const precioMap: Record<string, number> = {}
+      const origenMap: Record<string, string> = {}
       for (const pr of preciosResueltos) {
         precioMap[pr.codigo] = pr.precio
+        origenMap[pr.codigo] = pr.origen
       }
 
       const total = preciosResueltos.reduce((sum, pr) => sum + Math.round(pr.subtotal * 100), 0) / 100
@@ -354,6 +358,9 @@ export async function POST(request: NextRequest) {
               cantPedido: i.cantidad,
               cantEntrega: entregarAhora ? i.cantidad : 0,
               precio: precioMap[i.codigo] || 0,
+              // #1060 F5: el origen del precio (tabla, tramo, cliente o `manual`) se guarda igual que en un pedido; sin él
+              // una venta con precio a mano sin autorizar no la vería la alerta PRECIO_MANUAL_SIN_AUTORIZAR.
+              precioOrigen: origenMap[i.codigo] ?? 'base',
               subtotal: importeLinea(precioMap[i.codigo] || 0, i.cantidad),
             })),
           },
@@ -452,6 +459,12 @@ export async function POST(request: NextRequest) {
       datos: { numero: result.numero, origen: 'VENTA_LIBRE', total: Number(result.total), embarqueId, entregado: entregarAhora },
       usuarioId: authResult.user?.id,
     })
+
+    // #1060 F5: el precio a mano que puso quien tiene el permiso queda marcado como autorizado (autor y fecha),
+    // igual que al crear un pedido; el de una venta de la cola sin permiso queda sin marca para que lo revise un titular.
+    if (actorPuedePrecios && authResult.user?.id) {
+      await marcarPreciosManualesAutorizados(result.id, authResult.user.id, items.filter(i => i.precioManual !== undefined).map(i => i.producto))
+    }
 
     publishRealtimeEvent('pedido.created', result.id).catch(() => {})
     publishRealtimeEvent('embarque.updated', embarqueId).catch(() => {})

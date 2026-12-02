@@ -5,7 +5,7 @@
 // escritura dentro del verificador la rechaza Postgres (25006).
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { Prisma } from '@prisma/client'
-import { testPrisma, resetAndSeed, disconnect, createTestCliente, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, createTestCliente, uniqueId, numeroUnico } from './setup'
 import { enSoloLectura, verificarIntegridad, type ReporteIntegridad } from '@/lib/integridad/verificar'
 import { calcularEstadoPago } from '@/lib/pedido-utils'
 
@@ -58,7 +58,7 @@ async function crearPedido(o: PedidoOpts) {
       ? null
       : await testPrisma.factura.create({
           data: {
-            numero: `FAC-${uniqueId('v').slice(0, 10)}`,
+            numero: numeroUnico('FAC'),
             clienteId: o.clienteId,
             pedidoId: pedido.id,
             subtotal: o.total,

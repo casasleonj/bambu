@@ -81,6 +81,8 @@ export function PedidoCommitBar({
         enabled = true
       } else {
         label = previewPending ? 'Calculando…' : verbo
+        // #1088: sin conexión también se explica por qué no se puede guardar.
+        if (sinConexion && blockedReason) hint = blockedReason
       }
   }
 

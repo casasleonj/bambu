@@ -2,7 +2,7 @@
 // Solo la tabla + constraints. El flujo de corrección (endpoint + ReceivableEntry
 // REVERSION) va en g2.2.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, uniqueId, numeroUnico } from './setup'
 
 describe('CorreccionAbono — schema', () => {
   let abonoId: string
@@ -29,7 +29,7 @@ describe('CorreccionAbono — schema', () => {
     })
     const factura = await testPrisma.factura.create({
       data: {
-        numero: `FAC-${uniqueId('c').slice(0, 8)}`,
+        numero: numeroUnico('FAC'),
         clienteId: cliente.id,
         pedidoId: pedido.id,
         subtotal: 20000,
@@ -41,7 +41,7 @@ describe('CorreccionAbono — schema', () => {
     })
     const abono = await testPrisma.abono.create({
       data: {
-        numero: `ABO-${uniqueId('a').slice(0, 8)}`,
+        numero: numeroUnico('ABO'),
         facturaId: factura.id,
         clienteId: cliente.id,
         pedidoId: pedido.id,
@@ -59,7 +59,7 @@ describe('CorreccionAbono — schema', () => {
   it('crea una CorreccionAbono vinculada al abono', async () => {
     const cor = await testPrisma.correccionAbono.create({
       data: {
-        numero: `COR-${uniqueId('x').slice(0, 8)}`,
+        numero: numeroUnico('COR'),
         abonoId,
         tipo: 'MONTO',
         montoRevertido: 2000,
@@ -80,7 +80,7 @@ describe('CorreccionAbono — schema', () => {
     await expect(
       testPrisma.correccionAbono.create({
         data: {
-          numero: `COR-${uniqueId('y').slice(0, 8)}`,
+          numero: numeroUnico('COR'),
           abonoId,
           tipo: 'MONTO',
           montoRevertido: 0,
@@ -95,7 +95,7 @@ describe('CorreccionAbono — schema', () => {
     const off = uniqueId('off-cor')
     await testPrisma.correccionAbono.create({
       data: {
-        numero: `COR-${uniqueId('z1').slice(0, 8)}`,
+        numero: numeroUnico('COR'),
         abonoId,
         tipo: 'FACTURA',
         montoRevertido: 100,
@@ -107,7 +107,7 @@ describe('CorreccionAbono — schema', () => {
     await expect(
       testPrisma.correccionAbono.create({
         data: {
-          numero: `COR-${uniqueId('z2').slice(0, 8)}`,
+          numero: numeroUnico('COR'),
           abonoId,
           tipo: 'FACTURA',
           montoRevertido: 100,
@@ -129,7 +129,7 @@ describe('CorreccionAbono — schema', () => {
     })
     const cor = await testPrisma.correccionAbono.create({
       data: {
-        numero: `COR-${uniqueId('nr').slice(0, 8)}`,
+        numero: numeroUnico('COR'),
         abonoId,
         tipo: 'NO_RECIBIDO',
         montoRevertido: 12000,
@@ -142,7 +142,7 @@ describe('CorreccionAbono — schema', () => {
     await expect(
       testPrisma.correccionAbono.create({
         data: {
-          numero: `COR-${uniqueId('bad').slice(0, 8)}`,
+          numero: numeroUnico('COR'),
           abonoId,
           tipo: 'NO_RECIBIDO',
           montoRevertido: 100,

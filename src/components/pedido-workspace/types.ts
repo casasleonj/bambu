@@ -113,6 +113,12 @@ export interface WorkspaceState {
   preview: PreviewPedidoResult | null
   /** Última entrega del mismo destino; SOLO presentación durante recálculo. */
   entregaVisual?: PreviewPedidoResult['entrega']
+  /**
+   * Últimos avisos/señales de riesgo del MISMO comprador; SOLO presentación
+   * mientras se recalcula (#1082), para que el formulario no se encoja y
+   * crezca en cada edición. Nunca habilita acciones: `canCommit` mira `preview`.
+   */
+  riesgoVisual?: Pick<PreviewPedidoResult, 'warnings' | 'riskSignals'>
   /** Identidad de selección, también invalida links pendientes al cambiar comprador/tienda. */
   destinoRevision: number
   /** true mientras el preview está en vuelo. */
