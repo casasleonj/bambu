@@ -1,5 +1,6 @@
 import { prisma, clean } from './reset-clean'
 import { seedTest } from './seed-test'
+import { seedFull } from './seed'
 
 // Playwright workers are separate OS processes; with workers>1, two
 // different describe blocks' beforeAll/beforeEach hooks can both call
@@ -38,15 +39,13 @@ async function main() {
   try {
     await clean()
     if (modo === 'full') {
-      // `full` siembra el seed de desarrollo. Se mantiene como proceso aparte a
-      // propósito: seed.ts tiene su propio guard y su propio ciclo de vida, y
-      // sólo lo usa resetDatabase() (unos pocos specs).
-      const { spawnSync } = await import('child_process')
-      const r = spawnSync('npx tsx prisma/seed.ts', { shell: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
-      if (r.status !== 0) {
-        process.stderr.write(`${r.stdout ?? ''}${r.stderr ?? ''}`)
-        throw new Error(`[reset] seed terminó con código ${r.status ?? `señal ${r.signal}`}`)
-      }
+      // #743: el seed de desarrollo corría como PROCESO HIJO (`npx tsx
+      // prisma/seed.ts`), que era justo el derroche que se quitó del modo
+      // `test`: medía 3281 ms en su propio proceso, de los cuales ~1,2 s eran
+      // sólo arrancar. Ahora se importa y corre aquí, compartiendo el
+      // PrismaClient. Lo usan 41 specs, así que este camino pesa más que el
+      // otro en el total del CI.
+      await seedFull()
     } else {
       await seedTest()
     }

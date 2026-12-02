@@ -12,14 +12,12 @@
  * Idempotent: uses upsert where unique exists, findFirst+create otherwise.
  * Safe to run twice in dev.
  */
-import { PrismaClient, RolUsuario, TipoPagoTrabajador } from '@prisma/client'
+import { RolUsuario, TipoPagoTrabajador } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { exigirBaseLocal } from './seed-guard'
+import { prisma } from './reset-clean'
 
 // Los seeds crean usuarios con contraseñas conocidas: solo se ejecutan contra una base local (ver seed-guard.ts).
-exigirBaseLocal()
-
-const prisma = new PrismaClient()
 const SALT_ROUNDS = 12
 
 const HASH_CACHE = new Map<string, string>()
@@ -529,7 +527,12 @@ async function seedPrecioHistorial() {
   console.log(`✅ ${PRODUCTOS.length} precio historial entries seeded`)
 }
 
-async function main() {
+// #743: se exporta para que reset-locked.ts lo ejecute en su propio proceso en
+// vez de lanzar `npx tsx prisma/seed.ts` como hijo (mismo cambio que en
+// seed-test.ts). El guard va DENTRO de la función: si corriera al importar,
+// cualquier módulo que importe este archivo abortaría al cargarse.
+export async function seedFull(): Promise<void> {
+  exigirBaseLocal()
   console.log('🌱 Seeding database...')
 
   // Order matters: users + trabajadores in parallel-safe batches, then link.
@@ -559,11 +562,15 @@ async function main() {
   console.log('   Login: admin/admin123, asistente/asist123, sellador/sell123, repartidor/rep123, contador/cont123')
 }
 
-main()
-  .catch((e) => {
-    console.error('Seed error:', e)
-    process.exit(1)
-  })
-  .finally(async () => {
-    await prisma.$disconnect()
-  })
+// Ejecutable directo (`npx tsx prisma/seed.ts`). Dentro de reset-locked.ts se
+// importa seedFull().
+if (process.argv[1] && /seed\.ts$/.test(process.argv[1])) {
+  seedFull()
+    .catch((e) => {
+      console.error('Seed error:', e)
+      process.exit(1)
+    })
+    .finally(async () => {
+      await prisma.$disconnect()
+    })
+}
