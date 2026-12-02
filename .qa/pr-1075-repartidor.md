@@ -1,0 +1,14 @@
+### QA en navegador
+- Estado: PASÓ con límites — recorrido local con datos sintéticos en build de producción local; vista previa de Vercel y guardado sin conexión real pendientes.
+- Build/SHA y entorno: rama `ccr-1d9fc04d-pknnvc-1075-repartidor` sobre `main` @ 6fb54ed (o posterior); `next build` + `next start`; PostgreSQL 16 local; secreto de autenticación local de prueba. Para el recorrido se asignó un embarque abierto sintético al repartidor de prueba (solo base local).
+- Herramienta: Playwright (Chromium preinstalado), login real por formulario. No se usó agent-browser.
+- Rol y datos: REPARTIDOR; venta libre con 3 × Paca de agua.
+- Viewport: móvil 390×844.
+- Pasos: /repartidor → «Venta Libre» → leer el Total sin productos → «+» tres veces en Paca de agua → leer el Total y el texto de Pagos.
+- Esperado / Observado:
+  - Sin productos: Total «—». ✔
+  - Con 3 pacas: Total «Se calcula al confirmar», sin ninguna cifra de dinero (antes: $19.500 con el precio de respaldo $6.500). ✔
+  - Pagos: «Anota lo que recibiste. El sistema calcula el total y el saldo al guardar.» ✔
+  - Sin desborde horizontal. ✔
+- Incidencias / límites: el administrador no tiene embarque propio en la base local, así que no se recorrió con ese rol (solo la prueba de componente con `userRole="ADMIN"`); no se registró la venta ni se probó el guardado sin conexión en navegador.
+- Evidencia: captura local sin datos reales en la carpeta temporal de la sesión (`qarep-*.png`, no versionada).
