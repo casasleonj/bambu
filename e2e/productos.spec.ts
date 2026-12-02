@@ -121,13 +121,13 @@ test.describe('Productos', () => {
     await expect(page.locator('h1').first()).toBeVisible({ timeout: 5000 })
   })
 
-  // ─── 4. Eliminar rango ──────────────────────────────────────────────────────
+  // ─── 4. Desactivar rango ──────────────────────────────────────────────────────
 
-  test('eliminar rango', async ({ page }) => {
+  test('desactivar rango', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, '/productos')
 
-    const deleteBtn = page.locator('button:has-text("Eliminar")').first()
+    const deleteBtn = page.locator('button:has-text("Desactivar")').first()
     if (await deleteBtn.count() === 0) {
       test.skip()
       return

@@ -235,22 +235,45 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
   }
 
   async function deleteTier(precio: PrecioVolumen) {
-    const label = precio.cantMax === null ? `${precio.cantMin}+` : `${precio.cantMin}-${precio.cantMax}`
+    // #1060 F2: «Desactivar», no se borra; el servidor ya hace baja lógica y se reactiva desde «Inactivos».
+    const label = etiquetaRango({ canal: precio.canal ?? 'AMBOS', cantMin: precio.cantMin, cantMax: precio.cantMax })
     const ok = await confirm(
-      `¿Eliminar el rango ${label}? Los pedidos existentes mantendran su precio actual.`
+      `¿Desactivar el rango «${label}»? Sin este rango esas cantidades usarán otro rango activo o, si no hay, el precio base del producto. No se borra: podrás reactivarlo desde «Inactivos». Los pedidos existentes mantienen su precio.`
     )
     if (!ok) return
     try {
       const res = await fetch(`/api/precios/${precio.id}`, { method: 'DELETE' })
       if (res.ok) {
-        toast.success('Rango eliminado')
-        setProductos(prev => prev.map(p => ({
+        toast.success('Rango desactivado')
+        setProductos(prev => prev.map(p => p.id !== precio.productoId ? p : ({
           ...p,
-          precios: p.precios.filter(pr => pr.id !== precio.id)
+          precios: p.precios.filter(pr => pr.id !== precio.id),
+          preciosInactivos: [...(p.preciosInactivos ?? []).filter(pr => pr.id !== precio.id), { ...precio, activo: false }]
+            .sort((a, b) => a.cantMin - b.cantMin),
         })))
       } else {
         const data = await res.json().catch(() => ({}))
-        toast.error(extractErrorMessage(data, 'Error eliminando rango'))
+        toast.error(extractErrorMessage(data, 'Error desactivando rango'))
+      }
+    } catch {
+      toast.error('Error de conexión')
+    }
+  }
+
+  /** #1060 F2: reactivar un rango desactivado desde «Inactivos». */
+  async function reactivarTier(precio: PrecioVolumen) {
+    try {
+      const res = await fetch(`/api/precios/${precio.id}/restore`, { method: 'PATCH' })
+      if (res.ok) {
+        toast.success('Rango reactivado')
+        setProductos(prev => prev.map(p => p.id !== precio.productoId ? p : ({
+          ...p,
+          precios: [...p.precios.filter(pr => pr.id !== precio.id), { ...precio, activo: true }].sort((a, b) => a.cantMin - b.cantMin),
+          preciosInactivos: (p.preciosInactivos ?? []).filter(pr => pr.id !== precio.id),
+        })))
+      } else {
+        const data = await res.json().catch(() => ({}))
+        toast.error(extractErrorMessage(data, 'No se pudo reactivar el rango'))
       }
     } catch {
       toast.error('Error de conexión')
@@ -608,7 +631,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                             </td>
                             <td className="py-2.5 px-3 text-right">
                               <Button size="sm" variant="ghost" data-testid={`tier-delete-${precio.id}`} onClick={() => deleteTier(precio)} className="text-red-600 hover:text-red-700 hover:bg-red-50">
-                                Eliminar
+                                Desactivar
                               </Button>
                             </td>
                           </tr>
@@ -641,7 +664,13 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                 {(() => {
                   if (producto.precios.length === 0) return null
                   const huecos = huecosParaMostrar(aRangos(producto.precios))
-                  if (huecos.length === 0) return null
+                  if (huecos.length === 0) {
+                    return (
+                      <p data-testid={`cobertura-ok-${producto.id}`} className="mt-3 text-xs text-green-700 bg-green-50 border border-green-200 px-3 py-2 rounded-lg">
+                        ✔ Cobertura completa: no hay cantidades sin rango ni cruces.
+                      </p>
+                    )
+                  }
                   const base = Number(producto.precioBase)
                   return (
                     <div data-testid={`gap-warning-${producto.id}`} className="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg flex items-start gap-2">
@@ -674,6 +703,26 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                         ))}
                       </tbody>
                     </table>
+                  </details>
+                )}
+                {(producto.preciosInactivos?.length ?? 0) > 0 && (
+                  <details data-testid={`inactivos-${producto.id}`} className="mt-3 text-xs">
+                    <summary className="cursor-pointer text-muted-foreground">Inactivos ({producto.preciosInactivos?.length})</summary>
+                    <ul className="mt-2 space-y-1.5">
+                      {producto.preciosInactivos?.map((t) => (
+                        <li key={t.id} data-testid={`inactivo-${t.id}`} className="flex items-center justify-between gap-2 border rounded-lg px-3 py-2 bg-muted/40">
+                          <span>
+                            <span className="font-medium">{tierLabel(t.cantMin, t.cantMax)}{nombreCanal(t.canal) ? ` · ${nombreCanal(t.canal)}` : ''}</span>
+                            <span className="text-muted-foreground"> · {formatCOP(Number(t.precio))}</span>
+                          </span>
+                          {isAdmin && (
+                            <Button size="sm" variant="outline" data-testid={`tier-reactivar-${t.id}`} onClick={() => reactivarTier(t)}>
+                              Reactivar
+                            </Button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   </details>
                 )}
               </CardContent>
@@ -767,6 +816,18 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
               <label className="text-sm text-muted-foreground">Precio unitario</label>
               <Input type="number" min="0" data-testid="modal-precio" value={modalPrecio} onChange={(e) => setModalPrecio(e.target.value)} />
             </div>
+            {(() => {
+              const cantMin = parseInt(modalCantMin)
+              const cantMax = modalCantMax.trim() === '' ? null : parseInt(modalCantMax)
+              const precio = parseFloat(modalPrecio)
+              if (isNaN(cantMin) || isNaN(precio) || precio <= 0 || (cantMax !== null && isNaN(cantMax))) return null
+              const donde = modalCanal === 'PUNTO' ? 'en Punto' : modalCanal === 'DOMICILIO' ? 'en Domicilio' : 'en Punto y en Domicilio'
+              return (
+                <p data-testid="modal-previa" className="text-xs text-muted-foreground bg-muted/50 rounded-lg px-3 py-2">
+                  Antes de guardar: con este rango, {tierLabel(cantMin, cantMax)} unidades cuestan <strong>{formatCOP(precio)}</strong> {donde}. Quedará en el historial con tu usuario y la fecha.
+                </p>
+              )
+            })()}
           </div>
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" onClick={() => setModalOpen(false)}>Cancelar</Button>
