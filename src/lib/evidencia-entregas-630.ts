@@ -10,6 +10,7 @@ export interface AuditoriaCruda630 {
   id: string
   registroId: string
   datos: string
+  fecha?: Date // momento del registro, no necesariamente de la entrega
 }
 export interface MovimientoCrudo630 {
   id: string
@@ -52,6 +53,8 @@ const tiempo = (d: Record<string, unknown>): TiempoEntrega630 => {
  * El adaptador de BD conserva el alcance y verifica estas condiciones. */
 export function adaptarEvidenciaCruda630(auditorias: readonly AuditoriaCruda630[], movimientos: readonly MovimientoCrudo630[]) {
   const incidencias: IncidenciaEvidencia630[] = []
+  const indiciosLegado: { pedidoId: string; auditoriaId: string; fechaRegistro: string | null;
+    fechaDeclarada: string | null; cantidad: null; certeza: 'INDICIO_NO_CERTIFICADO' }[] = []
   const informar = (pedidoId: string, codigo: string, fuentes: string[]) =>
     incidencias.push({ pedidoId, codigo, fuentes: [...new Set(fuentes)].sort() })
   const audit = new Map<string, Candidato[]>()
@@ -72,6 +75,11 @@ export function adaptarEvidenciaCruda630(auditorias: readonly AuditoriaCruda630[
     if (!datos || !['ENTREGA', 'ENTREGA_OFICINA'].includes(String(datos.accion))) continue
     const d = obj(datos.consultaEntrega)
     if (d?.version !== 1) {
+      // #516 anterior: conservar la pista original, sin repartir el acumulado.
+      const declarada = str(datos.fechaEntrega)
+      const registro = a.fecha && Number.isFinite(+a.fecha) ? a.fecha.toISOString() : null
+      indiciosLegado.push({ pedidoId: a.registroId, auditoriaId: a.id, fechaRegistro: registro,
+        fechaDeclarada: declarada, cantidad: null, certeza: 'INDICIO_NO_CERTIFICADO' })
       informar(a.registroId, 'AUDITORIA_LEGADO_SIN_DESGLOSE', [a.id]); continue
     }
     const evento = str(d.eventoEntregaId)
@@ -163,5 +171,5 @@ export function adaptarEvidenciaCruda630(auditorias: readonly AuditoriaCruda630[
         tiempo: { tipo: 'DESCONOCIDO' } }, auditorias: [], movimientos: idsM })
     }
   }
-  return { lineas, incidencias }
+  return { lineas, incidencias, indiciosLegado: indiciosLegado.sort((a, b) => a.auditoriaId.localeCompare(b.auditoriaId)) }
 }
