@@ -16,7 +16,9 @@ const movimientoCompensatorioSelect = {
 } satisfies Prisma.EmbarqueMovimientoSelect
 
 const MAX_PEDIDOS = 100
-const MAX_EVIDENCIAS = 10_000
+export const MAX_PEDIDOS_RANGO_630 = 500
+export const MAX_EVIDENCIAS_630 = 10_000
+const MAX_EVIDENCIAS = MAX_EVIDENCIAS_630
 const PRODUCTOS = ['PACA_AGUA', 'PACA_HIELO', 'BOTELLON', 'BOLSA_AGUA', 'BOLSA_HIELO'] as const
 
 /** El único acceso a BD es lectura. Se rechaza exceso, no se trunca silenciosamente.
@@ -25,7 +27,13 @@ const PRODUCTOS = ['PACA_AGUA', 'PACA_HIELO', 'BOTELLON', 'BOLSA_AGUA', 'BOLSA_H
 export async function consultarProyeccionEntregas630(db: Pick<PrismaClient, '$transaction'>, pedidoIds: readonly string[]) {
   const ids = [...new Set(pedidoIds)].sort()
   if (ids.length > MAX_PEDIDOS || ids.some(id => !id.trim())) throw new Error('ALCANCE_PROYECCION_630_INVALIDO')
-  return db.$transaction(async tx => {
+  return db.$transaction(tx => leerProyeccionEntregas630(tx, ids), { isolationLevel: 'RepeatableRead' })
+}
+
+/** Uso interno: el llamador debe abrir una transacción RepeatableRead. */
+export async function leerProyeccionEntregas630(tx: Prisma.TransactionClient, pedidoIds: readonly string[]) {
+    const ids = [...new Set(pedidoIds)].sort()
+    if (ids.length > MAX_PEDIDOS_RANGO_630 || ids.some(id => !id.trim())) throw new Error('ALCANCE_PROYECCION_630_INVALIDO')
     const [pedidos, auditorias, movimientos, declaraciones, retornos, sustituciones, reducciones, ajustes, precios, anulaciones] = await Promise.all([
       tx.pedido.findMany({
         where: { id: { in: ids } },
@@ -163,5 +171,4 @@ export async function consultarProyeccionEntregas630(db: Pick<PrismaClient, '$tr
         }
       }),
     }
-  }, { isolationLevel: 'RepeatableRead' })
 }
