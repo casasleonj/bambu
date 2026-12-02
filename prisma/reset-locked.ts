@@ -1,10 +1,11 @@
-import { PrismaClient } from '@prisma/client'
-import { spawnSync } from 'child_process'
+import { prisma, clean } from './reset-clean'
+import { seedTest } from './seed-test'
+import { seedFull } from './seed'
 
 // Playwright workers are separate OS processes; with workers>1, two
 // different describe blocks' beforeAll/beforeEach hooks can both call
-// resetDatabase()/resetTestDatabase() at close to the same instant. clean.ts
-// runs unlocked TRUNCATEs across ~40 tables — an unlocked concurrent
+// resetDatabase()/resetTestDatabase() at close to the same instant. The clean
+// runs unlocked TRUNCATEs across ~50 tables — an unlocked concurrent
 // clean+seed from another process can interleave with this one (partial
 // TRUNCATE from worker B landing between two of worker A's inserts, etc.).
 //
@@ -17,41 +18,38 @@ import { spawnSync } from 'child_process'
 // each other.
 const LOCK_KEY = 847362951
 
-// Salida visible sin ruido (#322): clean.ts y el seed imprimen ~40 líneas cada
-// uno y antes se descartaban por completo (`stdio: 'ignore'`), así que ningún
-// log de CI mostraba si el reintento de lock_timeout de clean.ts se disparaba.
-// Se captura todo y solo se reimprime lo que importa (contención de locks,
-// tablas omitidas, conexiones terminadas, errores) más una línea-resumen con la
-// duración. Si el comando falla se imprime la salida COMPLETA antes de relanzar.
-const RELEVANTE = /Lock contention|Skipped |Terminated |terminateStaleConnections|error|Error|ERROR/
-
-function ejecutar(etiqueta: string, comando: string): void {
-  const r = spawnSync(comando, { shell: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
-  const salida = `${r.stdout ?? ''}${r.stderr ?? ''}`
-  if (r.status !== 0) {
-    process.stderr.write(salida)
-    throw new Error(`[reset] ${etiqueta} terminó con código ${r.status ?? `señal ${r.signal}`}`)
-  }
-  for (const linea of salida.split('\n')) {
-    if (RELEVANTE.test(linea)) console.log(`[reset] ${etiqueta}: ${linea.trim()}`)
-  }
-}
-
-const prisma = new PrismaClient({
-  datasourceUrl: process.env.DIRECT_URL || process.env.DATABASE_URL,
-})
-
+// #743: el reset corría como DOS procesos (`npx tsx clean.ts` y luego
+// `npx tsx seed-test.ts`) mediante spawnSync. Medido en el CI (302 resets, run
+// 46712234733): media 3912 ms por reset. El desglose local mostró que ~2,1 s de
+// esos ~6,7 s locales eran puro arranque de procesos (1,0 s de `npx` + ~0,5 s de
+// cargar Prisma, dos veces), no trabajo útil. Ahora las dos fases corren en
+// ESTE proceso, con un solo PrismaClient y con la salida visible tal cual (antes
+// se capturaba y se filtraba con RELEVANTE por el ruido, que sólo existía
+// porque clean.ts imprimía una línea por tabla).
+//
+// Lo que NO cambia: el lock de sesión sigue cubriendo el par completo, cada
+// fallo sigue saliendo ≠ 0 (#737), y el guard de base local del seed sigue
+// ejecutándose antes de sembrar.
 async function main() {
-  const mode = process.argv[2] === 'full' ? 'full' : 'test'
-  const seedScript = mode === 'full' ? 'prisma/seed.ts' : 'prisma/seed-test.ts'
+  const modo = process.argv[2] === 'full' ? 'full' : 'test'
 
   const inicio = Date.now()
   await prisma.$executeRawUnsafe(`SELECT pg_advisory_lock(${LOCK_KEY})`)
   const esperaLock = Date.now() - inicio
   try {
-    ejecutar('clean', 'npx tsx prisma/clean.ts')
-    ejecutar('seed', `npx tsx ${seedScript}`)
-    console.log(`[reset] ${mode}: ${Date.now() - inicio} ms (espera del lock: ${esperaLock} ms)`)
+    await clean()
+    if (modo === 'full') {
+      // #743: el seed de desarrollo corría como PROCESO HIJO (`npx tsx
+      // prisma/seed.ts`), que era justo el derroche que se quitó del modo
+      // `test`: medía 3281 ms en su propio proceso, de los cuales ~1,2 s eran
+      // sólo arrancar. Ahora se importa y corre aquí, compartiendo el
+      // PrismaClient. Lo usan 41 specs, así que este camino pesa más que el
+      // otro en el total del CI.
+      await seedFull()
+    } else {
+      await seedTest()
+    }
+    console.log(`[reset] ${modo}: ${Date.now() - inicio} ms (espera del lock: ${esperaLock} ms)`)
   } finally {
     await prisma.$executeRawUnsafe(`SELECT pg_advisory_unlock(${LOCK_KEY})`)
   }

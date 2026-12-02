@@ -23,7 +23,6 @@ interface ConfigData {
   empresa_direccion: string
   empresa_telefono: string
   empresa_email: string
-  BASE_DIA: string
   DIAS_ALERTA_NO_VERIFICADO: string
   DIAS_VENCIMIENTO_PROMESA: string
   MAX_PEDIDOS_DIA_ALERTA: string
@@ -93,7 +92,6 @@ const SECTIONS: SectionConfig[] = [
     title: 'Parámetros de Operación',
     icon: '⚙️',
     fields: [
-      { key: 'BASE_DIA', label: 'Base de Caja Diaria (valor por defecto)', type: 'number', placeholder: '100000', prefix: '$', required: true, min: 0 },
       { key: 'DIAS_ALERTA_NO_VERIFICADO', label: 'Días para alerta de cliente no verificado', type: 'number', placeholder: '30', suffix: 'días', min: 1 },
       { key: 'DIAS_VENCIMIENTO_PROMESA', label: 'Días vencimiento promesa de pago', type: 'number', placeholder: '2', suffix: 'días', min: 1 },
       { key: 'MAX_PEDIDOS_DIA_ALERTA', label: 'Máx. pedidos por día para alerta', type: 'number', placeholder: '2', suffix: 'pedidos', min: 1 },
@@ -121,9 +119,6 @@ function validateConfig(data: ConfigData): FieldErrors {
   if (!data.empresa_nit.trim()) errs.empresa_nit = 'El NIT es obligatorio'
   if (data.empresa_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.empresa_email)) {
     errs.empresa_email = 'Email inválido'
-  }
-  if (data.BASE_DIA && (isNaN(Number(data.BASE_DIA)) || Number(data.BASE_DIA) < 0)) {
-    errs.BASE_DIA = 'Debe ser un número mayor o igual a 0'
   }
   for (const key of ['STOCK_INI_AGUA', 'STOCK_INI_HIELO', 'STOCK_INI_BOTELLON'] as const) {
     if (data[key] && !/^\d+$/.test(data[key].trim())) errs[key] = 'Debe ser un número entero mayor o igual a 0'

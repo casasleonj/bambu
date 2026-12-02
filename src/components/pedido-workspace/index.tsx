@@ -32,9 +32,10 @@ import { ventaRutaEntregaPosteriorEnabled } from '@/lib/flags'
 import { PedidoItemEditor, type PedidoItemEditorItem } from '@/components/pedido-form-unified/pedido-item-editor'
 import { PedidoContextPanel, type NuevoClienteForm } from '@/components/pedido-form-unified/pedido-context-panel'
 import { resolveActualizarCliente } from '@/components/pedido-form-unified/resolve-actualizar-cliente'
-import { workspaceReducer, initWorkspace, canCommit, EMPTY_DRAFT } from './workspace-reducer'
+import { workspaceReducer, initWorkspace, canCommit, ventaAnonimaConSaldo, EMPTY_DRAFT } from './workspace-reducer'
 import { usePreview } from './use-preview'
-import { estimarTotalOffline } from './estimar-total'
+import { estimarTotalOffline, precioUnitarioReferencia } from './estimar-total'
+import { tramosDelCanal } from '@/lib/precios-rangos'
 import { useItemPricing } from './use-item-pricing'
 import { usePricingSnapshot } from './use-pricing-snapshot'
 import { resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
@@ -274,6 +275,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   } = useClienteSearch(searchTerm, clientes)
 
   const calc = state.preview?.calculation
+  // #1082: avisos de riesgo a mostrar; los últimos conocidos del mismo comprador mientras no hay preview vigente.
+  const riesgoMostrado = state.preview ?? state.riesgoVisual
+  const pagadoBorrador = state.draft.pagos.reduce((s, p) => s + (p.monto || 0), 0)
+  // #1104: total de REFERENCIA con la tabla general del canal mientras no hay precio exacto (sin comprador).
+  const totalReferencia = useMemo(
+    () => estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs),
+    [state.draft.items, state.draft.canal, tabla, configs],
+  )
   // #925: el precio se calcula en memoria usando EXACTAMENTE el algoritmo
   // compartido con el backend. La revisión del servidor sigue habilitando
   // (o bloqueando) el registro del pedido, sin esperar para mostrar el total.
@@ -358,10 +367,19 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       const draftItem = state.draft.items.find((i) => i.producto === codigo)
       const previewItem = calc?.items.find((c) => c.producto === codigo)
       const localItem = preciosLocales?.find((c) => c.producto === codigo)
+      // #1104: sin comprador no hay carga de precios exactos; mientras tanto se usa la tabla del canal.
+      // #1075: con cantidad 0 se muestra el precio del primer tramo (nunca «$0»).
+      const referencia = precioUnitarioReferencia(
+        { producto: codigo, cantidad: Math.max(1, draftItem?.cantidad ?? 0), precioManual: draftItem?.precioManual },
+        state.draft.canal, tabla,
+      )
       // El precio de referencia (placeholder/tachado) también corresponde
       // al tramo ACTUAL, nunca al primero de la lista de volumen.
       const precioBase = (() => {
-        if (!pricingSnapshot.data) return precioBaseFor(codigo, state.draft.canal)
+        if (!pricingSnapshot.data) {
+          // #1075: sin tabla no se inventan precios de respaldo (DEFAULT_PRICES no es el de producción).
+          return (tabla[codigo]?.length ?? 0) > 0 ? precioBaseFor(codigo, state.draft.canal) : 0
+        }
         try {
           return resolverPrecioUnitario(
             codigo, draftItem?.cantidad ?? 0, state.draft.canal, null, undefined,
@@ -376,11 +394,12 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         prodId,
         cantidad: draftItem?.cantidad ?? 0,
         cantidadRegalo: draftItem?.cantidadRegalo,
-        precio: localItem?.precio ?? previewItem?.precioUnitario ?? draftItem?.precioManual ?? 0,
+        precio: localItem?.precio ?? previewItem?.precioUnitario ?? draftItem?.precioManual ?? referencia,
         precioBase,
         precioManual: draftItem?.precioManual,
         precioOrigen: localItem?.origen ?? previewItem?.precioOrigen,
-        tiers: tabla[codigo] ?? [],
+        // #1104: solo los tramos del canal elegido (antes salían los de ambos y se resaltaban dos).
+        tiers: tramosDelCanal(tabla[codigo], state.draft.canal),
         precioBajoConfirmado: Boolean(state.precioBajoConfirmado[codigo]),
       }
     })
@@ -400,10 +419,11 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         return {
           prodId: CODIGO_TO_PRODID[i.producto] ?? i.producto,
           cantidad: i.cantidad,
-          precio: localItem?.precio ?? previewItem?.precioUnitario ?? 0,
+          precio: localItem?.precio ?? previewItem?.precioUnitario
+            ?? precioUnitarioReferencia(i, state.draft.canal, tabla),
         }
       }),
-    [state.draft.items, calc, preciosLocales],
+    [state.draft.items, state.draft.canal, calc, preciosLocales, tabla],
   )
 
   const handleSelectCliente = (c: Cliente, negocio?: NegocioPreseleccionado | null) => {
@@ -529,7 +549,9 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   const totalEstimado = sinConexion && !calc
     ? (totalLocal ?? estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs))
     : null
-  const commitEnabled = !precioDesactualizado && canCommit(state, accionCommit)
+  // #1088: sin conexión no se guarda una venta sin cliente que quedaría con saldo.
+  const anonimaConSaldoOffline = sinConexion && !modoEdicion && ventaAnonimaConSaldo(state.draft, totalLocal ?? totalEstimado)
+  const commitEnabled = !precioDesactualizado && !anonimaConSaldoOffline && canCommit(state, accionCommit)
     && (state.phase === 'PREVIEW_READY' || (sinConexion && state.phase === 'DRAFTING'))
     && !faltaCompradorParaDespues
     && !compradorSinResolver
@@ -537,6 +559,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     && !faltaElegirUbicacion
   const blockedReason = precioDesactualizado
     ? 'Los precios cambiaron. Espera la actualización antes de registrar el pedido.'
+    : anonimaConSaldoOffline
+    ? 'Con saldo pendiente hace falta elegir un cliente. Elige un cliente o cobra el total.'
     : compradorSinResolver
     ? 'No se ha podido cargar el comprador. Reintenta o vuelve a seleccionarlo.'
     : faltaCompradorParaDespues
@@ -862,6 +886,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           items={editorItems}
           puedeAutorizarRegalos={puedeAutorizarRegalos}
           puedeModificarPrecios={puedeModificarPrecios}
+          canal={state.draft.canal}
           onCantidadRegaloChange={(prodId, value) => dispatch({ type: 'SET_ITEM_REGALO',
             producto: PRODUCTO_INFO[prodId].codigo as ProductoCodigo, cantidad: Number(value),
           })}
@@ -887,11 +912,16 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       <section data-testid="workspace-calculo">
         <PedidoPricingSummary
           lineas={pricingLineas}
-          total={totalLocal ?? calc?.total ?? 0}
-          totalPagado={calc?.totalPagado ?? 0}
-          saldoPendiente={calc?.saldoProyectado ?? 0}
+          total={totalLocal ?? calc?.total ?? totalReferencia ?? (pricingLineas.length === 0 ? 0 : null)}
+          // #1082: mientras el servidor recalcula se usa lo aplicado en el borrador, para que
+          // las filas «Pagado»/«Saldo» no aparezcan y desaparezcan en cada edición.
+          totalPagado={calc?.totalPagado ?? pagadoBorrador}
+          saldoPendiente={calc?.saldoProyectado ?? Math.max(0, (totalLocal ?? totalReferencia ?? 0) - pagadoBorrador)}
         />
-        {state.previewPending && <p className="mt-1 text-xs text-gray-400" data-testid="workspace-preview-pending">Calculando…</p>}
+        {/* Franja de estado con alto fijo (#1082): «Calculando…» no empuja el formulario. */}
+        <div className="mt-1 h-4" aria-live="polite">
+          {state.previewPending && <p className="text-xs text-gray-400" data-testid="workspace-preview-pending">Calculando…</p>}
+        </div>
         {state.error && (
           <p className="mt-1 text-xs text-amber-700" data-testid="workspace-error">{state.error.message}</p>
         )}
@@ -975,8 +1005,10 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       {/* ── Zona: Señales de riesgo (blueprint §5.3) ── */}
       <PedidoRiskSignals
         // el panel de crédito ya explica el límite; no se repite el aviso rojo
-        warnings={(state.preview?.warnings ?? []).filter((w) => !(w.code === 'FIADO_SOBRE_LIMITE' && state.preview?.credito) && w.code !== 'VENTA_POSIBLE_DUPLICADA')}
-        riskSignals={state.preview?.riskSignals ?? []}
+        warnings={(riesgoMostrado?.warnings ?? []).filter((w) => !(w.code === 'FIADO_SOBRE_LIMITE' && state.preview?.credito) && w.code !== 'VENTA_POSIBLE_DUPLICADA')}
+        riskSignals={riesgoMostrado?.riskSignals ?? []}
+        // #1082: mientras se recalcula se conserva lo último (atenuado) en vez de quitarlo y ponerlo.
+        estado={state.preview ? 'vigente' : (state.error ? 'sin-confirmar' : 'actualizando')}
       />
 
       {ventaRepetida && (

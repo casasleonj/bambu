@@ -1,14 +1,16 @@
-import { PrismaClient, Prisma, RolUsuario } from '@prisma/client'
+import { Prisma, RolUsuario } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { exigirBaseLocal } from './seed-guard'
+import { prisma } from './reset-clean'
 
-// Los seeds crean usuarios con contraseñas conocidas: solo se ejecutan contra una base local (ver seed-guard.ts).
-exigirBaseLocal()
-
-const prisma = new PrismaClient()
 const SALT = 12
 
-async function main() {
+// #743: el cuerpo del seed se exporta para que reset-locked.ts (y quien más lo
+// necesite) lo ejecute en su propio proceso, en vez de lanzar `npx tsx
+// prisma/seed-test.ts` como proceso aparte. Los seeds crean usuarios con
+// contraseñas conocidas: solo se ejecutan contra una base local (seed-guard.ts).
+export async function seedTest(): Promise<void> {
+  exigirBaseLocal()
   console.log('🌱 Seeding test database...')
 
   // 1. Usuarios
@@ -195,13 +197,17 @@ async function main() {
   console.log('🎉 Test seed complete')
 }
 
-main()
-  .catch((err) => {
-    // #737: salir ≠ 0 ante un error real. `catch(console.error)` registraba el
-    // error y dejaba el proceso en 0, así que el seed "pasaba" sin haber
-    // sembrado (medido: stack de PrismaClientInitializationError + exit 0).
-    // Mismo patrón que prisma/seed.ts.
-    console.error('Seed error:', err)
-    process.exitCode = 1
-  })
-  .finally(() => prisma.$disconnect())
+// Ejecutable directo (`npx tsx prisma/seed-test.ts`) para cuando se quiere
+// sembrar sin limpiar. Dentro de reset-locked.ts se importa seedTest().
+if (process.argv[1] && /seed-test\.ts$/.test(process.argv[1])) {
+  seedTest()
+    .catch((err) => {
+      // #737: salir ≠ 0 ante un error real. `catch(console.error)` registraba el
+      // error y dejaba el proceso en 0, así que el seed "pasaba" sin haber
+      // sembrado (medido: stack de PrismaClientInitializationError + exit 0).
+      // Mismo patrón que prisma/seed.ts.
+      console.error('Seed error:', err)
+      process.exitCode = 1
+    })
+    .finally(() => prisma.$disconnect())
+}

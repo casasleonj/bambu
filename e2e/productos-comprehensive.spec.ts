@@ -456,7 +456,7 @@ test.describe('Productos - Comprehensive', () => {
       await page.keyboard.press('Escape')
     })
 
-    test('eliminar tier con confirmacion', async ({ page }) => {
+    test('desactivar tier con confirmacion', async ({ page }) => {
       await goto(page, '/productos')
 
       const pacaAguaCard = page.locator('[data-testid="producto-card-PACA_AGUA"]')
@@ -472,7 +472,7 @@ test.describe('Productos - Comprehensive', () => {
         await page.waitForTimeout(1000)
       }
 
-      await waitForToast(page, 'Rango eliminado')
+      await waitForToast(page, 'Rango desactivado')
 
       const afterCount = await pacaAguaCard.locator('table tbody tr').count()
       expect(afterCount).toBe(beforeCount - 1)
@@ -563,7 +563,7 @@ test.describe('Productos - Comprehensive', () => {
         await confirmBtn.click()
         await page.waitForTimeout(1000)
       }
-      await waitForToast(page, 'Rango eliminado')
+      await waitForToast(page, 'Rango desactivado')
 
       const afterDelete = await pacaAguaCard.locator('table tbody tr').count()
       expect(afterDelete).toBe(initialCount - 1)

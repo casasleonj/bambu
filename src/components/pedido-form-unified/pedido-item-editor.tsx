@@ -11,7 +11,8 @@ export interface PedidoItemEditorItem {
   cantidad: number
   cantidadRegalo?: number
   /** Precio efectivo (manual si existe, si no el resuelto/base) — ya calculado por el padre (`getPrecio`). */
-  precio: number
+  /** `null` = todavía no hay precio (tabla sin cargar): se muestra «—», nunca «$0» (#1075). */
+  precio: number | null
   /** Precio de tabla/base, sin manual — usado como referencia tachada y como placeholder del input de precio manual. */
   precioBase: number
   precioManual?: number
@@ -32,6 +33,8 @@ export interface PedidoItemEditorProps {
   puedeAutorizarRegalos?: boolean
   /** #1057: solo quien tiene el permiso ve el campo de precio a mano; los demás ven el precio de la tabla. */
   puedeModificarPrecios?: boolean
+  /** #1057: canal del pedido, solo para decir «Precio de la tabla (Punto, 4–9 u.)» a quien no puede cambiar precios. */
+  canal?: 'PUNTO' | 'DOMICILIO'
   onCantidadRegaloChange?: (prodId: string, value: string) => void
   /** prefijo de los `data-testid` de cada control (`<prefix>-inc-<codigo>`, etc.). */
   testIdPrefix?: string
@@ -55,6 +58,14 @@ export interface PedidoItemEditorProps {
  * `getPrecioBase` ya evaluados) más callbacks — cero fetch, cero timers,
  * cero riesgo de alterar el timing del debounce existente.
  */
+/** «Precio de la tabla (Punto, 4–9 u.)»: canal y rango vigentes; sin canal o sin rango, solo «Precio de la tabla». */
+function etiquetaPrecioTabla(canal: PedidoItemEditorProps['canal'], cantidad: number, tiers: PedidoItemEditorItem['tiers']): string {
+  if (!canal) return 'Precio de la tabla'
+  const rango = tiers.find((t) => cantidad >= t.cantMin && (t.cantMax == null || cantidad <= t.cantMax))
+  const nombre = canal === 'PUNTO' ? 'Punto' : 'Domicilio'
+  return rango ? `Precio de la tabla (${nombre}, ${rango.cantMax == null ? `${rango.cantMin}+` : rango.cantMin === rango.cantMax ? `${rango.cantMin}` : `${rango.cantMin}–${rango.cantMax}`} u.)` : `Precio de la tabla (${nombre})`
+}
+
 export function PedidoItemEditor({
   items,
   preciosLoading,
@@ -65,6 +76,7 @@ export function PedidoItemEditor({
   onConfirmarPrecioBajo,
   puedeAutorizarRegalos = false,
   puedeModificarPrecios = false,
+  canal,
   onCantidadRegaloChange,
   testIdPrefix = 'item',
 }: PedidoItemEditorProps) {
@@ -89,11 +101,11 @@ export function PedidoItemEditor({
                   )}
                   {precioManual !== undefined && precioManual > 0 ? (
                     <>
-                      <span className="text-[9px] text-gray-400 line-through">{formatPrecioUnitario(precioBase)}</span>
+                      {precioBase > 0 && <span className="text-[9px] text-gray-400 line-through">{formatPrecioUnitario(precioBase)}</span>}
                       <span className="text-xs font-bold text-amber-600">{formatPrecioUnitario(precioManual)}</span>
                     </>
                   ) : (
-                    <span className="text-xs text-gray-500">{formatPrecioUnitario(precio)}</span>
+                    <span className="text-xs text-gray-500" data-testid={`${testIdPrefix}-precio-unitario-${info.codigo}`}>{precio === null ? '—' : formatPrecioUnitario(precio)}</span>
                   )}
                   {precioOrigen === 'cliente' && (
                     <span className="text-[9px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">Especial</span>
@@ -110,11 +122,11 @@ export function PedidoItemEditor({
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                   </button>
                 </div>
-                {cant > 0 && <span className="text-sm font-bold">{formatImportePedido(importeLineaEditable(precio, cant))}</span>}
+                {cant > 0 && <span className="text-sm font-bold">{precio === null ? '—' : formatImportePedido(importeLineaEditable(precio, cant))}</span>}
               </div>
               {cant > 0 && !puedeModificarPrecios && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
-                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : 'Precio de la tabla'}
+                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : etiquetaPrecioTabla(canal, cant, tiers)}
                 </div>
               )}
               {cant > 0 && puedeModificarPrecios && (
@@ -130,7 +142,7 @@ export function PedidoItemEditor({
                     data-testid={`${testIdPrefix}-precio-${info.codigo}`}
                     value={precioManual ?? ''}
                     onChange={(e) => onPrecioManualChange(info.codigo, parseFloat(e.target.value) || 0)}
-                    placeholder={`${precioBase}`}
+                    placeholder={precioBase > 0 ? `${precioBase}` : ''}
                     className="w-28 text-xs border border-gray-300 rounded px-1 py-0.5 text-right focus:ring-1 focus:ring-amber-400 focus:border-amber-400"
                   />
                   {precioManual !== undefined && precioManual > 0 && (

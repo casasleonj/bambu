@@ -164,7 +164,8 @@ describe('ReduccionComercialPanel', () => {
     })
     soltar(new Response(JSON.stringify({ success: true, estado: 'APLICADA' }), { status: 201 }))
     await waitFor(() => expect(screen.queryByTestId('reduccion-form')).toBeNull())
-    expect(llamadas.filter((l) => !l.init?.method).length).toBeGreaterThanOrEqual(2)
+    // #1110: la recarga llega después de cerrar el formulario; se espera en vez de contarla de inmediato.
+    await waitFor(() => expect(llamadas.filter((l) => !l.init?.method).length).toBeGreaterThanOrEqual(2))
   })
 
   it('7. sin permiso: «Revisar y pedir autorización», «Enviar solicitud» y aviso de espera con el total sin cambiar', async () => {
