@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Prisma } from '@prisma/client'
 import { testPrisma, disconnect, resetAndSeed, getAdminUser, getRepartidorUser, uniqueId } from './setup'
+import { acquireAdvisoryLockTx } from '../../locks'
+import { esPedidoTrasladado } from '../../pedido-trasladado'
 import { executeFiadoTransfer, type TransferRequest, type TransferStore } from '../../fiado-traslado-command'
 import {
   createFiadoTransferStoreForTests, executeInternalFiadoTransfer, type TransactionRunner,
@@ -271,6 +273,36 @@ describe('#865 F2b · concurrencia real con dos conexiones', () => {
 })
 
 
+describe('#865 F2d · un cobro no se entrelaza con un traslado del mismo cliente', () => {
+  it('mientras el traslado tiene la cartera del cliente, un cobro (mismo candado CARTERA) espera y no avanza', async () => {
+    const seed = await testPrisma.trabajador.findFirstOrThrow({ where: { activo: true } })
+    const e = await testPrisma.$transaction(async tx => crearEscenario(tx, { workerId: seed.id }))
+    try {
+      let liberar: () => void = () => undefined
+      const espera = new Promise<void>(res => { liberar = res })
+      let bloqueado: () => void = () => undefined
+      const listo = new Promise<void>(res => { bloqueado = res })
+      const store = createFiadoTransferStoreForTests(testPrisma, admin.id)
+      const req = solicitud(e, admin.id, await testPrisma.pedido.findUniqueOrThrow({ where: { id: e.pedidoId } }).then(p => p.updatedAt.toISOString()))
+      const enCurso = store.transaction(async tx => { await tx.authorizeAndLock(req); bloqueado(); await espera })
+      await listo
+      await expect(testPrisma.$transaction(async tx => {
+        await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '400ms'`)
+        await acquireAdvisoryLockTx(tx, 'CARTERA', e.clienteId)
+      })).rejects.toThrow(/lock|timeout|55P03/i)
+      liberar()
+      await enCurso
+      await testPrisma.$transaction(async tx => { await acquireAdvisoryLockTx(tx, 'CARTERA', e.clienteId) })
+    } finally {
+      await testPrisma.responsibilityCase.deleteMany({ where: { id: e.caseId } })
+      await testPrisma.pedidoItem.deleteMany({ where: { pedidoId: e.pedidoId } })
+      await testPrisma.pedido.deleteMany({ where: { id: e.pedidoId } })
+      await testPrisma.cliente.deleteMany({ where: { id: e.clienteId } })
+    }
+  }, 30_000)
+})
+
+
 describe('#865 F2c · guarda de la base sobre pedidos ya trasladados', () => {
   async function trasladado(outer: Prisma.TransactionClient) {
     await abrirActivacionSoloEnEstaTransaccion(outer)
@@ -297,6 +329,26 @@ describe('#865 F2c · guarda de la base sobre pedidos ya trasladados', () => {
       await abrirActivacionSoloEnEstaTransaccion(outer)
       const e = await crearEscenario(outer, { total: 26000, pagado: 6000 })
       await outer.$executeRawUnsafe('UPDATE "Pedido" SET "totalPagado" = "totalPagado" + 1000, saldo = saldo - 1000 WHERE id = $1', e.pedidoId)
+    })
+  })
+})
+
+describe('#865 F2d · la guarda llega reconocible por el ORM', () => {
+  it('pagar, corregir o anular un pedido trasladado produce un error que esPedidoTrasladado reconoce', async () => {
+    await conRollback(async outer => {
+      await abrirActivacionSoloEnEstaTransaccion(outer)
+      const e = await crearEscenario(outer, { total: 26000, pagado: 6000 })
+      const v = await version(outer, e.pedidoId)
+      await executeFiadoTransfer(createFiadoTransferStoreForTests(ejecutor(outer), admin.id), solicitud(e, admin.id, v))
+      const cambios: Prisma.PedidoUpdateInput[] = [{ totalPagado: 99 }, { total: 1 }, { saldo: 5 }, { estado: 'ANULADO' }]
+      for (const data of cambios) {
+        const sp = `sp_orm_${Object.keys(data)[0]}`
+        await outer.$executeRawUnsafe(`SAVEPOINT ${sp}`)
+        let error: unknown
+        try { await outer.pedido.update({ where: { id: e.pedidoId }, data }) } catch (err) { error = err }
+        await outer.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${sp}`)
+        expect(esPedidoTrasladado(error), JSON.stringify(data)).toBe(true)
+      }
     })
   })
 })

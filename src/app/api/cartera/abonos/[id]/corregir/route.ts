@@ -12,6 +12,7 @@ import { aplicarReversionMonetaria } from '@/lib/correccion-monetaria'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { prisma } from '@/lib/prisma'
 import { verificarConsumoBonoAbono } from '@/lib/bono-saldo-favor'
+import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
 
 /**
  * POST /api/cartera/abonos/[id]/corregir — ADR-CORRECCION-MONETARIA-001.
@@ -209,6 +210,7 @@ export async function POST(
       result.deduped ? 200 : 201,
     )
   } catch (error) {
+    if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     const msg = error instanceof Error ? error.message : 'Unknown'
     if (msg === 'ABONO_NOT_FOUND') return apiError('Abono no encontrado', 404)
     if (msg === 'PEDIDO_ANULADO') {

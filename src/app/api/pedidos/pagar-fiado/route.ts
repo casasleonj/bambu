@@ -25,6 +25,7 @@ import { EntregaOficinaError, ESTADO_HTTP_OFICINA } from '@/modules/pedidos/doma
 import { idResultadoFiado, huellaCobroFiado, prepararCobroFiado, leerResultadoFiado, errorCobroPedido } from '@/lib/fiados-cobro-server'
 import { BonoSaldoFavorError, consumirBonoDeSaldoFavor, idConsumoBonoAbono, idConsumoBonoPago, OPERACION_CONSUMO_BONO } from '@/lib/bono-saldo-favor'
 import type { AplicacionFiado, ResultadoCobroFiado } from '@/lib/fiados-cobro'
+import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
 
 /** #772: un BONO sin respaldo o no aplicable nunca puede pagar deuda ni generar crédito.
  * La excepción hace ROLLBACK del lock CARTERA, incluso si había cobros previos
@@ -260,6 +261,7 @@ export async function POST(request: NextRequest) {
     }
     return apiSuccess({ ...resultado, mensaje: resultado.deduped ? 'Pago ya registrado; se conserva el resultado original.' : 'Pago registrado.' })
   } catch (error) {
+    if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     if (error instanceof BonoSinDeudaError) return apiError(error.message, 422, { code: error.code })
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     if (error instanceof EntregaOficinaError) return apiError(error.message, ESTADO_HTTP_OFICINA[error.codigo], { code: error.codigo })
