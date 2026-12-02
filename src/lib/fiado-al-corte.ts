@@ -48,6 +48,8 @@ export interface PedidoParaFiadoAlCorte {
   reversiones: readonly MovimientoDeDinero[]
   /** Hay ajustes de cantidad (no soportados aún por la reconstrucción). */
   tieneAjusteDeCantidad?: boolean
+  /** #865: instante en que el pedido se trasladó a un trabajador; desde entonces ya no es fiado del cliente. */
+  trasladadoAt?: Date | null
 }
 
 export interface FiadoDePedidoAlCorte {
@@ -98,7 +100,7 @@ export function calcularFiadoAlCorte(p: PedidoParaFiadoAlCorte, corte: Date): Fi
   const pagadoNeto = sumar(p.pagos, t) - sumar(p.reversiones, t)
   return {
     pedidoId: p.id, existia: true, totalAlCorteCentavos: total, entregadoCentavos: entregado, pagadoNetoCentavos: pagadoNeto,
-    exigibleCentavos: Math.max(0, entregado - pagadoNeto), aproximado: motivos.length > 0, motivosAproximado: motivos,
+    exigibleCentavos: p.trasladadoAt && p.trasladadoAt.getTime() < t ? 0 : Math.max(0, entregado - pagadoNeto), aproximado: motivos.length > 0, motivosAproximado: motivos,
   }
 }
 

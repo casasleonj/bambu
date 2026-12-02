@@ -61,3 +61,6 @@
 
 # #865 F2b: traslado de fiado por pedido (aditiva e idempotente, sin activación)
 20261201_fiado_traslado_865_additive
+
+# #865 F2c: guarda de pedidos trasladados (trigger, sin activación)
+20261202_fiado_traslado_865_guarda_consumidores

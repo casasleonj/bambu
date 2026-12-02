@@ -64,13 +64,13 @@ const DIA_BOGOTA = (col: string) => Prisma.raw(`(${col} AT TIME ZONE 'America/Bo
 export const REGLAS: readonly Regla[] = [
   {
     id: 'V1',
-    titulo: 'totalPagado + saldo = total',
+    titulo: 'totalPagado + saldo + totalTrasladado = total',
     severidad: 'CRITICA',
     consulta: () => Prisma.sql`
       SELECT p.id AS ref, p.numero,
-        json_build_object('total', p.total::float8, 'totalPagado', p."totalPagado"::float8, 'saldo', p.saldo::float8) AS detalle
+        json_build_object('total', p.total::float8, 'totalPagado', p."totalPagado"::float8, 'saldo', p.saldo::float8, 'totalTrasladado', p."totalTrasladado"::float8) AS detalle
       FROM "Pedido" p
-      WHERE p."totalPagado" + p.saldo <> p.total
+      WHERE p."totalPagado" + p.saldo + p."totalTrasladado" <> p.total
       ORDER BY p.numero`,
   },
   {

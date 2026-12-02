@@ -270,3 +270,33 @@ describe('#865 F2b · concurrencia real con dos conexiones', () => {
   }, 30_000)
 })
 
+
+describe('#865 F2c · guarda de la base sobre pedidos ya trasladados', () => {
+  async function trasladado(outer: Prisma.TransactionClient) {
+    await abrirActivacionSoloEnEstaTransaccion(outer)
+    const e = await crearEscenario(outer, { total: 26000, pagado: 6000 })
+    const v = await version(outer, e.pedidoId)
+    await executeFiadoTransfer(createFiadoTransferStoreForTests(ejecutor(outer), admin.id), solicitud(e, admin.id, v))
+    return e
+  }
+
+  it.each([
+    ['pagar más', 'UPDATE "Pedido" SET "totalPagado" = "totalPagado" + 1000 WHERE id = $1'],
+    ['cambiar el total', 'UPDATE "Pedido" SET total = total - 1000 WHERE id = $1'],
+    ['cambiar el saldo', 'UPDATE "Pedido" SET saldo = 500 WHERE id = $1'],
+    ['revertir el traslado', 'UPDATE "Pedido" SET "totalTrasladado" = 0 WHERE id = $1'],
+  ])('rechaza %s con PEDIDO_TRASLADADO', async (_n, sql) => {
+    await conRollback(async outer => {
+      const e = await trasladado(outer)
+      await expect(outer.$executeRawUnsafe(sql, e.pedidoId)).rejects.toThrow('PEDIDO_TRASLADADO')
+    })
+  })
+
+  it('un pedido sin traslado conserva el comportamiento de siempre', async () => {
+    await conRollback(async outer => {
+      await abrirActivacionSoloEnEstaTransaccion(outer)
+      const e = await crearEscenario(outer, { total: 26000, pagado: 6000 })
+      await outer.$executeRawUnsafe('UPDATE "Pedido" SET "totalPagado" = "totalPagado" + 1000, saldo = saldo - 1000 WHERE id = $1', e.pedidoId)
+    })
+  })
+})
