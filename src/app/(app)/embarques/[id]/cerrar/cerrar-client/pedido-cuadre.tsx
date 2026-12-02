@@ -181,11 +181,9 @@ export function PedidoCuadre({
             <label className="text-sm font-medium text-gray-700">
               Productos entregados y precios
             </label>
-            {!isAdmin && (
-              <span className="text-xs text-gray-400">
-                🔒 Precios congelados — solo ADMIN puede editar
-              </span>
-            )}
+            <span className="text-xs text-gray-400" data-testid="cuadre-precios-solo-lectura">
+              🔒 Precios del pedido, solo lectura: se corrigen en el pedido
+            </span>
           </div>
           <div className="overflow-x-auto border rounded-lg">
             <table className="w-full text-sm">

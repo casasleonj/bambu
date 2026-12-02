@@ -18,7 +18,15 @@ export default async function ProductosPage() {
     orderBy: { codigo: 'asc' },
   })
 
-  const data = JSON.parse(JSON.stringify(productos))
+  // #1060 F2: los rangos desactivados se muestran aparte («Inactivos») para poder reactivarlos.
+  const inactivos = await prisma.precioVolumen.findMany({
+    where: { activo: false, productoId: { in: productos.map((p) => p.id) } },
+    orderBy: [{ cantMin: 'asc' }, { canal: 'asc' }],
+  })
+  const data = JSON.parse(JSON.stringify(productos.map((p) => ({
+    ...p,
+    preciosInactivos: inactivos.filter((i) => i.productoId === p.id),
+  }))))
 
   return <ProductosClient productos={data} isAdmin={isAdmin} />
 }
