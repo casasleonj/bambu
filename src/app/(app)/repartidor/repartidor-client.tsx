@@ -11,7 +11,7 @@ import { offlineDb, queuePedidoOffline } from '@/lib/db/offline'
 import { syncWithServer } from '@/lib/db/sync'
 import { useOnlineStatus } from '@/hooks/use-online-status'
 import { logger } from '@/lib/logger'
-import { PRODUCTO_INFO, DEFAULT_PRICES, getProductosForCanal } from '@/lib/prices'
+import { PRODUCTO_INFO, getProductosForCanal } from '@/lib/prices'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { MoneyDisplay } from '@/components/money-display'
@@ -214,18 +214,12 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     }
   }
 
-  const calcularTotal = () => {
-    return Object.entries(cantidades).reduce((sum, [prod, cant]) => {
-      if (cant <= 0) return sum
-      const precio = DEFAULT_PRICES[prod] || 0
-      return sum + cant * precio
-    }, 0)
-  }
-
-  const total = calcularTotal()
+  // #1075: esta pantalla no calcula dinero. El repartidor no lee la tabla de precios (C-SEC-6b) y antes el total
+  // salía de precios de respaldo fijos que no son los cobrados. El total real lo calcula el servidor al confirmar.
+  const hayProductos = Object.values(cantidades).some((cant) => cant > 0)
 
   const handleVentaLibreSubmit = async () => {
-    if (total <= 0) {
+    if (!hayProductos) {
       toast.error('Agrega al menos un producto')
       return
     }
@@ -301,7 +295,8 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           canal: 'DOMICILIO',
           embarqueId: embarque.id,
           pagos: pagos as { metodo: 'EFECTIVO' | 'TRANSFERENCIA' | 'NEQUI' | 'DAVIPLATA' | 'BONO'; monto: number }[],
-          total,
+          // #1075: solo informativo en el dispositivo; el servidor calcula el total al sincronizar.
+          total: 0,
           estado: 'ENTREGADO',
           fotoEntrega: fotoBase64,
           gpsLat: coordinates.lat,
@@ -749,12 +744,13 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           {/* Total */}
           <div className="flex justify-between items-center bg-gray-100 rounded-lg px-4 py-3">
             <span className="text-sm font-medium text-gray-600">Total</span>
-            <span className="text-xl font-bold text-gray-800"><MoneyDisplay value={total} userRole={userRole} /></span>
+            <span className="text-sm font-semibold text-gray-600" data-testid="venta-libre-total-pendiente">{hayProductos ? 'Se calcula al confirmar' : '—'}</span>
           </div>
 
           {/* Pagos */}
           <div>
             <h3 className="text-sm font-semibold text-gray-700 mb-2">Pagos</h3>
+            <p className="text-xs text-gray-500 mb-2" data-testid="venta-libre-pagos-ayuda">Anota lo que recibiste. El sistema calcula el total y el saldo al guardar.</p>
             {pagos.length > 0 && (
               <div className="space-y-1 mb-2">
                 {pagos.map((p, idx) => (
