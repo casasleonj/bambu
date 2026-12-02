@@ -126,6 +126,12 @@ const TABLAS = [
   'Abono',
   'ProduccionItem',
   'PrecioVolumen',
+  // #1114: el seed-test reinserta 5 filas en cada reset (createMany con
+  // skipDuplicates ineficaz: el id es autogenerado, nada choca). Sin esta línea
+  // la tabla crecía +5 por reset y el estado de la base dejaba de ser
+  // reproducible entre corridas. No lleva FK (producto y creadoPor son strings
+  // sueltos), así que el orden respecto a Producto/User no importa.
+  'PrecioHistorial',
   'CompraInsumo',
   'DescuentoRepartidor',
   'DeudaTrabajador',
