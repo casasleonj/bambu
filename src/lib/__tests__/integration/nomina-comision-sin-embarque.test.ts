@@ -23,7 +23,9 @@ import { POST as entregaOficina } from '@/app/api/pedidos/[id]/gestion-admin/ent
 import { POST as crearNomina } from '@/app/api/nomina/route'
 import { comisionRepartidoresDelDia } from '@/lib/comision-repartidor'
 import { diagnosticarRepartoHistorico } from '@/lib/comision-reparto-historico'
-import { diagnosticarVentanasReparto } from '@/lib/comision-reparto-ventanas-db'
+import { diagnosticarVentanasReparto, diagnosticarVentanasRepartoEnTransaccion } from '@/lib/comision-reparto-ventanas-db'
+import { startOfDayBogota } from '@/lib/dates'
+import { CAPTURA_CIERRE } from '@/lib/entrega-fisica-viva'
 import { crearPedidoUseCase } from '@/modules/pedidos'
 import { CLAVE_GESTION_ADMIN_SIN_EMBARQUE } from '@/lib/gestion-admin'
 
@@ -360,5 +362,88 @@ describe('#472 — comisión de nómina por entregas sin embarque (Postgres real
     expect(await testPrisma.nomina.count({ where: { trabajadorId: id } })).toBe(0)
     expect(await testPrisma.pedido.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })).toEqual(antes)
   }, 240000)
+
+  async function versionSintetica(id: string, dia: string, tarifa: string) {
+    return testPrisma.comisionTarifaVersion.create({ data: {
+      ambito: 'TRABAJADOR', trabajadorId: id, fechaVigencia: new Date(dia + 'T00:00:00Z'),
+      registradoAt: new Date(dia + 'T00:00:00-05:00'), origen: 'CAMBIO', rolDb: 'fixture',
+      datos: { version: 1, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true,
+        comPacaAgua: '300', comPacaHielo: '300', comBotellon: '300',
+        comRepartAgua: tarifa, comRepartHielo: '250', comRepartBotellon: '500' },
+    } })
+  }
+
+  it('#1010: combina fuentes de misión y oficina con dos tarifas sin trasladar el día de trabajo', async () => {
+    const id = await nuevoRepartidor('Fuentes mixtas sintéticas')
+    const a = diaBogota(2), b = diaBogota(1)
+    await versionSintetica(id, a, '300')
+    await versionSintetica(id, b, '330')
+    const c = await testPrisma.cliente.create({ data: {
+      nombre: 'Cliente mixto sintético', telefono: '3001230031', direccion: 'Calle de prueba',
+      barrio: 'Centro', limitePedidosFiados: 20, activo: true,
+    } })
+    const p = await crearPedido({ cant: 15, clienteId: c.id })
+    await entregarDesdeOficina(p, id, 10, new Date(a + 'T10:00:00-05:00'))
+    await entregarDesdeOficina(p, id, 5, new Date(b + 'T10:00:00-05:00'))
+    // Fixture de misión cerrada con procedencia explícita. No pretende
+    // probar el escritor de cierre: ese contrato pertenece a #630.
+    const e = await testPrisma.embarque.create({ data: { trabajadorId: id, fecha: startOfDayBogota(a), estado: 'CERRADO', numeroDia: 1 } })
+    await testPrisma.embarqueMovimiento.createMany({ data: [
+      { embarqueId: e.id, tipo: 'VENTA_RUTA', producto: 'PACA_AGUA', cantidad: 4, metadata: { captura: CAPTURA_CIERRE } },
+      { embarqueId: e.id, tipo: 'VENTA_RUTA', producto: 'PACA_HIELO', cantidad: 2, metadata: { captura: CAPTURA_CIERRE } },
+    ] })
+    const f = await testPrisma.embarque.create({ data: { trabajadorId: id, fecha: startOfDayBogota(b), estado: 'CERRADO', numeroDia: 1 } })
+    await testPrisma.embarqueMovimiento.create({ data: { embarqueId: f.id, tipo: 'VENTA_RUTA', producto: 'BOTELLON', cantidad: 3, metadata: { captura: CAPTURA_CIERRE } } })
+    const antes = await testPrisma.pedido.findUniqueOrThrow({ where: { id: p } })
+    const resultado = await diagnosticarVentanasReparto(testPrisma, id, a, b, a)
+    expect(resultado).toMatchObject({ fuentesCuadran: true, liquidable: false, totalPeriodoCandidato: 7850 })
+    const jornadas = resultado.ventanas.flatMap(v => v.jornadas)
+    expect(jornadas.map(j => j.calculo?.total)).toEqual([4700, 3150])
+    expect(jornadas.map(j => j.calculo?.porOrigen)).toEqual([
+      { embarque: 1700, sinEmbarque: 3000 }, { embarque: 1500, sinEmbarque: 1650 },
+    ])
+    expect(jornadas.map(j => j.fuentes.map(x => [x.origen, x.id]).sort())).toEqual([
+      [['EMBARQUE_VIVO', e.id], ['SIN_EMBARQUE', p]].sort(),
+      [['EMBARQUE_VIVO', f.id], ['SIN_EMBARQUE', p]].sort(),
+    ])
+    expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: p } })).toEqual(antes)
+    expect(await testPrisma.pagoComisionRepartidor.count({ where: { trabajadorId: id } })).toBe(0)
+    expect(await testPrisma.nomina.count({ where: { trabajadorId: id } })).toBe(0)
+  }, 60000)
+
+  it('#1010: snapshot del consumidor no mezcla una entrega confirmada concurrentemente', async () => {
+    const id = await nuevoRepartidor('Snapshot concurrente sintético')
+    const a = diaBogota(2), b = diaBogota(1)
+    await versionSintetica(id, a, '300')
+    await versionSintetica(id, b, '330')
+    const c = await testPrisma.cliente.create({ data: {
+      nombre: 'Cliente snapshot sintético', telefono: '3001230032', direccion: 'Calle de prueba',
+      barrio: 'Centro', limitePedidosFiados: 20, activo: true,
+    } })
+    const p = await crearPedido({ cant: 15, clienteId: c.id })
+    await entregarDesdeOficina(p, id, 10, new Date(a + 'T10:00:00-05:00'))
+    const lector = new PrismaClient()
+    try {
+      await lector.$transaction(async tx => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`
+        const antes = await diagnosticarVentanasRepartoEnTransaccion(tx, id, a, b, a)
+        expect(antes).toMatchObject({ totalPeriodoCandidato: 3000, liquidable: false, fuentesCuadran: true })
+        // La transacción lectora sigue abierta. El handler de oficina usa
+        // otra conexión y confirma el segundo parcial antes de releer.
+        await entregarDesdeOficina(p, id, 5, new Date(b + 'T10:00:00-05:00'))
+        expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: p } })).cPacaAguaEnt).toBe(15)
+        const durante = await diagnosticarVentanasRepartoEnTransaccion(tx, id, a, b, a)
+        expect(durante).toEqual(antes)
+      }, { isolationLevel: 'RepeatableRead', timeout: 30000 })
+      const despues = await diagnosticarVentanasReparto(lector, id, a, b, a)
+      expect(despues).toMatchObject({ totalPeriodoCandidato: 4650, liquidable: false, fuentesCuadran: true })
+      expect(await testPrisma.pagoComisionRepartidor.count({ where: { trabajadorId: id } })).toBe(0)
+      expect(await testPrisma.nomina.count({ where: { trabajadorId: id } })).toBe(0)
+      await expect(lector.$transaction(tx => diagnosticarVentanasRepartoEnTransaccion(tx, id, a, b, a),
+        { isolationLevel: 'ReadCommitted' })).rejects.toThrow('requiere RepeatableRead o Serializable')
+    } finally {
+      await lector.$disconnect()
+    }
+  }, 60000)
 
 })

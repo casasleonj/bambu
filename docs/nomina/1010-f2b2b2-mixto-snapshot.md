@@ -1,0 +1,14 @@
+# #1010 F2B.2B.2 — transacción del consumidor y fuentes mixtas
+Base 44ab1be304f244124f1f26aada861205bef5bd47 (#1066 merge). Incremento diagnóstico no liquidable. #630 F1-B2 PR #1065 sigue en borrador; no reemplazar su contrato de evidencia ni activar consumidores.
+
+## Implementación
+Se extrae el adaptador de ventanas para aceptar TransactionClient del llamador. Valida rango antes de lectura y exige nivel PostgreSQL RepeatableRead/Serializable mediante current_setting. La entrada autónoma conserva READ ONLY, límite 62 y timeout 30s; no se abre una transacción anidada. El llamador debe usar callback transaccional real: la comprobación de nivel no prueba por sí sola que un cliente externo mantenga snapshot. Reutiliza lectores y valoración existentes. No cambia fórmula, contratos de API/UI ni pago. Los límites siguen siendo diagnósticos, no reglas comerciales.
+
+## Pruebas preparadas
+- Mixta: 10 y 5 pacas por oficina en dos jornadas y misiones cerradas sintéticas con 4 agua/2 hielo y 3 botellones respectivamente. Tarifas agua 300/330, hielo 250, botellón 500. Esperado 4700+3150=7850, por origen e identidad exacta, atribución Embarque.fecha aunque capturas sean posteriores. Fixture de movimientos persistidos, no ejecución del escritor de cierre. No muta pedido ni crea pagos/nómina.
+- Concurrente: abre transacción lectora real READ ONLY RepeatableRead, lee 10 unidades, confirma segundo parcial 5 mediante handler real en otra conexión mientras lectora abierta. Mismo snapshot debe conservar exactamente resultado de 3000; nueva lectura ve 4650. Rechaza ReadCommitted. No se prueba todavía escritor monetario concurrente con motor histórico, puesto que sigue inactivo.
+- Mantener casos previos de 32/62 días y carga de 72 pedidos. CI pendiente; no afirmar ejecución ni optimización medida.
+
+## Contrato de adaptación (propuesta, no activación)
+GET día/Cierre: snapshot consistente del consumidor, estados desconocidos explícitos, no convertir null en cero. POST pagar/AUTO: usar tx Serializable existente y la misma lectura que GET; no reabrir snapshot, preservar idempotencia, evidencia y deducciones. No usar este diagnóstico como saldo pagable. Embarques: preservar atribución de misión; no sustituir fuentes sin paridad #630. Producción: separar estimación de deuda, preservar comSellTotal y snapshots, auditar brecha de campos documentada. Historial: conservar evidencia V1 y versiones acumuladas sin sumar unidades dos veces. UI posterior exige maquetas. Corte real, conciliación previa y contrato de activación pendientes de aprobación. 
+R1/R2: descartar tx anidada (mezcla de snapshots), ReadCommitted (lecturas sucesivas inconsistentes), copiar lector canónico (divergencia #630) y convertir candidato en monto pagable (incumple gates). No optimizar consultas antes de medir paridad mixta y coordinar fuentes canónicas. Pendiente XMOD exhaustivo, concurrencia monetaria y carga con misiones representativas.
