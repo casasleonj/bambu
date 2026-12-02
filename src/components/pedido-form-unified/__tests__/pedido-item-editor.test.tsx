@@ -197,3 +197,29 @@ describe('PedidoItemEditor · sin precio (#1075)', () => {
     expect(campo.placeholder).toBe('')
   })
 })
+
+describe('PedidoItemEditor · etiqueta del precio de la tabla (#1057)', () => {
+  const conTiers = (cantidad: number) => baseProps([makeItem({
+    cantidad,
+    tiers: [
+      { cantMin: 1, cantMax: 3, precio: 2800 },
+      { cantMin: 4, cantMax: 9, precio: 2500 },
+      { cantMin: 10, cantMax: null, precio: 2300 },
+    ],
+  })])
+
+  it('sin permiso y con canal: dice el canal y el rango vigente', () => {
+    render(<PedidoItemEditor {...conTiers(5)} puedeModificarPrecios={false} canal="PUNTO" />)
+    expect(screen.getByTestId('item-precio-tabla-PACA_AGUA')).toHaveTextContent('Precio de la tabla (Punto, 4–9 u.)')
+  })
+
+  it('rango abierto: «10+ u.» y canal Domicilio', () => {
+    render(<PedidoItemEditor {...conTiers(12)} puedeModificarPrecios={false} canal="DOMICILIO" />)
+    expect(screen.getByTestId('item-precio-tabla-PACA_AGUA')).toHaveTextContent('Precio de la tabla (Domicilio, 10+ u.)')
+  })
+
+  it('sin canal (formulario antiguo) queda «Precio de la tabla»', () => {
+    render(<PedidoItemEditor {...conTiers(5)} puedeModificarPrecios={false} />)
+    expect(screen.getByTestId('item-precio-tabla-PACA_AGUA')).toHaveTextContent(/^Precio de la tabla$/)
+  })
+})

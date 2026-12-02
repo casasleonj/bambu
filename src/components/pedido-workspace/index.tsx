@@ -886,6 +886,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           items={editorItems}
           puedeAutorizarRegalos={puedeAutorizarRegalos}
           puedeModificarPrecios={puedeModificarPrecios}
+          canal={state.draft.canal}
           onCantidadRegaloChange={(prodId, value) => dispatch({ type: 'SET_ITEM_REGALO',
             producto: PRODUCTO_INFO[prodId].codigo as ProductoCodigo, cantidad: Number(value),
           })}
