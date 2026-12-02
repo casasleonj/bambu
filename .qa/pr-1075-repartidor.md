@@ -1,6 +1,6 @@
 ### QA en navegador
 - Estado: PASÓ con límites — recorrido local con datos sintéticos en build de producción local; vista previa de Vercel y guardado sin conexión real pendientes.
-- Build/SHA y entorno: rama `ccr-1d9fc04d-pknnvc-1075-repartidor` sobre `main` @ 6fb54ed (o posterior); `next build` + `next start`; PostgreSQL 16 local; secreto de autenticación local de prueba. Para el recorrido se asignó un embarque abierto sintético al repartidor de prueba (solo base local).
+- Build/SHA y entorno: rama `ccr-1d9fc04d-pknnvc-1075-repartidor` sobre `main` @ cf404a2f (recorrido hecho antes de la última actualización con `main`); `next build` + `next start`; PostgreSQL 16 local; secreto de autenticación local de prueba. Para el recorrido se asignó un embarque abierto sintético al repartidor de prueba (solo base local).
 - Herramienta: Playwright (Chromium preinstalado), login real por formulario. No se usó agent-browser.
 - Rol y datos: REPARTIDOR; venta libre con 3 × Paca de agua.
 - Viewport: móvil 390×844.
