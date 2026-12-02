@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#1060 · D10 · Cobro semanal de fiados vencidos (maqueta para aprobación)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f4f6;color:#111827}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#6b7280;font-size:13px;margin:4px 0 12px;max-width:960px}
+.fila{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}.marco{background:#fff;border:1px solid #d1d5db;border-radius:14px;padding:16px}
+.pc{width:560px}.tel{width:360px}.etq{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#374151;margin-bottom:8px}
+.btn{display:inline-block;border:1px solid #9ca3af;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;background:#fff}.btn.p{background:#111827;color:#fff;border-color:#111827}.btn.x{opacity:.5}.btn.d{color:#991b1b;border-color:#fca5a5}
+.ok{border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.warn{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.err{border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.in{border:1px solid #9ca3af;border-radius:6px;padding:5px 8px;background:#fff;font-size:13px;display:inline-block;min-width:80px;text-align:right}.in.ro{background:#f3f4f6;color:#374151;border-color:#e5e7eb}
+.item{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin:8px 0;font-size:13px}.item .t{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.m{color:#6b7280;font-size:12px}.tabla{width:100%;border-collapse:collapse;font-size:13px}.tabla th{text-align:left;color:#6b7280;font-weight:600;padding:6px;border-bottom:1px solid #e5e7eb}.tabla td{padding:7px 6px;border-bottom:1px solid #f3f4f6}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13px}.chk .box{width:16px;height:16px;border:1px solid #6b7280;border-radius:3px;margin-top:2px;flex:none;text-align:center;font-size:12px;line-height:14px}.chk .box.on{background:#111827;color:#fff;border-color:#111827}.chk .box.dis{opacity:.45}
+.modal{border:1px solid #9ca3af;border-radius:12px;padding:14px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.15);font-size:13px}
+.skel{background:linear-gradient(90deg,#e5e7eb,#f3f4f6,#e5e7eb);border-radius:6px;height:16px;margin:10px 0}
+.badge{display:inline-block;border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:700}
+.sheet{border:1px solid #9ca3af;border-radius:16px 16px 0 0;padding:14px;background:#fff;box-shadow:0 -6px 20px rgba(0,0,0,.15);font-size:13px}
+.sep{height:1px;background:#e5e7eb;margin:10px 0}ul{margin:6px 0;padding-left:18px;font-size:13px}.nota{font-size:12px;color:#6b7280;margin-top:8px}
+</style></head><body>
+<h1>D10 · Cobro semanal de fiados vencidos y responsable</h1>
+<p class="n"><b>Estado: PENDIENTE DE APROBACIÓN del PO.</b> Maqueta HTML estática hecha a mano; no es la aplicación. Diseño A3, aprobado en principio el 1-dic-2026. Esta maqueta no autoriza implementar.
+<br><b>Qué QUIERE:</b> que cada semana alguien recoja las deudas vencidas, y que quede claro quién es el responsable. <b>Qué NO QUIERE:</b> que el sistema decida solo quién cobra, ni que cobre a nadie sin decisión humana. <b>Qué PRESERVA:</b> el saldo en Fiados como deuda del cliente, y el cobro normal cuando el cliente paga.</p>
+
+<h2>1 · Lista semanal (administración) · escritorio</h2>
+<div class="fila"><div class="marco pc"><div class="etq">Cobros de la semana · vencidos sin pagar</div>
+<div class="item"><div class="t"><span>Tienda La Esquina · Pedido #1584</span><span>$ 120.000</span></div>
+<div class="m">Vencida hace 7 días · Dueño de seguimiento: Carlos (repartidor) · Avisado: 1-dic 9:00</div>
+<div class="chip" style="display:inline-block;margin-top:6px"><span class="badge">Día 7 · tarea creada</span></div></div>
+<div class="item"><div class="t"><span>Don Pedro · Pedido #1601</span><span>$ 45.000</span></div>
+<div class="m">Vencida hace 14 días · Escalada a dueños · Dueño de seguimiento: Administración</div>
+<div class="err" style="margin-top:6px">Día 14: se envió el resumen semanal a los dueños.</div></div>
+<div class="nota">Cada tarea muestra el dueño, cuándo se avisó y el saldo. Sin botones de dinero: no se cobra desde esta lista.</div></div></div>
+
+<h2>2 · Quien recibe la tarea (repartidor o administrativo) · escritorio</h2>
+<div class="fila"><div class="marco pc"><div class="etq">Tarea de cobro · Tienda La Esquina</div>
+<div class="item"><div class="t"><span>Saldo pendiente</span><span>$ 120.000</span></div><div class="m">Venció el 24-nov. Ya se avisó al dueño de seguimiento y a administración.</div></div>
+<div class="item"><div class="t"><span>Dueño de seguimiento</span><span class="in ro">Carlos (repartidor)</span></div><div class="m">Por defecto, quien entregó. Puede cambiarse a administrativo.</div></div>
+<div class="item"><div class="t"><span>Decisión humana</span></div>
+<div class="m">Elige una opción: <b>[Seguir cobrando]</b> · <b>[Trasladar responsable]</b></div></div>
+<div class="nota">Si se traslada: motivo obligatorio («no cobró el repartidor», «no se avisó desde administración», «otro»). Queda registrado quién lo decidió y cuándo.</div></div></div>
+
+<h2>3 · Traslado · confirmación, carga y error · escritorio</h2>
+<div class="fila">
+<div class="marco pc"><div class="etq">A · Trasladar responsable · confirmación</div>
+<div class="modal"><b>Trasladar el cobro</b>
+<label>Nuevo responsable</label><div class="in">Administrativo: Laura</div>
+<label>Motivo</label><div class="in">No cobró el repartidor</div>
+<div class="warn">Esta decisión queda registrada con tu usuario y la fecha. Si el responsable tiene rol administrativo, hará falta la aprobación de un ADMIN distinto.</div>
+<div style="margin-top:10px"><span class="btn p">Trasladar</span> <span class="btn">Cancelar</span></div></div></div>
+<div class="marco pc"><div class="etq">B · Guardando (carga)</div><div class="modal"><div class="skel"></div><div class="m">Guardando el traslado…</div><div style="margin-top:10px"><span class="btn p x">Trasladar</span></div></div></div>
+<div class="marco pc"><div class="etq">C · Error (se requiere segunda aprobación)</div><div class="modal"><div class="err">No se pudo trasladar: el nuevo responsable es administrativo y falta la aprobación de otro ADMIN. Pídesela y vuelve a intentarlo. No se guardó nada.</div><div style="margin-top:10px"><span class="btn">Entendido</span></div></div></div>
+</div>
+
+<h2>4 · Renovar la promesa de pago (una vez, hasta 7 días)</h2>
+<div class="fila"><div class="marco tel"><div class="etq">Renovar promesa · móvil 390</div>
+<div class="item"><div class="t"><span>Tienda La Esquina</span><span>$ 120.000</span></div><div class="m">Vencida el 24-nov · Sin renovaciones previas</div></div>
+<div class="label" style="font-size:12px;margin-top:8px">Nueva fecha (máximo 7 días más)</div><div class="in">01-dic-2026</div>
+<label style="font-size:12px;display:block;margin-top:8px">Motivo</label><div class="in">Cliente pidió más tiempo</div>
+<div style="margin-top:10px"><span class="btn p">Renovar</span></div>
+<div class="nota">Solo una vez. Quien renueva debe ser ADMIN o ASISTENTE.</div></div>
+<div class="marco tel"><div class="etq">Renovar · ya renovada</div><div class="err">Esta promesa ya se renovó una vez. No se puede renovar de nuevo: decide cobrar o trasladar.</div></div>
+</div>
+
+<h2>5 · Móvil · lista semanal de un repartidor</h2>
+<div class="fila"><div class="marco tel"><div class="etq">Mis cobros de la semana · 390</div>
+<div class="item"><div class="t"><span>Tienda La Esquina</span><span>$ 120.000</span></div><div class="m">Dueño: Carlos · Avisado 1-dic</div><div style="margin-top:6px"><span class="btn p">Seguir cobrando</span> <span class="btn">Trasladar</span></div></div>
+<div class="item"><div class="t"><span>Don Pedro</span><span>$ 45.000</span></div><div class="m">Escalada a dueños el 30-nov</div></div>
+<div class="nota">Si no hay cobros: «No tienes cobros vencidos esta semana.»</div></div></div>
+
+<h2>6 · Qué pasa en cada día (resumen)</h2>
+<ul>
+<li><b>Día 0:</b> vence la promesa de pago.</li>
+<li><b>Día 7:</b> se crea la tarea, con dueño de seguimiento, y se avisa al dueño y a administración.</li>
+<li><b>Día 14:</b> si sigue sin cobrarse, se escala a los dueños con un resumen semanal.</li>
+<li><b>En cualquier día:</b> una persona decide seguir cobrando o trasladar. El sistema no cobra ni traslada solo.</li>
+</ul>
+
+<h2>7 · Alcance, criterios y riesgos</h2>
+<ul>
+<li><b>Alcance:</b> lista semanal de cobros, tarea de cobro, traslado con motivo, renovación de promesa y escalamiento. <b>Fuera de alcance:</b> descuento por nómina (paso aparte, con orden escrita por caso y revisión de un abogado laboral) y «dar por perdida» una deuda (pendiente de decisión del PO).</li>
+<li><b>Criterios de éxito:</b> (1) ninguna deuda vencida queda sin tarea; (2) el responsable siempre está escrito; (3) traslado y renovación dejan registro; (4) escritorio y móvil sin desbordes.</li>
+<li><b>Consumidores:</b> Fiados (el saldo no cambia), cartera y reportes de cobro. No cambian caja ni la contabilidad del cierre.</li>
+<li><b>Riesgos:</b> que nadie decida y la tarea quede parada (mitigación: escalamiento al día 14); traslados sin motivo (mitigación: motivo obligatorio).</li>
+</ul>
+
+<h2>8 · Qué necesito que decidas</h2>
+<ul>
+<li><b>Pregunta 1:</b> ¿la lista semanal va en Fiados o en una pantalla nueva de cobros?</li>
+<li><b>Pregunta 2:</b> ¿el dueño de seguimiento por defecto es quien entregó, como está en A3?</li>
+<li><b>Pregunta 3:</b> ¿el motivo del traslado es esta lista corta («no cobró el repartidor», «no se avisó desde administración», «otro»)?</li>
+</ul>
+</body></html>
