@@ -8,6 +8,9 @@ import { CAPTURA_ENTREGA_PEDIDO, CAPTURA_REGALO_LEGADO } from './entrega-fisica-
 import { limitarHechosRango630, tokensCalendario630, validarRango630, type Rango630 } from './rango-entregas-630'
 
 const limite = MAX_EVIDENCIAS_630 + 1
+const movimientoRegistroSelect = {
+  id: true, embarqueId: true, tipo: true, producto: true, cantidad: true, origen: true, destino: true, createdAt: true,
+} satisfies Prisma.EmbarqueMovimientoSelect
 const texto = (v: unknown): string | null => typeof v === 'string' && v.trim() ? v : null
 const objeto = (v: unknown): Record<string, unknown> | null =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null
@@ -58,15 +61,16 @@ export async function leerEntregasRango630(tx: Prisma.TransactionClient, rango: 
     }),
     tx.retorno.findMany({
       where: { createdAt: intervalo }, select: { id: true, pedidoId: true, embarqueId: true, producto: true,
-        cantidad: true, movimientoId: true, createdAt: true }, take: limite,
+        cantidad: true, movimientoId: true, createdAt: true, movimiento: { select: movimientoRegistroSelect } }, take: limite,
     }),
     tx.sustitucion.findMany({
       where: { createdAt: intervalo }, select: { id: true, pedidoId: true, clienteId: true, embarqueId: true,
-        movimientoRecepcionId: true, movimientoEntregaId: true, createdAt: true }, take: limite,
+        movimientoRecepcionId: true, movimientoEntregaId: true, createdAt: true,
+        movimientoRecepcion: { select: movimientoRegistroSelect }, movimientoEntrega: { select: movimientoRegistroSelect } }, take: limite,
     }),
     tx.recoveryDecision.findMany({
       where: { createdAt: intervalo }, select: { id: true, embarqueId: true, sourceEventId: true, pedidoOrigenId: true,
-        pedidoDestinoId: true, producto: true, tipo: true, cantidad: true, cantidadAplicada: true, resultado: true, createdAt: true }, take: limite,
+        pedidoDestinoId: true, producto: true, tipo: true, cantidad: true, cantidadAplicada: true, resultado: true, createdAt: true, sourceEvent: { select: movimientoRegistroSelect } }, take: limite,
     }),
     tx.pedidoCantidadAjuste.findMany({ where: { createdAt: intervalo }, select: { pedidoId: true }, take: limite }),
     tx.pedidoReduccionComercial.findMany({ where: { resueltoAt: intervalo }, select: { pedidoId: true }, take: limite }),
@@ -136,7 +140,8 @@ export async function leerEntregasRango630(tx: Prisma.TransactionClient, rango: 
     custodia,
     retornosRegistrados: retornos.sort((a, b) => a.id.localeCompare(b.id)),
     sustitucionesRegistradas: sustituciones.sort((a, b) => a.id.localeCompare(b.id)),
-    recoveryRegistrados: recoveries.sort((a, b) => a.id.localeCompare(b.id)),
+    recoveryRegistrados: recoveries.sort((a, b) => a.id.localeCompare(b.id))
+      .map(a => ({ ...a, efectoEnEntregasRango: 'NO_SUMAR' as const })),
     pedidos: proyeccion.pedidos.map(p => ({
       ...p, motivosDescubrimiento: [...(motivos.get(p.pedidoId) ?? [])].sort(),
       lineas: p.lineas.map(l => ({ ...l, enRango: limitarHechosRango630(l.detalle, r),
