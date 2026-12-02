@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { testPrisma as db, resetAndSeed, disconnect } from './setup'
 import { consultarProyeccionEntregas630 } from '@/lib/consultar-proyeccion-entregas-630'
+import { consultarEntregasRango630, leerEntregasRango630 } from '@/lib/consultar-entregas-rango-630'
 import { unidadesEntregadasDelDia } from '@/lib/unidades-entregadas-dia'
 
 const lunes = new Date('2032-04-12T15:00:00.000Z')
@@ -114,6 +115,54 @@ describe('#630 F1-B2 snapshot de evidencia cruda por IDs', () => {
     expect(resultado.compensacion.devoluciones).toEqual([])
     expect(resultado.lineas[0]).toMatchObject({ totalIdentificado: 3, residualSinFecha: null })
   })
+  it('descubre pedido antiguo por fecha efectiva de auditoría tardía y conserva previas', async () => {
+    const p = await pedido(10)
+    await evento(p.id, 4, lunes)
+    await evento(p.id, 6, martes)
+    const res = await consultarEntregasRango630(db, rango)
+    const linea = res.pedidos.find(x => x.pedidoId === p.id)?.lineas[0]
+    expect(linea?.enRango).toMatchObject({ verificadas: 6, fueraDelRango: 4, sinFechaGlobal: 0 })
+    expect(linea?.enRango.detalle.find(x => x.posicionRango === 'DENTRO')).toMatchObject({ cantidadPrevia: 4 })
+    expect(res.cobertura).toBe('RANGO_CANDIDATOS_ACOTADO_NO_CERTIFICADO')
+  })
+  it('auditoría legado sin desglose conserva indicios y no inventa entregas del rango', async () => {
+    const p = await pedido(8)
+    const a = await db.historial.create({ data: { entidad: 'Pedido', registroId: p.id, accion: 'UPDATE',
+      datos: JSON.stringify({ accion: 'ENTREGA_OFICINA', fechaEntrega: martes.toISOString(), parcial: true }) } })
+    const res = await consultarEntregasRango630(db, rango)
+    expect(res.indiciosLegado).toContainEqual(expect.objectContaining({ auditoriaId: a.id, fechaDeclarada: martes.toISOString(), cantidad: null }))
+    expect(res.pedidos.find(x => x.pedidoId === p.id)?.lineas[0].enRango.verificadas).toBe(0)
+  })
+  it('movimiento sin pedido, agregado de cierre y recuperación no se suman a cumplimiento', async () => {
+    const trabajador = await db.trabajador.create({ data: { nombre: 'Rango ' + randomUUID(), rol: 'REPARTIDOR', usaMoto: true } })
+    const e = await db.embarque.create({ data: { trabajadorId: trabajador.id, fecha: martes, estado: 'EN_RUTA', baseDinero: 0 } })
+    const m = await db.embarqueMovimiento.create({ data: { embarqueId: e.id, tipo: 'RETORNO', cantidad: 9,
+      producto: 'PACA_AGUA', origen: 'VEHICULO', destino: 'INSPECCION', createdAt: martes, metadata: { captura: 'CIERRE' } } })
+    const res = await consultarEntregasRango630(db, rango)
+    expect(res.custodia).toContainEqual(expect.objectContaining({ id: m.id, atribucion: 'SIN_PEDIDO_ATRIBUIBLE',
+      efectoEnEntregasRango: 'NO_SUMAR', pedidosCandidatos: [] }))
+    expect(res.pedidos.flatMap(p => p.fuentes).some(f => f.movimientos.includes(m.id))).toBe(false)
+  })
+  it('snapshot real: escritor concurrente confirma entrega y acumulado sin mezclarse con lectura anterior', async () => {
+    const p = await pedido(4)
+    await evento(p.id, 4, martes)
+    await db.$transaction(async tx => {
+      const anterior = await leerEntregasRango630(tx, rango)
+      expect(anterior.pedidos.find(x => x.pedidoId === p.id)?.lineas[0].enRango.verificadas).toBe(4)
+      await db.$transaction(async escritor => {
+        await escritor.pedido.update({ where: { id: p.id }, data: { cPacaAguaEnt: 10 } })
+        await escritor.historial.create({ data: { entidad: 'Pedido', registroId: p.id, accion: 'UPDATE',
+          datos: JSON.stringify({ accion: 'ENTREGA', consultaEntrega: { version: 1, eventoEntregaId: randomUUID(),
+            precisionFecha: 'INSTANTE', fecha: martes.toISOString(), cantidades: [{ producto: 'PACA_AGUA', cantidad: 6 }] } }) } })
+      })
+      const durante = await leerEntregasRango630(tx, rango)
+      const l = durante.pedidos.find(x => x.pedidoId === p.id)?.lineas[0]
+      expect(l).toMatchObject({ acumuladoActual: 4, totalIdentificado: 4, residualSinFecha: 0 })
+      expect(l?.enRango.verificadas).toBe(4)
+    }, { isolationLevel: 'RepeatableRead', timeout: 20_000 })
+    const posterior = await consultarEntregasRango630(db, rango)
+    expect(posterior.pedidos.find(x => x.pedidoId === p.id)?.lineas[0]).toMatchObject({ acumuladoActual: 10, totalIdentificado: 10, residualSinFecha: 0, enRango: { verificadas: 10 } })
+  }, 30_000)
   it('no acepta alcance excesivo ni IDs vacíos', async () => {
     await expect(consultarProyeccionEntregas630(db, [' '])).rejects.toThrow('ALCANCE_PROYECCION_630_INVALIDO')
     await expect(consultarProyeccionEntregas630(db, Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('ALCANCE_PROYECCION_630_INVALIDO')
