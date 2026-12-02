@@ -48,7 +48,7 @@ export async function leerProyeccionEntregas630(tx: Prisma.TransactionClient, pe
       }),
       tx.historial.findMany({
         where: { entidad: 'Pedido', accion: 'UPDATE', registroId: { in: ids }, datos: { contains: 'ENTREGA' } },
-        select: { id: true, registroId: true, datos: true },
+        select: { id: true, registroId: true, datos: true, fecha: true },
         take: MAX_EVIDENCIAS + 1,
       }),
       ids.length ? tx.embarqueMovimiento.findMany({
@@ -126,6 +126,7 @@ export async function leerProyeccionEntregas630(tx: Prisma.TransactionClient, pe
       alcance: 'ENTREGAS_Y_COMPENSACIONES_VINCULADAS_POR_PEDIDO' as const,
       pedidosNoEncontrados: ids.filter(id => !encontrados.has(id)),
       incidencias: evidencia.incidencias,
+      indiciosLegado: evidencia.indiciosLegado,
       compensaciones,
       // También conservar evidencia huérfana si la fila actual ya no existe.
       evidenciaSinPedido: evidencia.lineas.filter(l => !encontrados.has(l.pedidoId)),
