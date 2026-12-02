@@ -13,6 +13,7 @@ import { logger } from '@/lib/logger'
 import { registrarReceivableEntry, detectarDivergencia, registrarDivergencia } from '@/lib/receivable-entry'
 import { calcularEstadoPago } from '@/lib/pedido-utils'
 import { BonoSaldoFavorError, consumirBonoDeSaldoFavor, idConsumoBonoAbono, OPERACION_CONSUMO_BONO } from '@/lib/bono-saldo-favor'
+import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
 
 export async function GET(request: NextRequest) {
   // FIX CRITICAL (C-SEC-2): Only ADMIN/CONTADOR can read abonos
@@ -227,6 +228,7 @@ export async function POST(request: NextRequest) {
       result.deduped ? 200 : 201,
     )
   } catch (error) {
+    if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     if (error instanceof Error && error.message === 'OFFLINE_ID_REUSADO') {
       return apiError('Esta clave de reintento ya corresponde a otro abono.', 409)
