@@ -32,7 +32,25 @@ export const BASE = process.env.PLAYWRIGHT_TEST_BASE_URL || 'http://localhost:30
 
 // ─── Test Database Reset ─────────────────────────────────────────────────────
 
+// #743 (fixtures independientes del orden): interruptor que convierte el reset en
+// un no-op, para poder MEDIR qué specs dependen de verdad de una base limpia en
+// vez de suponerlo. Con `E2E_SKIP_RESET=1` la suite corre sobre una base
+// deliberadamente sucia: un spec que pasa así no necesitaba el reset y puede
+// dejar de pagarlo; uno que falla sí lo necesita (o tiene una afirmación sobre
+// estado global que conviene acotar).
+//
+// NO se usa en CI: sin la variable el comportamiento es exactamente el de antes.
+export const SKIP_RESET = process.env.E2E_SKIP_RESET === '1'
+
+function avisoResetOmitido(que: string) {
+  if (!process.env.E2E_RESET_TRACE) return
+  // Sólo con E2E_RESET_TRACE para no ensuciar el log normal: interesa cuando se
+  // corre el experimento, no en cada corrida real.
+  console.log(`[reset-omitido] ${que} (E2E_SKIP_RESET=1)`)
+}
+
 export function resetTestDatabase() {
+  if (SKIP_RESET) return avisoResetOmitido('resetTestDatabase')
   const root = resolve(__dirname, '..')
   // Routed through reset-locked.ts (Postgres advisory lock) so that two
   // workers' beforeAll/beforeEach hooks never interleave their clean+seed
@@ -47,6 +65,7 @@ export function resetTestDatabase() {
 // ─── Database Cleanup ────────────────────────────────────────────────────────
 
 export function resetDatabase() {
+  if (SKIP_RESET) return avisoResetOmitido('resetDatabase')
   const root = resolve(__dirname, '..')
   // Mismo motivo que resetTestDatabase() arriba (#322).
   execSync('npx tsx prisma/reset-locked.ts full', { cwd: root, stdio: 'inherit' })
