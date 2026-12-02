@@ -142,7 +142,7 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 
 El traslado **no está activado** en producción.
 
-Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: nada de las pantallas de F2 y F3 (implementadas); **D10 (regla de los 7 días, diseño A3 aprobado en principio: maquetas e implementación pendientes)**, el `precioMinimo` de cada fila de D5 y la **ejecución de la carga de la matriz** en producción por un ADMIN, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
+Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: nada de las pantallas de F2 y F3 (implementadas); **D10 (regla de los 7 días, diseño A3 aprobado en principio: maquetas e implementación pendientes)**, el `precioMinimo` de cada fila de D5 (el PO confirmó el 2-dic-2026 que la matriz cargada en producción «está bien»; el agente no la puede ver desde aquí), integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan: #1080 (E2E inestable), #1089 y #1098 (pruebas dependientes de la hora y números repetidos) y #1110 (prueba de reducción comercial) ya están corregidos.
 
 ## 5. Orden y compuertas
 
