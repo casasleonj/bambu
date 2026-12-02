@@ -12,6 +12,39 @@ if (!process.env.SESSION_LIMITS_JSON) {
   })
 }
 
+/**
+ * #1125: specs que de verdad dependen del viewport móvil.
+ *
+ * CI lanzaba `playwright test --shard=N/8` sin `--project`, así que los dos
+ * projects corrían sobre los 248 specs: 1188 tests únicos → 2376 ejecuciones,
+ * y la segunda pasada no comprobaba nada específico del móvil en 231 de ellos.
+ *
+ * Esta lista es la cobertura móvil real, de 12 ficheros:
+ *  - `mobile-*`, `*-mobile`, `peek-movil`: escritos para móvil desde el inicio.
+ *  - `auth-mobile-keyboard`: teclado virtual.
+ *  - `admin-base-caja` y `pedidos-saldo-pendiente-no-entregado`: discriminan con
+ *    `test.skip(isMobile, ...)`.
+ *
+ * `produccion/produccion-portal.spec.ts` también discrimina por `isMobile`, pero
+ * el proyecto ya excluye toda la carpeta `produccion` con `testIgnore`: es un
+ * smoke contra producción real y no corre en CI, así que no necesita entrada.
+ *
+ * Los specs que fijan su propio viewport con `test.use({ viewport, isMobile })`
+ * —`embarques-fisico`, `embarques-mission-detail`,
+ * `produccion/clientes-crear-lento`, `productos-comprehensive`— NO van aquí: ya
+ * simulan móvil dentro del project `chromium` y meterlos los duplicaría.
+ *
+ * Si un spec necesita ejecutarse en móvil, se añade aquí.
+ */
+const SPECS_MOVIL = [
+  '**/mobile-*.spec.ts',
+  '**/*-mobile.spec.ts',
+  '**/peek-movil.spec.ts',
+  '**/auth-mobile-keyboard.spec.ts',
+  '**/admin-base-caja.spec.ts',
+  '**/pedidos-saldo-pendiente-no-entregado.spec.ts',
+]
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
@@ -126,10 +159,18 @@ export default defineConfig({
     // Project mobile: iPhone 13 viewport (390x844) con touch + isMobile.
     // Usamos chromium con config mobile (no WebKit, que requiere
     // binarios adicionales que no están en este entorno).
-    // Los specs que quieran mobile pueden usar `test.use({...})` al
-    // top-level o correr con --project=chromium-mobile.
+    //
+    // #1125: `testMatch` acota este project a los specs que de verdad dependen
+    // del viewport. Antes CI lanzaba `playwright test --shard=N/8` SIN
+    // `--project`, así que los dos projects corrían sobre los 248 specs: 1188
+    // tests únicos -> 2376 ejecuciones, con la segunda pasada en móvil sin
+    // comprobar nada específico en 231 de ellos. Con esta lista la cobertura
+    // móvil se mantiene donde importa y desaparece donde era coste puro.
+    //
+    // Si un spec necesita ejecutarse en móvil, se añade a SPECS_MOVIL.
     {
       name: 'chromium-mobile',
+      testMatch: SPECS_MOVIL,
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 390, height: 844 },
