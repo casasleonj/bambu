@@ -138,7 +138,11 @@ describe('#630 F1-B2 snapshot de evidencia cruda por IDs', () => {
     const e = await db.embarque.create({ data: { trabajadorId: trabajador.id, fecha: martes, estado: 'EN_RUTA', baseDinero: 0 } })
     const m = await db.embarqueMovimiento.create({ data: { embarqueId: e.id, tipo: 'RETORNO', cantidad: 9,
       producto: 'PACA_AGUA', origen: 'VEHICULO', destino: 'INSPECCION', createdAt: martes, metadata: { captura: 'CIERRE' } } })
+    const recovery = await db.recoveryDecision.create({ data: { embarqueId: e.id, sourceEventId: m.id,
+      cantidadDisponibleEnOrigen: 9, cantidad: 2, cantidadAplicada: 2, tipo: 'SOBRANTE', producto: 'PACA_AGUA',
+      resultado: 'APLICADA', actorId: 'sintetico-630', reason: 'prueba', createdAt: martes } })
     const res = await consultarEntregasRango630(db, rango)
+    expect(res.recoveryRegistrados).toContainEqual(expect.objectContaining({ id: recovery.id, sourceEventId: m.id, cantidadAplicada: 2 }))
     expect(res.custodia).toContainEqual(expect.objectContaining({ id: m.id, atribucion: 'SIN_PEDIDO_ATRIBUIBLE',
       efectoEnEntregasRango: 'NO_SUMAR', pedidosCandidatos: [] }))
     expect(res.pedidos.flatMap(p => p.fuentes).some(f => f.movimientos.includes(m.id))).toBe(false)
