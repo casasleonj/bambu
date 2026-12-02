@@ -1,13 +1,37 @@
 // @tests api/cliente, api/precio, api/producto
 import {test, expect, BASE, loginAs, goto, apiPost, apiGet,  resetDatabase} from './fixtures'
+import { PrismaClient } from '@prisma/client'
+
+const prisma = new PrismaClient()
+
+// #1119: producto dedicado para el test de alta de tramo. Los productos del
+// seed ya traen un rango abierto (PACA_AGUA: 10 -> sin techo) y cualquier
+// cantMin >= 10 cae DENTRO de él, así que el endpoint responde 409 con razón:
+// el rango se solapa. No era `Date.now()` como se diagnosticó al principio, era
+// que el test elegía un producto sin hueco libre. Con un producto recién creado
+// no hay ningún tramo previo y el alta es determinista.
+const CODIGO_PRODUCTO_AISLADO = 'E2E_ALTA_TRAMO'
 
 test.describe('Productos', () => {
   test.describe.configure({ mode: 'serial' })
 
   test.use({ storageState: { cookies: [], origins: [] } })
 
-  test.beforeAll(() => {
+  test.beforeAll(async () => {
     resetDatabase()
+    await prisma.producto.upsert({
+      where: { codigo: CODIGO_PRODUCTO_AISLADO },
+      update: {},
+      create: {
+        codigo: CODIGO_PRODUCTO_AISLADO,
+        nombre: 'Producto aislado E2E (#1119)',
+        unidad: 'UNIDAD',
+      },
+    })
+  })
+
+  test.afterAll(async () => {
+    await prisma.$disconnect()
   })
 
 
@@ -227,17 +251,18 @@ test.describe('Productos', () => {
   test('API crear precio', async ({ page }) => {
     await loginAs(page, 'admin')
 
-    const prodRes = await apiGet(page, '/api/productos')
-    const prodBody = await prodRes.json()
-    const producto = prodBody.productos?.[0]
-    if (!producto) {
-      test.skip()
-      return
-    }
+    // #1119: se usa el producto aislado, no `productos[0]` del seed. Los del
+    // seed ya tienen un rango abierto, así que cualquier alta cae dentro y el
+    // 409 era correcto.
+    const aislado = await prisma.producto.findUnique({
+      where: { codigo: CODIGO_PRODUCTO_AISLADO },
+      select: { id: true },
+    })
+    expect(aislado, 'el producto aislado debe existir (lo crea el beforeAll)').not.toBeNull()
 
     const cantMin = Date.now() % 10000 + 5000
     const res = await apiPost(page, '/api/precios', {
-      productoId: producto.id,
+      productoId: aislado!.id,
       cantMin,
       cantMax: cantMin + 100,
       precio: 5000,
