@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#1075 · Venta libre del repartidor · sin total inventado (maqueta para aprobación)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f4f6;color:#111827}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#6b7280;font-size:13px;margin:4px 0 12px;max-width:960px}
+.fila{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}.marco{background:#fff;border:1px solid #d1d5db;border-radius:14px;padding:16px}
+.pc{width:560px}.tel{width:360px}.etq{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#374151;margin-bottom:8px}
+.btn{display:inline-block;border:1px solid #9ca3af;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;background:#fff}.btn.p{background:#111827;color:#fff;border-color:#111827}.btn.x{opacity:.5}.btn.d{color:#991b1b;border-color:#fca5a5}
+.ok{border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.warn{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.err{border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.in{border:1px solid #9ca3af;border-radius:6px;padding:5px 8px;background:#fff;font-size:13px;display:inline-block;min-width:80px;text-align:right}.in.ro{background:#f3f4f6;color:#374151;border-color:#e5e7eb}
+.item{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin:8px 0;font-size:13px}.item .t{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.m{color:#6b7280;font-size:12px}.tabla{width:100%;border-collapse:collapse;font-size:13px}.tabla th{text-align:left;color:#6b7280;font-weight:600;padding:6px;border-bottom:1px solid #e5e7eb}.tabla td{padding:7px 6px;border-bottom:1px solid #f3f4f6}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13px}.chk .box{width:16px;height:16px;border:1px solid #6b7280;border-radius:3px;margin-top:2px;flex:none;text-align:center;font-size:12px;line-height:14px}.chk .box.on{background:#111827;color:#fff;border-color:#111827}.chk .box.dis{opacity:.45}
+.modal{border:1px solid #9ca3af;border-radius:12px;padding:14px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.15);font-size:13px}
+.skel{background:linear-gradient(90deg,#e5e7eb,#f3f4f6,#e5e7eb);border-radius:6px;height:16px;margin:10px 0}
+.badge{display:inline-block;border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:700}
+.sheet{border:1px solid #9ca3af;border-radius:16px 16px 0 0;padding:14px;background:#fff;box-shadow:0 -6px 20px rgba(0,0,0,.15);font-size:13px}
+.sep{height:1px;background:#e5e7eb;margin:10px 0}ul{margin:6px 0;padding-left:18px;font-size:13px}.nota{font-size:12px;color:#6b7280;margin-top:8px}
+</style></head><body>
+<h1>#1075 · Repartidor · Venta libre: sin un total inventado</h1>
+<p class="n"><b>Estado: PENDIENTE DE APROBACIÓN del PO.</b> Maqueta HTML estática hecha a mano; no es la aplicación. No autoriza implementar.
+<br><b>Problema comprobado en el código:</b> la venta libre del repartidor calcula su «Total» con precios de respaldo fijos (por ejemplo, Paca de agua $6.500) que no son los de la tabla real. El repartidor no puede leer la tabla de precios por una decisión de seguridad (C-SEC-6b), así que ese total puede ser falso. El servidor siempre calcula el precio real al guardar; el total de la pantalla solo se muestra y sirve para comprobar que hay productos.
+<br><b>Qué QUIERE:</b> que esa pantalla no muestre una cifra de dinero inventada. <b>Qué NO QUIERE:</b> darle al repartidor la tabla de precios, ni bloquear la venta. <b>Qué PRESERVA:</b> la foto, el GPS, los pagos, el guardado sin conexión y que el servidor calcule el total real.</p>
+
+<h2>1 · Hoy</h2>
+<div class="fila"><div class="marco tel"><div class="etq">Venta libre · 3 pacas de agua</div>
+<div class="item"><div class="t"><span>3 × Paca de agua</span><span>$19.500</span></div><div class="m">Precio de respaldo $6.500 (la tabla real vale $3.000)</div></div>
+<div class="item"><div class="t"><span>Total</span><span>$19.500</span></div></div>
+<div class="warn">El servidor guarda $9.000: la pantalla mostró una cifra que no es la que se cobra.</div></div></div>
+
+<h2>2 · Propuesta (recomendada) · sin total; el servidor lo calcula al confirmar</h2>
+<div class="fila">
+<div class="marco tel"><div class="etq">A · Móvil 390 · con productos</div>
+<div class="item"><div class="t"><span>3 × Paca de agua</span><span class="m">—</span></div></div>
+<div class="item"><div class="t"><span>Total</span><span class="m" style="font-size:13px;font-weight:600">Se calcula al confirmar</span></div></div>
+<div class="item"><div class="t"><span>Pagos</span><span class="m">Anota lo que recibiste</span></div><div class="m">El sistema calcula el total y el saldo al guardar.</div></div>
+<div class="btn p" style="display:block;text-align:center">Registrar venta</div>
+<div class="nota">El botón se activa en cuanto hay al menos un producto, foto y GPS (igual que hoy).</div></div>
+<div class="marco tel"><div class="etq">B · Sin productos</div>
+<div class="item"><div class="t"><span>Total</span><span class="m" style="font-size:13px;font-weight:600">—</span></div></div>
+<div class="btn p x" style="display:block;text-align:center">Registrar venta</div>
+<div class="err">Agrega al menos un producto.</div></div>
+<div class="marco pc"><div class="etq">C · Escritorio (administrador abriendo la pantalla del repartidor)</div>
+<div class="item"><div class="t"><span>3 × Paca de agua</span><span class="m">—</span></div></div>
+<div class="item"><div class="t"><span>Total</span><span class="m" style="font-size:13px;font-weight:600">Se calcula al confirmar</span></div></div>
+<div class="nota">Igual que el repartidor: la pantalla no inventa un total. El total real aparece en la confirmación y en el pedido.</div></div>
+</div>
+
+<h2>3 · Estados</h2>
+<div class="fila">
+<div class="marco tel"><div class="etq">Confirmación</div><div class="ok">Venta registrada. Total: $9.000,00 (calculado por el sistema).</div></div>
+<div class="marco tel"><div class="etq">Sin conexión</div><div class="ok">Venta guardada sin conexión. Se sincronizará al recuperar señal; el total se calcula entonces.</div></div>
+<div class="marco tel"><div class="etq">Carga</div><div class="skel"></div><div class="m">Registrando…</div></div>
+<div class="marco tel"><div class="etq">Error</div><div class="err">No se pudo registrar la venta. Intenta de nuevo.</div></div>
+</div>
+
+<h2>4 · Alcance, criterios, riesgos y pruebas</h2>
+<ul>
+<li><b>Alcance:</b> solo la pantalla de venta libre del repartidor (`repartidor-client`): el «Total» y la comprobación de que hay productos. <b>Fuera de alcance:</b> el servidor, las entregas de pedidos del repartidor, la tabla de precios, el formulario de pedidos.</li>
+<li><b>Criterios de éxito:</b> (1) ninguna cifra de dinero inventada en esa pantalla; (2) se puede registrar con ≥ 1 producto, foto y GPS; (3) el total real sale de la confirmación; (4) el guardado sin conexión sigue funcionando; (5) escritorio y móvil sin desbordes.</li>
+<li><b>Consumidores afectados:</b> la cola sin conexión guarda hoy un campo «total» que el servidor no usa (calcula el suyo); se conserva sin valor. No cambian caja, cierre, cartera ni nómina.</li>
+<li><b>Riesgos:</b> el repartidor no ve cuánto cobrar antes de registrar (ya es así cuando se ocultan los precios); un administrador que usa esa pantalla tampoco verá el total hasta confirmar.</li>
+<li><b>Pruebas previstas:</b> componente con y sin productos, y recorrido en navegador (repartidor y administrador, móvil y escritorio, con y sin conexión).</li>
+</ul>
+
+<h2>5 · Qué necesito que decidas</h2>
+<p class="nota">Puedes contestar «apruebo como está recomendado» o indicar qué cambiar en cada pregunta.</p>
+<ul>
+<li><b>Pregunta 1 (recomendada):</b> en la venta libre del repartidor, no calcular un total y mostrar «Se calcula al confirmar». <i>Alternativa:</i> darle al repartidor el precio real (exige abrir la tabla de precios al repartidor, contra la decisión de seguridad C-SEC-6b).</li>
+<li><b>Pregunta 2:</b> ¿te sirve el texto «Anota lo que recibiste. El sistema calcula el total y el saldo al guardar.»?</li>
+<li><b>Pregunta 3:</b> con la misma idea, en el formulario antiguo de pedidos y en los precios de respaldo internos, los precios inventados se cambian por «—». Producción no los usa hoy. ¿De acuerdo?</li>
+</ul>
+</body></html>
