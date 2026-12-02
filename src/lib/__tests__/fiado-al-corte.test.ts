@@ -110,4 +110,9 @@ describe('#796 fase 2 · fiado al corte (función pura)', () => {
       for (const malo of ['2026-13-01', '2026-02-30', 'hoy', '', '2026-1-5']) expect(() => corteFinDelDiaBogota(malo)).toThrow('DIA_INVALIDO')
     })
   })
+
+  it('#865: trasladado a un trabajador antes del corte ya no es fiado del cliente; después del corte sí lo era', () => {
+    expect(calcularFiadoAlCorte(pedido({ trasladadoAt: d('2026-11-04T20:00:00Z') }), CORTE).exigibleCentavos).toBe(0)
+    expect(calcularFiadoAlCorte(pedido({ trasladadoAt: d('2026-11-05T14:00:00Z') }), CORTE).exigibleCentavos).toBe(2_300_000)
+  })
 })
