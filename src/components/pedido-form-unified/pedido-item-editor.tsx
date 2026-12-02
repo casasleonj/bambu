@@ -33,6 +33,8 @@ export interface PedidoItemEditorProps {
   puedeAutorizarRegalos?: boolean
   /** #1057: solo quien tiene el permiso ve el campo de precio a mano; los demás ven el precio de la tabla. */
   puedeModificarPrecios?: boolean
+  /** #1057: canal del pedido, solo para decir «Precio de la tabla (Punto, 4–9 u.)» a quien no puede cambiar precios. */
+  canal?: 'PUNTO' | 'DOMICILIO'
   onCantidadRegaloChange?: (prodId: string, value: string) => void
   /** prefijo de los `data-testid` de cada control (`<prefix>-inc-<codigo>`, etc.). */
   testIdPrefix?: string
@@ -56,6 +58,14 @@ export interface PedidoItemEditorProps {
  * `getPrecioBase` ya evaluados) más callbacks — cero fetch, cero timers,
  * cero riesgo de alterar el timing del debounce existente.
  */
+/** «Precio de la tabla (Punto, 4–9 u.)»: canal y rango vigentes; sin canal o sin rango, solo «Precio de la tabla». */
+function etiquetaPrecioTabla(canal: PedidoItemEditorProps['canal'], cantidad: number, tiers: PedidoItemEditorItem['tiers']): string {
+  if (!canal) return 'Precio de la tabla'
+  const rango = tiers.find((t) => cantidad >= t.cantMin && (t.cantMax == null || cantidad <= t.cantMax))
+  const nombre = canal === 'PUNTO' ? 'Punto' : 'Domicilio'
+  return rango ? `Precio de la tabla (${nombre}, ${rango.cantMax == null ? `${rango.cantMin}+` : rango.cantMin === rango.cantMax ? `${rango.cantMin}` : `${rango.cantMin}–${rango.cantMax}`} u.)` : `Precio de la tabla (${nombre})`
+}
+
 export function PedidoItemEditor({
   items,
   preciosLoading,
@@ -66,6 +76,7 @@ export function PedidoItemEditor({
   onConfirmarPrecioBajo,
   puedeAutorizarRegalos = false,
   puedeModificarPrecios = false,
+  canal,
   onCantidadRegaloChange,
   testIdPrefix = 'item',
 }: PedidoItemEditorProps) {
@@ -115,7 +126,7 @@ export function PedidoItemEditor({
               </div>
               {cant > 0 && !puedeModificarPrecios && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
-                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : 'Precio de la tabla'}
+                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : etiquetaPrecioTabla(canal, cant, tiers)}
                 </div>
               )}
               {cant > 0 && puedeModificarPrecios && (
