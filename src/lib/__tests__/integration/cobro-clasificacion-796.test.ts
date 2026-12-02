@@ -1,6 +1,6 @@
 // @tests #796 — cobro del día de la venta vs. cartera, con PostgreSQL real (loader + GET /api/cartera/abonos)
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, numeroUnico } from './setup'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
 import { tipoDeCobro } from '@/lib/cobro-clasificacion'
 
@@ -33,7 +33,7 @@ describe('#796 clasificación de cobros', () => {
       await testPrisma.entregaExigible.create({ data: { pedidoId: pedido.id, entregadoAt: e.at, valorEntregado: e.valor } })
     }
     const factura = await testPrisma.factura.create({
-      data: { numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId, pedidoId: pedido.id, subtotal: o.total, total: o.total, saldo: 0, montoPagado: o.pago.monto, estado: 'PAGADA' },
+      data: { numero: numeroUnico('FAC'), clienteId, pedidoId: pedido.id, subtotal: o.total, total: o.total, saldo: 0, montoPagado: o.pago.monto, estado: 'PAGADA' },
     })
     const pago = await testPrisma.pago.create({
       data: { pedidoId: pedido.id, metodo: 'EFECTIVO', monto: o.pago.monto, createdAt: o.pago.at, confirmacion: 'CONFIRMADO' },
@@ -42,7 +42,7 @@ describe('#796 clasificación de cobros', () => {
     if (o.espejo) {
       const a = await testPrisma.abono.create({
         data: {
-          numero: `ABO-${uniqueId('a').slice(0, 8)}`, facturaId: factura.id, clienteId, pedidoId: pedido.id, monto: o.pago.monto,
+          numero: numeroUnico('ABO'), facturaId: factura.id, clienteId, pedidoId: pedido.id, monto: o.pago.monto,
           metodoPago: 'EFECTIVO', fecha: o.pago.at, origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id,
         },
       })
@@ -126,7 +126,7 @@ describe('#796 clasificación de cobros', () => {
 
   it('una corrección sobre un cobro del día baja lo no listado y no mueve la cartera', async () => {
     await testPrisma.correccionAbono.create({
-      data: { numero: `COR-${uniqueId('c').slice(0, 8)}`, abonoId: ids.A.abono!, tipo: 'MONTO', montoRevertido: 3000, motivo: 'prueba', autorizadoPorId: authUser.id },
+      data: { numero: numeroUnico('COR'), abonoId: ids.A.abono!, tipo: 'MONTO', montoRevertido: 3000, motivo: 'prueba', autorizadoPorId: authUser.id },
     })
     const { filas, totales } = await listar()
     expect(filas).toHaveLength(1)

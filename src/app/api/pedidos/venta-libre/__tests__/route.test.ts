@@ -46,6 +46,7 @@ const mockResolverPreciosPedido = vi.fn()
 const mockGetNextNumero = vi.fn()
 const mockLogAudit = vi.fn()
 const mockPuedePrecios = vi.fn()
+const mockMarcarAutorizados = vi.fn()
 
 vi.mock('@/lib/auth', () => ({
   auth: () => mockAuth(),
@@ -71,7 +72,7 @@ vi.mock('@/lib/config', () => ({
 // #1057: el permiso por usuario se lee de la base; aquí se controla por prueba.
 vi.mock('@/lib/permiso-precios', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/permiso-precios')>()
-  return { ...real, usuarioPuedeModificarPrecios: (...a: unknown[]) => mockPuedePrecios(...a) }
+  return { ...real, usuarioPuedeModificarPrecios: (...a: unknown[]) => mockPuedePrecios(...a), marcarPreciosManualesAutorizados: (...a: unknown[]) => mockMarcarAutorizados(...a) }
 })
 vi.mock('@/lib/storage', () => ({
   uploadBase64Foto: (...args: unknown[]) => mockUploadBase64Foto(...args),
@@ -188,6 +189,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     mockAuth.mockReset()
     mockGetConfigBool.mockReset()
     mockPuedePrecios.mockReset()
+    mockMarcarAutorizados.mockReset()
     mockPuedePrecios.mockResolvedValue(true)
     mockUploadBase64Foto.mockReset()
     mockIsBase64Image.mockReset()
@@ -264,6 +266,8 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       })
       const res = await POST(makeRequest(bodyWithPrecioManual))
       expect(res.status).toBe(201)
+      // #1060 F5: quien tiene el permiso deja el precio a mano marcado como autorizado por él.
+      expect(mockMarcarAutorizados).toHaveBeenCalledWith(expect.any(String), 'u-admin', ['PACA_AGUA'])
     })
 
     it('allows ASISTENTE with precioManual when it has the price permission (BLOQUEAR rule is repartidor-only)', async () => {
@@ -308,6 +312,14 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
       const res = await POST(makeRequest(bodyWithPrecioManual, { 'x-bambu-replay': 'offline' }))
       expect(res.status).toBe(201)
+    })
+
+    it('an offline replay without the permission is saved but NOT marked as authorized', async () => {
+      mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
+      mockPuedePrecios.mockResolvedValue(false)
+      const res = await POST(makeRequest(bodyWithPrecioManual, { 'x-bambu-replay': 'offline' }))
+      expect(res.status).toBe(201)
+      expect(mockMarcarAutorizados).not.toHaveBeenCalled()
     })
 
     it('a sale without manual price is not affected by the permission', async () => {

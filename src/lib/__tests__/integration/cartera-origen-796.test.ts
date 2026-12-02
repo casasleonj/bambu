@@ -1,6 +1,6 @@
 // @tests #796 — Cartera solo esconde espejos verificados; un abono independiente o de origen desconocido nunca se esconde
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
-import { testPrisma, resetAndSeed, disconnect, uniqueId } from './setup'
+import { testPrisma, resetAndSeed, disconnect, uniqueId, numeroUnico } from './setup'
 
 const authUser = { id: 'placeholder', role: 'ADMIN' }
 vi.mock('@/lib/auth-check', () => ({
@@ -24,9 +24,9 @@ describe('#796 · Cartera no esconde lo que no es un espejo verificado', () => {
         data: { clienteId: c.id, canal: 'DOMICILIO', fecha: AHORA, entregadoAt: AHORA, total: 10000, totalPagado: 10000, saldo: 0, estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO' },
       })
       const factura = await testPrisma.factura.create({
-        data: { numero: `FAC-${uniqueId('f').slice(0, 8)}`, clienteId: c.id, pedidoId: pedido.id, subtotal: 10000, total: 10000, saldo: 0, montoPagado: 10000, estado: 'PAGADA' },
+        data: { numero: numeroUnico('FAC'), clienteId: c.id, pedidoId: pedido.id, subtotal: 10000, total: 10000, saldo: 0, montoPagado: 10000, estado: 'PAGADA' },
       })
-      const base = { numero: `ABO-${uniqueId('a').slice(0, 8)}`, facturaId: factura.id, clienteId: c.id, pedidoId: pedido.id, monto: 10000, metodoPago: 'EFECTIVO', fecha: AHORA }
+      const base = { numero: numeroUnico('ABO'), facturaId: factura.id, clienteId: c.id, pedidoId: pedido.id, monto: 10000, metodoPago: 'EFECTIVO', fecha: AHORA }
       if (k === 'ESPEJO') {
         const pago = await testPrisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'EFECTIVO', monto: 10000, createdAt: AHORA, confirmacion: 'CONFIRMADO' } })
         ids[k] = (await testPrisma.abono.create({ data: { ...base, origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id } })).id

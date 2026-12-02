@@ -266,15 +266,32 @@ test.describe('#859 Recorrido temporal por barrios', () => {
       await origen.scrollIntoViewIfNeeded()
       await expect(destino).toBeVisible()
       if (entrada === 'teclado') {
+        // #1022: se comprueba primero que el asa entre en modo arrastre. Si no, se falla de
+        // inmediato con un mensaje que dice qué falta, en vez de dejar que el timeout de
+        // geometría dé un veredicto engañoso.
         await origen.focus()
         await page.keyboard.press('Space')
-        await expect(origen).toHaveAttribute('aria-pressed', 'true')
-        await page.keyboard.press('ArrowUp')
-        await expect.poll(async () => {
+        await expect(origen, 'el asa no entra en modo arrastre con Space: el arrastre por teclado no arranca')
+          .toHaveAttribute('aria-pressed', 'true')
+        // Cada ArrowUp mueve UNA posición (verificado: con 10 pulsaciones el último barrio llegó
+        // al primero). Suponer que un solo ArrowUp basta equivale a suponer que los dos barrios
+        // del fixture quedan adyacentes, y eso NO se cumple en la base compartida del CI: otras
+        // pruebas dejan sus barrios y la distancia entre Centro y Villa Nueva crece (medido con
+        // 12 barrios: 11 posiciones, y el caso fallaba de forma reproducible). Mientras estén
+        // más lejos, el rojo es azaroso y, en `main`, congela el alias de producción (#1022).
+        // Se pulsa hasta que se mueva, con tope igual al número de barrios: al llegar arriba,
+        // dnd-kit ignora las pulsaciones restantes, así que el orden no puede pasarse de largo.
+        const villaSobreCentro = async () => {
           const a = await origen.boundingBox()
           const d = await destino.boundingBox()
           return !!a && !!d && a.y < d.y
-        }).toBe(true)
+        }
+        const maximo = await page.locator('button[aria-label^="Arrastrar barrio"]').count()
+        for (let intento = 0; intento < maximo && !(await villaSobreCentro()); intento++) {
+          await page.keyboard.press('ArrowUp')
+          await page.waitForTimeout(100)
+        }
+        await expect.poll(villaSobreCentro, { timeout: 10_000 }).toBe(true)
         await page.keyboard.press('Space')
       } else {
         const a = (await origen.boundingBox())!

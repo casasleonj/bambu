@@ -17,8 +17,13 @@ export default function BaseCajaModal() {
   const [showModal, setShowModal] = useState(false)
   const [baseDiaInput, setBaseDiaInput] = useState('')
   const [saving, setSaving] = useState(false)
+  // 'inicio': la base no existe y se pide registrarla. 'edicion': ya hay un valor guardado y se corrige.
+  const [modo, setModo] = useState<'inicio' | 'edicion'>('inicio')
+  const [errorGuardar, setErrorGuardar] = useState<string | null>(null)
   const [status, setStatus] = useState<'checking' | 'ready' | 'error'>('checking')
   const userRole = (session?.user as { role?: string } | undefined)?.role
+  // #1099: el ASISTENTE debe ingresar la base al iniciar el día; el ADMIN puede posponerla.
+  const obligatorio = modo === 'inicio' && userRole === 'ASISTENTE'
 
   // Ref mirror of showModal so checkBaseDia (re-triggered by every SessionProvider
   // poll, every 60s) can bail out without racing an in-progress edit.
@@ -30,6 +35,7 @@ export default function BaseCajaModal() {
   const closeModal = useCallback(() => {
     setShowModal(false)
     setBaseDiaInput('')
+    setErrorGuardar(null)
   }, [])
 
   const skipModal = useCallback(() => {
@@ -41,8 +47,10 @@ export default function BaseCajaModal() {
     closeModal()
   }, [closeModal])
 
-  const openModal = useCallback((initialValue?: string) => {
+  const openModal = useCallback((initialValue: string | undefined, nuevoModo: 'inicio' | 'edicion') => {
     setBaseDiaInput(initialValue ?? '')
+    setModo(nuevoModo)
+    setErrorGuardar(null)
     setShowModal(true)
     setStatus('ready')
   }, [])
@@ -65,7 +73,7 @@ export default function BaseCajaModal() {
       const today = todayInBogota()
 
       try {
-        if (sessionStorage.getItem(`baseDiaDismissed_${today}`)) {
+        if (userRole !== 'ASISTENTE' && sessionStorage.getItem(`baseDiaDismissed_${today}`)) {
           setStatus('ready')
           return
         }
@@ -124,20 +132,8 @@ export default function BaseCajaModal() {
         return
       }
 
-      // No base for today yet. Use the global default as the initial value
-      // if available — fetched solo acá (lazy), no en el Promise.all de
-      // arriba: en el caso común (ya hay base para hoy) esta request nunca
-      // hace falta.
-      let defaultValue = ''
-      const defaultRes = await fetch('/api/config?clave=BASE_DIA')
-      if (defaultRes.ok) {
-        const defaultData = await defaultRes.json()
-        if (defaultData.config?.valor) {
-          defaultValue = String(defaultData.config.valor)
-        }
-      }
-
-      openModal(defaultValue)
+      // No hay base de hoy. Sin valor por defecto: la persona debe contar el efectivo y escribirlo.
+      openModal('', 'inicio')
     } catch (error) {
       console.error('[base-caja] Error checking base:', error)
       toast.error('No se pudo verificar el estado de caja')
@@ -167,12 +163,12 @@ export default function BaseCajaModal() {
       // Lee/limpia una señal global en window seteada imperativamente
       // desde el dashboard — no derivable durante el render.
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      openModal(pendingValue)
+      openModal(pendingValue, pendingValue ? 'edicion' : 'inicio')
       ;(window as unknown as { __OPEN_BASE_CAJA_MODAL_VALUE?: string }).__OPEN_BASE_CAJA_MODAL_VALUE = undefined
     }
 
     const handler = (e: CustomEvent<string | undefined>) => {
-      openModal(e.detail)
+      openModal(e.detail, e.detail ? 'edicion' : 'inicio')
     }
     window.addEventListener('open-base-caja-modal', handler as EventListener)
     return () => window.removeEventListener('open-base-caja-modal', handler as EventListener)
@@ -181,11 +177,17 @@ export default function BaseCajaModal() {
   async function handleSave(e?: React.FormEvent) {
     e?.preventDefault()
     if (baseDiaInput === '' || isNaN(Number(baseDiaInput)) || Number(baseDiaInput) < 0) {
-      toast.error('Ingresa un monto válido')
+      setErrorGuardar('Ingresa un monto válido (cero o más).')
+      return
+    }
+    // #1099: la base solo se registra con conexión (no se encola). Se avisa claro y se puede reintentar.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setErrorGuardar('Sin conexión. Necesitas conexión para registrar la base; inténtalo cuando regrese.')
       return
     }
 
     setSaving(true)
+    setErrorGuardar(null)
     try {
       const today = todayInBogota()
       const res = await fetch('/api/config', {
@@ -200,11 +202,11 @@ export default function BaseCajaModal() {
         toast.success('Base de caja guardada')
         closeModal()
       } else {
-        toast.error('Error al guardar la base')
+        setErrorGuardar('No se pudo guardar. Tu base no se registró; inténtalo de nuevo.')
       }
     } catch (error) {
       console.error('[base-caja] Error saving base:', error)
-      toast.error('Error al guardar')
+      setErrorGuardar('No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.')
     } finally {
       setSaving(false)
     }
@@ -220,12 +222,22 @@ export default function BaseCajaModal() {
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 mx-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="base-caja-titulo"
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 mx-4"
+      >
+        {obligatorio && (
+          <p role="note" data-testid="base-caja-obligatoria" className="mb-4 rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900">
+            Es lo primero del día: guarda la base para continuar.
+          </p>
+        )}
         <div className="text-center mb-6">
           <div className="text-6xl mb-4">💰</div>
-          <h2 className="text-2xl font-bold text-gray-800">Base de Caja</h2>
+          <h2 id="base-caja-titulo" className="text-2xl font-bold text-gray-800">Base de Caja</h2>
           <p className="text-gray-500 mt-2">
-            {baseDiaInput ? 'Actualiza el dinero físico en caja' : 'Contá el dinero físico en caja para iniciar el día (0 es válido)'}
+            {modo === 'edicion' ? 'Actualiza el dinero físico en caja' : 'Contá el dinero físico en caja para iniciar el día (0 es válido)'}
           </p>
         </div>
 
@@ -255,7 +267,7 @@ export default function BaseCajaModal() {
                   setBaseDiaInput(digitsOnly)
                 }}
                 className="w-full pl-8 pr-4 py-4 text-2xl border-2 border-gray-200 rounded-xl focus:border-blue-500 focus:outline-none"
-                placeholder="50000"
+                placeholder="Monto contado"
                 autoFocus
               />
             </div>
@@ -268,24 +280,40 @@ export default function BaseCajaModal() {
             </p>
           </div>
 
+          {errorGuardar && (
+            <p role="alert" data-testid="base-caja-error" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+              {errorGuardar}
+            </p>
+          )}
+
           <Button
             type="submit"
             disabled={saving || baseDiaInput === '' || isNaN(Number(baseDiaInput)) || Number(baseDiaInput) < 0}
             className="w-full mt-6 py-4 text-lg"
             size="lg"
           >
-            {saving ? 'Guardando...' : baseDiaInput ? 'Guardar cambios' : 'Continuar →'}
+            {saving
+              ? 'Guardando...'
+              : errorGuardar
+                ? 'Reintentar'
+                : modo === 'edicion'
+                  ? 'Guardar cambios'
+                  : obligatorio
+                    ? 'Guardar y continuar'
+                    : 'Continuar →'}
           </Button>
 
-          <button
-            type="button"
-            onClick={skipModal}
-            disabled={saving}
-            data-testid="base-caja-modal-skip"
-            className="w-full mt-2 py-2 text-sm text-gray-500 hover:text-gray-700 disabled:opacity-50"
-          >
-            Ahora no
-          </button>
+          {!obligatorio && (
+            <button
+              type="button"
+              onClick={modo === 'edicion' ? closeModal : skipModal}
+              disabled={saving}
+              data-testid="base-caja-modal-skip"
+              className="w-full mt-2 py-2 text-sm text-gray-500 hover:text-gray-700 disabled:opacity-50"
+            >
+              {modo === 'edicion' ? 'Cancelar' : 'Ahora no'}
+            </button>
+          )}
         </form>
       </div>
     </div>
