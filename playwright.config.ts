@@ -25,9 +25,11 @@ if (!process.env.SESSION_LIMITS_JSON) {
  *  - `admin-base-caja` y `pedidos-saldo-pendiente-no-entregado`: discriminan con
  *    `test.skip(isMobile, ...)`.
  *
- * `produccion/produccion-portal.spec.ts` también discrimina por `isMobile`, pero
- * el proyecto ya excluye toda la carpeta `produccion` con `testIgnore`: es un
- * smoke contra producción real y no corre en CI, así que no necesita entrada.
+ * `produccion/produccion-portal.spec.ts` también discrimina por `isMobile` y va
+ * en la lista: el proyecto lo excluye de todos modos con el `testIgnore` global
+ * de la carpeta `produccion` (es un smoke contra producción real, no corre en
+ * CI), así que su entrada cuesta cero ejecuciones y mantiene la cobertura móvil
+ * si alguien corre el smoke a mano con `--project=chromium-mobile`.
  *
  * Los specs que fijan su propio viewport con `test.use({ viewport, isMobile })`
  * —`embarques-fisico`, `embarques-mission-detail`,
@@ -43,6 +45,9 @@ const SPECS_MOVIL = [
   '**/auth-mobile-keyboard.spec.ts',
   '**/admin-base-caja.spec.ts',
   '**/pedidos-saldo-pendiente-no-entregado.spec.ts',
+  // Excluido por el testIgnore global de `produccion`, pero se deja para que el
+  // smoke manual conserve su cobertura móvil.
+  'produccion/produccion-portal.spec.ts',
 ]
 
 export default defineConfig({
