@@ -6,6 +6,7 @@
 - **Revisión 2.3 (1-dic-2026, solo estado de ejecución; el diseño no cambia):** se agrega la sección «Estado de ejecución» con lo realmente fusionado en `main` @ `17255b7`. No sustituye ninguna decisión; no modifica el Contexto Maestro. Evidencia: PR #1064, #1068, #1071 y #1072 fusionados; #1073 (F5) fusionado el 1-dic-2026 tras #1105; la tabla de abajo refleja ese estado.
 - **Revisión 2.4 (1-dic-2026, solo estado y decisiones del PO; el diseño no cambia):** D6 resuelta (una sola identidad), P4 cerrada por mitigación, F5 fusionada y maquetas de F2 y F3 aprobadas por el PO. La interfaz de F2 y F3 sigue sin implementar.
 - **Revisión 2.5 (1-dic-2026, decisiones del PO en conversación y estado de ejecución, sobre la 2.4; no cambia el diseño aprobado):** (1) **D5, D7 y D8 confirmadas** por el PO. (2) Se registra la **aclaración del PO sobre la regla de los 7 días** y el **diseño A3** (D10), **aprobado en principio por el PO**: reemplaza la parte «traslado automático a los 7 días» de la decisión del 18-nov y conserva el objetivo de recoger cada semana; maquetas e implementación siguen pendientes. (3) Se corrige D9: se quita la frase sobre revertir, ya retirada por el PO el 29-nov (rev. 2.2). (4) Estado de ejecución al día, con el trabajo de #865 que consume este plan. No modifica el Contexto Maestro, al que el agente no tiene acceso.
+- **Revisión 2.6 (2-dic-2026, solo estado de ejecución; el diseño y las decisiones no cambian):** las pantallas de F2 y F3 salieron a `main` (PR #1120 y #1121); se fusionaron también #1105 (precio sin comprador), #1106 (V2 sin precio), #1111 (regla offline #1088) y #1116 (prueba inestable #1110). D6 y P4 siguen como en la 2.4. Sigue sin implementarse la lista de tarjetas móvil de la maqueta de F2. No modifica el Contexto Maestro, al que el agente no tiene acceso. Cada dato se contrastó con los PR fusionados el 2-dic-2026; nada se reverificó en producción.
 - **Reemplaza:** v1.0 (mismo archivo, versión anterior en el historial de git). Issue rector #1060; absorbe #1056–#1059; vínculos #865, #614, #796.
 - **Base:** lectura del código del checkout (rama `ccr-1d9fc04d-pknnvc`; SHA de `main` no confirmado). Sin navegador ni datos de producción. **F0 bloqueada:** sin Contexto Maestro; la matriz de precios sale del texto de #1060. La refutación la hizo el agente (sin `codex`, sin contraste externo).
 
@@ -117,13 +118,13 @@ Cada cambio nace de un ataque que **rompió** la v1.0 y que se comprobó en el c
 ### F5 · Pruebas transversales (#1058, #1059)
 Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos canales; offline con cambio de tarifa y con permiso revocado; reintentos idempotentes; comisión idéntica para las mismas unidades con precios distintos, en cierre completo y parcial y en nómina; QA en navegador con datos sintéticos y roles reales (`.qa/pr-<N>.md`).
 
-## Estado de ejecución (1-dic-2026, `main` @ `220e2e5`)
+## Estado de ejecución (2-dic-2026, `main` posterior a #1121)
 
 | Fase | Estado | Evidencia |
 |---|---|---|
 | F1 · Un solo algoritmo (#1058) | `IMPLEMENTADO` | PR #1064 |
-| F2 · Tarifas por tramo y canal (#1056) | `IMPLEMENTADO` (servidor y migración); interfaz pendiente | PR #1064 |
-| F3 · Permiso por identidad (#1057) | `IMPLEMENTADO` (servidor, permiso por usuario); interfaz y corrección en cierre pendientes | PR #1068 |
+| F2 · Tarifas por tramo y canal (#1056) | `IMPLEMENTADO` (servidor, migración y pantalla); falta la lista de tarjetas móvil de la maqueta (hoy en móvil se usa la tabla existente) | PR #1064, #1120 |
+| F3 · Permiso por identidad (#1057) | `IMPLEMENTADO` (servidor, permiso por usuario y pantallas: campo de precio manual solo con permiso, etiqueta de precio de la tabla con canal y rango, casilla en usuarios, cierre de solo lectura y alertas) | PR #1068, #1121 |
 | F4a · Cron apagado y caso «fiado no cobrado» (#865) | `IMPLEMENTADO`, migración aplicada con autorización | PR #1071 |
 | F4b · Traslado de deuda | Pasó a #865 (rev. 2.2) | PR #1072 |
 | F5 · Pruebas transversales (#1058, #1059) | FUSIONADO (PR #1073, 1-dic-2026); QA en navegador PASÓ | PR #1073 |
@@ -140,7 +141,7 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 
 El traslado **no está activado** en producción.
 
-Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: interfaz de F2 (maqueta aprobada el 1-dic-2026) y de F3 (maqueta aprobada; D6 resuelta), **D10 (regla de los 7 días, diseño A3 aprobado en principio: maquetas e implementación pendientes)**, el `precioMinimo` de cada fila de D5 y la **ejecución de la carga de la matriz** en producción por un ADMIN, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
+Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: la lista de tarjetas móvil de F2 (la pantalla de F2 y F3 ya está implementada; sus maquetas aprobadas el 1-dic-2026), **D10 (regla de los 7 días, diseño A3 aprobado en principio: maquetas e implementación pendientes)**, el `precioMinimo` de cada fila de D5 y la **ejecución de la carga de la matriz** en producción por un ADMIN, integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan que afectan su cierre: #1080 (E2E inestable). #1089 y #1098 (pruebas dependientes de la hora y números repetidos) ya están corregidos.
 
 ## 5. Orden y compuertas
 
