@@ -211,7 +211,8 @@ export async function POST(request: NextRequest) {
 
         // Aplicar deducciones de deudas (FIFO; ADELANTO_NOMINA primero).
         const deudasPendientes = await tx.deudaTrabajador.findMany({
-          where: { trabajadorId, montoPendiente: { gt: 0 } },
+          // #865: transferred receivables require the payment-time recovery workflow.
+          where: { trabajadorId, montoPendiente: { gt: 0 }, tipo: { not: 'FIADO_NO_COBRADO' }, fiadoTraslado: { is: null } },
         })
         const { descuentoDeudas, deducciones: deduccionesDeuda } = calcularDeduccionesDeuda(
           deudasPendientes.map((d) => ({

@@ -136,7 +136,7 @@ describe('FASE 6 — responsabilidad (contrato §13)', () => {
       data: {
         embarqueId: null,
         trabajadorId: trabajador.id,
-        tipo: 'FIADO_NO_COBRADO',
+        tipo: 'FALTANTE_CAJA',
         descripcion: 'investigación posterior',
         montoEstimado: 5000,
       },
@@ -153,6 +153,21 @@ describe('FASE 6 — responsabilidad (contrato §13)', () => {
     expect(result.hechoEconomicoId).toBeDefined()
     const persisted = await testPrisma.responsibilityCase.findUnique({ where: { id: caso.id } })
     expect(persisted?.estado).toBe('RESUELTA_CON_CARGO')
+  })
+
+  it('un caso de fiado no cobrado NO se resuelve con cargo por el resolvedor genérico (#865: solo el comando de traslado)', async () => {
+    const trabajador = await testPrisma.trabajador.create({
+      data: { nombre: `Trab fiado ${Date.now()}`, rol: 'REPARTIDOR', usaMoto: true },
+    })
+    const caso = await testPrisma.responsibilityCase.create({
+      data: { embarqueId: null, trabajadorId: trabajador.id, tipo: 'FIADO_NO_COBRADO', descripcion: 'fiado', montoEstimado: 5000 },
+    })
+    await expect(new ResolverResponsibilityCaseUseCase().execute({
+      caseId: caso.id, resolucion: 'CON_CARGO', resueltoPorId: adminId, autorizadoPorId: adminId,
+    })).rejects.toThrow('FIADO_REQUIRES_TRANSFER_COMMAND')
+    const persisted = await testPrisma.responsibilityCase.findUnique({ where: { id: caso.id } })
+    expect(persisted?.estado).toBe('ABIERTA')
+    expect(await testPrisma.deudaTrabajador.count({ where: { trabajadorId: trabajador.id } })).toBe(0)
   })
 
   it('un caso de fiado vencido es investigable solo con clienteId (sin embarque ni trabajador)', async () => {
