@@ -25,6 +25,9 @@ import { comisionRepartidoresDelDia } from '@/lib/comision-repartidor'
 import { diagnosticarRepartoHistorico } from '@/lib/comision-reparto-historico'
 import { diagnosticarVentanasReparto, diagnosticarVentanasRepartoEnTransaccion } from '@/lib/comision-reparto-ventanas-db'
 import { startOfDayBogota } from '@/lib/dates'
+import { comisionDiaConEstado, comisionesDelCierre } from '@/lib/comision-pagada'
+import { POST as pagarComision } from '@/app/api/nomina/dia/pagar/route'
+import { evidenciaComisionV1 } from '@/lib/comision-evidencia'
 import { CAPTURA_CIERRE } from '@/lib/entrega-fisica-viva'
 import { crearPedidoUseCase } from '@/modules/pedidos'
 import { CLAVE_GESTION_ADMIN_SIN_EMBARQUE } from '@/lib/gestion-admin'
@@ -444,6 +447,66 @@ describe('#472 — comisión de nómina por entregas sin embarque (Postgres real
     } finally {
       await lector.$disconnect()
     }
+  }, 60000)
+
+  it('#1010 XMOD: el candidato histórico no cambia pagos concurrentes, caja ni nómina AUTO vigente', async () => {
+    const id = await nuevoRepartidor('XMOD pago concurrente sintético')
+    const a = diaBogota(2), b = diaBogota(1), diaPago = hoyBogota()
+    await versionSintetica(id, a, '300')
+    await versionSintetica(id, b, '330')
+    const c = await testPrisma.cliente.create({ data: {
+      nombre: 'Cliente XMOD sintético', telefono: '3001230033', direccion: 'Calle de prueba',
+      barrio: 'Centro', limitePedidosFiados: 20, activo: true,
+    } })
+    const p = await crearPedido({ cant: 15, clienteId: c.id })
+    await entregarDesdeOficina(p, id, 10, new Date(a + 'T10:00:00-05:00'))
+    await entregarDesdeOficina(p, id, 5, new Date(b + 'T10:00:00-05:00'))
+    const pedidoAntes = await testPrisma.pedido.findUniqueOrThrow({ where: { id: p } })
+    const diagnostico = await diagnosticarVentanasReparto(testPrisma, id, a, b, a)
+    expect(diagnostico).toMatchObject({ totalPeriodoCandidato: 4650, fuentesCuadran: true, liquidable: false })
+
+    const fila = (await comisionDiaConEstado(testPrisma, b)).find(f => f.trabajadorId === id)
+    // Contrastar con el contrato actual: 400 por paca al registrar, no una
+    // supuesta tarifa histórica. No conmutar a 330 ni modificar el saldo.
+    expect(fila).toMatchObject({ entregasAgua: 5, total: 2000, pagado: 0, pendiente: 2000, revisiones: [] })
+    const ini = startOfDayBogota(diaPago), fin = new Date(+ini + 86400000)
+    const cajaAntes = await comisionesDelCierre(testPrisma, diaPago, ini, fin)
+    const cuerpo = { trabajadorId: id, fecha: b, fechaPagoReal: diaPago, montoEsperado: 2000,
+      metodo: 'EFECTIVO', concepto: 'REPARTO' }
+    const req = (offlineId: string) => new NextRequest('http://localhost/api/nomina/dia/pagar', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...cuerpo, offlineId }),
+    })
+    const ids = [unico(), unico()]
+    const respuestas = await Promise.all(ids.map(k => pagarComision(req(k))))
+    expect(respuestas.map(x => x.status).sort()).toEqual([201, 409])
+    const ganador = ids[respuestas.findIndex(x => x.status === 201)]
+    const replay = await pagarComision(req(ganador))
+    expect(replay.status).toBe(200)
+    const pagos = await testPrisma.pagoComisionRepartidor.findMany({ where: { trabajadorId: id } })
+    expect(pagos).toHaveLength(1)
+    expect(Number(pagos[0].monto)).toBe(2000)
+    expect(pagos[0].fecha).toEqual(startOfDayBogota(b))
+    expect(pagos[0].fechaPagoReal).toEqual(ini)
+    const guardada = await testPrisma.pagoComisionEvidencia.findUniqueOrThrow({ where: { pagoId: pagos[0].id } })
+    const evidencia = evidenciaComisionV1.parse(guardada.datos)
+    expect(evidencia).toMatchObject({ fechaTrabajo: b, fechaPagoRealDeclarada: diaPago,
+      totalCentavos: 200000, pagadoAntesCentavos: 0, desembolsoCentavos: 200000, desgloseCuadra: true,
+      detalle: { tipo: 'REPARTO', tarifasCentavos: { agua: 40000 }, unidades: { agua: 5 } } })
+    expect((await comisionDiaConEstado(testPrisma, b)).find(f => f.trabajadorId === id)).toMatchObject({
+      total: 2000, pagado: 2000, pendiente: 0,
+    })
+    const cajaDespues = await comisionesDelCierre(testPrisma, diaPago, ini, fin)
+    expect(cajaDespues.total - cajaAntes.total).toBe(2000)
+    expect(cajaDespues.pagosCaja.filter(x => x.trabajadorId === id)).toHaveLength(1)
+    const n = await nominaAuto(id)
+    expect(n.entregasAgua).toBe(15)
+    expect(Number(n.totalComisiones)).toBe(6000)
+    expect(Number(n.comisionPagadaCaja)).toBe(2000)
+    expect(Number(n.total)).toBe(4000)
+    expect(await diagnosticarVentanasReparto(testPrisma, id, a, b, a)).toEqual(diagnostico)
+    expect(await testPrisma.pagoComisionEvidencia.findUniqueOrThrow({ where: { pagoId: pagos[0].id } })).toEqual(guardada)
+    expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: p } })).toEqual(pedidoAntes)
   }, 60000)
 
 })

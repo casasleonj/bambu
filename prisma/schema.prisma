@@ -232,6 +232,8 @@ enum ImportDecision {
 // ====================
 
 model User {
+  fiadosTrasladoActor FiadoTraslado[] @relation("FiadoTrasladoActor")
+  fiadosTrasladoAutor FiadoTraslado[] @relation("FiadoTrasladoAutor")
   id                               String     @id @default(cuid())
   username                         String     @unique
   password                         String
@@ -794,6 +796,7 @@ model PlantillaRecurrente {
 // ====================
 
 model Trabajador {
+  fiadosTrasladados FiadoTraslado[]
   id          String             @id @default(cuid())
   createdById String?
   createdBy   User?              @relation("TrabajadorCreador", fields: [createdById], references: [id])
@@ -999,6 +1002,8 @@ model Nomina {
 // ====================
 
 model Pedido {
+  totalTrasladado Decimal @default(0) @db.Decimal(10, 2)
+  fiadoTraslado FiadoTraslado?
   entregasExigibles       EntregaExigible[]
   id                      String            @id @default(cuid())
   // El DEFAULT real es nextval('pedido_numero_seq'), la misma secuencia que
@@ -1849,6 +1854,7 @@ model ReceivableEntry {
 // porque una investigación puede ocurrir días después de la operación.
 
 model ResponsibilityCase {
+  fiadoTraslado FiadoTraslado?
   id           String      @id @default(cuid())
   embarqueId   String?
   embarque     Embarque?   @relation(fields: [embarqueId], references: [id], onDelete: SetNull)
@@ -2869,6 +2875,7 @@ model CasoEvento {
 // ====================
 
 model DeudaTrabajador {
+  fiadoTraslado FiadoTraslado?
   id           String     @id @default(cuid())
   createdById  String?
   createdBy    User?      @relation("DeudaCreador", fields: [createdById], references: [id])
@@ -3483,4 +3490,25 @@ model NegocioHorario {
 
   @@index([negocioId])
   @@index([negocioId, diaSemana])
+}
+
+model FiadoTraslado {
+  id String @id @default(cuid())
+  pedidoId String @unique
+  pedido Pedido @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
+  caseId String @unique
+  caso ResponsibilityCase @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  debtId String @unique
+  deuda DeudaTrabajador @relation(fields: [debtId], references: [id], onDelete: Restrict)
+  workerId String
+  trabajador Trabajador @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  actorId String
+  actor User @relation("FiadoTrasladoActor", fields: [actorId], references: [id], onDelete: Restrict)
+  authorizerId String
+  autorizador User @relation("FiadoTrasladoAutor", fields: [authorizerId], references: [id], onDelete: Restrict)
+  requestKey String @unique
+  fingerprint String
+  motivo String
+  monto Decimal @db.Decimal(10, 2)
+  createdAt DateTime @default(now()) @db.Timestamptz()
 }
