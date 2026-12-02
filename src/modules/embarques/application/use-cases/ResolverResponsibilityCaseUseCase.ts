@@ -71,6 +71,11 @@ export class ResolverResponsibilityCaseUseCase {
         return { caseId: caso.id, deduped: false }
       }
 
+      // #865: never materialize a fiado charge without extinguishing the receivable.
+      if (caso.tipo === 'FIADO_NO_COBRADO') {
+        throw new Error('FIADO_REQUIRES_TRANSFER_COMMAND')
+      }
+
       // CON_CARGO: §13 exige autorizadoPorId + resueltoPorId.
       if (!input.autorizadoPorId) {
         throw new Error('RESUELTA_CON_CARGO_EXIGE_AUTORIZACION')
@@ -102,7 +107,7 @@ export class ResolverResponsibilityCaseUseCase {
         hechoEconomicoId = descuento.id
         hechoEconomicoTipo = 'DESCUENTO'
       } else {
-        // FALTANTE_CAJA / FIADO_NO_COBRADO → DeudaTrabajador (embarqueId nullable).
+        // FALTANTE_CAJA → DeudaTrabajador (embarqueId nullable).
         const deuda = await tx.deudaTrabajador.create({
           data: {
             createdById: input.resueltoPorId,
