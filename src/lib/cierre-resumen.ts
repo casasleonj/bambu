@@ -13,6 +13,7 @@ import { desglosarCobros, detallarPorConfirmar, listarFiadosDelDia, listarGastos
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
 import { valorEntregadoPedidoCentavos, importesEntregaPedido } from '@/lib/valor-entregado-pedido'
+import { leerVentasEntregadasDia } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 import { separarPorConfirmacion } from '@/lib/cierre-cobro-confirmado'
 
 type PagoMetodoMonto = { metodo: MetodoPago; monto: unknown }
@@ -184,7 +185,38 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     // #499: comisiones del día calculadas por el servidor (repartidores con lo pagado/pendiente + sellador).
     const comisionesAuto = await comisionesDelCierre(prisma, fechaStr, startOfDay, endOfDay)
 
-    const ventas = resumirVentasCierre(pedidos, notasCredito, startOfDay)
+    // #1144 · criterio 2: «ambas pantallas leen una sola fuente para "entregado en la
+    // fecha": cantidad efectivamente entregada × precio aplicado a esa entrega, sin
+    // importar cuándo se creó el pedido ni cuándo se pagó.»  AB-0011 (VIGENTE) lo
+    // refuerza: «Cierre y Dashboard comparten valorEntregadoPedidoCentavos».
+    //
+    // Antes el cierre sumaba `valorEntregadoPedidoCentavos` de los pedidos CREADOS esa
+    // fecha: un pedido del lunes con 10 de 20 entregadas el martes ponía sus $46.000 el
+    // lunes, y el Dashboard los $23.000. Esa era la brecha de $198.600.
+    //
+    // Se reutiliza la lectura del Dashboard (`leerVentasEntregadasDia`) en vez de
+    // duplicar la fórmula. Si falla, se conserva el cálculo anterior y se avisa: el
+    // cierre no se cae por un problema de reparto por día.
+    let ventasEntregadasError = false
+    const entregadoDelDia = await leerVentasEntregadasDia(prisma, { start: startOfDay, end: endOfDay })
+      .catch((err) => {
+        ventasEntregadasError = true
+        logger.error({ err, fechaStr }, 'cierre: no se pudo leer las ventas entregadas del día (#1144)')
+        return null
+      })
+
+    // Al cambiar la base de ventas, la base de notas de crédito tiene que cambiar con
+    // ella: una nota sobre un pedido de otro día YA NO se resta, porque esa entrega
+    // nunca entró en las ventas de hoy. Restarla aquí sería descontar dos veces una
+    // venta que no se contó. El desglose de la pantalla exige que estas tres cifras
+    // sean de la misma base, así que se mueven las tres juntas.
+    const ventas = resumirVentasCierre(pedidos, entregadoDelDia ? [] : notasCredito, startOfDay)
+    if (entregadoDelDia) {
+      ventas.totalVentas = entregadoDelDia.total
+      ventas.ventasDePedidosDelDia = entregadoDelDia.total
+      ventas.valorComercialPedidosDelDia = entregadoDelDia.total
+      ventas.notasCreditoVentasAnteriores = 0
+    }
     const { totalVentas, totalNotasCredito: totalNC } = ventas
     const cobrado = pedidos.reduce((acc, p) => acc + Number(p.totalPagado), 0)
     const exigibles = await leerExigibles(prisma, { id: { in: pedidos.map(p => p.id) } })
@@ -485,6 +517,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         bolsaHieloVendida,
         unidadesAproximadas,
         unidadesError,
+        ventasEntregadasError,
         produccion: produccionFlat,
         producciones: produccionesDelDia,
         // #545: stock inicial a mostrar cuando el día aún no tiene producción registrada
