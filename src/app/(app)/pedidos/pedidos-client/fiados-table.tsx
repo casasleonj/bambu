@@ -12,6 +12,7 @@ import { useParametroConsulta } from './use-consulta-contexto'
 import { FiadosActoresDetalle } from './fiados-actores-detalle'
 import { coincideEntregadoPor, ENTREGO_SIN_IDENTIFICAR, opcionesEntregadoPor } from './fiados-actores-vista'
 import { TrasladarFiadoDialog } from './trasladar-fiado-dialog'
+import { TrasladadosLista, useTrasladados } from './trasladados-lista'
 import type { Pedido, Cliente } from './types'
 
 export function diasFiadoDesde(fecha: Date): number {
@@ -84,6 +85,9 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
   const [trasladando, setTrasladando] = useState<Pedido | null>(null)
   const mostrarAviso = useCallback((el: HTMLDivElement | null) => { el?.scrollIntoView?.({ block: 'center' }) }, [])
   const puedeCobrar = userRole === 'ADMIN' || userRole === 'ASISTENTE'
+  const [vista, setVista] = useParametroConsulta<string>('fiadosVista', 'cobrar', ['cobrar', 'trasladados'])
+  const trasladados = useTrasladados(puedeCobrar)
+  const verTrasladados = puedeCobrar && vista === 'trasladados'
 
   const rows = useMemo(() => filasFiados(pedidos, periodo, entregadoPor), [pedidos, periodo, entregadoPor])
   // Opciones de todo el universo con deuda (no del filtrado) para poder cambiar de persona sin perderlas.
@@ -146,6 +150,11 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
         className={`min-h-11 rounded-lg border px-3 text-sm ${periodo === p.key ? 'border-red-600 bg-red-600 text-white' : 'border-red-200 bg-white text-red-700'}`}
         onClick={() => setPeriodo(p.key)}>{p.label}</button>)}</div>
     </div>
+    {puedeCobrar && <div className="flex flex-wrap gap-2" role="group" aria-label="Vista de Fiados">
+      <button type="button" aria-pressed={!verTrasladados} className={`min-h-11 rounded-lg border px-3 text-sm ${!verTrasladados ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('cobrar')}>Por cobrar</button>
+      <button type="button" aria-pressed={verTrasladados} className={`min-h-11 rounded-lg border px-3 text-sm ${verTrasladados ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('trasladados')}>Trasladados{trasladados.items.length > 0 && ` · ${trasladados.items.length}`}</button>
+    </div>}
+    {verTrasladados ? <TrasladadosLista estado={trasladados} /> : <>
     {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
       <p>{pedidos.length ? 'No se pudo actualizar. Se conservan los datos anteriores.' : 'No se pudieron cargar los fiados. No podemos confirmar si hay deudas.'}</p>
       <button className="min-h-11 px-3 font-medium underline" onClick={onPedidosChange}>Reintentar</button>
@@ -189,5 +198,6 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
         </table></div>
         <div className="space-y-4 md:hidden" data-testid="fiados-mobile">{filtrados.map(row => <article key={row.clienteId} className="space-y-3 border-b pb-4 last:border-0"><div className="flex justify-between gap-2"><div><PedidoClienteDisplay {...row} variant="row" /><small className="text-gray-500">{row.telefonoCli}</small></div><strong className="text-red-600"><MoneyDisplay value={row.deuda} userRole={userRole} /></strong></div><p className="text-sm text-gray-600">{row.pedidos.length} pedidos{pedidosPorClasificar(row) > 0 && <>, {pedidosPorClasificar(row)} por clasificar</>} · {diasFiadoDesde(row.antigua)} días</p>{limiteBadge(row)}{acciones(row)}{expandido === row.clienteId && detalle(row)}</article>)}</div>
       </div>}
+    </>}
   </section>
 }
