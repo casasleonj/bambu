@@ -6,7 +6,7 @@ import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { MoneyDisplay } from '@/components/money-display'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
 import { calcularEstadoPagoVisual } from '@/modules/pedidos/presentation/visual-states'
-import { getItemsFromPedido, pedidoItemsResumen } from '../pedido-items'
+import { getItemsFromPedido, pedidoItemsResumen, estadoEntregaItems, cantidadesItem } from '../pedido-items'
 import type { Pedido } from './types'
 
 // ADR-PAGO-REPORTADO-CONFIRMADO-001 §5 — el badge "Reportado" solo con el flag ON.
@@ -297,10 +297,17 @@ function DesktopRow({
             items.map((item) => {
               const meta = getProductoIconConfig(item.producto)
               const Icon = meta.Icon
+              const { pedido: ped, entregado } = cantidadesItem(item)
+              // #1147: solo se muestra entregado/pedido cuando falta parte; sin parcial
+              // el chip queda como siempre para no añadir ruido a la lista.
+              const parcial = entregado > 0 && entregado < ped
               return (
-                <span key={item.producto} className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 text-xs px-2 py-1 rounded-full font-medium">
+                <span key={item.producto}
+                  className={`inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full font-medium ${parcial ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-300' : 'bg-blue-50 text-blue-700'}`}
+                  title={parcial ? `Entregadas ${entregado} de ${ped}. Faltan ${ped - entregado}.` : undefined}
+                  data-testid={parcial ? `pedido-item-parcial-${pedido.numero}` : undefined}>
                   <Icon size={14} />
-                  <span>{item.cantPedido + (item.cantRegaloPedido ?? 0)}{item.cantRegaloPedido ? ` (${item.cantPedido} con precio + ${item.cantRegaloPedido} regalo)` : ''}</span>
+                  <span>{parcial ? <>{entregado}<span className="text-amber-600">/{ped}</span></> : ped}{item.cantRegaloPedido ? ` (${item.cantPedido} con precio + ${item.cantRegaloPedido} regalo)` : ''}</span>
                 </span>
               )
             })
@@ -332,7 +339,14 @@ function DesktopRow({
         })()}
       </td>
       <td className="px-4 py-3 text-center space-y-1">
-        {renderEstadoEntregaBadge(pedido.estadoEntrega)}
+        {/* #1147: un pedido con entrega parcial no es «Pendiente» ni «Entregado».
+            Antes la etiqueta decía «Pendiente» aunque ya hubieran salido 20 de 30. */}
+        {(() => {
+          const parcial = estadoEntregaItems(items) === 'parcial'
+          return parcial
+            ? <span className="inline-block rounded px-2 py-0.5 text-xs font-semibold bg-amber-100 text-amber-800" data-testid={`pedido-badge-parcial-${pedido.numero}`}>Parcial</span>
+            : renderEstadoEntregaBadge(pedido.estadoEntrega)
+        })()}
         {renderEstadoPagoBadge(pedido.estadoPago)}
         <ReportadoChip pedido={pedido} />
       </td>
@@ -441,7 +455,10 @@ function MobileCard({
             <p className="text-xs text-amber-600 font-medium">{pedido.horaPreferida}</p>
           )}
           <div className="flex gap-1 mt-1 flex-wrap">
-            {renderEstadoEntregaBadge(pedido.estadoEntrega)}
+            {/* #1147: mismo criterio que la tabla de escritorio. */}
+            {estadoEntregaItems(items) === 'parcial'
+              ? <span className="inline-block rounded px-2 py-0.5 text-xs font-semibold bg-amber-100 text-amber-800">Parcial</span>
+              : renderEstadoEntregaBadge(pedido.estadoEntrega)}
             {renderEstadoPagoBadge(pedido.estadoPago)}
             <ReportadoChip pedido={pedido} />
           </div>
@@ -464,9 +481,14 @@ function MobileCard({
           items.map((item) => {
             const meta = getProductoIconConfig(item.producto)
             const Icon = meta.Icon
+            // #1147: mismo criterio que la fila de escritorio.
+            const { pedido: ped, entregado } = cantidadesItem(item)
+            const parcial = entregado > 0 && entregado < ped
             return (
-              <span key={item.producto} className="inline-flex items-center gap-1 bg-blue-50 text-blue-700 text-xs px-2 py-0.5 rounded-full">
-                <Icon size={14} /> {item.cantPedido + (item.cantRegaloPedido ?? 0)}{item.cantRegaloPedido ? ` (${item.cantPedido} con precio + ${item.cantRegaloPedido} regalo)` : ''}
+              <span key={item.producto}
+                className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full ${parcial ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-300' : 'bg-blue-50 text-blue-700'}`}
+                title={parcial ? `Entregadas ${entregado} de ${ped}. Faltan ${ped - entregado}.` : undefined}>
+                <Icon size={14} /> {parcial ? <>{entregado}/{ped}</> : ped}{item.cantRegaloPedido ? ` (${item.cantPedido} con precio + ${item.cantRegaloPedido} regalo)` : ''}
               </span>
             )
           })
