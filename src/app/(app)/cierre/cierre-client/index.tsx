@@ -758,6 +758,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             baseDia={baseDia} sinBase={sinBase} pie={pieBase} efectivoPagos={data.efectivo ?? 0} cobroCarteraEfectivo={data.cobroCarteraEfectivo ?? 0}
             totalGastos={data.totalGastos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
             pagosDigitalesSinConfirmar={data.cobroPorConfirmarHoy}
+            efectivoEnReparto={data.efectivoEnReparto}
           />
         </div>
         <CierreKpiGrid data={data} onReintentarFiado={reintentarFiado} />

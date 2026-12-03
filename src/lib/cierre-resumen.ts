@@ -160,7 +160,11 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
           pedido: { estadoEntrega: { notIn: [EstadoEntrega.CANCELADO, EstadoEntrega.ANULADO] } },
         },
         // #631: la fecha del pedido separa «ventas de hoy» de «fiados de días anteriores cobrados hoy».
-        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, pedido: { select: { fecha: true, numero: true } } },
+        // #1145: `recibidoPorId` (TEMPORAL-SIN-EMBARQUE #472) dice quién recibió el dinero
+        // físicamente. `null` = la oficina; con trabajador = se cobró en la calle y puede no
+        // haber llegado al cajón todavía. El modelo SÍ distingue oficina de reparto; antes
+        // el cierre no lo consultaba y sumaba todo como si ya estuviera en la caja.
+        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, pedido: { select: { fecha: true, numero: true } } },
       }),
       // #631: detalle de los REPORTADO de días anteriores (los más recientes; el total sigue siendo el agregado).
       prisma.pago.findMany({
@@ -199,6 +203,17 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       if (pg.metodo in cajaPorMetodo) cajaPorMetodo[pg.metodo] += Number(pg.monto)
     }
     const efectivo = cajaPorMetodo[MetodoPago.EFECTIVO]
+    // #1145: parte de ese efectivo que se cobró en la calle (el repartidor lo recibió)
+    // y por tanto puede no estar todavía en el cajón. NO se resta de la caja: restarlo
+    // afirmaría que no llegó, y tampoco lo sabemos. Lo que se hace es declararlo, para
+    // que el número de «debe haber» no se presente como exacto cuando no lo es.
+    let efectivoEnReparto = 0
+    for (const pg of pagosCapturadosHoy) {
+      if (pg.metodo === MetodoPago.EFECTIVO && pg.recibidoPorId) {
+        efectivoEnReparto += Math.round(Number(pg.monto) * 100)
+      }
+    }
+    efectivoEnReparto /= 100
     const transferencia = cajaPorMetodo[MetodoPago.TRANSFERENCIA]
     const nequi = cajaPorMetodo[MetodoPago.NEQUI]
     const daviplata = cajaPorMetodo[MetodoPago.DAVIPLATA]
@@ -388,6 +403,10 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
 
         // Métodos de pago
         efectivo,
+        // #1145: parte del efectivo cobrado que el repartidor recibió en la calle y que
+        // puede no estar todavía en el cajón. Se publica para no presentar «debe haber»
+        // como exacto. `null` nunca: 0 significa «todo se cobró en oficina».
+        efectivoEnReparto,
         transferencia,
         nequi,
         daviplata,
