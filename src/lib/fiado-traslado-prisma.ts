@@ -21,6 +21,9 @@ type TransferAmountsResult = Parameters<Persist>[2]
  * (consumidores, nómina y recuperación compatibles). Nunca se deriva de datos del llamador. */
 const activationApproved = (): boolean => false
 
+/** Solo lectura, para que la ruta responda antes de abrir ningún caso mientras la activación siga cerrada. */
+export const fiadoTrasladoActivado = (): boolean => activationApproved()
+
 function buildStore(runner: TransactionRunner, authenticatedActorId: string, persist: (tx: Prisma.TransactionClient) => Persist): TransferStore {
   return {
     transaction: fn => runner.$transaction(async tx => fn({
