@@ -98,12 +98,33 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;ma
   </div>
 </div>
 
+<h2>Alerta de revisión y caso de mínimo 0</h2>
+<div class="estados">
+  <div class="card">
+    <span class="tag t-err">BLOQUEO + ALERTA</span>
+    <div class="mock">
+      <div class="alerta" role="alert"><b>Precio por debajo del mínimo</b>El mínimo para Domicilio es $2.300 por paca. Corrige el precio para guardar el pedido.</div>
+      <div class="alerta" style="background:#fef3c7;border-color:#fcd34d;color:#78350f"><b>Precio por debajo de tabla</b>Se registra para revisión del administrador.</div>
+    </div>
+    <p class="muted">La alerta de tabla (<code>PRECIO_POR_DEBAJO_TABLA</code>) se mantiene como aviso de revisión. Hoy la genera el proceso de alertas, no en la pantalla; si se quiere que aparezca al instante, es decisión aparte.</p>
+  </div>
+  <div class="card">
+    <span class="tag t-ok">CLIENTE DUEÑO · MÍNIMO 0</span>
+    <div class="mock">
+      <div class="lin"><span>Paca de agua (cant. 2)</span><span style="color:#64748b;font-size:12px">mínimo $0</span><input class="in" value="1.500"></div>
+      <div class="lin"><span>Total</span><span></span><b>$3.000</b></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn b-on">Guardar pedido</button></div>
+    </div>
+    <p class="muted">Sin bloqueo para estos tres clientes. La alerta de tabla sigue registrándose para revisión.</p>
+  </div>
+</div>
+
 <h2>Decisiones del PO (aplicadas en esta maqueta)</h2>
 <div class="card">
   <ul style="margin:0;padding-left:18px;font-size:13px">
     <li>El mensaje muestra la cifra del mínimo (aplicado).</li>
-    <li>Se mantiene la alerta <code>PRECIO_POR_DEBAJO_TABLA</code> además del bloqueo. Pendiente: la maqueta debe mostrar esa alerta junto al bloqueo antes de aprobarla.</li>
-    <li>Tres clientes dueños (nombres fuera del repositorio) tienen mínimo 0 y no quedan bloqueados. Pendiente: la maqueta no muestra ese caso.</li>
+    <li>Se mantiene la alerta <code>PRECIO_POR_DEBAJO_TABLA</code> además del bloqueo (mostrada arriba como aviso de revisión).</li>
+    <li>Tres clientes dueños (nombres fuera del repositorio) tienen mínimo 0 y no quedan bloqueados (mostrado arriba).</li>
   </ul>
 </div>
 
