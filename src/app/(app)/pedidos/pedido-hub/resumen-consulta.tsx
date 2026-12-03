@@ -5,6 +5,7 @@ import { Modal } from "@/components/modal";
 import { getProductoIconConfig } from "@/lib/producto-iconos";
 import { formatCurrency } from "@/lib/utils";
 import { EconomiaHoy } from "./economia-hoy";
+import { motivoResumenCero } from "./resumen-cero";
 import {
   ETIQUETA_GRUPO,
   filaProductoHoy,
@@ -204,6 +205,19 @@ export function ResumenConsulta({
           )}
         </p>
       )}
+      {/* #1034: un $ 0 sin explicación parece un fallo. Se dice por qué es cero, tanto en la
+          línea resumida como con el detalle abierto. */}
+      {(() => {
+        const motivo = motivoResumenCero(r, f);
+        return motivo ? (
+          <p
+            className="mt-1 rounded-md bg-white/70 px-2 py-1 text-xs text-slate-600"
+            data-testid="consulta-resumen-cero"
+          >
+            {motivo}
+          </p>
+        ) : null;
+      })()}
       <div id="consulta-resumen-detalle" hidden={!abierto}>
         {r.balanceOperativo ? (
           <div
