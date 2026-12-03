@@ -138,12 +138,18 @@ Paridad preview/commit/legado/venta libre en los límites 3/4 y 9/10 y ambos can
 | F1 · Diagnóstico y pruebas sintéticas | `IMPLEMENTADO` | PR #1021 |
 | F2a · Contrato sintético | `IMPLEMENTADO` | PR #1070 |
 | Botón «Convertir» de Fiados desactivado con aviso (el formulario antiguo daba error 400 y reabría el traslado agregado) | `IMPLEMENTADO`; QA en navegador PASÓ | PR #1090 |
-| F2b · Motor transaccional (migración idempotente, bloqueos, idempotencia global, 14 pruebas en PostgreSQL real; escritor cerrado por código y por la base) | EN CURSO: borrador, sin revisión independiente, atrasado respecto de `main` | PR #1087 |
-| F2c · Cartera, reportes y nómina; F2d · carreras y reversión técnica; F3 · pantallas (maquetas aprobadas); F4 · recuperación por nómina | PENDIENTES | #865 |
+| F2b · Motor transaccional (migración idempotente, bloqueos, idempotencia global, pruebas en PostgreSQL real; escritor cerrado por código y por la base) | `IMPLEMENTADO`, migración aplicada en producción con autorización | PR #1087 |
+| F2c · Guarda en base y consumidores de pedidos trasladados (cartera, fiado al corte, verificador V1) | `IMPLEMENTADO`, migración aplicada en producción con autorización | PR #1122 (apilado en #1087) |
+| F2d · Errores claros y serialización frente a pedidos trasladados | `IMPLEMENTADO` | PR #1132 |
+| F3a · Ruta del servidor del traslado (apagada: responde 503 hasta la activación) | `IMPLEMENTADO` | PR #1136 |
+| F3b · Pantalla de traslado por pedido (botón y diálogo en dos pasos; solo aparece si el servidor marca el traslado como activado) | `IMPLEMENTADO`; QA en navegador PASÓ con la activación simulada | PR #1141 |
+| F3c · Origen del traslado en el detalle de deudas del trabajador (quién registró, quién autorizó, fecha y motivo; «Sin origen registrado» en los antiguos) | `IMPLEMENTADO`; QA en navegador PASÓ con la respuesta simulada | PR #1148 |
+| Camino inverso en Fiados («Trasladados»), cobro semanal y diálogo con categorías (D10) | Maquetas **aprobadas por el PO el 3-dic-2026**; implementación PENDIENTE (D10 fases 1 a 3 ya en `main`: PR #1140 y #1153) | #865, #1060 |
+| F4 · Recuperación por nómina y activación del traslado | PENDIENTES; la activación es decisión del PO | #865 |
 
 El traslado **no está activado** en producción.
 
-Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: nada de las pantallas de F2 y F3 (implementadas); **D10 (regla de los 7 días, diseño A3 aprobado en principio: maquetas e implementación pendientes)**, el `precioMinimo` de cada fila de D5 (el PO confirmó el 2-dic-2026 que la matriz cargada en producción «está bien»; el agente no la puede ver desde aquí), integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan: #1080 (E2E inestable), #1089 y #1098 (pruebas dependientes de la hora y números repetidos) y #1110 (prueba de reducción comercial) ya están corregidos.
+Estado global: **PARCIAL**. No se declara 100%. El checklist del issue #1060 se actualizó el 1-dic-2026 con esta misma tabla. Falta: nada de las pantallas de F2 y F3 (implementadas); **D10 (regla de los 7 días, diseño A3: maquetas aprobadas el 3-dic-2026; lógica, tabla y planificación pura ya en `main`; falta la parte visible y el aviso)**, el `precioMinimo` de cada fila de D5 (el PO confirmó el 2-dic-2026 que la matriz cargada en producción «está bien»; el agente no la puede ver desde aquí), integridad transversal y verificación en producción de lo pendiente. Defectos del CI ajenos al plan: #1080 (E2E inestable), #1089 y #1098 (pruebas dependientes de la hora y números repetidos) y #1110 (prueba de reducción comercial) ya están corregidos.
 
 ## 5. Orden y compuertas
 
