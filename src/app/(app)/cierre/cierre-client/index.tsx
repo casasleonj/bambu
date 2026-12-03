@@ -25,6 +25,7 @@ import { PagosPersonal, resumenPagosPersonal } from './pagos-personal'
 import { FechasPagosComision } from './fechas-pagos-comision'
 import { ProduccionDelCierre } from './produccion-del-cierre'
 import { useBaseCajaCierre } from './use-base-caja-cierre'
+import { useArqueoBorrador } from './use-arqueo-borrador'
 import { FuenteBaseCaja, AvisoBaseActualizada, BaseCajaFaltante, DialogoBaseCambio } from '@/components/cierre/base-caja-cierre'
 import { DiasPendientes, diaQueBloquea, etiquetaDiaLarga, type DiaPendienteUI, type EstadoPendientes } from './dias-pendientes'
 
@@ -62,25 +63,17 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const [cambioBase, setCambioBase] = useState<{ antes: number; ahora: number } | null>(null)
   // #644: el campo manual «Salarios» se retiró; los sueldos se pagan con «Pagar» y salen como gasto de nómina.
   const salarios = 0
-  const [arqueoData, setArqueoData] = useState<{ arqueo: ArqueoData; totalContado: number; diferencia: number }>({
-    arqueo: {},
-    totalContado: 0,
-    diferencia: 0,
-  })
-  const arqueoRef = useRef(arqueoData)
-  useEffect(() => { arqueoRef.current = arqueoData }, [arqueoData])
-
   // #306: días por cerrar (con o sin movimientos). Un día con movimientos anterior al elegido bloquea el cierre.
   const [diasPendientes, setDiasPendientes] = useState<DiaPendienteUI[]>([])
   const [estadoPendientes, setEstadoPendientes] = useState<EstadoPendientes>('cargando')
   const [pendientesKey, setPendientesKey] = useState(0)
   const diaBloqueante = estadoPendientes === 'ok' ? diaQueBloquea(diasPendientes, fecha) : null
-  const [netoEnArqueo, setNetoEnArqueo] = useState(0)
   const abortControllerRef = useRef<AbortController | null>(null)
   const cierreSolicitadoRef = useRef(false)
 
   const { data: session } = useSession()
   const userRole = (session?.user as { role?: string } | undefined)?.role
+  const usuarioArqueo = (session?.user as { id?: string } | undefined)?.id
   const canClose = userRole === 'ADMIN' || userRole === 'ASISTENTE'
   // #499: las comisiones las calcula el servidor; el cierre resta solo lo realmente pagado.
   const comisiones = data?.comisionesAuto?.total ?? 0
@@ -177,7 +170,6 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     setErrorConsulta(null)
     setStatusCierre(null)
     setCambioBase(null)
-    setArqueoData({ arqueo: {}, totalContado: 0, diferencia: 0 })
     setStockIniAgua(0); setStockIniHielo(0)
     setProdAgua(0); setProdHielo(0)
     setStockFinAgua(0); setStockFinHielo(0)
@@ -198,10 +190,17 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     totalGastos: data?.totalGastos ?? 0, comisiones, salarios,
   }), [data, baseDia, comisiones, salarios])
 
-  const handleArqueoChange = useCallback((d: { arqueo: ArqueoData; totalContado: number; diferencia: number }) => {
-    setArqueoData(d)
-    setNetoEnArqueo(calcularEfectivoEsperado())
-  }, [calcularEfectivoEsperado])
+  const efectivoEsperado = calcularEfectivoEsperado()
+  const borradorArqueo = useArqueoBorrador({
+    usuarioId: usuarioArqueo, fecha, efectivoEsperado,
+    consulta: loading || fetchError || data?.fecha !== fecha ? 'pendiente' : diaCerrado ? 'cerrado' : 'abierto',
+  })
+  const { actualizar: actualizarArqueo, obtenerConfirmado, descartarAlCerrar } = borradorArqueo
+  const arqueoData = borradorArqueo
+  const arqueoConfirmado = borradorArqueo.confirmado
+  const handleArqueoChange = useCallback((d: { arqueo: ArqueoData }) => {
+    actualizarArqueo(d.arqueo)
+  }, [actualizarArqueo])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -277,8 +276,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       return
     }
     // Use ref to avoid race condition with React state batching
-    const currentArqueo = arqueoRef.current
-    if (currentArqueo.totalContado === 0) {
+    const currentArqueo = obtenerConfirmado()
+    if (!currentArqueo) {
       toast.error('No se puede cerrar: debes contar el efectivo físico antes de cerrar.')
       return
     }
@@ -330,6 +329,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       })
       const json = await res.json()
       if (res.status === 201 && json.cierre) {
+        // El borrador deja de existir cuando el servidor confirma el cierre.
+        descartarAlCerrar()
         toast.success(Number(json.cierre.netoCaja) !== neto
           ? 'Cierre registrado con importes actualizados. Revisa el resultado guardado.'
           : 'Día cerrado correctamente')
@@ -386,8 +387,6 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       }}
     />
   }
-
-  const efectivoEsperado = calcularEfectivoEsperado()
 
   if (yaCerrado && data) {
     const post = data.postCierre
@@ -591,8 +590,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     },
     {
       label: 'Efectivo físico contado',
-      ok: arqueoData.totalContado > 0,
-      detail: arqueoData.totalContado > 0
+      ok: arqueoConfirmado,
+      detail: arqueoConfirmado
         ? `Contado: ${formatCurrency(arqueoData.totalContado)} — ${arqueoData.diferencia === 0 ? 'Cuadra' : arqueoData.diferencia > 0 ? `Sobra ${formatCurrency(arqueoData.diferencia)}` : `Falta ${formatCurrency(Math.abs(arqueoData.diferencia))}`}`
         : 'Cuenta el efectivo en la sección 4',
     },
@@ -617,7 +616,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // Next step hint
   const getNextStep = () => {
     if (!baseLista) return { label: 'Ingresa la base de caja del día', section: 1 }
-    if (arqueoData.totalContado === 0) return { label: 'Cuenta el efectivo físico', section: 4 }
+    if (!arqueoConfirmado) return { label: 'Cuenta el efectivo físico', section: 4 }
     if (statusCierre === 'INCOMPLETO') return { label: 'Cierra los embarques pendientes', section: 1 }
     return { label: 'Listo para cerrar el día', section: 5 }
   }
@@ -640,7 +639,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   ) : base.estado === 'faltante' ? (
     <BaseCajaFaltante fecha={fecha} hoy={esHoy} puedeIngresar={puedeEditarBase} />
   ) : null
-  const allReady = baseLista && arqueoData.totalContado > 0 && statusCierre === 'COMPLETO'
+  const allReady = baseLista && arqueoConfirmado && statusCierre === 'COMPLETO'
 
   return (
     <div className="p-4 max-w-5xl mx-auto space-y-6 pb-32">
@@ -707,6 +706,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           <CierreEfectivoEsperado
             baseDia={baseDia} sinBase={sinBase} pie={pieBase} efectivoPagos={data.efectivo ?? 0} cobroCarteraEfectivo={data.cobroCarteraEfectivo ?? 0}
             totalGastos={data.totalGastos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
+            pagosDigitalesSinConfirmar={data.cobroPorConfirmarHoy}
+            efectivoEnReparto={data.efectivoEnReparto}
           />
         </div>
         <CierreKpiGrid data={data} onReintentarFiado={reintentarFiado} />
@@ -820,19 +821,29 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         title="Conteo del efectivo"
         description="Cuenta los billetes y monedas y compáralos con el efectivo que debe haber."
       >
-        <ArqueoCaja key={fecha} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onClose={() => {
-          const latest = arqueoRef.current
-          if (latest.totalContado > 0) {
-            toast.success(`Conteo guardado: ${formatCurrency(latest.totalContado)}`, {
-              description: latest.diferencia === 0
-                ? 'Cuadra'
-                : latest.diferencia > 0
-                  ? `Sobra: ${formatCurrency(latest.diferencia)}`
-                  : `Falta: ${formatCurrency(Math.abs(latest.diferencia))}`,
+        <div className={`mb-4 rounded-lg p-3 border text-sm ${arqueoConfirmado ? 'bg-green-50 border-green-200 text-green-800' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+          <p className="font-semibold">{arqueoConfirmado ? 'Conteo confirmado' : 'Borrador · falta terminar el conteo'}</p>
+          <p className="mt-1 text-xs">{arqueoConfirmado ? 'Si editas el conteo, debes confirmarlo de nuevo.' : 'La X conserva lo digitado; «Listo — Terminar conteo» lo confirma.'}</p>
+          <p className="mt-1 text-xs">Se conserva en esta pestaña, por operador y fecha. No se comparte con otros dispositivos.</p>
+        </div>
+        {borradorArqueo.error && <p role="alert" className="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-lg p-3 text-sm">
+          {borradorArqueo.error === 'invalido'
+            ? 'El borrador o las cantidades no son válidos. Revisa el conteo antes de confirmarlo.'
+            : 'No se pudo conservar el borrador en esta pestaña. Tu conteo sigue aquí; si recargas, podrías perderlo.'}
+        </p>}
+        {!borradorArqueo.restaurado ? <p role="status" className="rounded-xl border bg-slate-50 p-4 text-slate-600">Recuperando el conteo de esta fecha…</p> :
+          <ArqueoCaja key={`${fecha}:${usuarioArqueo ?? 'anon'}`} initialArqueo={arqueoData.arqueo} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onEdit={borradorArqueo.editar} onConfirm={() => {
+            const latest = borradorArqueo.confirmar()
+            if (!latest) {
+              toast.error('Revisa las cantidades del conteo antes de confirmarlo.')
+              return
+            }
+            toast.success(`Conteo confirmado: ${formatCurrency(latest.totalContado)}`, {
+              description: latest.diferencia === 0 ? 'Cuadra' : latest.diferencia > 0
+                ? `Sobra: ${formatCurrency(latest.diferencia)}` : `Falta: ${formatCurrency(Math.abs(latest.diferencia))}`,
             })
-          }
-        }} />
-        {arqueoData.totalContado > 0 && (
+          }} />}
+        {arqueoConfirmado && (
           <div className="bg-white border rounded-xl shadow-sm p-6 mt-4">
             {/* Header: Expected / Counted / Difference */}
             <div className="flex items-center justify-center gap-2 mb-5">
@@ -843,7 +854,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             <div className="grid grid-cols-3 gap-4 text-center mb-5">
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Debe haber</div>
-                <div className="text-lg font-bold tabular-nums">{formatCurrency(netoEnArqueo)}</div>
+                <div className="text-lg font-bold tabular-nums">{formatCurrency(efectivoEsperado)}</div>
               </div>
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Contado</div>
@@ -950,7 +961,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             <form onSubmit={handleCerrar} className="space-y-2">
               <Button
                 type="submit"
-                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || arqueoData.totalContado === 0}
+                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || !arqueoConfirmado}
                 className="w-full py-6 text-lg"
               >
                 {cerrando ? 'Cerrando...' : 'Cerrar Día'}

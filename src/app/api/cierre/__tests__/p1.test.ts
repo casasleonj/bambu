@@ -56,7 +56,7 @@ describe('cierre: ventas y caja mantienen sus fuentes', () => {
       where: {
         createdAt: { gte: new Date('2026-03-10T05:00:00Z'), lt: new Date('2026-03-11T05:00:00Z') },
         regularizacionId: null, pedido: { estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] } },
-      }, select: { id: true, pedidoId: true, metodo: true, monto: true, pedido: { select: { fecha: true, numero: true } } },
+      }, select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, pedido: { select: { fecha: true, numero: true } } },
     })
   })
   it('no inventa cobros cuando no hay movimientos de pago', async () => {

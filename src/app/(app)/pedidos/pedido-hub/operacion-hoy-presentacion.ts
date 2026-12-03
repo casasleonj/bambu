@@ -37,12 +37,16 @@ export const textoPedidos = (n: number) => `${n} ${plural(n, "pedido", "pedidos"
 
 export interface FilaProductoHoy {
   producto: string;
+  /** Lo pedido para hoy, ANTES de cancelaciones o reducciones. Es la base de la resta. */
+  demanda: number;
+  /** Variación neta de la demanda del día: negativo = se canceló o redujo, positivo = se añadió. */
+  ajustes: number;
+  /** Solo las unidades ya entregadas (de hoy y de días anteriores). */
   entregadas: number;
-  /** Demanda del día = por gestionar al inicio + ajustes. */
-  porGestionar: number;
+  /** Demanda − ajustes negativos + ajustes positivos − entregadas. Se comprueba a mano. */
   faltan: number;
-  /** «2 cancelados o reducidos» / «3 añadidos»; vacío si no hubo ajustes. */
-  ajusteTexto: string;
+  /** «Cancelado o reducido» o «Añadido»; vacío si no hubo ajustes. */
+  ajusteEtiqueta: string;
   /** Solo orígenes con entregas; «Aún sin entregas hoy» si no hay ninguna. */
   origen: string;
   hayAjustes: boolean;
@@ -54,16 +58,24 @@ export interface FilaProductoHoy {
 const sinActividad = (c: CantidadesBalance) =>
   c.porGestionar === 0 && c.ajustes === 0 && c.entregadasHoy === 0 && c.faltan === 0;
 
+/**
+ * #1034: la fila se presenta como una resta vertical legible.
+ *
+ * Antes se pintaba «de N por gestionar · M cancelados o reducidos», donde N ya tenía
+ * descontado M: el usuario restaba dos veces y el resultado no cuadraba con «faltan».
+ * Ahora se exponen los tres sumandos por separado, cada uno con su signo, de modo que
+ * `demanda − ajustes negativos + ajustes positivos − entregadas = faltan` se sigue a mano.
+ */
 export function filaProductoHoy(p: ProductoBalance): FilaProductoHoy {
   const t = p.total;
   const origen = lineaOrigen(GRUPOS_BALANCE.map((g) => [p.grupos[g].entregadasHoy, ETIQUETA_GRUPO[g].entregadas] as const));
   return {
     producto: p.producto,
+    demanda: t.porGestionar,
+    ajustes: t.ajustes,
     entregadas: t.entregadasHoy,
-    porGestionar: t.porGestionar + t.ajustes,
     faltan: t.faltan,
-    ajusteTexto:
-      t.ajustes < 0 ? `${-t.ajustes} cancelados o reducidos` : t.ajustes > 0 ? `${t.ajustes} añadidos` : "",
+    ajusteEtiqueta: t.ajustes < 0 ? "Cancelado o reducido" : t.ajustes > 0 ? "Añadido" : "",
     origen: origen || "Aún sin entregas hoy",
     hayAjustes: GRUPOS_BALANCE.some((g) => p.grupos[g].ajustes !== 0),
     grupos: GRUPOS_BALANCE.filter((g) => !sinActividad(p.grupos[g])).map((g) => ({

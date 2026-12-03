@@ -40,6 +40,12 @@ function cantMinExists(tiers: PrecioVolumen[], cantMin: number, canal: PrecioVol
   return tiers.some(t => t.cantMin === cantMin && (t.canal ?? 'AMBOS') === canal)
 }
 
+/**
+ * #1060 F2: en celular cada rango se muestra como una tarjeta (la misma tabla, solo con estilos:
+ * sin duplicar los controles de edición). En escritorio no cambia nada.
+ */
+const CELDA_TARJETA = 'py-2.5 px-3 max-md:flex max-md:items-center max-md:justify-between max-md:gap-3 max-md:px-0 max-md:py-1 max-md:before:content-[attr(data-label)] max-md:before:text-xs max-md:before:text-muted-foreground'
+
 /** Canal con nombre corto; «Ambos» no se muestra para no sumar ruido. */
 function nombreCanal(canal: PrecioVolumen['canal'] | undefined): string | null {
   return canal === 'PUNTO' ? 'Punto' : canal === 'DOMICILIO' ? 'Domicilio' : null
@@ -545,8 +551,8 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                   <p className="text-sm text-muted-foreground text-center py-4">Sin rangos de volumen configurados</p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead>
+                    <table className="w-full text-sm max-md:block" data-testid={`tabla-rangos-${producto.id}`}>
+                      <thead className="max-md:hidden">
                         <tr className="border-b">
                           <th className="text-left py-2 px-3 font-medium text-muted-foreground">Cantidad mínima</th>
                           <th className="text-left py-2 px-3 font-medium text-muted-foreground">Cantidad máxima</th>
@@ -555,17 +561,19 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                           <th className="w-[100px] py-2 px-3"></th>
                         </tr>
                       </thead>
-                      <tbody>
+                      <tbody className="max-md:block">
                         {producto.precios.map((precio) => (
-                          <tr key={precio.id} className="border-b last:border-b-0 hover:bg-muted/50" data-precio-id={precio.id}>
-                            <td className="py-2.5 px-3">
-                              {precio.cantMin}
-                              {nombreCanal(precio.canal) && (
-                                <span data-testid={`canal-chip-${precio.id}`} className="ml-2 text-[10px] rounded-full border px-1.5 py-0.5 text-muted-foreground">{nombreCanal(precio.canal)}</span>
-                              )}
+                          <tr key={precio.id} className="border-b last:border-b-0 hover:bg-muted/50 max-md:block max-md:border max-md:rounded-lg max-md:p-3 max-md:mb-2 max-md:last:border-b" data-precio-id={precio.id}>
+                            <td data-label="Desde" className={CELDA_TARJETA}>
+                              <span>
+                                {precio.cantMin}
+                                {nombreCanal(precio.canal) && (
+                                  <span data-testid={`canal-chip-${precio.id}`} className="ml-2 text-[10px] rounded-full border px-1.5 py-0.5 text-muted-foreground">{nombreCanal(precio.canal)}</span>
+                                )}
+                              </span>
                             </td>
-                            <td className="py-2.5 px-3 text-muted-foreground">{precio.cantMax ?? '—'}</td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td data-label="Hasta" className={`${CELDA_TARJETA} text-muted-foreground`}>{precio.cantMax ?? '—'}</td>
+                            <td data-label="Precio" className={`${CELDA_TARJETA} text-right`}>
                               {editingId === precio.id ? (
                                 <div className="flex items-center gap-1 justify-end" data-testid={`price-edit-row-${precio.id}`} data-precio-id={precio.id}>
                                   <Input
@@ -597,7 +605,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                                 </button>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td data-label="Mínimo (alerta)" className={`${CELDA_TARJETA} text-right`}>
                               {editingMinimoId === precio.id ? (
                                 <div className="flex items-center gap-1 justify-end" data-testid={`minimo-edit-row-${precio.id}`}>
                                   <Input
@@ -629,7 +637,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                                 </button>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td className="py-2.5 px-3 text-right max-md:block max-md:px-0 max-md:pb-0 max-md:pt-2 max-md:text-left">
                               <Button size="sm" variant="ghost" data-testid={`tier-delete-${precio.id}`} onClick={() => deleteTier(precio)} className="text-red-600 hover:text-red-700 hover:bg-red-50">
                                 Desactivar
                               </Button>

@@ -13,6 +13,7 @@ import { desglosarCobros, detallarPorConfirmar, listarFiadosDelDia, listarGastos
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
 import { valorEntregadoPedidoCentavos, importesEntregaPedido } from '@/lib/valor-entregado-pedido'
+import { separarPorConfirmacion } from '@/lib/cierre-cobro-confirmado'
 
 type PagoMetodoMonto = { metodo: MetodoPago; monto: unknown }
 
@@ -159,7 +160,11 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
           pedido: { estadoEntrega: { notIn: [EstadoEntrega.CANCELADO, EstadoEntrega.ANULADO] } },
         },
         // #631: la fecha del pedido separa «ventas de hoy» de «fiados de días anteriores cobrados hoy».
-        select: { id: true, pedidoId: true, metodo: true, monto: true, pedido: { select: { fecha: true, numero: true } } },
+        // #1145: `recibidoPorId` (TEMPORAL-SIN-EMBARQUE #472) dice quién recibió el dinero
+        // físicamente. `null` = la oficina; con trabajador = se cobró en la calle y puede no
+        // haber llegado al cajón todavía. El modelo SÍ distingue oficina de reparto; antes
+        // el cierre no lo consultaba y sumaba todo como si ya estuviera en la caja.
+        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, pedido: { select: { fecha: true, numero: true } } },
       }),
       // #631: detalle de los REPORTADO de días anteriores (los más recientes; el total sigue siendo el agregado).
       prisma.pago.findMany({
@@ -198,6 +203,17 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       if (pg.metodo in cajaPorMetodo) cajaPorMetodo[pg.metodo] += Number(pg.monto)
     }
     const efectivo = cajaPorMetodo[MetodoPago.EFECTIVO]
+    // #1145: parte de ese efectivo que se cobró en la calle (el repartidor lo recibió)
+    // y por tanto puede no estar todavía en el cajón. NO se resta de la caja: restarlo
+    // afirmaría que no llegó, y tampoco lo sabemos. Lo que se hace es declararlo, para
+    // que el número de «debe haber» no se presente como exacto cuando no lo es.
+    let efectivoEnReparto = 0
+    for (const pg of pagosCapturadosHoy) {
+      if (pg.metodo === MetodoPago.EFECTIVO && pg.recibidoPorId) {
+        efectivoEnReparto += Math.round(Number(pg.monto) * 100)
+      }
+    }
+    efectivoEnReparto /= 100
     const transferencia = cajaPorMetodo[MetodoPago.TRANSFERENCIA]
     const nequi = cajaPorMetodo[MetodoPago.NEQUI]
     const daviplata = cajaPorMetodo[MetodoPago.DAVIPLATA]
@@ -235,7 +251,19 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     // #601/#745: caja física y medios bancarios reciben dinero nuevo; BONO no es digital.
     const cobroCarteraEfectivo = abonos.totalEfectivo
     const cobroEfectivoHoy = efectivo + cobroCarteraEfectivo
+    // #1142: `cobroVentasHoy` incluye los pagos digitales que nacen `REPORTADO` y
+    // que nadie ha cruzado aún contra el extracto. Presentarlos como dinero del
+    // día hace que la pantalla afirme «llegó a la cuenta» de un cobro que ella
+    // misma marca como pendiente. Se separa lo confirmado de lo que no lo está:
+    // la cifra confirmada es la que se puede llamar «cobrado»; el resto se
+    // informa aparte y NUNCA se suma a ella.
+    // Ojo: los métodos nacen `CONFIRMADO` o `REPORTADO` según
+    // `METODOS_REQUIEREN_CONFIRMACION` (ADR-PAGO-REPORTADO-CONFIRMADO-001 §2),
+    // así que aquí no se asume nada por el método: se lee el estado real.
     const cobroDigitalHoy = (cobroVentasHoy - efectivo) + (cobroCartera - cobroCarteraEfectivo)
+    const { confirmado: cobroConfirmadoHoy, porConfirmar: cobroPorConfirmarHoy } = separarPorConfirmacion(
+      pagosCapturadosHoy.map((pg) => ({ metodo: pg.metodo, monto: pg.monto, confirmacion: pg.confirmacion })),
+    )
 
     // ADR-PAGO-REPORTADO-CONFIRMADO-001 §6: desglose INFORMATIVO de pagos aún
     // REPORTADO capturados HOY (incluye BONO informativo). No altera netoCaja:
@@ -348,6 +376,12 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         cobroCarteraEfectivo,
         cobroEfectivoHoy,
         cobroDigitalHoy,
+        // #1142: lo que se puede llamar «cobrado» (verificado) y lo que sigue sin
+        // verificar. `cobroVentasHoy` se conserva por compatibilidad con el
+        // histórico y el reporte impreso, pero la UI ya no lo presenta como
+        // dinero recibido.
+        cobroConfirmadoHoy,
+        cobroPorConfirmarHoy,
         abonosIndependientes: abonos.abonosIndependientes,
         ajustesDeCobros: abonos.ajustesDeCobros,
         fiado,
@@ -369,6 +403,10 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
 
         // Métodos de pago
         efectivo,
+        // #1145: parte del efectivo cobrado que el repartidor recibió en la calle y que
+        // puede no estar todavía en el cajón. Se publica para no presentar «debe haber»
+        // como exacto. `null` nunca: 0 significa «todo se cobró en oficina».
+        efectivoEnReparto,
         transferencia,
         nequi,
         daviplata,

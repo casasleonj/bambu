@@ -30,6 +30,7 @@ export async function leerFiadoAlCorte(db: Db, corte: Date, where: Prisma.Pedido
     reduccionesComerciales: { where: { estado: 'APLICADA' }, select: { resueltoAt: true, totalAntes: true, totalDespues: true } },
     correccionesPrecio: { where: { estado: 'APLICADA' }, select: { resueltoAt: true, totalAntes: true, totalDespues: true } },
     ajustesCantidad: { select: { id: true } },
+    fiadoTraslado: { select: { createdAt: true } },
   } })
   if (pedidos.length === 0) return []
   const ids = pedidos.map(p => p.id)
@@ -64,6 +65,7 @@ export async function leerFiadoAlCorte(db: Db, corte: Date, where: Prisma.Pedido
       pagos: p.pagos.map(g => ({ fecha: g.ocurridoAt ?? g.createdAt, centavos: centavos(g.monto) })),
       reversiones: reversionesDe.get(p.id) ?? [],
       tieneAjusteDeCantidad: p.ajustesCantidad.length > 0,
+      trasladadoAt: p.fiadoTraslado?.createdAt ?? null,
     }
     return calcularFiadoAlCorte(entrada, corte)
   })

@@ -53,6 +53,17 @@ export interface CierreData {
   cobroEfectivoHoy?: number
   /** #601: dinero que llegó por Nequi, transferencia, Daviplata o bono (no está en la caja). */
   cobroDigitalHoy?: number
+  /**
+   * #1142: parte de `cobroVentasHoy` que está `CONFIRMADO` — dinero que el
+   * sistema puede afirmar que entró. Es la única cifra que se muestra como
+   * «cobrado». Ausente en cierres guardados antes de este cambio.
+   */
+  cobroConfirmadoHoy?: number
+  /**
+   * #1142: parte de `cobroVentasHoy` que sigue `REPORTADO`/`DISCREPANTE` — se
+   * informa aparte y nunca se suma al confirmado.
+   */
+  cobroPorConfirmarHoy?: number
   /** #601: guardado al cerrar (cierres nuevos). Los cierres anteriores no lo tienen. */
   efectivoEsperado?: number
   abonosIndependientes?: number
@@ -90,6 +101,9 @@ export interface CierreData {
 
   // Métodos
   efectivo: number
+  /** #1145: parte de `efectivo` que el repartidor recibió en la calle; puede no estar en el
+   *  cajón. Ausente en cierres guardados antes del cambio — no se asume 0. */
+  efectivoEnReparto?: number
   transferencia: number
   nequi: number
   daviplata: number

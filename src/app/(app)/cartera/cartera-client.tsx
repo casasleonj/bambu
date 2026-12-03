@@ -133,9 +133,20 @@ export default function CarteraClient() {
   return (
     <div className="p-4 space-y-4" data-testid="cartera-page">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h1 className="text-xl font-semibold">Cartera — Abonos</h1>
+        <div>
+          {/* #1146: el menú decía «Cartera» y la pantalla mostraba solo abonos. «Cartera»
+              suena a lo que nos deben (saldo) pero aquí se ve lo que ya entró (flujo).
+              El título ahora dice qué es esta pantalla y aclara dónde está la otra cifra. */}
+          <h1 className="text-xl font-semibold">Cartera — Cobros recibidos</h1>
+          <p className="mt-0.5 text-xs text-gray-500" data-testid="cartera-que-es">
+            Aquí ves los <b>pagos que ya entraron</b> de deudas de días anteriores. No es lo que te deben hoy.
+          </p>
+        </div>
         <div className="text-sm text-gray-600">
-          Total neto (filtro actual): <b>{formatCurrency(totalNeto)}</b>
+          {/* #1146: «Total neto» no decía de qué. Es cartera recuperada: dinero que
+              entró en el filtro actual por deudas de días anteriores. */}
+          Recuperado en el filtro: <b>{formatCurrency(totalNeto)}</b>
+          <span className="ml-1 text-xs text-gray-400">(dinero que ya entró)</span>
         </div>
       </div>
 

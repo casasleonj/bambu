@@ -81,11 +81,14 @@ interface Props {
   efectivoEsperado: number
   onChange: (data: { arqueo: ArqueoData; totalContado: number; diferencia: number }) => void
   onClose?: () => void
+  onConfirm?: () => void
+  onEdit?: () => void
+  initialArqueo?: ArqueoData
 }
 
-export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }: Props) {
+export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onConfirm, onEdit, initialArqueo }: Props) {
   const [open, setOpen] = useState(false)
-  const [cantidades, setCantidades] = useState<Record<number, number>>({})
+  const [cantidades, setCantidades] = useState<Record<number, number>>(initialArqueo ?? {})
   const [showResetConfirm, setShowResetConfirm] = useState(false)
 
   const totalContado = DENOMINACIONES.reduce((sum, d) => {
@@ -105,6 +108,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }, [emitChange])
 
   const handleChange = (valor: number, cantidad: string) => {
+    onEdit?.()
     setCantidades(prev => ({
       ...prev,
       [valor]: Math.max(0, parseInt(cantidad) || 0)
@@ -112,6 +116,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }
 
   const handleIncrement = (valor: number) => {
+    onEdit?.()
     setCantidades(prev => ({
       ...prev,
       [valor]: (prev[valor] || 0) + 1
@@ -119,6 +124,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }
 
   const handleDecrement = (valor: number) => {
+    onEdit?.()
     setCantidades(prev => ({
       ...prev,
       [valor]: Math.max(0, (prev[valor] || 0) - 1)
@@ -126,6 +132,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
   }
 
   const handleReset = () => {
+    onEdit?.()
     setCantidades({})
     setShowResetConfirm(false)
   }
@@ -221,12 +228,12 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
                 const subtotalColor = isActive ? (BILLETE_SUBTOTAL_COLORS[d.valor] || 'text-gray-900') : 'text-gray-300'
 
                 return (
-                  <div key={d.valor} className={`flex items-center gap-3 py-2.5 px-3 rounded-lg border transition-colors ${rowBg} ${isActive ? 'border-current' : 'border-transparent'}`}>
+                  <div key={d.valor} className={`flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 py-2.5 px-3 rounded-lg border transition-colors ${rowBg} ${isActive ? 'border-current' : 'border-transparent'}`}>
                     {/* SVG */}
-                    <div className="w-[80px] shrink-0">{BillComp ? <BillComp /> : <span className="text-xs text-muted-foreground">{d.label}</span>}</div>
+                    <div className="w-14 sm:w-[80px] shrink-0 [&>div]:max-w-full">{BillComp ? <BillComp /> : <span className="text-xs text-muted-foreground">{d.label}</span>}<span className="block sm:hidden text-xs text-center mt-1">{d.label}</span></div>
 
                     {/* Label */}
-                    <span className="text-sm text-muted-foreground shrink-0 w-20">{d.label}</span>
+                    <span className="hidden sm:block text-sm text-muted-foreground shrink-0 w-20">{d.label}</span>
 
                     {/* Controls */}
                     <div className="flex items-center gap-1">
@@ -243,10 +250,11 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
                         type="number"
                         inputMode="numeric"
                         pattern="[0-9]*"
+                        aria-label={`Cantidad de ${d.label}`}
                         min="0"
                         value={cantidad || ''}
                         onChange={(e) => handleChange(d.valor, e.target.value)}
-                        className="w-14 text-center border rounded-md px-1 py-1 text-sm font-semibold bg-white"
+                        className="w-10 sm:w-14 text-center border rounded-md px-1 py-1 text-sm font-semibold bg-white"
                         placeholder="0"
                       />
                       <button
@@ -261,7 +269,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
                     </div>
 
                     {/* Subtotal */}
-                    <span className={`text-sm font-bold ml-auto tabular-nums ${subtotalColor}`}>
+                    <span className={`text-sm font-bold ml-auto tabular-nums shrink-0 ${subtotalColor}`}>
                       {isActive ? `$${subtotal.toLocaleString()}` : '—'}
                     </span>
                   </div>
@@ -286,7 +294,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
                 const isActive = cantidad > 0
 
                 return (
-                  <div key={d.valor} className={`flex items-center gap-3 py-2 px-3 rounded-lg border transition-colors ${isActive ? 'bg-amber-50 border-amber-200' : 'bg-gray-50 border-transparent'}`}>
+                  <div key={d.valor} className={`flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 py-2 px-3 rounded-lg border transition-colors ${isActive ? 'bg-amber-50 border-amber-200' : 'bg-gray-50 border-transparent'}`}>
                     {/* Coin icon */}
                     <MonedaIcon valor={d.valor} />
 
@@ -308,10 +316,11 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
                         type="number"
                         inputMode="numeric"
                         pattern="[0-9]*"
+                        aria-label={`Cantidad de ${d.label}`}
                         min="0"
                         value={cantidad || ''}
                         onChange={(e) => handleChange(d.valor, e.target.value)}
-                        className="w-14 text-center border rounded-md px-1 py-1 text-sm font-semibold bg-white"
+                        className="w-10 sm:w-14 text-center border rounded-md px-1 py-1 text-sm font-semibold bg-white"
                         placeholder="0"
                       />
                       <button
@@ -326,7 +335,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
                     </div>
 
                     {/* Subtotal */}
-                    <span className={`text-sm font-bold ml-auto tabular-nums ${isActive ? 'text-amber-700' : 'text-gray-300'}`}>
+                    <span className={`text-sm font-bold ml-auto tabular-nums shrink-0 ${isActive ? 'text-amber-700' : 'text-gray-300'}`}>
                       {isActive ? `$${subtotal.toLocaleString()}` : '—'}
                     </span>
                   </div>
@@ -360,7 +369,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose }:
             onClick={() => {
               // Emit final data explicitly before closing to avoid race condition
               onChange({ arqueo: cantidades, totalContado, diferencia })
-              onClose?.()
+              onConfirm?.()
               setOpen(false)
             }}
             className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-semibold text-base transition shadow-lg"
