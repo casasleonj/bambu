@@ -47,11 +47,17 @@ function Ficha({ texto, valor, tono, destino, ayuda }: {
   )
 }
 
-export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivoPagos, cobroCarteraEfectivo, totalGastos, comisiones, salarios, pagosDigitales }: {
+export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivoPagos, cobroCarteraEfectivo, totalGastos, comisiones, salarios, pagosDigitales, pagosDigitalesSinConfirmar }: {
   baseDia: number; sinBase?: boolean; pie?: ReactNode; efectivoPagos: number; cobroCarteraEfectivo: number;
   totalGastos: number; comisiones: number; salarios: number; pagosDigitales: number;
+  /** #1142: parte de `pagosDigitales` que sigue `REPORTADO`; no se puede afirmar que llegó. */
+  pagosDigitalesSinConfirmar?: number;
 }) {
   const debeHaber = efectivoEsperadoDelCierre({ baseDia, efectivoPagos, cobroCarteraEfectivo, totalGastos, comisiones, salarios })
+  // #1142: la frase afirmaba «ese dinero llegó a la cuenta» de cobros que nadie
+  // había verificado. Se separa lo que sí entró de lo que solo está reportado.
+  const digitalVerificado = pagosDigitales - (pagosDigitalesSinConfirmar ?? 0)
+  const hayDigitalSinConfirmar = (pagosDigitalesSinConfirmar ?? 0) > 0
   return (
     <section aria-labelledby="cierre-debe-haber" data-testid="cierre-efectivo-esperado"
       className="rounded-2xl border-2 border-blue-600 bg-gradient-to-br from-blue-50 to-white p-4">
@@ -74,7 +80,21 @@ export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivo
       {pie}
       {pagosDigitales > 0 && (
         <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-600" data-testid="cierre-pagos-digitales">
-          Además entraron {formatCurrency(pagosDigitales)} por Nequi, transferencia u otros medios. Ese dinero llegó a la cuenta, no a la caja: no cuenta para el conteo del efectivo.
+          {hayDigitalSinConfirmar ? (
+            <>
+              Además se reportaron {formatCurrency(pagosDigitales)} por Nequi, transferencia u otros medios.{' '}
+              {digitalVerificado > 0 && (
+                <>De esos, {formatCurrency(digitalVerificado)} ya están verificados y sí entraron a la cuenta. </>
+              )}
+              <strong className="font-semibold text-amber-800">
+                {formatCurrency(pagosDigitalesSinConfirmar ?? 0)} siguen sin verificar:
+              </strong>{' '}
+              alguien dijo que pagó pero todavía no se cruzó contra el extracto, así que no se pueden contar como recibidos.
+              En cualquier caso, nada de esto está en la caja: no cuenta para el conteo del efectivo.
+            </>
+          ) : (
+            <>Además entraron {formatCurrency(pagosDigitales)} por Nequi, transferencia u otros medios, ya verificados. Ese dinero está en la cuenta, no en la caja: no cuenta para el conteo del efectivo.</>
+          )}
         </p>
       )}
     </section>

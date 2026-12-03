@@ -21,6 +21,15 @@ export function CierreKpiGrid({ data, onReintentarFiado }: { data: CierreData | 
   if (!data) return null
   const d = data.desgloseCobros
   const cobrado = data.cobroVentasHoy + data.cobroCartera
+  // #1142: lo que se muestra como «cobrado» es SOLO lo verificado. Lo reportado
+  // sin verificar se informa al lado y no se suma: un Nequi pendiente no es
+  // dinero recibido, y presentarlo junto al efectivo hacía que la pantalla
+  // afirmara «llegó a la cuenta» de un cobro que ella misma marca pendiente.
+  // En cierres guardados antes de #1142 no existe el desglose: se conserva la
+  // cifra vieja para no reescribir el histórico (y se advierte).
+  const tieneSeparacion = data.cobroConfirmadoHoy !== undefined
+  const cobradoVerificado = tieneSeparacion ? data.cobroConfirmadoHoy! + data.cobroCartera : cobrado
+  const cobradoPendiente = tieneSeparacion ? (data.cobroPorConfirmarHoy ?? 0) : 0
   const pctEfectivo = d && d.total > 0 ? Math.round((d.efectivo / d.total) * 100) : null
   const fiados = data.fiadosDelDia
   const totalFiado = fiados ? fiados.reduce((t, f) => t + f.saldo, 0) : data.fiado
@@ -29,17 +38,27 @@ export function CierreKpiGrid({ data, onReintentarFiado }: { data: CierreData | 
       <div data-testid="cierre-kpi-ventas" className="rounded-xl border border-violet-200 bg-violet-50 p-3 min-w-0">
         <div className="flex items-center text-xs font-semibold text-slate-600">
           Ventas del día
-          <AyudaTermino texto={data.valorComercialPedidosDelDia === undefined ? 'Importe conservado por el cierre histórico con la definición que tenía al guardarse. No se recalcula con las reglas nuevas.' : 'Valor de lo entregado en los pedidos de esta fecha, sin anulados y con el ajuste de notas de crédito de pedidos anteriores. Lo que falta entregar no se suma como entregado. Se agrupa por fecha del pedido; las unidades, por fecha de entrega. El cumplimiento se consulta en su estado actual.'} />
+          <AyudaTermino texto={data.valorComercialPedidosDelDia === undefined ? 'Importe conservado por el cierre histórico con la definición que tenía al guardarse. No se recalcula con las reglas nuevas.' : 'Valor de lo que se entregó en los pedidos de esta fecha, sin anulados y con el ajuste de notas de crédito de pedidos anteriores. Lo que falta entregar no se suma. Se agrupa por fecha del pedido; las unidades, por fecha de entrega. Ojo: no es lo mismo que «Cobrado hoy» — aquí se mide lo entregado, no el dinero que entró; un pedido entregado hoy puede cobrarse mañana, y un pedido de ayer puede cobrarse hoy.'} />
         </div>
         <div className="text-2xl font-extrabold tabular-nums text-violet-800">{formatMoney(data.totalVentas)}</div>
         <p className="text-[11px] text-slate-500">{data.valorComercialPedidosDelDia === undefined ? 'Pedidos de esta fecha, sin anulados.' : 'Lo entregado de los pedidos de esta fecha.'}</p>
+        <p className="mt-0.5 text-[11px] font-medium text-violet-700" data-testid="cierre-kpi-ventas-aclaracion">
+          Es valor entregado, no dinero recibido.
+        </p>
       </div>
       <div data-testid="cierre-kpi-cobros" className="rounded-xl border border-blue-200 bg-blue-50 p-3 min-w-0">
         <div className="flex items-center text-xs font-semibold text-slate-600">
           Cobrado hoy
-          <AyudaTermino texto="Todo lo que entró hoy (efectivo y digital), por pedidos de hoy o de días anteriores. Un mismo cobro no se suma dos veces." />
+          <AyudaTermino texto={tieneSeparacion
+            ? 'Solo el dinero ya verificado: efectivo en caja y medios digitales que alguien cruzó contra el extracto. Lo que aún está por confirmar se muestra aparte y no se suma aquí.'
+            : 'Todo lo que entró hoy (efectivo y digital), por pedidos de hoy o de días anteriores. Un mismo cobro no se suma dos veces.'} />
         </div>
-        <div className="text-2xl font-extrabold tabular-nums text-blue-800">{formatMoney(cobrado)}</div>
+        <div className="text-2xl font-extrabold tabular-nums text-blue-800">{formatMoney(cobradoVerificado)}</div>
+        {cobradoPendiente > 0 ? (
+          <p className="mt-0.5 text-[11px] font-semibold text-amber-700" data-testid="cierre-kpi-por-confirmar">
+            + {formatMoney(cobradoPendiente)} reportados, sin verificar
+          </p>
+        ) : null}
         {pctEfectivo !== null ? (
           <>
             <div className="my-1.5 flex h-2 overflow-hidden rounded-full bg-slate-200" role="img" aria-label={`${pctEfectivo}% efectivo y ${100 - pctEfectivo}% digital`}>
