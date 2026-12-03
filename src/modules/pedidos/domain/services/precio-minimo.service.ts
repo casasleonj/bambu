@@ -57,3 +57,14 @@ export function encontrarViolacionesPrecioMinimo(
   }
   return violaciones
 }
+
+/** Error de dominio: el pedido trae al menos una línea por debajo del mínimo de su tramo. */
+export class PrecioBajoMinimoError extends Error {
+  readonly violaciones: VioladorPrecioMinimo[]
+
+  constructor(violaciones: VioladorPrecioMinimo[]) {
+    super(CODIGO_PRECIO_BAJO_MINIMO)
+    this.name = 'PrecioBajoMinimoError'
+    this.violaciones = violaciones
+  }
+}
