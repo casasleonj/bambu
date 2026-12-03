@@ -179,23 +179,6 @@ export async function leerVentasEntregadasDiaPorPedido(
     cantidades.set(l.pedidoId, porProducto)
   }
   const ids = [...cantidades.keys()]
-
-  // #1144: un pedido marcado ENTREGADO sin unidades registradas (dato anterior a que
-  // se guardaran las cantidades por entrega) no aparece en `detalle`, así que se perdía
-  // su venta: el Dashboard lo contaba en cero y el cierre, al pasar a esta fuente, ponía
-  // «Ventas del día: $0» sobre un pedido entregado de $20.000. Si su entrega ocurrió en
-  // el rango, vale su importe comercial: no hay desglose que repartir entre días, pero
-  // la venta existió. Se añaden solo los que el usuario/fecha confirma como entregados.
-  const sinDetalle = await db.pedido.findMany({
-    where: {
-      estadoEntrega: 'ENTREGADO',
-      id: { notIn: ids.length ? ids : ['—'] },
-      fecha: { gte: rango.start, lt: rango.end },
-    },
-    select: { id: true },
-  })
-  for (const p of sinDetalle) ids.push(p.id)
-
   const pedidos = ids.length ? await db.pedido.findMany({
     where: { id: { in: ids }, estadoEntrega: { notIn: ['ANULADO', 'CANCELADO'] } },
     select: {
@@ -212,12 +195,8 @@ export async function leerVentasEntregadasDiaPorPedido(
       PACA_AGUA: fisico.agua, PACA_HIELO: fisico.hielo,
       BOTELLON: fisico.botellon, BOLSA_AGUA: fisico.bolsaAgua, BOLSA_HIELO: fisico.bolsaHielo,
     }
-    // #1144: `sinDeclarar` = pedido ENTREGADO del rango sin unidades registradas. No hay
-    // desglose que repartir, pero su importe comercial consta como entregado.
-    const sinDeclarar = p.estadoEntrega === 'ENTREGADO' && !delDia && !conEntregasAnteriores.has(p.id) &&
-      Object.values(acumulado).every(cantidad => cantidad === 0)
-    const completo = sinDeclarar || (p.estadoEntrega === 'ENTREGADO' && !conEntregasAnteriores.has(p.id) &&
-      Object.entries(acumulado).every(([producto, cantidad]) => cantidad === (delDia?.get(producto) ?? 0)))
+    const completo = p.estadoEntrega === 'ENTREGADO' && !conEntregasAnteriores.has(p.id) &&
+      Object.entries(acumulado).every(([producto, cantidad]) => cantidad === (delDia?.get(producto) ?? 0))
     return { ...p, totalCompleto: completo ? Number(p.total) : undefined }
   })
   return { unidades, conEntregasAnteriores, ...valorarEntregasDiaPorPedido(detalle, conPrecio) }
