@@ -232,18 +232,40 @@ export function ResumenConsulta({
                       {textoEntregadas(fila.entregadas)}
                     </strong>
                   </div>
-                  <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 text-slate-600">
-                    <span className="tabular-nums">
-                      de {fila.porGestionar} por gestionar{fila.ajusteTexto ? ` · ${fila.ajusteTexto}` : ""}
-                    </span>
-                    <strong
-                      className={`tabular-nums ${fila.faltan === 0 ? "text-green-700" : "text-slate-800"}`}
-                      data-testid={`faltan-${p.producto}`}
-                    >
-                      faltan {fila.faltan}
-                    </strong>
-                  </div>
-                  <p className="mt-1 text-slate-600 tabular-nums">{fila.origen}</p>
+                  {/* #1034: resta vertical legible. Cada línea con su signo, para que se
+                      pueda comprobar a mano sin saber cómo funciona el programa. */}
+                  <dl className="mt-1.5 space-y-0.5 tabular-nums" data-testid={`resta-${p.producto}`}>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-600">Lo que pidieron para hoy</dt>
+                      <dd className="font-semibold text-slate-800">{fila.demanda}</dd>
+                    </div>
+                    {fila.ajustes !== 0 && (
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-slate-600">
+                          {fila.ajusteEtiqueta === "Añadido" ? "Se añadió después" : "Se canceló o se redujo"}
+                        </dt>
+                        <dd className={`font-semibold ${fila.ajustes < 0 ? "text-amber-700" : "text-slate-800"}`}>
+                          {fila.ajustes < 0 ? `−${-fila.ajustes}` : `+${fila.ajustes}`}
+                        </dd>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-600">Ya se entregó</dt>
+                      <dd className="font-semibold text-slate-800">−{fila.entregadas}</dd>
+                    </div>
+                    <div className="flex justify-between gap-2 border-t border-blue-200 pt-0.5 font-bold">
+                      <dt className="text-slate-700">Falta por entregar</dt>
+                      <dd
+                        className={fila.faltan === 0 ? "text-green-700" : "text-slate-900"}
+                        data-testid={`faltan-${p.producto}`}
+                      >
+                        {fila.faltan}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="mt-1 text-slate-600 tabular-nums" data-testid={`origen-${p.producto}`}>
+                    Entregado de: {fila.origen}
+                  </p>
                   {fila.grupos.length > 0 && (
                     <details className="mt-1">
                       <summary className="flex min-h-8 cursor-pointer items-center text-xs font-semibold text-blue-700">
