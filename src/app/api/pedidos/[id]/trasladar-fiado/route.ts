@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger'
 import { prisma } from '@/lib/prisma'
 import { executeInternalFiadoTransfer, fiadoTrasladoActivado } from '@/lib/fiado-traslado-prisma'
 import { respuestaDeErrorTraslado } from '@/lib/fiado-traslado-http'
+import { CATEGORIAS_TRASLADO, componerMotivo, requiereSegundaAprobacion } from '@/lib/fiado-traslado-motivo'
 import { AbrirCasoFiadoNoCobradoUseCase, AbrirCasoFiadoError } from '@/modules/embarques/application/use-cases/AbrirCasoFiadoNoCobradoUseCase'
 
 /**
@@ -16,7 +17,8 @@ import { AbrirCasoFiadoNoCobradoUseCase, AbrirCasoFiadoError } from '@/modules/e
  */
 const Cuerpo = z.object({
   workerId: z.string().min(1).max(64),
-  reason: z.string().trim().min(1).max(4000),
+  category: z.enum(CATEGORIAS_TRASLADO),
+  detail: z.string().trim().max(3900).optional(),
   key: z.string().trim().min(1).max(256),
   version: z.string().min(1).max(64),
 }).strict()
@@ -40,11 +42,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (cerrado) return apiError(cerrado.message, cerrado.status, { code: cerrado.code })
   }
 
+  const reason = componerMotivo(cuerpo.data.category, cuerpo.data.detail)
+  if (!reason) return apiError('Describe el motivo cuando eliges «Otro».', 400, { code: 'SOLICITUD_INVALIDA' })
+
   try {
+    // Segunda aprobación (D10): sin flujo de aprobación todavía, se bloquea antes de abrir ningún caso.
+    const responsable = await prisma.trabajador.findUnique({ where: { id: cuerpo.data.workerId }, select: { rol: true, userId: true } })
+    if (responsable && requiereSegundaAprobacion(responsable, actorId)) {
+      return apiError('Este traslado necesita la aprobación de otro administrador y esa aprobación aún no está disponible. No se cambió nada.', 409, { code: 'SEGUNDA_APROBACION_REQUERIDA' })
+    }
     const caso = await new AbrirCasoFiadoNoCobradoUseCase().execute({ pedidoId, usuarioId: actorId })
     const resultado = await executeInternalFiadoTransfer(prisma, actorId, {
       pedidoId, caseId: caso.caso.id, workerId: cuerpo.data.workerId, actorId, authorizerId: actorId,
-      reason: cuerpo.data.reason, key: cuerpo.data.key, version: cuerpo.data.version,
+      reason, key: cuerpo.data.key, version: cuerpo.data.version,
     })
     return apiSuccess({ debtId: resultado.debtId, monto: resultado.amount / 100 })
   } catch (error) {
