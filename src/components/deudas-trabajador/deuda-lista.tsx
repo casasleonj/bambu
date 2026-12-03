@@ -18,6 +18,22 @@ function PedidoCelda({ item }: { item: DeudaItem }) {
   )
 }
 
+/** #865 F3c: de dónde viene la deuda. Solo si el servidor mandó el origen (roles administrativos). */
+function OrigenTraslado({ item }: { item: DeudaItem }) {
+  if (item.traslado === undefined) return null
+  if (item.traslado) {
+    const t = item.traslado
+    return (
+      <span className="mt-1 block text-xs text-gray-600" data-testid="deuda-origen">
+        Trasladada de fiado el {fechaCorta(t.fecha)} · la registró {t.registradoPor}, la autorizó {t.autorizadoPor}.
+        <span className="block">Motivo: {t.motivo}</span>
+      </span>
+    )
+  }
+  if (item.concepto !== 'Fiado no cobrado') return null
+  return <span className="mt-1 block text-xs text-gray-400" data-testid="deuda-origen">Sin origen registrado</span>
+}
+
 /**
  * Lista de deudas pendientes, solo lectura: tabla en pantallas anchas, tarjetas en móvil.
  * Los estados de carga y error viven aquí para que el detalle y Mi perfil se vean igual.
@@ -78,6 +94,7 @@ export function DeudaLista({
                 <td className="px-4 py-2.5">
                   {i.concepto}
                   {i.detalle && <span className="block text-xs text-gray-500">{i.detalle}</span>}
+                  <OrigenTraslado item={i} />
                 </td>
                 <td className="px-4 py-2.5"><PedidoCelda item={i} /></td>
                 <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{formatCurrency(i.total)}</td>
@@ -97,6 +114,7 @@ export function DeudaLista({
             </div>
             {i.detalle && <p className="text-xs text-gray-500">{i.detalle}</p>}
             <div className="text-sm"><PedidoCelda item={i} /></div>
+            <OrigenTraslado item={i} />
             <p className="text-xs text-gray-500">
               {fechaCorta(i.fecha)} · Total {formatCurrency(i.total)}
               {i.pendiente < i.total ? ` · Falta ${formatCurrency(i.pendiente)}` : ''}

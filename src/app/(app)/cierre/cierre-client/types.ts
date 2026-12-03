@@ -101,6 +101,9 @@ export interface CierreData {
 
   // Métodos
   efectivo: number
+  /** #1145: parte de `efectivo` que el repartidor recibió en la calle; puede no estar en el
+   *  cajón. Ausente en cierres guardados antes del cambio — no se asume 0. */
+  efectivoEnReparto?: number
   transferencia: number
   nequi: number
   daviplata: number

@@ -47,17 +47,25 @@ function Ficha({ texto, valor, tono, destino, ayuda }: {
   )
 }
 
-export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivoPagos, cobroCarteraEfectivo, totalGastos, comisiones, salarios, pagosDigitales, pagosDigitalesSinConfirmar }: {
+export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivoPagos, cobroCarteraEfectivo, totalGastos, comisiones, salarios, pagosDigitales, pagosDigitalesSinConfirmar, efectivoEnReparto }: {
   baseDia: number; sinBase?: boolean; pie?: ReactNode; efectivoPagos: number; cobroCarteraEfectivo: number;
   totalGastos: number; comisiones: number; salarios: number; pagosDigitales: number;
   /** #1142: parte de `pagosDigitales` que sigue `REPORTADO`; no se puede afirmar que llegó. */
   pagosDigitalesSinConfirmar?: number;
+  /** #1145: parte de `efectivoPagos` cobrada en la calle por un repartidor. Puede no estar
+   *  en el cajón. Ausente/undefined en cierres guardados antes del cambio → no se asume 0. */
+  efectivoEnReparto?: number;
 }) {
   const debeHaber = efectivoEsperadoDelCierre({ baseDia, efectivoPagos, cobroCarteraEfectivo, totalGastos, comisiones, salarios })
   // #1142: la frase afirmaba «ese dinero llegó a la cuenta» de cobros que nadie
   // había verificado. Se separa lo que sí entró de lo que solo está reportado.
   const digitalVerificado = pagosDigitales - (pagosDigitalesSinConfirmar ?? 0)
   const hayDigitalSinConfirmar = (pagosDigitalesSinConfirmar ?? 0) > 0
+  // #1145: si parte del efectivo se cobró en la calle, la cifra de «debe haber» no es
+  // exacta. El modelo lo sabe (`Pago.recibidoPorId`), así que se dice en pantalla en vez
+  // de presentar un número redondo que después no cuadra contra el cajón.
+  const hayEnReparto = (efectivoEnReparto ?? 0) > 0
+  const efectivoEnOficina = efectivoPagos - (efectivoEnReparto ?? 0)
   return (
     <section aria-labelledby="cierre-debe-haber" data-testid="cierre-efectivo-esperado"
       className="rounded-2xl border-2 border-blue-600 bg-gradient-to-br from-blue-50 to-white p-4">
@@ -75,6 +83,24 @@ export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivo
           {comisiones !== 0 && <Ficha texto="− Comisiones pagadas" valor={comisiones} tono="menos" destino="cierre-comisiones"
             ayuda="Solo lo que ya se le pagó en efectivo a repartidores y selladores. Lo pendiente no resta hasta que se pague." />}
           {salarios > 0 && <Ficha texto="− Salarios" valor={salarios} tono="menos" />}
+        </div>
+      )}
+      {/* #1145: el modelo sabe qué efectivo cobró un repartidor (`Pago.recibidoPorId`), y
+          ese dinero puede seguir en la calle. No se resta — restarlo afirmaría que no llegó
+          y tampoco lo sabemos — pero tampoco se calla: el número de arriba deja de ser
+          exacto, y quien cuenta la caja tiene que saberlo antes de buscar un faltante. */}
+      {!sinBase && hayEnReparto && (
+        <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900" data-testid="cierre-efectivo-en-reparto">
+          <p className="font-semibold">De ese efectivo, {formatCurrency(efectivoEnReparto ?? 0)} se cobró en la calle.</p>
+          <p className="mt-1">
+            Lo recibió un repartidor y puede no haber llegado todavía al cajón.
+            {efectivoEnOficina > 0 && <> En oficina hay registrados {formatCurrency(efectivoEnOficina)} de cobros en efectivo.</>}
+            {' '}La cifra de arriba los incluye a todos, así que si al contar la caja falta dinero,
+            primero hay que confirmar con el repartidor si ya lo entregó.
+          </p>
+          <p className="mt-1 text-amber-800">
+            Falta el dato de cuánto de ese dinero ya volvió a oficina.
+          </p>
         </div>
       )}
       {pie}
