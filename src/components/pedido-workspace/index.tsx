@@ -445,7 +445,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   const textoPrecioBajoMinimo = (() => {
     const v = violacionesMinimo[0]
     if (!v) return null
-    const nombre = PRODUCTO_INFO[v.codigo]?.nombre ?? v.codigo
+    const nombre = Object.values(PRODUCTO_INFO).find((p) => p.codigo === v.codigo)?.nombre ?? v.codigo
     const canal = v.canal === 'DOMICILIO' ? 'Domicilio' : 'Punto'
     return `Precio por debajo del mínimo: ${nombre}. El mínimo para ${canal} es $${v.minimo.toLocaleString('es-CO')} por unidad. Corrige el precio para guardar el pedido.`
   })()
