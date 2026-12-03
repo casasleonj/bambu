@@ -76,4 +76,34 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
     await expect(page.getByTestId('efectivo-debe-haber')).toContainText('15.000')
     await expect(page.getByText(/^Falta\s*\$\s*5\.000$/)).toBeVisible()
   })
+
+  test('billetes, controles y subtotales caben con cantidades altas', async ({ page, isMobile }, info) => {
+    await loginAs(page, 'admin')
+    await goto(page, `/cierre?fecha=${fechaA}`)
+    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    const fila = page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).locator('../..')
+    await fila.getByRole('spinbutton').fill('1234')
+    for (const width of isMobile ? [320, 390] : [1280]) {
+      await page.setViewportSize({ width, height: isMobile ? 844 : 960 })
+      await expect.poll(() => fila.evaluate(el => {
+        const imagen = el.querySelector('svg[role="img"]')?.getBoundingClientRect()
+        const controles = el.querySelector('input')?.parentElement?.getBoundingClientRect()
+        const subtotal = el.lastElementChild?.getBoundingClientRect()
+        const etiqueta = Array.from(el.children).find(n => n.tagName === 'SPAN' && n !== el.lastElementChild)?.getBoundingClientRect()
+        const limite = el.getBoundingClientRect()
+        return Boolean(imagen && controles && subtotal
+          && imagen.right <= controles.left + 1
+          && (!etiqueta?.width || imagen.right <= etiqueta.left + 1)
+          && subtotal.left >= limite.left && subtotal.right <= limite.right + 1
+          && el.scrollWidth <= el.clientWidth + 1)
+      })).toBe(true)
+      await page.screenshot({ path: info.outputPath(`modal-${width}.png`) })
+    }
+    await page.getByRole('button', { name: 'Reiniciar', exact: true }).click()
+    await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    await expect(fila.getByRole('spinbutton')).toHaveValue('1234')
+    await page.getByRole('button', { name: 'Reiniciar', exact: true }).click()
+    await page.getByRole('button', { name: 'Sí, reiniciar', exact: true }).click()
+    await expect(fila.getByRole('spinbutton')).toHaveValue('')
+  })
 })
