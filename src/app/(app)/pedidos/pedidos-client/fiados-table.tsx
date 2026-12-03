@@ -11,6 +11,7 @@ import { PedidoDocumentLinks, type AccesoDocumentosPedido } from './pedido-docum
 import { useParametroConsulta } from './use-consulta-contexto'
 import { FiadosActoresDetalle } from './fiados-actores-detalle'
 import { coincideEntregadoPor, ENTREGO_SIN_IDENTIFICAR, opcionesEntregadoPor } from './fiados-actores-vista'
+import { TrasladarFiadoDialog } from './trasladar-fiado-dialog'
 import type { Pedido, Cliente } from './types'
 
 export function diasFiadoDesde(fecha: Date): number {
@@ -80,6 +81,7 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
   const clienteSolicitado = params.get('fiadosCliente') || params.get('clienteId')
   // #865: la conversión agregada a deuda de trabajador está desactivada hasta el traslado por pedido.
   const [avisoConvertir, setAvisoConvertir] = useState('')
+  const [trasladando, setTrasladando] = useState<Pedido | null>(null)
   const mostrarAviso = useCallback((el: HTMLDivElement | null) => { el?.scrollIntoView?.({ block: 'center' }) }, [])
   const puedeCobrar = userRole === 'ADMIN' || userRole === 'ASISTENTE'
 
@@ -117,6 +119,7 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
       <p className="text-sm font-medium">Pedido #{p.numero} · {new Date(p.fecha).toLocaleDateString('es-CO', { timeZone: 'America/Bogota' })}</p>
       <p className="text-sm text-gray-600">Fiado en consulta <MoneyDisplay value={p.corteOperativo?.fiado ?? importeFiadoVisible(p)} userRole={userRole} />{Boolean(p.corteOperativo?.sinClasificar) && <> · Por clasificar <MoneyDisplay value={p.corteOperativo!.sinClasificar} userRole={userRole} /></>} · Saldo del pedido <MoneyDisplay value={Number(p.saldo)} userRole={userRole} /> · Total <MoneyDisplay value={Number(p.total)} userRole={userRole} /></p>
       <p className="text-sm text-gray-600">Pagado <MoneyDisplay value={Number(p.totalPagado)} userRole={userRole} /> · {p.estadoEntrega === 'ENTREGADO' ? 'Entrega completa' : 'Entrega parcial'}</p>
+      {puedeCobrar && p.trasladoDisponible && p.versionTraslado && importeFiadoVisible(p) > 0 && <button type="button" className="mt-2 min-h-11 rounded-lg border border-red-300 px-3 text-sm text-red-700" onClick={() => setTrasladando(p)}>Trasladar a trabajador</button>}
       <FiadosActoresDetalle p={p} userRole={userRole ?? undefined} />
       <PedidoDocumentLinks pedidoId={p.id} numero={p.numero} facturaId={p.factura?.id} facturaNumero={p.factura?.numero}
         userRole={userRole} onOpenPedido={onOpenPedido} onOpenFactura={onOpenFactura} />
@@ -134,6 +137,8 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
     </div>}
   </div>
   return <section className="space-y-4" aria-label="Consulta de Fiados">
+    {trasladando && <TrasladarFiadoDialog pedido={trasladando} monto={importeFiadoVisible(trasladando)} userRole={userRole}
+      onClose={() => setTrasladando(null)} onCambio={() => onPedidosChange?.()} />}
     <div className="rounded-xl border border-red-200 bg-red-50 p-4"><h2 className="text-lg font-bold text-red-900">Control de Fiados</h2>
       <p className="mt-1 text-sm text-red-800">Consulta lo entregado y pendiente de pago, agrupado por cliente. Incluye entregas parciales; la mercancía pendiente de entrega no se cobra aquí.</p>
       <p className="mt-1 text-sm text-red-700">Todas las fechas por defecto. Este período es independiente del filtro de Pedidos.</p>

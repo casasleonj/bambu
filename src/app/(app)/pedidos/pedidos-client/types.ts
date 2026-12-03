@@ -105,6 +105,9 @@ export interface Pedido {
   totalPagado: number
   total: number
   exigible?: number
+  /** #865 F3b: solo en `scope=fiados` para ADMIN/ASISTENTE: versión del pedido para trasladar e interruptor. */
+  versionTraslado?: string | null
+  trasladoDisponible?: boolean
   corteOperativo?: { fiado: number; pendiente: number; sinClasificar: number; exigible: number } | null
   saldo: number
   /** #932: deuda exigible actual de OTROS pedidos del mismo titular. */

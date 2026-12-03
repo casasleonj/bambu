@@ -31,7 +31,10 @@ import { guardarUbicacionDestino, type ResultadoGuardarUbicacion } from '@/lib/g
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
 import { cargarEmbarquesLista, camposEmbarqueLista } from '@/lib/embarque-lista'
 import { gestionAdminSinEmbarqueActiva } from '@/lib/gestion-admin'
+import { fiadoTrasladoActivado } from '@/lib/fiado-traslado-prisma'
 import { EntregaOficinaError, ESTADO_HTTP_OFICINA } from '@/modules/pedidos/domain/services/entrega-oficina.errors'
+
+const puedeTrasladar = (rol?: string): boolean => rol === 'ADMIN' || rol === 'ASISTENTE'
 
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
@@ -224,6 +227,12 @@ export async function GET(request: NextRequest) {
         logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'No se pudieron leer los actores de fiados (#614)')
       }
     }
+    // #865 F3b: versión (updatedAt) que exige la ruta de traslado, e interruptor de activación. Solo Fiados.
+    const versiones = scopeFilter === 'fiados' && puedeTrasladar(session.user?.role)
+      ? new Map((await prisma.pedido.findMany({ where: whereDeuda, select: { id: true, updatedAt: true } }))
+          .map(v => [v.id, v.updatedAt.toISOString()]))
+      : null
+    const trasladoDisponible = versiones ? fiadoTrasladoActivado() : false
     const exigibles = deuda
       ? new Map([...deuda.porPedido].map(([id, d]) => [id, d.exigible]))
       : await leerExigibles(prisma, whereDeuda)
@@ -248,6 +257,7 @@ export async function GET(request: NextRequest) {
       return {
         ...p,
         exigible: exigibles.get(p.id) ?? 0,
+        ...(versiones ? { versionTraslado: versiones.get(p.id) ?? null, trasladoDisponible } : {}),
         ...(deuda ? { corteOperativo: deuda.porPedido.get(p.id) ?? null } : {}),
         ...(scoped ? { factura: facturaByPedido.get(p.id) ?? null } : {}),
         ...(scopeFilter === 'fiados' && puedeVerActoresFiados(session.user?.role) ? { actores: actores?.get(p.id) ?? null, ...(actoresError ? { actoresError: true } : {}) } : {}),
