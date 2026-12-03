@@ -13,6 +13,7 @@ import { FiadosActoresDetalle } from './fiados-actores-detalle'
 import { coincideEntregadoPor, ENTREGO_SIN_IDENTIFICAR, opcionesEntregadoPor } from './fiados-actores-vista'
 import { TrasladarFiadoDialog } from './trasladar-fiado-dialog'
 import { TrasladadosLista, useTrasladados } from './trasladados-lista'
+import { CobroSemanalLista, useCobroSemanal } from './cobro-semanal-lista'
 import type { Pedido, Cliente } from './types'
 
 export function diasFiadoDesde(fecha: Date): number {
@@ -85,9 +86,12 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
   const [trasladando, setTrasladando] = useState<Pedido | null>(null)
   const mostrarAviso = useCallback((el: HTMLDivElement | null) => { el?.scrollIntoView?.({ block: 'center' }) }, [])
   const puedeCobrar = userRole === 'ADMIN' || userRole === 'ASISTENTE'
-  const [vista, setVista] = useParametroConsulta<string>('fiadosVista', 'cobrar', ['cobrar', 'trasladados'])
+  const [vista, setVista] = useParametroConsulta<string>('fiadosVista', 'cobrar', ['cobrar', 'semanal', 'trasladados'])
+  const cobroSemanal = useCobroSemanal(puedeCobrar)
+  const verSemanal = puedeCobrar && vista === 'semanal'
   const trasladados = useTrasladados(puedeCobrar)
   const verTrasladados = puedeCobrar && vista === 'trasladados'
+  const verCobrar = !verSemanal && !verTrasladados
 
   const rows = useMemo(() => filasFiados(pedidos, periodo, entregadoPor), [pedidos, periodo, entregadoPor])
   // Opciones de todo el universo con deuda (no del filtrado) para poder cambiar de persona sin perderlas.
@@ -151,10 +155,11 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
         onClick={() => setPeriodo(p.key)}>{p.label}</button>)}</div>
     </div>
     {puedeCobrar && <div className="flex flex-wrap gap-2" role="group" aria-label="Vista de Fiados">
-      <button type="button" aria-pressed={!verTrasladados} className={`min-h-11 rounded-lg border px-3 text-sm ${!verTrasladados ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('cobrar')}>Por cobrar</button>
+      <button type="button" aria-pressed={verCobrar} className={`min-h-11 rounded-lg border px-3 text-sm ${verCobrar ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('cobrar')}>Por cobrar</button>
+      <button type="button" aria-pressed={verSemanal} className={`min-h-11 rounded-lg border px-3 text-sm ${verSemanal ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('semanal')}>Cobro semanal{cobroSemanal.items.length > 0 && ` · ${cobroSemanal.items.length}`}</button>
       <button type="button" aria-pressed={verTrasladados} className={`min-h-11 rounded-lg border px-3 text-sm ${verTrasladados ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('trasladados')}>Trasladados{trasladados.items.length > 0 && ` · ${trasladados.items.length}`}</button>
     </div>}
-    {verTrasladados ? <TrasladadosLista estado={trasladados} /> : <>
+    {verSemanal ? <CobroSemanalLista estado={cobroSemanal} /> : verTrasladados ? <TrasladadosLista estado={trasladados} /> : <>
     {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
       <p>{pedidos.length ? 'No se pudo actualizar. Se conservan los datos anteriores.' : 'No se pudieron cargar los fiados. No podemos confirmar si hay deudas.'}</p>
       <button className="min-h-11 px-3 font-medium underline" onClick={onPedidosChange}>Reintentar</button>
