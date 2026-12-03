@@ -33,7 +33,10 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
       numero: `FAC-${randomUUID()}`, pedidoId: pedido.id, clienteId: cliente.id,
       subtotal: 20000, total: 20000, montoPagado: 10000, saldo: 10000, fecha: instante,
     } })
-    const pago = await prisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'EFECTIVO', monto: 5000, createdAt: instante } })
+    // #1142: un EFECTIVO nace CONFIRMADO (ADR-PAGO-REPORTADO-CONFIRMADO-001). Sin
+    // fijarlo, el default REPORTADO del schema lo cuenta como «sin verificar» y el
+    // fixture deja de representar un cobro real.
+    const pago = await prisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'EFECTIVO', monto: 5000, createdAt: instante, confirmacion: 'CONFIRMADO' } })
     const abono = { facturaId: factura.id, pedidoId: pedido.id, clienteId: cliente.id, monto: 5000, metodoPago: 'EFECTIVO', fecha: instante, createdAt: instante }
     await prisma.abono.create({ data: { ...abono, numero: 'AB-INDEPENDIENTE', origenCobro: legado ? null : 'INDEPENDIENTE' } })
     await prisma.abono.create({ data: { ...abono, numero: 'AB-ESPEJO', origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id } })
@@ -49,7 +52,11 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
     await loginAs(page, 'admin')
     await goto(page, `/cierre?fecha=${fecha}`)
     await expect(page.getByTestId('cierre-kpi-ventas')).toContainText('20.000')
+    // #1142: los dos $5.000 SÍ son dinero verificado — el pago en efectivo y el abono
+    // de cartera en efectivo. Siguen sumando 10.000 aquí; lo que cambió es que un pago
+    // REPORTADO ya no se suma. Con el fixture fiel a la app no hay nada por confirmar.
     await expect(page.getByTestId('cierre-kpi-cobros')).toContainText('10.000')
+    await expect(page.getByTestId('cierre-kpi-por-confirmar')).toHaveCount(0)
     await expect(page.getByTestId('cierre-efectivo-esperado')).toContainText('Empezó con $ 10.000')
     await expect(page.getByLabel('Efectivo con el que empezó el día', { exact: true })).toHaveCount(0) // #666: un solo lugar
     // #644: el campo manual «Salarios» ya no existe
@@ -99,7 +106,11 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
     expect(Number(guardado.netoCaja)).toBe(20000)
     expect(guardado.reporte).toMatchObject({ _version: '2.3', cobroVentasHoy: 5000, cobroCartera: 5000, salarios: 0, totalContado: 13000, netoCaja: 20000, efectivoEsperado: 20000, diferenciaArqueo: -7000, arqueo: { 10000: 1, 1000: 3 } })
     await page.reload()
+    // #1142: los dos $5.000 SÍ son dinero verificado — el pago en efectivo y el abono
+    // de cartera en efectivo. Siguen sumando 10.000 aquí; lo que cambió es que un pago
+    // REPORTADO ya no se suma. Con el fixture fiel a la app no hay nada por confirmar.
     await expect(page.getByTestId('cierre-kpi-cobros')).toContainText('10.000')
+    await expect(page.getByTestId('cierre-kpi-por-confirmar')).toHaveCount(0)
     await capturar(page, testInfo, 'registrado')
     expect(await prisma.cierreDia.count()).toBe(1)
     await goto(page, `/cierre/reporte?fecha=${fecha}`)
