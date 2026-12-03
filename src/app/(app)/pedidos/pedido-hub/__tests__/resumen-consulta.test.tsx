@@ -227,6 +227,31 @@ describe("ResumenConsulta · Operación de hoy (#853 Fase 2)", () => {
     expect(10 + 5 - 3).toBe(12);
   });
 
+  it("#1034: con filtro Anulado/Cancelado el $ 0 se explica en pantalla", () => {
+    movil(false);
+    const anulados = { ...dia, estadoEntrega: ["ANULADO", "CANCELADO"], registro: "anulados" } as FiltrosConsultaPedidos;
+    render(
+      <ResumenConsulta
+        resumen={conBalance({ importe: 0, pagado: 0, fiado: 0 })}
+        filtros={anulados}
+      />,
+    );
+    expect(screen.getByTestId("consulta-resumen-cero")).toHaveTextContent("no se cobraron");
+    expect(screen.getByTestId("consulta-resumen-cero")).toHaveTextContent("El $ 0 es correcto");
+  });
+
+  it("#1034: si el resumen tiene dinero, el aviso de cero NO aparece", () => {
+    movil(false);
+    const anulados = { ...dia, estadoEntrega: ["ANULADO"], registro: "anulados" } as FiltrosConsultaPedidos;
+    render(
+      <ResumenConsulta
+        resumen={conBalance({ importe: 45000, pagado: 20000, fiado: 5000 })}
+        filtros={anulados}
+      />,
+    );
+    expect(screen.queryByTestId("consulta-resumen-cero")).toBeNull();
+  });
+
   it("un origen sin entregas no aparece en la línea y nunca hay «0 de …»", () => {
     abrir();
     const hielo = screen.getByTestId("consulta-resumen-operacion-hoy").querySelector('[data-producto-hoy="PACA_HIELO"]')!;
