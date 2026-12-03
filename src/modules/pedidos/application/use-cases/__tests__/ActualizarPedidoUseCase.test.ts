@@ -95,7 +95,7 @@ function makeUseCase(pedido: Pedido) {
   ]
   void preciosResueltos
   const pricingPort: IPricingPort = {
-    loadPricingContext: vi.fn().mockResolvedValue({}),
+    loadPricingContext: vi.fn().mockResolvedValue({ tiersByCode: {}, productosByCode: {} }),
     // Precio vigente de hoy: 12000 (distinto del histórico 10000 del pedido de prueba).
     resolverPrecios: vi.fn().mockImplementation(async (items: Array<{ codigo: ProductCode; cantidad: number }>) =>
       items.map((i) => ({ producto: i.codigo, cantidad: i.cantidad, precio: 12000, subtotal: 12000 * i.cantidad, origen: 'base' })),
