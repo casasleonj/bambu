@@ -38,10 +38,13 @@ export function CierreKpiGrid({ data, onReintentarFiado }: { data: CierreData | 
       <div data-testid="cierre-kpi-ventas" className="rounded-xl border border-violet-200 bg-violet-50 p-3 min-w-0">
         <div className="flex items-center text-xs font-semibold text-slate-600">
           Ventas del día
-          <AyudaTermino texto={data.valorComercialPedidosDelDia === undefined ? 'Importe conservado por el cierre histórico con la definición que tenía al guardarse. No se recalcula con las reglas nuevas.' : 'Valor de lo entregado en los pedidos de esta fecha, sin anulados y con el ajuste de notas de crédito de pedidos anteriores. Lo que falta entregar no se suma como entregado. Se agrupa por fecha del pedido; las unidades, por fecha de entrega. El cumplimiento se consulta en su estado actual.'} />
+          <AyudaTermino texto={data.valorComercialPedidosDelDia === undefined ? 'Importe conservado por el cierre histórico con la definición que tenía al guardarse. No se recalcula con las reglas nuevas.' : 'Valor de lo que se entregó en los pedidos de esta fecha, sin anulados y con el ajuste de notas de crédito de pedidos anteriores. Lo que falta entregar no se suma. Se agrupa por fecha del pedido; las unidades, por fecha de entrega. Ojo: no es lo mismo que «Cobrado hoy» — aquí se mide lo entregado, no el dinero que entró; un pedido entregado hoy puede cobrarse mañana, y un pedido de ayer puede cobrarse hoy.'} />
         </div>
         <div className="text-2xl font-extrabold tabular-nums text-violet-800">{formatMoney(data.totalVentas)}</div>
         <p className="text-[11px] text-slate-500">{data.valorComercialPedidosDelDia === undefined ? 'Pedidos de esta fecha, sin anulados.' : 'Lo entregado de los pedidos de esta fecha.'}</p>
+        <p className="mt-0.5 text-[11px] font-medium text-violet-700" data-testid="cierre-kpi-ventas-aclaracion">
+          Es valor entregado, no dinero recibido.
+        </p>
       </div>
       <div data-testid="cierre-kpi-cobros" className="rounded-xl border border-blue-200 bg-blue-50 p-3 min-w-0">
         <div className="flex items-center text-xs font-semibold text-slate-600">
