@@ -98,15 +98,14 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;ma
   </div>
 </div>
 
-<h2>Alerta de revisión y caso de mínimo 0</h2>
+<h2>Caso de mínimo 0 y revisión del administrador</h2>
 <div class="estados">
   <div class="card">
-    <span class="tag t-err">BLOQUEO + ALERTA</span>
+    <span class="tag t-err">SOLO BLOQUEO</span>
     <div class="mock">
       <div class="alerta" role="alert"><b>Precio por debajo del mínimo</b>El mínimo para Domicilio es $2.300 por paca. Corrige el precio para guardar el pedido.</div>
-      <div class="alerta" style="background:#fef3c7;border-color:#fcd34d;color:#78350f"><b>Precio por debajo de tabla</b>Se registra para revisión del administrador.</div>
     </div>
-    <p class="muted">La alerta de tabla (<code>PRECIO_POR_DEBAJO_TABLA</code>) se mantiene como aviso de revisión. Hoy la genera el proceso de alertas, no en la pantalla; si se quiere que aparezca al instante, es decisión aparte.</p>
+    <p class="muted">Un solo aviso en pantalla. La alerta de tabla (<code>PRECIO_POR_DEBAJO_TABLA</code>) se sigue registrando para el administrador, no se muestra al cajero.</p>
   </div>
   <div class="card">
     <span class="tag t-ok">CLIENTE DUEÑO · MÍNIMO 0</span>
@@ -123,7 +122,7 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;ma
 <div class="card">
   <ul style="margin:0;padding-left:18px;font-size:13px">
     <li>El mensaje muestra la cifra del mínimo (aplicado).</li>
-    <li>Se mantiene la alerta <code>PRECIO_POR_DEBAJO_TABLA</code> además del bloqueo (mostrada arriba como aviso de revisión).</li>
+    <li>La alerta <code>PRECIO_POR_DEBAJO_TABLA</code> se mantiene para revisión del administrador. En pantalla solo se muestra el bloqueo (decisión del PO «Ok», 3-dic-2026).</li>
     <li>Tres clientes dueños (nombres fuera del repositorio) tienen mínimo 0 y no quedan bloqueados (mostrado arriba).</li>
   </ul>
 </div>
