@@ -76,7 +76,7 @@ export async function resolverPrecio(
     codigo, cantidad, canal, null, null,
     // La consulta ya eligió el tramo que cubre la cantidad: el dominio solo
     // necesita su precio, así que no se vuelve a filtrar por límites.
-    tier ? [{ cantMin: 0, cantMax: null, precio: Number(tier.precio) }] : [],
+    tier ? [{ cantMin: 0, cantMax: null, precio: Number(tier.precio), precioMinimo: tier.precioMinimo !== null ? Number(tier.precioMinimo) : null }] : [],
     producto
       ? {
           aplicaDomicilio: producto.aplicaDomicilio,
