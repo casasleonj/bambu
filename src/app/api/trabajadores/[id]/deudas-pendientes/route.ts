@@ -27,7 +27,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       // Mismo 403 exista o no el trabajador: no se confirma a quién pertenece cada id.
       if (!propio) return apiError('No tiene permisos para esta acción', 403)
     }
-    const deudas = (await obtenerDeudasPendientes(prisma, [id])).get(id)
+    const deudas = (await obtenerDeudasPendientes(prisma, [id], { conOrigen: Boolean(rol && VEN_TODAS.has(rol)) })).get(id)
     return apiSuccess({
       items: deudas?.items ?? [],
       totalPendiente: deudas?.totalPendiente ?? 0,

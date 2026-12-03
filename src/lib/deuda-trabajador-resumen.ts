@@ -18,8 +18,20 @@ export interface DeudaItem {
   concepto: string
   detalle: string
   pedido: { id: string; numero: number; cliente: string } | null
+  /**
+   * #865 F3c: cómo llegó esta deuda al trabajador. Solo lo piden ADMIN/ASISTENTE/CONTADOR.
+   * `undefined` = no se pidió (el trabajador viendo lo suyo); `null` = deuda sin traslado registrado.
+   */
+  traslado?: TrasladoOrigen | null
   total: number
   pendiente: number
+}
+
+export interface TrasladoOrigen {
+  fecha: string
+  motivo: string
+  registradoPor: string
+  autorizadoPor: string
 }
 
 export interface DeudasTrabajador {
@@ -41,6 +53,13 @@ interface DeudaFila {
     numero: number
     cliente: { nombre: string; apellido: string | null }
   } | null
+  /** Presente solo si se pidió el origen (`conOrigen`). */
+  fiadoTraslado?: {
+    createdAt: Date
+    motivo: string
+    actor: { nombre: string; apellido: string; username: string }
+    autorizador: { nombre: string; apellido: string; username: string }
+  } | null
 }
 
 interface DescuentoFila {
@@ -50,6 +69,9 @@ interface DescuentoFila {
   motivo: string
   fecha: Date
 }
+
+const nombreUsuario = (u: { nombre: string; apellido: string; username: string }): string =>
+  [u.nombre, u.apellido].filter(Boolean).join(' ') || u.username
 
 const CONCEPTO_POR_TIPO: Record<string, string> = {
   PRESTAMO: 'Préstamo',
@@ -81,6 +103,16 @@ export function armarDeudasTrabajador(deudas: DeudaFila[], descuentos: Descuento
             cliente: [d.pedido.cliente.nombre, d.pedido.cliente.apellido].filter(Boolean).join(' '),
           }
         : null,
+      ...(d.fiadoTraslado === undefined ? {} : {
+        traslado: d.fiadoTraslado
+          ? {
+              fecha: d.fiadoTraslado.createdAt.toISOString(),
+              motivo: d.fiadoTraslado.motivo,
+              registradoPor: nombreUsuario(d.fiadoTraslado.actor),
+              autorizadoPor: nombreUsuario(d.fiadoTraslado.autorizador),
+            }
+          : null,
+      }),
       total: Number(d.montoOriginal),
       pendiente: Number(d.montoPendiente),
     })),
@@ -109,6 +141,7 @@ type Db = Pick<Prisma.TransactionClient, 'deudaTrabajador' | 'descuentoRepartido
 export async function obtenerDeudasPendientes(
   db: Db,
   trabajadorIds?: string[],
+  opciones: { conOrigen?: boolean } = {},
 ): Promise<Map<string, DeudasTrabajador>> {
   const filtro = trabajadorIds ? { trabajadorId: { in: trabajadorIds } } : {}
   const [deudas, descuentos] = await Promise.all([
@@ -125,6 +158,14 @@ export async function obtenerDeudasPendientes(
         pedido: {
           select: { id: true, numero: true, cliente: { select: { nombre: true, apellido: true } } },
         },
+        fiadoTraslado: {
+          select: {
+            createdAt: true,
+            motivo: true,
+            actor: { select: { nombre: true, apellido: true, username: true } },
+            autorizador: { select: { nombre: true, apellido: true, username: true } },
+          },
+        },
       },
     }),
     db.descuentoRepartidor.findMany({
@@ -139,7 +180,8 @@ export async function obtenerDeudasPendientes(
     resultado.set(
       id,
       armarDeudasTrabajador(
-        deudas.filter((d) => d.trabajadorId === id),
+        // Quién registró y autorizó solo sale para quien pidió el origen (roles administrativos).
+        deudas.filter((d) => d.trabajadorId === id).map((d) => (opciones.conOrigen ? d : { ...d, fiadoTraslado: undefined })),
         descuentos.filter((x) => x.trabajadorId === id),
       ),
     )
