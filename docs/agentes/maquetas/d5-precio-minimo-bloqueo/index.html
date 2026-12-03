@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maqueta · Precio mínimo que bloquea · D5 · Agua Bambú</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#f1f5f9;color:#0f172a;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45}
+h1{font-size:22px;margin:0 0 4px}.sub{color:#64748b;font-size:13px;margin:0 0 20px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#64748b;margin:28px 0 10px}
+.estados{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px}
+.tag{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:2px 10px;margin-bottom:8px}
+.t-ok{background:#dcfce7;color:#166534}.t-load{background:#dbeafe;color:#1d4ed8}.t-err{background:#fee2e2;color:#991b1b}
+.mock{border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#fff}
+.lin{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;font-size:13px;padding:8px 0;border-bottom:1px solid #f1f5f9}
+.lin:last-child{border-bottom:0}
+.in{border:1px solid #cbd5e1;border-radius:8px;padding:6px 8px;width:110px;font-variant-numeric:tabular-nums;text-align:right}
+.in.bad{border:2px solid #dc2626;background:#fef2f2}
+.alerta{background:#fee2e2;color:#7f1d1d;border:1px solid #fca5a5;border-radius:10px;padding:10px 12px;font-size:13px;margin:10px 0}
+.alerta b{display:block;margin-bottom:2px}
+.btn{display:inline-block;border-radius:9px;padding:9px 14px;font-weight:700;font-size:13px;border:0}
+.b-on{background:#0f172a;color:#fff}.b-off{background:#cbd5e1;color:#475569;cursor:not-allowed}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid #93c5fd;border-top-color:#1d4ed8;border-radius:50%;vertical-align:-2px;margin-right:6px}
+.ok{background:#dcfce7;border:1px solid #86efac;color:#14532d;border-radius:10px;padding:10px 12px;font-size:13px;margin:10px 0}
+.muted{color:#64748b;font-size:12px;margin-top:8px}
+.movil{max-width:320px}
+.fila-m{border-bottom:1px solid #f1f5f9;padding:8px 0;font-size:13px}
+.fila-m:last-child{border-bottom:0}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+@media(max-width:820px){.grid2{grid-template-columns:1fr}}
+</style></head><body>
+
+<h1>Precio mínimo que bloquea</h1>
+<p class="sub">Maqueta D5 (decisión PO «1 ok», rev. 2.11): no se guarda un precio por debajo del mínimo por canal: <b>2300 domicilio · 2100 punto</b>. Aplica también con permiso de modificar precios. Ejemplo con paca de agua, 2 unidades. Borrador para aprobación; no implementado.</p>
+
+<h2>Escritorio · pedido, precio por debajo del mínimo</h2>
+<div class="grid2">
+  <div class="card">
+    <span class="tag t-err">ERROR · bloqueado</span>
+    <div class="mock">
+      <div style="font-weight:700;margin-bottom:6px">Pedido · Domicilio · Cliente: Tienda El Sol</div>
+      <div class="lin"><span>Paca de agua (cant. 2)</span><span style="color:#64748b;font-size:12px">mínimo $2.300</span><input class="in bad" value="2.200" aria-invalid="true" aria-describedby="err-d"></div>
+      <div class="lin"><span>Total</span><span></span><b>$4.400</b></div>
+      <div class="alerta" id="err-d" role="alert"><b>Precio por debajo del mínimo</b>El mínimo para Domicilio es $2.300 por paca. Corrige el precio para guardar el pedido.</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn b-off" disabled>Guardar pedido</button></div>
+    </div>
+    <p class="muted">Se muestra al salir del campo y al intentar guardar. El botón queda deshabilitado mientras el precio esté bajo el mínimo.</p>
+  </div>
+  <div class="card">
+    <span class="tag t-load">CARGA · guardando</span>
+    <div class="mock">
+      <div class="lin"><span>Paca de agua (cant. 2)</span><span style="color:#64748b;font-size:12px">mínimo $2.300</span><input class="in" value="2.300"></div>
+      <div class="lin"><span>Total</span><span></span><b>$4.600</b></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn b-on" disabled><span class="spin"></span>Guardando…</button></div>
+    </div>
+    <p class="muted">Precio válido: el pedido se está guardando. No hay alerta.</p>
+  </div>
+</div>
+
+<h2>Escritorio · confirmación y error del servidor</h2>
+<div class="grid2">
+  <div class="card">
+    <span class="tag t-ok">CONFIRMACIÓN</span>
+    <div class="mock">
+      <div class="ok"><b>Pedido guardado.</b> Paca de agua × 2 a $2.300 (Domicilio).</div>
+    </div>
+    <p class="muted">Tras guardar con el precio mínimo o por encima de él.</p>
+  </div>
+  <div class="card">
+    <span class="tag t-err">ERROR · servidor</span>
+    <div class="mock">
+      <div class="alerta" role="alert"><b>No se pudo guardar</b>El servidor rechazó el precio por debajo del mínimo ($2.300 Domicilio). Revisa el precio y vuelve a intentar.</div>
+    </div>
+    <p class="muted">Si la tabla cambió mientras editabas o el precio llega por otra vía, el servidor también aplica el mínimo. El pedido no se guarda.</p>
+  </div>
+</div>
+
+<h2>Móvil · 320 px · precio por debajo del mínimo</h2>
+<div class="estados">
+  <div class="card movil">
+    <span class="tag t-err">ERROR · bloqueado</span>
+    <div class="mock">
+      <div class="fila-m"><b>Paca de agua</b> · Domicilio</div>
+      <div class="fila-m" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span>Cant. 2 · precio</span><input class="in bad" style="width:100px" value="2.200" aria-invalid="true">
+      </div>
+      <div class="fila-m" style="color:#64748b">Mínimo: $2.300</div>
+      <div class="alerta" role="alert"><b>Precio por debajo del mínimo</b>Corrige el precio para guardar.</div>
+      <button class="btn b-off" style="width:100%" disabled>Guardar pedido</button>
+    </div>
+  </div>
+  <div class="card movil">
+    <span class="tag t-load">CARGA · guardando</span>
+    <div class="mock">
+      <div class="fila-m"><b>Paca de agua</b> · Domicilio</div>
+      <div class="fila-m" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>Cant. 2 · precio</span><input class="in" style="width:100px" value="2.300"></div>
+      <button class="btn b-on" style="width:100%" disabled><span class="spin"></span>Guardando…</button>
+    </div>
+  </div>
+</div>
+
+<h2>Preguntas abiertas para el PO</h2>
+<div class="card">
+  <ul style="margin:0;padding-left:18px;font-size:13px">
+    <li>¿El mensaje debe decir solo «Precio por debajo del mínimo» o también la cifra del mínimo? (esta maqueta la muestra.)</li>
+    <li>¿Se mantiene la alerta actual <code>PRECIO_POR_DEBAJO_TABLA</code> además del bloqueo, o se reemplaza? (la maqueta no la muestra.)</li>
+    <li>Pendiente de la rev. 2.10: si los «casos especiales con mínimo 0» siguen vigentes.</li>
+  </ul>
+</div>
+
+</body></html>
