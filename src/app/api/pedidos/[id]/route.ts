@@ -29,6 +29,7 @@ import {
   PedidoCerradoError,
   TotalMenorAPagadoError,
 } from '@/modules/pedidos/domain/services/pedido-edicion.errors'
+import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
 
 function getUserFromSession(authResult: unknown) {
   return { id: (authResult as { user?: { id?: string } })?.user?.id || '', role: (authResult as { user?: { role?: string } })?.user?.role }
@@ -383,6 +384,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ pedido: result.pedido, aplicado: result.aplicado })
   } catch (error) {
+    if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
     if (error instanceof Error && error.message === 'PEDIDO_NOT_FOUND') {
@@ -499,6 +501,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
       return apiSuccess({ pedido: result.pedido })
     }
   } catch (error) {
+    if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     if (error instanceof Error && error.message === 'PEDIDO_NOT_FOUND') {
       return apiError('Pedido no encontrado', 404)
     }

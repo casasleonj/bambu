@@ -232,29 +232,29 @@ enum ImportDecision {
 // ====================
 
 model User {
-  fiadosTrasladoActor FiadoTraslado[] @relation("FiadoTrasladoActor")
-  fiadosTrasladoAutor FiadoTraslado[] @relation("FiadoTrasladoAutor")
-  id                               String     @id @default(cuid())
-  username                         String     @unique
+  fiadosTrasladoActor              FiadoTraslado[] @relation("FiadoTrasladoActor")
+  fiadosTrasladoAutor              FiadoTraslado[] @relation("FiadoTrasladoAutor")
+  id                               String          @id @default(cuid())
+  username                         String          @unique
   password                         String
-  nombre                           String     @default("")
-  apellido                         String     @default("")
-  rol                              RolUsuario @default(ASISTENTE)
-  activo                           Boolean    @default(true)
-  mustChangePassword               Boolean    @default(false)
+  nombre                           String          @default("")
+  apellido                         String          @default("")
+  rol                              RolUsuario      @default(ASISTENTE)
+  activo                           Boolean         @default(true)
+  mustChangePassword               Boolean         @default(false)
   // F2 (Excepciones de Crédito, Plan Maestro §11): capacidad explícita por
   // usuario, deliberadamente independiente de `rol` — "ser ADMIN no debe
   // ser la única definición conceptual de autoridad".
-  puedeAutorizarExcepcionCredito   Boolean    @default(false)
+  puedeAutorizarExcepcionCredito   Boolean         @default(false)
   /// #451: permiso por usuario (no por rol) para autorizar una reducción comercial.
-  puedeAutorizarReduccionComercial Boolean    @default(false)
+  puedeAutorizarReduccionComercial Boolean         @default(false)
   /// #406: permiso por usuario (no por rol) para confirmar pagos digitales. El Repartidor no puede tenerlo.
-  puedeConfirmarPagos              Boolean    @default(false)
+  puedeConfirmarPagos              Boolean         @default(false)
   /// #1057 (F3 de #1060): permiso por usuario para poner o corregir un precio a mano. Solo lo
   /// conceden quienes ya lo tienen (nunca a sí mismos); el primer alta la hace el PO en la base.
-  puedeModificarPrecios            Boolean    @default(false)
-  createdAt                        DateTime   @default(now()) @db.Timestamptz()
-  updatedAt                        DateTime   @updatedAt @db.Timestamptz()
+  puedeModificarPrecios            Boolean         @default(false)
+  createdAt                        DateTime        @default(now()) @db.Timestamptz()
+  updatedAt                        DateTime        @updatedAt @db.Timestamptz()
 
   trabajador Trabajador?
 
@@ -278,7 +278,7 @@ model User {
   casosAsignados Caso[]       @relation("CasoAsignado")
   eventosCaso    CasoEvento[] @relation("CasoEventoUser")
 
-  pedidoItemsAutorizados PedidoItem[] @relation("PedidoItemAutorizador")
+  pedidoItemsAutorizados   PedidoItem[] @relation("PedidoItemAutorizador")
   regalosPedidoAutorizados PedidoItem[] @relation("PedidoItemRegaloAutorizador")
 
   // FASE 2 (ledger físico)
@@ -796,15 +796,16 @@ model PlantillaRecurrente {
 // ====================
 
 model Trabajador {
+  tareasCobroFiado  TareaCobroFiado[]
   fiadosTrasladados FiadoTraslado[]
-  id          String             @id @default(cuid())
-  createdById String?
-  createdBy   User?              @relation("TrabajadorCreador", fields: [createdById], references: [id])
-  userId      String?            @unique
-  user        User?              @relation(fields: [userId], references: [id])
-  nombre      String
-  rol         String
-  tipoPago    TipoPagoTrabajador @default(COMISION)
+  id                String             @id @default(cuid())
+  createdById       String?
+  createdBy         User?              @relation("TrabajadorCreador", fields: [createdById], references: [id])
+  userId            String?            @unique
+  user              User?              @relation(fields: [userId], references: [id])
+  nombre            String
+  rol               String
+  tipoPago          TipoPagoTrabajador @default(COMISION)
 
   usaMoto      Boolean @default(false)
   capacidadKg  Int     @default(500)
@@ -868,15 +869,15 @@ model Trabajador {
 /// #1010 F2B.1 — diario prospectivo de configuración de comisiones.
 /// Los consumidores monetarios aún no usan estas versiones.
 model ComisionTarifaVersion {
-  id             BigInt      @id @default(autoincrement())
-  ambito         String
-  trabajadorId   String?
-  trabajador     Trabajador? @relation(fields: [trabajadorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  fechaVigencia  DateTime    @db.Date
-  registradoAt   DateTime    @default(now()) @db.Timestamptz()
-  origen         String
-  rolDb          String
-  datos          Json
+  id            BigInt      @id @default(autoincrement())
+  ambito        String
+  trabajadorId  String?
+  trabajador    Trabajador? @relation(fields: [trabajadorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fechaVigencia DateTime    @db.Date
+  registradoAt  DateTime    @default(now()) @db.Timestamptz()
+  origen        String
+  rolDb         String
+  datos         Json
 
   @@index([ambito, trabajadorId, fechaVigencia, id], map: "ComisionTarifaVersion_consulta_idx")
 }
@@ -917,9 +918,9 @@ model PagoComisionRepartidor {
 /// cuando se hizo el cierre.
 /// #1010 F2A: evidencia del cálculo AL REGISTRAR un pago, no un segundo movimiento de dinero.
 model PagoComisionEvidencia {
-  pagoId String @id
-  pago PagoComisionRepartidor @relation(fields: [pagoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  datos Json
+  pagoId String                 @id
+  pago   PagoComisionRepartidor @relation(fields: [pagoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  datos  Json
 }
 
 model PagoComisionFechaCorreccion {
@@ -1002,27 +1003,28 @@ model Nomina {
 // ====================
 
 model Pedido {
-  totalTrasladado Decimal @default(0) @db.Decimal(10, 2)
-  fiadoTraslado FiadoTraslado?
+  tareaCobroFiado         TareaCobroFiado?
+  totalTrasladado         Decimal              @default(0) @db.Decimal(10, 2)
+  fiadoTraslado           FiadoTraslado?
   entregasExigibles       EntregaExigible[]
-  id                      String            @id @default(cuid())
+  id                      String               @id @default(cuid())
   // El DEFAULT real es nextval('pedido_numero_seq'), la misma secuencia que
   // usa getNextNumero (#401, migración 20261023). Unicidad: índice UNIQUE
   // parcial "WHERE NOT numeroColisionHistorica" (no expresable aquí).
-  numero                  Int               @default(autoincrement())
+  numero                  Int                  @default(autoincrement())
   // true solo en las filas que repitieron un número antes de #401; lo asigna
   // la migración 20261023 y un trigger impide asignarlo después.
-  numeroColisionHistorica Boolean           @default(false)
+  numeroColisionHistorica Boolean              @default(false)
   createdById             String?
-  createdBy               User?             @relation("PedidoCreador", fields: [createdById], references: [id])
+  createdBy               User?                @relation("PedidoCreador", fields: [createdById], references: [id])
   clienteId               String
-  cliente                 Cliente           @relation(fields: [clienteId], references: [id])
-  deudasTrabajador        DeudaTrabajador[] @relation("DeudaTrabajadorPedido")
+  cliente                 Cliente              @relation(fields: [clienteId], references: [id])
+  deudasTrabajador        DeudaTrabajador[]    @relation("DeudaTrabajadorPedido")
   responsibilityCases     ResponsibilityCase[]
   negocioId               String?
-  negocio                 Negocio?          @relation(fields: [negocioId], references: [id])
+  negocio                 Negocio?             @relation(fields: [negocioId], references: [id])
   embarqueId              String?
-  embarque                Embarque?         @relation("PedidoEmbarqueActual", fields: [embarqueId], references: [id])
+  embarque                Embarque?            @relation("PedidoEmbarqueActual", fields: [embarqueId], references: [id])
 
   /// Embarque en el que se ORIGINÓ la operación (venta en ruta). Inmutable una
   /// vez seteado — NUNCA se limpia al reasignar el pedido (a diferencia de
@@ -1153,9 +1155,9 @@ model Pedido {
   totalPagado Decimal @default(0) @db.Decimal(10, 2)
   saldo       Decimal @default(0) @db.Decimal(10, 2)
 
-  repartidor    String?
-  obs           String?
-  horaPreferida String?
+  repartidor       String?
+  obs              String?
+  horaPreferida    String?
   /// #836 F2b: «hora acordada» (HH:MM, America/Bogota) del día prometido `fechaEntrega`. Solo ordena y agrupa
   /// (franjas «Ya toca / Normales / Más tarde»); no avisa, no bloquea. Distinta de `horaPreferida` (texto libre).
   entregaNoAntesDe String?
@@ -1255,11 +1257,11 @@ model PedidoItem {
 
   // #795: unidades gratuitas distintas de las cantidades con precio.
   // La autorización del regalo no reutiliza la excepción de precio manual.
-  cantRegaloPedido       Int       @default(0)
-  cantRegaloEntrega      Int       @default(0)
-  regaloAutorizadoPorId  String?
-  regaloAutorizadoPor    User?     @relation("PedidoItemRegaloAutorizador", fields: [regaloAutorizadoPorId], references: [id], onDelete: Restrict)
-  regaloAutorizadoEn     DateTime? @db.Timestamptz()
+  cantRegaloPedido      Int       @default(0)
+  cantRegaloEntrega     Int       @default(0)
+  regaloAutorizadoPorId String?
+  regaloAutorizadoPor   User?     @relation("PedidoItemRegaloAutorizador", fields: [regaloAutorizadoPorId], references: [id], onDelete: Restrict)
+  regaloAutorizadoEn    DateTime? @db.Timestamptz()
   regaloMotivo          String?
 
   // commit 0c plan antifraude: cuando precioOrigen = 'manual', la alerta
@@ -1280,13 +1282,13 @@ model PedidoItem {
 // ====================
 
 model Pago {
-  id               String          @id @default(cuid())
+  id               String            @id @default(cuid())
   pedidoId         String
-  pedido           Pedido          @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  pedido           Pedido            @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   metodo           MetodoPago
-  monto            Decimal         @db.Decimal(10, 2)
+  monto            Decimal           @db.Decimal(10, 2)
   // #513: identidad del Abono que refleja este mismo cobro; no se infiere por tiempo.
-  abonoEspejo      Abono?          @relation("AbonoPagoOrigen")
+  abonoEspejo      Abono?            @relation("AbonoPagoOrigen")
   /// ADR-CORRECCION-MONETARIA-002: correcciones ancladas a este pago (solo si no tiene abono espejo).
   correcciones     CorreccionAbono[] @relation("CorreccionDePago")
   // FIX LOW (C-VAL-8): offlineId actualmente es solo @index, no @unique.
@@ -1302,19 +1304,19 @@ model Pago {
   offlineId        String? // batch id para dedup offline-first (pagos del mismo batch comparten offlineId)
   // #402 — tres fechas. `createdAt` es la fecha de REGISTRO: la pone la base
   // (`now()`), ningún writer la fija a mano y es la que concilia la caja.
-  createdAt        DateTime        @default(now()) @db.Timestamptz()
+  createdAt        DateTime          @default(now()) @db.Timestamptz()
   // Fecha del HECHO (cuándo se cobró). `null` = igual a `createdAt` (pago
   // normal). Solo difiere en una regularización histórica.
-  ocurridoAt       DateTime?       @db.Timestamptz()
+  ocurridoAt       DateTime?         @db.Timestamptz()
   // Lote de regularización que creó este pago (fecha de regularización =
   // `Regularizacion.ejecutadoAt`). Estos pagos NO entran en la caja del día
   // en que se registran (cierre de caja + regla V14).
   regularizacionId String?
-  regularizacion   Regularizacion? @relation(fields: [regularizacionId], references: [id], onDelete: Restrict)
+  regularizacion   Regularizacion?   @relation(fields: [regularizacionId], references: [id], onDelete: Restrict)
   // TEMPORAL-SIN-EMBARQUE(#472): trabajador que recibió físicamente el dinero.
   // `null` = la oficina (o dato histórico anterior a esta columna).
   recibidoPorId    String?
-  recibidoPor      Trabajador?     @relation("PagoRecibidoPor", fields: [recibidoPorId], references: [id], onDelete: SetNull)
+  recibidoPor      Trabajador?       @relation("PagoRecibidoPor", fields: [recibidoPorId], references: [id], onDelete: SetNull)
 
   // ADR-PAGO-REPORTADO-CONFIRMADO-001: ¿este dinero fue verificado?
   // El detalle de una discrepancia vive en el `ResponsibilityCase`, NO acá.
@@ -1855,21 +1857,21 @@ model ReceivableEntry {
 
 model ResponsibilityCase {
   fiadoTraslado FiadoTraslado?
-  id           String      @id @default(cuid())
-  embarqueId   String?
-  embarque     Embarque?   @relation(fields: [embarqueId], references: [id], onDelete: SetNull)
-  trabajadorId String?
-  trabajador   Trabajador? @relation(fields: [trabajadorId], references: [id], onDelete: SetNull)
+  id            String         @id @default(cuid())
+  embarqueId    String?
+  embarque      Embarque?      @relation(fields: [embarqueId], references: [id], onDelete: SetNull)
+  trabajadorId  String?
+  trabajador    Trabajador?    @relation(fields: [trabajadorId], references: [id], onDelete: SetNull)
   // Contexto alternativo cuando NO hay una operación (embarque) activa —
   // ej. investigación de fiado vencido días después del cierre. Al menos
   // una referencia de contexto (embarqueId | clienteId | trabajadorId) se
   // valida en aplicación (validarContextoResponsibilityCase), no en BD.
-  clienteId    String?
-  cliente      Cliente?    @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  clienteId     String?
+  cliente       Cliente?       @relation(fields: [clienteId], references: [id], onDelete: SetNull)
   // #1060 F4a: pedido concreto al que se refiere el caso (hoy solo FIADO_NO_COBRADO). Un caso por
   // (tipo, pedido); los `null` no chocan entre sí en el índice único.
-  pedidoId     String?
-  pedido       Pedido?     @relation(fields: [pedidoId], references: [id], onDelete: SetNull)
+  pedidoId      String?
+  pedido        Pedido?        @relation(fields: [pedidoId], references: [id], onDelete: SetNull)
 
   // DISCREPANCIA_INVENTARIO | FALTANTE_CAJA | FIADO_NO_COBRADO | PAGO_NO_CONFIRMADO
   // PAGO_NO_CONFIRMADO (ADR-PAGO-REPORTADO-CONFIRMADO-001 / ADR-CORRECCION-MONETARIA-001 D.7):
@@ -2406,10 +2408,10 @@ model Gasto {
   // #755: solo anulaciones de registros operativos de día ABIERTO.
   // El importe original permanece disponible para el historial; monto=0
   // mantiene coherentes los agregados monetarios antiguos sin doble resta.
-  version           Int       @default(0)
-  anuladoAt         DateTime? @db.Timestamptz()
-  montoAntesAnular  Decimal?  @db.Decimal(10, 2)
-  motivoAnulacion   String?   @db.VarChar(500)
+  version          Int       @default(0)
+  anuladoAt        DateTime? @db.Timestamptz()
+  montoAntesAnular Decimal?  @db.Decimal(10, 2)
+  motivoAnulacion  String?   @db.VarChar(500)
 
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
@@ -2876,11 +2878,11 @@ model CasoEvento {
 
 model DeudaTrabajador {
   fiadoTraslado FiadoTraslado?
-  id           String     @id @default(cuid())
-  createdById  String?
-  createdBy    User?      @relation("DeudaCreador", fields: [createdById], references: [id])
-  trabajadorId String
-  trabajador   Trabajador @relation(fields: [trabajadorId], references: [id])
+  id            String         @id @default(cuid())
+  createdById   String?
+  createdBy     User?          @relation("DeudaCreador", fields: [createdById], references: [id])
+  trabajadorId  String
+  trabajador    Trabajador     @relation(fields: [trabajadorId], references: [id])
 
   tipo           String // PRESTAMO, DEFICIT_EFECTIVO, ADELANTO_NOMINA, OTRO
   montoOriginal  Decimal @db.Decimal(10, 2)
@@ -3461,8 +3463,8 @@ model PedidoReprogramacion {
   motivo               String?
   vencidaAlReprogramar Boolean   @default(false)
   /// #836 F2b: hora acordada (HH:MM) antes y después del cambio; igual en ambas si solo cambió la fecha.
-  horaAnterior String?
-  horaNueva    String?
+  horaAnterior         String?
+  horaNueva            String?
 
   reprogramadoPorId String
   reprogramadoPor   User     @relation("PedidoReprogramadoPor", fields: [reprogramadoPorId], references: [id], onDelete: Restrict)
@@ -3493,22 +3495,44 @@ model NegocioHorario {
 }
 
 model FiadoTraslado {
-  id String @id @default(cuid())
-  pedidoId String @unique
-  pedido Pedido @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
-  caseId String @unique
-  caso ResponsibilityCase @relation(fields: [caseId], references: [id], onDelete: Restrict)
-  debtId String @unique
-  deuda DeudaTrabajador @relation(fields: [debtId], references: [id], onDelete: Restrict)
-  workerId String
-  trabajador Trabajador @relation(fields: [workerId], references: [id], onDelete: Restrict)
-  actorId String
-  actor User @relation("FiadoTrasladoActor", fields: [actorId], references: [id], onDelete: Restrict)
+  id           String             @id @default(cuid())
+  pedidoId     String             @unique
+  pedido       Pedido             @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
+  caseId       String             @unique
+  caso         ResponsibilityCase @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  debtId       String             @unique
+  deuda        DeudaTrabajador    @relation(fields: [debtId], references: [id], onDelete: Restrict)
+  workerId     String
+  trabajador   Trabajador         @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  actorId      String
+  actor        User               @relation("FiadoTrasladoActor", fields: [actorId], references: [id], onDelete: Restrict)
   authorizerId String
-  autorizador User @relation("FiadoTrasladoAutor", fields: [authorizerId], references: [id], onDelete: Restrict)
-  requestKey String @unique
-  fingerprint String
-  motivo String
-  monto Decimal @db.Decimal(10, 2)
-  createdAt DateTime @default(now()) @db.Timestamptz()
+  autorizador  User               @relation("FiadoTrasladoAutor", fields: [authorizerId], references: [id], onDelete: Restrict)
+  requestKey   String             @unique
+  fingerprint  String
+  motivo       String
+  monto        Decimal            @db.Decimal(10, 2)
+  createdAt    DateTime           @default(now()) @db.Timestamptz()
+}
+
+/// #1060 D10 (diseño A3, maqueta aprobada 2-dic-2026): tarea de cobro de un fiado vencido.
+/// Una tarea abierta por pedido. Se crea el día 7 del vencimiento y se escala el día 14.
+/// Nunca borra ni modifica el saldo: el dinero sigue en el pedido y en Fiados.
+model TareaCobroFiado {
+  id                String      @id @default(cuid())
+  pedidoId          String      @unique
+  pedido            Pedido      @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
+  /// Vencimiento de la promesa vigente cuando se creó la tarea (referencia para los días 7 y 14).
+  vencimientoRef    DateTime    @db.Timestamptz()
+  /// Dueño de seguimiento. Por defecto quien entregó; puede cambiarse a un administrativo.
+  duenoTrabajadorId String?
+  dueno             Trabajador? @relation(fields: [duenoTrabajadorId], references: [id], onDelete: Restrict)
+  estado            String      @default("ABIERTA")
+  creadaAt          DateTime    @default(now()) @db.Timestamptz()
+  avisadaAt         DateTime?   @db.Timestamptz()
+  escaladaAt        DateTime?   @db.Timestamptz()
+  cerradaAt         DateTime?   @db.Timestamptz()
+
+  @@index([estado])
+  @@index([duenoTrabajadorId])
 }

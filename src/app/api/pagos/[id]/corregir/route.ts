@@ -13,6 +13,7 @@ import { aplicarReversionMonetaria } from '@/lib/correccion-monetaria'
 import { correccionPagoActiva } from '@/lib/correccion-pago-flag'
 import { prisma } from '@/lib/prisma'
 import { verificarConsumoBonoPago } from '@/lib/bono-saldo-favor'
+import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
 
 /**
  * POST /api/pagos/[id]/corregir — ADR-CORRECCION-MONETARIA-002.
@@ -181,6 +182,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       result.deduped ? 200 : 201,
     )
   } catch (error) {
+    if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     const msg = error instanceof Error ? error.message : 'Unknown'
     if (msg === 'BONO_AUDITORIA_INVALIDA') return apiError('La procedencia del BONO requiere conciliación; no se modificó el pago.', 409, { code: msg })
     if (msg === 'PAGO_NOT_FOUND') return apiError('Pago no encontrado', 404)

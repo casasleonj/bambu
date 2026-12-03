@@ -37,7 +37,10 @@ describe('#631 CierreDesgloseCobros', () => {
       ventasHoy: parte(320000, 0), fiadosAnteriores: parte(0, 0), efectivo: 320000, digital: 0, total: 320000, esperado: 320000,
     }) })} />)
     expect(screen.queryByTestId('cierre-cobro-digital')).toBeNull()
-    expect(screen.getByTestId('cierre-cobro-efectivo').textContent).toContain('Ventas de hoy')
+    // #1143: el rótulo «Ventas de hoy» se sustituyó por «Vendido y entregado hoy»,
+    // que sí dice lo que el importe es. No es un cambio cosmético: el rótulo anterior
+    // daba por venta de hoy dinero que podía venir de entregas de días anteriores.
+    expect(screen.getByTestId('cierre-cobro-efectivo').textContent).toContain('Vendido y entregado hoy')
     expect(screen.getByTestId('cierre-cobro-efectivo').textContent).not.toContain('Fiados anteriores')
   })
 

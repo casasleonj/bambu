@@ -31,7 +31,7 @@ test.describe('Pedidos: integridad de anulación y cobro #512/#514', () => {
     test.setTimeout(60000)
     const c = await prisma.cliente.create({ data: { nombre: 'Anulación sintética', telefono: randomUUID() } })
     const p = await crearPedido(c.id, 'ENTREGADO', 20000, 5000)
-    await prisma.pago.create({ data: { pedidoId: p.id, metodo: 'EFECTIVO', monto: 5000 } })
+    await prisma.pago.create({ data: { pedidoId: p.id, metodo: 'EFECTIVO', monto: 5000, confirmacion: 'CONFIRMADO' } }) // #1142
     await loginAs(page, 'admin')
     const response = await apiPost(page, `/api/pedidos/${p.id}/anular`, { motivo: 'Prueba sintética', devolverStock: false, offlineId: randomUUID() })
     expect(response.status()).toBe(200)

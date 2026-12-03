@@ -73,3 +73,23 @@ describe('armarDeudasTrabajador', () => {
     expect(armarDeudasTrabajador([], [])).toEqual({ items: [], totalPendiente: 0, cantidad: 0 })
   })
 })
+
+describe('origen del traslado (#865 F3c)', () => {
+  const fila = { trabajadorId: 't1', tipo: 'DEFICIT_EFECTIVO', montoOriginal: 10000, montoPendiente: 10000, fecha: fecha('2026-12-02'),
+    descripcion: 'Fiado no cobrado: Pedido #1', pedido: { id: 'p1', numero: 1, cliente: { nombre: 'Ana', apellido: null } } }
+  const traslado = { createdAt: fecha('2026-12-02'), motivo: 'No pagó', actor: { nombre: 'Rosa', apellido: '', username: 'rosa' },
+    autorizador: { nombre: '', apellido: '', username: 'admin' } }
+
+  it('sin pedir el origen, el campo no existe', () => {
+    const r = armarDeudasTrabajador([{ ...fila, id: 'a', fiadoTraslado: undefined }], [])
+    expect('traslado' in r.items[0]).toBe(false)
+  })
+  it('con origen: quién registró, quién autorizó y el motivo', () => {
+    const r = armarDeudasTrabajador([{ ...fila, id: 'a', fiadoTraslado: traslado }], [])
+    expect(r.items[0].traslado).toMatchObject({ motivo: 'No pagó', registradoPor: 'Rosa', autorizadoPor: 'admin' })
+  })
+  it('deuda antigua sin traslado queda en null (sin origen registrado)', () => {
+    const r = armarDeudasTrabajador([{ ...fila, id: 'a', fiadoTraslado: null }], [])
+    expect(r.items[0].traslado).toBeNull()
+  })
+})

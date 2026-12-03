@@ -23,7 +23,7 @@ const montar = (userRole: string) =>
     activeTab="fiados" userRole={userRole} />)
 
 describe('FiadosTable · Convertir desactivado (#865, opción A)', () => {
-  beforeEach(() => { fetchResilientMock.mockClear(); vi.stubGlobal('fetch', vi.fn()) })
+  beforeEach(() => { fetchResilientMock.mockClear(); vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 })))) })
 
   it.each(['ADMIN', 'ASISTENTE'])('%s: Convertir avisa, no abre formulario ni llama al servidor', (rol) => {
     montar(rol)
@@ -34,7 +34,8 @@ describe('FiadosTable · Convertir desactivado (#865, opción A)', () => {
     expect(screen.queryByText('Crear deuda de trabajador')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Crear deuda' })).toBeNull()
     expect(fetchResilientMock).not.toHaveBeenCalled()
-    expect(fetch).not.toHaveBeenCalled()
+    // La pestaña «Trasladados» (F3d) lee su lista al montar; Convertir no debe llamar a nada más.
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => !String(url).match(/^\/api\/pedidos\/(trasladados|cobro-semanal)$/))).toEqual([])
   })
 
   it('«Entendido» cierra el aviso y Registrar pago sigue disponible', () => {

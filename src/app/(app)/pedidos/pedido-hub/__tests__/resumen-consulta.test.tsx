@@ -167,17 +167,89 @@ describe("ResumenConsulta · Operación de hoy (#853 Fase 2)", () => {
     render(<ResumenConsulta resumen={conBalance()} filtros={dia} />);
   };
 
-  it("por producto: entregadas, por gestionar y faltan, con los pedidos únicos en el título", () => {
+  it("por producto: la resta vertical muestra demanda, entregado y faltante con el título de pedidos", () => {
     abrir();
     const bloque = screen.getByTestId("consulta-resumen-operacion-hoy");
     expect(bloque).toHaveTextContent("Operación de hoy: 129 pedidos");
     const agua = bloque.querySelector('[data-producto-hoy="PACA_AGUA"]')!;
     expect(agua).toHaveTextContent("317 entregadas");
-    expect(agua).toHaveTextContent("de 480 por gestionar");
-    expect(screen.getByTestId("faltan-PACA_AGUA")).toHaveTextContent("faltan 163");
+    // #1034: la demanda se muestra EN BRUTO (480), no ya descontada.
+    expect(screen.getByTestId("resta-PACA_AGUA")).toHaveTextContent("Lo que pidieron para hoy480");
+    expect(screen.getByTestId("resta-PACA_AGUA")).toHaveTextContent("Ya se entregó−317");
+    expect(screen.getByTestId("faltan-PACA_AGUA")).toHaveTextContent("163");
     expect(agua).toHaveTextContent("262 de pedidos de hoy · 40 de pendientes anteriores · 15 de parciales anteriores");
-    expect(screen.getByTestId("faltan-BOTELLON")).toHaveTextContent("faltan 0");
+    expect(screen.getByTestId("faltan-BOTELLON")).toHaveTextContent("0");
     expect(bloque.querySelector('[data-producto-hoy="BOTELLON"]')).toHaveTextContent("1 entregada");
+  });
+
+  it("#1034: la resta se puede comprobar a mano — demanda − ajustes − entregado = faltante", () => {
+    movil(false);
+    // Caso del issue: 469 pidieron, 47 se cayeron, 163 salieron → faltan 259.
+    const conAjuste = {
+      ...balance,
+      productos: [
+        {
+          producto: "PACA_AGUA",
+          grupos: {
+            pedidosHoy: c(400, -40, 100, 260),
+            pendientesAnteriores: c(69, -7, 40, 22),
+            parcialesAnteriores: c(0, 0, 23, -23),
+          },
+          total: c(469, -47, 163, 259),
+        },
+      ],
+    };
+    render(<ResumenConsulta resumen={conBalance({ balanceOperativo: conAjuste } as Partial<ResumenConsultaPedidos>)} filtros={dia} />);
+    const resta = screen.getByTestId("resta-PACA_AGUA");
+    expect(resta).toHaveTextContent("Lo que pidieron para hoy469");
+    expect(resta).toHaveTextContent("Se canceló o se redujo−47");
+    expect(resta).toHaveTextContent("Ya se entregó−163");
+    expect(resta).toHaveTextContent("Falta por entregar259");
+    expect(screen.getByTestId("faltan-PACA_AGUA")).toHaveTextContent("259");
+    // La cifra neta (422) NO se muestra suelta: era justo la que confundía.
+    expect(resta).not.toHaveTextContent("422");
+    expect(469 - 47 - 163).toBe(259);
+  });
+
+  it("#1034: un ajuste al alza se muestra con + y no como «cancelado»", () => {
+    movil(false);
+    const conAjuste = {
+      ...balance,
+      productos: [
+        { producto: "PACA_AGUA", grupos: { pedidosHoy: c(10, 5, 3, 12), pendientesAnteriores: c(0, 0, 0, 0), parcialesAnteriores: c(0, 0, 0, 0) }, total: c(10, 5, 3, 12) },
+      ],
+    };
+    render(<ResumenConsulta resumen={conBalance({ balanceOperativo: conAjuste } as Partial<ResumenConsultaPedidos>)} filtros={dia} />);
+    const resta = screen.getByTestId("resta-PACA_AGUA");
+    expect(resta).toHaveTextContent("Se añadió después+5");
+    expect(resta).not.toHaveTextContent("Se canceló o se redujo");
+    expect(resta).toHaveTextContent("Falta por entregar12");
+    expect(10 + 5 - 3).toBe(12);
+  });
+
+  it("#1034: con filtro Anulado/Cancelado el $ 0 se explica en pantalla", () => {
+    movil(false);
+    const anulados = { ...dia, estadoEntrega: ["ANULADO", "CANCELADO"], registro: "anulados" } as FiltrosConsultaPedidos;
+    render(
+      <ResumenConsulta
+        resumen={conBalance({ importe: 0, pagado: 0, fiado: 0 })}
+        filtros={anulados}
+      />,
+    );
+    expect(screen.getByTestId("consulta-resumen-cero")).toHaveTextContent("no se cobraron");
+    expect(screen.getByTestId("consulta-resumen-cero")).toHaveTextContent("El $ 0 es correcto");
+  });
+
+  it("#1034: si el resumen tiene dinero, el aviso de cero NO aparece", () => {
+    movil(false);
+    const anulados = { ...dia, estadoEntrega: ["ANULADO"], registro: "anulados" } as FiltrosConsultaPedidos;
+    render(
+      <ResumenConsulta
+        resumen={conBalance({ importe: 45000, pagado: 20000, fiado: 5000 })}
+        filtros={anulados}
+      />,
+    );
+    expect(screen.queryByTestId("consulta-resumen-cero")).toBeNull();
   });
 
   it("un origen sin entregas no aparece en la línea y nunca hay «0 de …»", () => {
@@ -212,9 +284,14 @@ describe("ResumenConsulta · Operación de hoy (#853 Fase 2)", () => {
     };
     render(<ResumenConsulta resumen={conBalance({ balanceOperativo: conAjuste } as Partial<ResumenConsultaPedidos>)} filtros={dia} />);
     const fila = screen.getByTestId("consulta-resumen-operacion-hoy").querySelector('[data-producto-hoy="PACA_HIELO"]')!;
-    expect(fila).toHaveTextContent("de 36 por gestionar · 2 cancelados o reducidos");
+    // #1034: la demanda es el bruto y el ajuste va aparte, con su signo.
+    expect(screen.getByTestId("resta-PACA_HIELO")).toHaveTextContent("Lo que pidieron para hoy38");
+    expect(screen.getByTestId("resta-PACA_HIELO")).toHaveTextContent("Se canceló o se redujo−2");
+    expect(screen.getByTestId("resta-PACA_HIELO")).toHaveTextContent("Ya se entregó−32");
+    expect(screen.getByTestId("faltan-PACA_HIELO")).toHaveTextContent("4");
+    // 38 − 2 − 32 = 4: la resta se comprueba a mano.
+    expect(38 - 2 - 32).toBe(4);
     expect(fila).toHaveTextContent("Ajus.");
-    expect(screen.getByTestId("faltan-PACA_HIELO")).toHaveTextContent("faltan 4");
     // Sin ajuste en el grupo: «–», no un «0» (regla del PO de no mostrar ceros).
     const celdaAjuste = (g: string) => fila.querySelector(`tr[data-grupo="${g}"]`)!.querySelectorAll("td")[2];
     expect(celdaAjuste("pendientesAnteriores")).toHaveTextContent("–");
@@ -342,7 +419,7 @@ describe("ResumenConsulta · Dinero de lo entregado hoy (#853 Fase 3)", () => {
     expect(screen.getByTestId("economia-hoy-error")).toHaveTextContent("No se pudo calcular el dinero de hoy");
     expect(screen.queryByTestId("economia-entregado")).toBeNull();
     // El balance de productos sigue disponible: el fallo del dinero no lo tumba.
-    expect(screen.getByTestId("faltan-PACA_AGUA")).toHaveTextContent("faltan 2");
+    expect(screen.getByTestId("faltan-PACA_AGUA")).toHaveTextContent("2");
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     expect(reintentar).toHaveBeenCalledTimes(1);
   });
