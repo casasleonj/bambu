@@ -74,7 +74,10 @@ test.describe('Cierre #631: desglose de cobros y fiados', () => {
   test('muestra efectivo vs digital, fiados con enlaces y pagos por confirmar sin ruido', async ({ page }) => {
     const a = await pedido(fecha, 'Cliente Desglose A', 200000, 200000)
     await prisma.pago.createMany({ data: [
-      { pedidoId: a.p.id, metodo: 'EFECTIVO', monto: 150000, createdAt: instante(fecha) },
+      // #1142: el fixture creaba un EFECTIVO sin `confirmacion`, cayendo en el
+      // default REPORTADO del schema. La app lo crea CONFIRMADO (ADR-PAGO-
+      // REPORTADO-CONFIRMADO-001 §2), así que se fija para representar un cobro real.
+      { pedidoId: a.p.id, metodo: 'EFECTIVO', monto: 150000, createdAt: instante(fecha), confirmacion: 'CONFIRMADO' },
       { pedidoId: a.p.id, metodo: 'NEQUI', monto: 50000, createdAt: instante(fecha) },
     ] })
     await prisma.factura.create({ data: {
@@ -127,7 +130,7 @@ test.describe('Cierre #631: desglose de cobros y fiados', () => {
 
   test('sin pagos digitales ni fiados no aparece ruido', async ({ page }) => {
     const a = await pedido(fecha, 'Cliente Solo Efectivo', 100000, 100000)
-    await prisma.pago.create({ data: { pedidoId: a.p.id, metodo: 'EFECTIVO', monto: 100000, createdAt: instante(fecha) } })
+    await prisma.pago.create({ data: { pedidoId: a.p.id, metodo: 'EFECTIVO', monto: 100000, createdAt: instante(fecha), confirmacion: 'CONFIRMADO' } }) // #1142
     await loginAs(page, 'admin')
     await goto(page, `/cierre?fecha=${fecha}`)
     await expect(page.getByTestId('cierre-cobro-efectivo')).toContainText('100.000')

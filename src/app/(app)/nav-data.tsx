@@ -97,7 +97,9 @@ export const navSections: NavSection[] = [
         { href: '/cierre', label: 'Cierre de Caja', icon: 'chart-bar', requiredPermission: 'view:cierre' }
       ]},
       // ADR-CORRECCION-MONETARIA-001 D.5: abonos + centro de corrección. ADMIN + CONTADOR.
-      { href: '/cartera', label: 'Cartera', icon: 'wallet', requiredPermission: 'view:cartera' },
+      // #1146: el menú decía «Cartera», que suena a «cuánto nos deben» (saldo), pero la
+      // pantalla lista cobros ya recibidos (flujo). Se nombra por lo que contiene.
+      { href: '/cartera', label: 'Cobros de cartera', icon: 'wallet', requiredPermission: 'view:cartera' },
       // ADR-PAGO-REPORTADO-CONFIRMADO-001 §3 — cola de confirmación. Visible solo
       // con el flag ON; SIN `requiredPermission` porque el confirmador puede ser
       // de cualquier rol (Config.USUARIO_CONFIRMA_PAGOS). La página 403ea al resto.

@@ -100,10 +100,25 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
 
   const hayEfectivo = d.efectivo !== 0
   const hayDigital = d.digital !== 0
+  // #1143: el bloque rotulaba «Ventas de hoy» a TODO el dinero del día, incluida la
+  // cartera de pedidos de días anteriores. Un cobro de hoy sobre un pedido de ayer sí
+  // entró a la caja de hoy (correcto), pero la venta ocurrió ayer: llamarlo «venta de
+  // hoy» es falso. Se rotula por lo que cada parte es de verdad, y sólo la de entregas
+  // de hoy se puede llamar venta.
   const partes = [
-    { clave: 'ventasHoy', etiqueta: 'Ventas de hoy', parte: d.ventasHoy },
-    { clave: 'fiadosAnteriores', etiqueta: 'Fiados anteriores cobrados', parte: d.fiadosAnteriores },
-    { clave: 'abonos', etiqueta: 'Abonos y correcciones', parte: d.abonos },
+    {
+      clave: 'ventasHoy',
+      etiqueta: 'Vendido y entregado hoy',
+      ayuda: 'Pedidos que se entregaron hoy y cuyo cobro entró hoy. Esta sí es la venta del día.',
+      parte: d.ventasHoy,
+    },
+    {
+      clave: 'fiadosAnteriores',
+      etiqueta: 'Cobros de entregas anteriores',
+      ayuda: 'Se entregó otro día y el dinero entró hoy. Entró a la caja de hoy, pero la venta no es de hoy: es cobro de cartera.',
+      parte: d.fiadosAnteriores,
+    },
+    { clave: 'abonos', etiqueta: 'Abonos y correcciones', ayuda: undefined as string | undefined, parte: d.abonos },
   ]
   const mediosDigitales: Record<string, number> = {}
   for (const parte of [d.ventasHoy, d.fiadosAnteriores]) {
@@ -145,7 +160,11 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
                 <div className="my-1 text-2xl font-extrabold tabular-nums text-green-800">{formatCurrency(d.efectivo)}</div>
                 {partes.filter((f) => f.parte.efectivo !== 0).map((f) => (
                   <div key={f.clave} className="flex justify-between border-t border-black/5 py-1 text-xs">
-                    <span className="text-slate-600">{f.etiqueta}</span><span className="tabular-nums">{formatCurrency(f.parte.efectivo)}</span>
+                    <span className="flex items-center gap-1 text-slate-600">
+                      {f.etiqueta}
+                      {f.ayuda && <AyudaTermino texto={f.ayuda} />}
+                    </span>
+                    <span className="tabular-nums">{formatCurrency(f.parte.efectivo)}</span>
                   </div>
                 ))}
               </div>
@@ -156,7 +175,11 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
                 <div className="my-1 text-2xl font-extrabold tabular-nums text-blue-800">{formatCurrency(d.digital)}</div>
                 {partes.filter((f) => f.parte.digital !== 0).map((f) => (
                   <div key={f.clave} className="flex justify-between border-t border-black/5 py-1 text-xs">
-                    <span className="text-slate-600">{f.etiqueta}</span><span className="tabular-nums">{formatCurrency(f.parte.digital)}</span>
+                    <span className="flex items-center gap-1 text-slate-600">
+                      {f.etiqueta}
+                      {f.ayuda && <AyudaTermino texto={f.ayuda} />}
+                    </span>
+                    <span className="tabular-nums">{formatCurrency(f.parte.digital)}</span>
                   </div>
                 ))}
                 {Object.keys(mediosDigitales).length > 0 && (
