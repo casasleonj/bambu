@@ -242,6 +242,10 @@ model User {
   rol                              RolUsuario      @default(ASISTENTE)
   activo                           Boolean         @default(true)
   mustChangePassword               Boolean         @default(false)
+  /// #988: versión de la credencial. Se incrementa cuando la contraseña cambia
+  /// o se restablece. Cada SesionActiva guarda la versión con la que se autenticó;
+  /// si no coinciden, el servidor rechaza la sesión.
+  credencialVersion                Int             @default(0)
   // F2 (Excepciones de Crédito, Plan Maestro §11): capacidad explícita por
   // usuario, deliberadamente independiente de `rol` — "ser ADMIN no debe
   // ser la única definición conceptual de autoridad".
@@ -351,6 +355,10 @@ model SesionActiva {
   createdAt   DateTime   @default(now()) @db.Timestamptz()
   lastActive  DateTime   @default(now()) @db.Timestamptz()
   expiresAt   DateTime   @db.Timestamptz()
+  /// #988: versión de credencial con la que esta sesión fue autenticada.
+  /// -1 en filas históricas: nunca coincide con User.credencialVersion, de modo
+  /// que las sesiones anteriores al despliegue exigen reautenticación.
+  credencialVersion Int   @default(-1)
 
   usuario User @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 

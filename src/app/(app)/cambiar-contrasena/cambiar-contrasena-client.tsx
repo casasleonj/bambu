@@ -47,6 +47,7 @@ export default function CambiarContrasenaClient({ displayName }: { displayName: 
       if (res.ok) {
         toast.success('Contraseña actualizada correctamente')
         router.push('/dashboard')
+        router.refresh()
       } else {
         toast.error(data.error?.message || 'Error al actualizar contraseña')
       }

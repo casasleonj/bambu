@@ -37,7 +37,7 @@ const authOptions: NextAuthConfig = {
           return null
         }
 
-        let dbUser: { id: string; username: string; password: string; rol: string; activo: boolean; nombre: string; apellido: string; mustChangePassword: boolean } | null = null
+        let dbUser: { id: string; username: string; password: string; rol: string; activo: boolean; nombre: string; apellido: string; mustChangePassword: boolean; credencialVersion: number } | null = null
         let hashToCompare = DUMMY_HASH
 
         try {
@@ -73,6 +73,8 @@ const authOptions: NextAuthConfig = {
             name: displayName,
             role: dbUser.rol,
             mustChangePassword: dbUser.mustChangePassword,
+            // #988: la versión verificada viaja al callback jwt para ligar la sesión.
+            credencialVersion: dbUser.credencialVersion,
           }
         }
 
@@ -126,6 +128,8 @@ const authOptions: NextAuthConfig = {
               ip,
               dispositivo,
               slidingMaxAgeMs: maxAgeMs,
+              // #988: la sesión queda ligada a la credencial verificada en este login.
+              credencialVersion: (user as User & { credencialVersion?: number }).credencialVersion,
             })
 
             token.role = result.role
