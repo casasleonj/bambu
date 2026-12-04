@@ -5,6 +5,7 @@ import { executeSerializableWithRetry } from '@/lib/serializable'
 import { logger } from '@/lib/logger'
 import type { Role } from '@/lib/constants'
 import { esUsuarioSistema } from '@/lib/usuario-sistema'
+import { versionCoincide } from '@/lib/credencial-sesion'
 import { SessionUnavailableError } from '@/lib/session-status'
 
 export interface EnforceSessionLimitInput {
@@ -15,6 +16,11 @@ export interface EnforceSessionLimitInput {
   ip?: string | null
   dispositivo?: string | null
   slidingMaxAgeMs: number
+  /**
+   * #988: versión de credencial verificada en el login. Se guarda en la fila de
+   * sesión y debe coincidir con User.credencialVersion para que la sesión valga.
+   */
+  credencialVersion?: number
 }
 
 export interface EnforceSessionLimitResult {
@@ -36,11 +42,14 @@ export async function enforceSessionLimit(
     const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
     const user = await tx.user.findUnique({
       where: { id: input.usuarioId },
-      select: { activo: true, rol: true, username: true },
+      select: { activo: true, rol: true, username: true, credencialVersion: true },
     })
     if (!user?.activo || !isLoginCapableRole(user.rol) || esUsuarioSistema(user.username)) {
       throw new Error('La cuenta no puede iniciar sesión')
     }
+    // #988: la sesión nace ligada a la versión de credencial verificada en el login.
+    // Si el llamador no la aporta se registra la vigente; un reset posterior la invalida igual.
+    const credencialVersion = input.credencialVersion ?? user.credencialVersion
     const role = user.rol
     const maxAgeMs = role === input.rol ? input.slidingMaxAgeMs : getSessionMaxAgeMs(role)
     const expiresAt = new Date(now.getTime() + maxAgeMs)
@@ -98,6 +107,7 @@ export async function enforceSessionLimit(
         usuarioId: input.usuarioId,
         sessionId: input.newSessionId,
         rol: role,
+        credencialVersion,
         userAgent: input.userAgent,
         ip: input.ip,
         dispositivo: input.dispositivo,
@@ -128,13 +138,20 @@ export async function verifyActiveSession(sessionId: string, usuarioId: string):
       const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
       const row = await tx.sesionActiva.findUnique({
         where: { sessionId },
-        include: { usuario: { select: { id: true, rol: true, activo: true, username: true, nombre: true, apellido: true, mustChangePassword: true } } },
+        include: { usuario: { select: { id: true, rol: true, activo: true, username: true, nombre: true, apellido: true, mustChangePassword: true, credencialVersion: true } } },
       })
       if (!row || row.usuarioId !== usuarioId || row.expiresAt <= now) return { status: 'invalid' }
       const user = row.usuario
       if (!user.activo || !isLoginCapableRole(user.rol) || esUsuarioSistema(user.username)) {
         // Deactivation is terminal for existing credentials, even if the account is reactivated later.
         await tx.sesionActiva.deleteMany({ where: { usuarioId } })
+        return { status: 'invalid' }
+      }
+      // #988: la credencial cambió (reset administrativo o cambio propio) después de
+      // que esta sesión se autenticara. El token deja de valer en el servidor, sin
+      // importar cuánta actividad tenga ni cuándo expire.
+      if (!versionCoincide({ sesion: row.credencialVersion, usuario: user.credencialVersion })) {
+        await tx.sesionActiva.deleteMany({ where: { id: row.id } })
         return { status: 'invalid' }
       }
       const maxAgeMs = getSessionMaxAgeMs(user.rol)
