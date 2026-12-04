@@ -24,7 +24,7 @@ type PropsConfirmarPago = {
 }
 
 export function ConfirmarPagoComision(props: PropsConfirmarPago) {
-  return <ConfirmarPagoPersonal {...props} />
+  return <ConfirmarPagoPersonal {...props} onConfirmar={(fecha) => props.onConfirmar(fecha)} />
 }
 
 export function ConfirmarPagoSueldo({ id, onConfirmar, ...props }: Omit<PropsConfirmarPago, 'porProduccion' | 'incierto' | 'onConfirmar'> & {
