@@ -71,4 +71,50 @@ test.describe('Auth Endpoints', () => {
     const errMsg = typeof body.error === 'string' ? body.error : body.error?.message ?? ''
     expect(errMsg).toContain('No se requiere cambio')
   })
+
+  // #988: el defecto original pasó todos los controles porque no había ningún
+  // caso que enviara el cambio de verdad. Este es el recorrido positivo completo,
+  // y vive acá (no en qa-comprehensive, que está excluido del CI) para que corra
+  // en cada PR.
+  test('#988: cambio obligatorio sin repetir la temporal desbloquea la cuenta', async ({ page }) => {
+    await login(page, 'admin', 'admin123')
+
+    // Cuenta sintética con contraseña temporal.
+    const username = `e988_${Date.now() % 1000000}`
+    const create = await page.request.post(`${BASE}/api/users`, {
+      data: { username, nombre: 'E988', apellido: 'Sintético', rol: 'ASISTENTE', password: 'test123' },
+    })
+    expect([200, 201]).toContain(create.status())
+    const created = await create.json()
+    const userId = (created.user ?? created).id
+
+    const reset = await page.request.patch(`${BASE}/api/users/${userId}/reset-password`, { data: {} })
+    expect(reset.status()).toBe(200)
+    const resetBody = await reset.json()
+    const temporal = resetBody.password ?? resetBody.newPassword ?? resetBody.data?.password
+    expect(temporal).toBeTruthy()
+
+    // Entrar con la temporal: el sistema debe exigir el cambio.
+    await page.context().clearCookies()
+    await page.goto(`${BASE}/login`)
+    await page.fill('input[placeholder="Ingrese usuario"]', username)
+    await page.fill('input[placeholder="Ingrese contraseña"]', temporal)
+    await page.click('button[type="submit"]')
+    await page.waitForURL('**/cambiar-contrasena', { timeout: 20000 })
+
+    // El formulario NO debe pedir la contraseña temporal.
+    await expect(page.locator('#currentPassword')).toHaveCount(0)
+
+    const nueva = 'E988NuevaClave'
+    await page.fill('#newPassword', nueva)
+    await page.fill('#confirmNewPassword', nueva)
+    await page.getByRole('button', { name: /Guardar y continuar/i }).click()
+
+    // Cambio exitoso sin otro login.
+    await page.waitForURL((url) => !url.pathname.includes('/cambiar-contrasena'), { timeout: 25000 })
+
+    // Sin bucle: recargar no devuelve al flujo obligatorio.
+    await page.reload()
+    await expect(page).not.toHaveURL(/\/cambiar-contrasena/, { timeout: 15000 })
+  })
 })
