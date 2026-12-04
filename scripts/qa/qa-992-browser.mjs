@@ -65,23 +65,26 @@ async function recorrido(viewport, label) {
       process.stdout.write('QA #992 ' + label + ': descartó modal global de base de hoy sin guardar dinero\n')
     }
 
-    await page.getByTestId('sueldo-otro-dia-' + trabajador.id + '-' + fechaSueldo).click()
+    await page.getByTestId('pagar-sueldo-' + trabajador.id).click()
+    assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Confirmar pago' }).isEnabled(), false, 'Sin fecha no se puede pagar')
     await page.getByTestId('sueldo-fecha-' + trabajador.id + '-' + fechaSueldo).fill(fechaReal)
     await page.getByTestId('sueldo-motivo-' + trabajador.id + '-' + fechaSueldo)
       .fill('QA independiente: fecha real diferente')
-    await page.getByTestId('pagar-sueldo-' + trabajador.id).click()
 
     // Adversarial: cancelling must not pay anything.
     await page.getByRole('dialog').getByRole('button', { name: 'Cancelar' }).click()
     assert.equal(await db.nomina.count({ where: { trabajadorId: trabajador.id } }), 0)
 
     await page.getByTestId('pagar-sueldo-' + trabajador.id).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Sí, pagar' }).waitFor()
+    await page.getByTestId('sueldo-fecha-' + trabajador.id + '-' + fechaSueldo).fill(fechaReal)
+    await page.getByTestId('sueldo-motivo-' + trabajador.id + '-' + fechaSueldo)
+      .fill('QA independiente: fecha real diferente')
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar pago' }).waitFor()
     const respuesta = page.waitForResponse(
       res => res.url().endsWith('/api/nomina/sueldo/pagar') &&
              res.request().method() === 'POST',
     )
-    await page.getByRole('dialog').getByRole('button', { name: 'Sí, pagar' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar pago' }).click()
     assert.equal((await respuesta).status(), 201, 'Pago desde Cierre debe devolver 201')
 
     await tarjeta.waitFor({ state: 'detached', timeout: 20000 })
