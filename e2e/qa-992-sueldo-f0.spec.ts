@@ -44,17 +44,17 @@ test.describe('QA #992: Cierre a Nomina', () => {
     await expect(tarjeta).toBeVisible({ timeout: 20000 })
     await expect(tarjeta).toContainText(nombre)
 
-    await page.getByTestId('sueldo-otro-dia-' + trabajadorId + '-' + fechaSueldo).click()
+    await page.getByTestId('pagar-sueldo-' + trabajadorId).click()
+    await expect(page.getByRole('button', { name: 'Confirmar pago' })).toBeDisabled()
     await page.getByTestId('sueldo-fecha-' + trabajadorId + '-' + fechaSueldo).fill(fechaPago)
     await page.getByTestId('sueldo-motivo-' + trabajadorId + '-' + fechaSueldo)
       .fill('QA sintetico 992: pago en una fecha distinta')
-    await page.getByTestId('pagar-sueldo-' + trabajadorId).click()
-    await expect(page.getByRole('button', { name: 'Sí, pagar' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Confirmar pago' })).toBeEnabled()
 
     const respuesta = page.waitForResponse(
       r => r.url().includes('/api/nomina/sueldo/pagar') && r.request().method() === 'POST',
     )
-    await page.getByRole('button', { name: 'Sí, pagar' }).click()
+    await page.getByRole('button', { name: 'Confirmar pago' }).click()
     expect((await respuesta).status()).toBe(201)
     await expect(page.getByText('Sueldo pagado a ' + nombre)).toBeVisible({ timeout: 10000 })
 
