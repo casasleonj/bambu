@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -23,7 +22,6 @@ function handleInputFocus(e: React.FocusEvent<HTMLInputElement>) {
 }
 
 export default function CambiarContrasenaClient({ displayName }: { displayName: string }) {
-  const router = useRouter()
   const [newPassword, setNewPassword] = useState('')
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
