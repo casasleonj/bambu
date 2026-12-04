@@ -31,7 +31,7 @@ export async function PUT(request: NextRequest) {
     await prisma.$transaction(async (tx) => {
       const dbUser = await tx.user.findUnique({
         where: { id: userId },
-        select: { mustChangePassword: true, password: true, updatedAt: true, credencialVersion: true },
+        select: { mustChangePassword: true, password: true, credencialVersion: true, updatedAt: true },
       })
       if (!dbUser) throw new Error('FORCE_USER_NOT_FOUND')
       if (!dbUser.mustChangePassword) {
