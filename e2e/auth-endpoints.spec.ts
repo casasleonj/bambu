@@ -108,7 +108,8 @@ test.describe('Auth Endpoints', () => {
     const nueva = 'E988NuevaClave'
     await page.fill('#newPassword', nueva)
     await page.fill('#confirmNewPassword', nueva)
-    await page.getByRole('button', { name: /Guardar y continuar/i }).click()
+    // Acotado a `main`: el modal de Base de Caja tiene otro botón con el mismo texto.
+    await page.getByRole('main').getByRole('button', { name: /Guardar y continuar/i }).click()
 
     // Cambio exitoso sin otro login.
     await page.waitForURL((url) => !url.pathname.includes('/cambiar-contrasena'), { timeout: 25000 })
