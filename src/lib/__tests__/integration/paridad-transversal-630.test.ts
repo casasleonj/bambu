@@ -1,7 +1,7 @@
 // #630 F1-B2: gate de paridad transversal, DB aislada, sin cambiar autoridades.
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { testPrisma as db, resetAndSeed, disconnect } from './setup'
+import { testPrisma as db, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { leerEntregasRango630 } from '@/lib/consultar-entregas-rango-630'
 import { detalleUnidadesEntregadasDelDia } from '@/lib/unidades-entregadas-dia'
 import { getVentasDelDia } from '@/lib/ventas'
@@ -21,6 +21,7 @@ let repartidorId: string
 describe('#630 paridad física y comercial en escenario comparable', () => {
   beforeAll(async () => {
     await resetAndSeed()
+    const admin = await getAdminUser()
     const cliente = await db.cliente.create({ data: { nombre: 'Paridad #630', telefono: randomUUID() } })
     const trabajador = await db.trabajador.create({ data: { nombre: 'Paridad ' + randomUUID(), rol: 'REPARTIDOR', usaMoto: true } })
     repartidorId = trabajador.id
@@ -30,7 +31,9 @@ describe('#630 paridad física y comercial en escenario comparable', () => {
       fecha: new Date(+d1 + 1000), entregadoAt: d2, entregadoPorId: repartidorId,
       cPacaAguaPed: 10, cPacaAguaEnt: 10,
       items: { create: [{ producto: 'PACA_AGUA', cantPedido: 10, cantEntrega: 10,
-        cantRegaloPedido: 2, cantRegaloEntrega: 2, precio: 2300, subtotal: 23000 }] },
+        cantRegaloPedido: 2, cantRegaloEntrega: 2,
+        regaloAutorizadoPorId: admin.id, regaloAutorizadoEn: new Date(+d1 + 1000), regaloMotivo: 'Fixture paridad #630',
+        precio: 2300, subtotal: 23000 }] },
     } })
     pedidoId = p.id
     for (const [fecha, cantidad] of [[new Date(+d2 - 1), 5], [d2, 7]] as const) {
