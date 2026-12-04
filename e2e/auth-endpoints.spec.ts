@@ -1,5 +1,6 @@
 // @tests api/auth/profile, api/auth/force-password-change
 import { test, expect, type Page } from '@playwright/test'
+import { skipBaseCaja } from './fixtures'
 
 const BASE = process.env.PLAYWRIGHT_TEST_BASE_URL || 'http://localhost:3000'
 
@@ -77,6 +78,11 @@ test.describe('Auth Endpoints', () => {
   // y vive acá (no en qa-comprehensive, que está excluido del CI) para que corra
   // en cada PR.
   test('#988: cambio obligatorio sin repetir la temporal desbloquea la cuenta', async ({ page }) => {
+    // El rol ASISTENTE tiene el modal de Base de Caja como OBLIGATORIO: sin esto
+    // el modal tapa el formulario e intercepta el clic. `skipBaseCaja` es el
+    // mecanismo que el propio repo expone para tests (pre-siembra localStorage y
+    // activa `__PLAYWRIGHT_TEST__`, que hace que el modal no se abra).
+    await skipBaseCaja(page)
     await login(page, 'admin', 'admin123')
 
     // Cuenta sintética con contraseña temporal.
