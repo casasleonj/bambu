@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -24,6 +25,7 @@ function handleInputFocus(e: React.FocusEvent<HTMLInputElement>) {
 
 export default function CambiarContrasenaClient({ displayName }: { displayName: string }) {
   const router = useRouter()
+  const { update: refreshSession } = useSession()
   const [newPassword, setNewPassword] = useState('')
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -45,6 +47,11 @@ export default function CambiarContrasenaClient({ displayName }: { displayName: 
       const data = await res.json()
 
       if (res.ok) {
+        // El proxy decide con el indicador que viaja en el token de sesión, y ese
+        // token solo se refresca cada 5 min. Sin forzar la actualización, el
+        // servidor sigue creyendo que el cambio está pendiente y rebota al usuario
+        // de vuelta a esta pantalla: un bucle del que no puede salir.
+        await refreshSession()
         toast.success('Contraseña actualizada correctamente')
         router.push('/dashboard')
         router.refresh()
