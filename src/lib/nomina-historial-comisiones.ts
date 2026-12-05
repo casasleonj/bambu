@@ -50,6 +50,47 @@ const whereJornada = (g: Grupo): Prisma.PagoComisionRepartidorWhereInput => ({
   trabajadorId: g.trabajadorId, concepto: g.concepto, fecha: dateRangeForDay(g.fechaTrabajo),
 })
 
+export interface ReferenciaHistorialComision {
+  tipo: 'PEDIDO' | 'EMBARQUE' | 'PRODUCCION'
+  id: string
+  numero: number | null
+  disponible: boolean
+  href: string | null
+}
+
+/** Rótulos y existencia actuales; nunca aportan cantidades ni tarifas a la evidencia guardada. */
+async function leerReferenciasEvidencia(tx: Tx, evidencias: ReturnType<typeof interpretarEvidenciaComision>[]) {
+  const pedidos = new Set<string>(), embarques = new Set<string>(), producciones = new Set<string>()
+  for (const { evidencia } of evidencias) {
+    if (!evidencia) continue
+    if (evidencia.detalle.tipo === 'PRODUCCION') {
+      for (const registro of evidencia.detalle.registros) producciones.add(registro.id)
+    } else for (const fuente of evidencia.detalle.fuentes) {
+      ;(fuente.origen === 'SIN_EMBARQUE' ? pedidos : embarques).add(fuente.id)
+      for (const pedido of fuente.pedidos ?? []) pedidos.add(pedido.id)
+    }
+  }
+  if (pedidos.size + embarques.size + producciones.size > LIMITE_PAGOS) {
+    throw new HistorialComisionLimiteError('Demasiadas fuentes en esta jornada para consultar el detalle')
+  }
+  const [ps, es, prs] = await Promise.all([
+    pedidos.size ? tx.pedido.findMany({ where: { id: { in: [...pedidos] } }, select: { id: true, numero: true } }) : [],
+    embarques.size ? tx.embarque.findMany({ where: { id: { in: [...embarques] } }, select: { id: true, numero: true } }) : [],
+    producciones.size ? tx.produccion.findMany({ where: { id: { in: [...producciones] } }, select: { id: true } }) : [],
+  ])
+  const porPedido = new Map(ps.map(p => [p.id, p.numero]))
+  const porEmbarque = new Map(es.map(e => [e.id, e.numero]))
+  const porProduccion = new Set(prs.map(p => p.id))
+  const resultado: ReferenciaHistorialComision[] = []
+  for (const id of pedidos) resultado.push({ tipo: 'PEDIDO', id, numero: porPedido.get(id) ?? null,
+    disponible: porPedido.has(id), href: porPedido.has(id) ? `/pedidos/${encodeURIComponent(id)}` : null })
+  for (const id of embarques) resultado.push({ tipo: 'EMBARQUE', id, numero: porEmbarque.get(id) ?? null,
+    disponible: porEmbarque.has(id), href: porEmbarque.has(id) ? `/embarques/${encodeURIComponent(id)}` : null })
+  for (const id of producciones) resultado.push({ tipo: 'PRODUCCION', id, numero: null,
+    disponible: porProduccion.has(id), href: null })
+  return resultado
+}
+
 /** Solo pagos reales; no se suma el agregado comisionPagadaCaja de Nomina. */
 export async function leerHistorialComisiones(tx: Tx, filtro: FiltroHistorial) {
   const desde = dateRangeForDay(filtro.desde).gte
@@ -80,8 +121,21 @@ export async function leerDetalleHistorialComision(tx: Tx, grupo: Grupo) {
   const evidenciasAlRegistrar = pagos.map(p => ({
     pagoId: p.id, ...interpretarEvidenciaComision(porPago.get(p.id), p),
   }))
+  // Una consulta del grupo, no una por desembolso. La lista conserva solo la última corrección.
+  const correcciones = await tx.pagoComisionFechaCorreccion.findMany({
+    where: { pagoId: { in: pagos.map(p => p.id) } }, take: LIMITE_PAGOS + 1,
+    orderBy: [{ corregidoAt: 'asc' }, { id: 'asc' }],
+    include: { corregidoPor: { select: { nombre: true, username: true } } },
+  })
+  if (correcciones.length > LIMITE_PAGOS) throw new HistorialComisionLimiteError('Demasiadas correcciones en esta jornada para consultar el detalle')
+  const referencias = await leerReferenciasEvidencia(tx, evidenciasAlRegistrar)
   const base = { ...grupo, pagos, totalJornada: resumirPagosComision(pagos),
-    evidenciaAlPagar: 'NO_VERIFICADA' as const, evidenciasAlRegistrar }
+    evidenciaAlPagar: 'NO_VERIFICADA' as const, evidenciasAlRegistrar, referencias,
+    correcciones: correcciones.map(c => ({ id: c.id, pagoId: c.pagoId,
+      anterior: c.fechaRealAnterior ? dayInBogota(c.fechaRealAnterior) : null,
+      nueva: dayInBogota(c.fechaRealNueva), motivo: c.motivo,
+      por: c.corregidoPor.nombre || c.corregidoPor.username, at: c.corregidoAt.toISOString() })),
+  }
   const rango = dateRangeForDay(grupo.fechaTrabajo)
   if (grupo.concepto === 'REPARTO') {
     const [trabajador, config] = await Promise.all([

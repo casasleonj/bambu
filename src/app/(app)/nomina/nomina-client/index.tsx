@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { HistorialComisiones } from './historial-comisiones'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { formatCurrency } from '@/lib/utils'
@@ -62,7 +63,7 @@ function avatarColor(estado: string): string {
 }
 
 
-export default function NominaPage() {
+function Liquidaciones() {
   const { data: session } = useSession()
   const userRole = (session?.user as { role?: string } | undefined)?.role
   const canManage = userRole === 'ADMIN' || userRole === 'ASISTENTE'
@@ -301,7 +302,6 @@ export default function NominaPage() {
 
   return (
     <div className="p-4 space-y-4">
-      <h1 className="text-2xl font-bold">💰 Nómina</h1>
 
       <Button onClick={() => setShowCrear(!showCrear)}>➕ Nueva Nómina</Button>
 
@@ -592,4 +592,34 @@ export default function NominaPage() {
       )}
     </div>
   )
+}
+
+const suscribirVista = (actualizar: () => void) => {
+  window.addEventListener('popstate', actualizar)
+  window.addEventListener('nomina:vista', actualizar)
+  return () => { window.removeEventListener('popstate', actualizar); window.removeEventListener('nomina:vista', actualizar) }
+}
+const vistaActual = () => new URLSearchParams(window.location.search).get('vista') === 'comisiones' ? 'comisiones' : 'liquidaciones'
+const vistaServidor = () => 'liquidaciones'
+
+export default function NominaPage() {
+  const { data: session, status } = useSession()
+  const vista = useSyncExternalStore(suscribirVista, vistaActual, vistaServidor)
+  const role = session?.user?.role
+  function cambiarVista(value: string) {
+    const url = new URL(window.location.href)
+    if (value === 'comisiones') url.searchParams.set('vista', value)
+    else url.searchParams.delete('vista')
+    window.history.replaceState(window.history.state, '', url)
+    window.dispatchEvent(new Event('nomina:vista'))
+  }
+  if (status === 'loading') return <p className="p-4" role="status">Cargando Nómina…</p>
+  if (!session || (role !== 'ADMIN' && role !== 'CONTADOR')) return <p className="p-4" role="alert">No tienes permiso para consultar Nómina.</p>
+  return <div className="p-3 sm:p-4 space-y-4">
+    <h1 className="text-2xl font-bold">💰 Nómina</h1>
+    <nav className="flex border-b" aria-label="Vistas de Nómina">
+      {[['liquidaciones', 'Liquidaciones'], ['comisiones', 'Comisiones pagadas']].map(([value, label]) => <button key={value} type="button" className={`min-h-11 flex-1 px-3 py-3 text-sm font-semibold sm:flex-none sm:px-4 border-b-2 focus-visible:outline-2 focus-visible:outline-blue-600 ${vista === value ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-transparent'}`} aria-pressed={vista === value} onClick={() => cambiarVista(value)}>{label}</button>)}
+    </nav>
+    {vista === 'comisiones' ? <HistorialComisiones key={session.user.id} /> : <Liquidaciones />}
+  </div>
 }
