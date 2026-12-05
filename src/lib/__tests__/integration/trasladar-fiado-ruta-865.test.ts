@@ -26,7 +26,7 @@ describe('#865 F3 · ruta de traslado de fiado (activación cerrada)', () => {
         items: { create: [{ producto: 'PACA_AGUA', cantPedido: 4, cantEntrega: 4, precio: 2500, subtotal: 10_000 }] } },
     })
   }
-  const cuerpoValido = (version: string) => ({ workerId, reason: 'Faltante comprobado', key: `k-${Math.random().toString(36).slice(2)}`, version })
+  const cuerpoValido = (version: string) => ({ workerId, category: 'NO_COBRO_REPARTIDOR', key: `k-${Math.random().toString(36).slice(2)}`, version })
 
   beforeAll(async () => {
     await resetAndSeed()
