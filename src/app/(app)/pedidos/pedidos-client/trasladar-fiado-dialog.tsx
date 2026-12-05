@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '@/components/modal'
 import { MoneyDisplay } from '@/components/money-display'
-import { clasificarRespuesta, importeConfirmado, motivoValido, type ResultadoTraslado } from './trasladar-fiado-vista'
+import { CATEGORIAS_TRASLADO, ETIQUETA_CATEGORIA, ROLES_TRABAJADOR_ADMINISTRATIVOS, type CategoriaTraslado } from '@/lib/fiado-traslado-motivo'
+import { clasificarRespuesta, importeConfirmado, type ResultadoTraslado } from './trasladar-fiado-vista'
 import type { Pedido } from './types'
 
-interface Trabajador { id: string; nombre: string; apellido?: string | null }
+interface Trabajador { id: string; nombre: string; apellido?: string | null; rol?: string }
 type Paso = 'datos' | 'confirmar' | 'enviando' | 'listo'
 
 interface Props {
@@ -25,7 +26,8 @@ export function TrasladarFiadoDialog({ pedido, monto, userRole, onClose, onCambi
   const [trabajadores, setTrabajadores] = useState<Trabajador[] | null>(null)
   const [errorLista, setErrorLista] = useState(false)
   const [workerId, setWorkerId] = useState('')
-  const [motivo, setMotivo] = useState('')
+  const [categoria, setCategoria] = useState<CategoriaTraslado | ''>('')
+  const [detalle, setDetalle] = useState('')
   const [escrito, setEscrito] = useState('')
   const [paso, setPaso] = useState<Paso>('datos')
   const [resultado, setResultado] = useState<ResultadoTraslado | null>(null)
@@ -41,7 +43,9 @@ export function TrasladarFiadoDialog({ pedido, monto, userRole, onClose, onCambi
   }, [])
 
   const elegido = useMemo(() => trabajadores?.find(t => t.id === workerId), [trabajadores, workerId])
-  const puedeContinuar = Boolean(elegido) && motivoValido(motivo)
+  // D10: si el responsable es administrativo se necesita una segunda aprobación que aún no existe: se avisa y no se continúa.
+  const necesitaSegunda = Boolean(elegido?.rol && ROLES_TRABAJADOR_ADMINISTRATIVOS.includes(elegido.rol))
+  const puedeContinuar = Boolean(elegido) && !necesitaSegunda && categoria !== '' && (categoria !== 'OTRO' || detalle.trim().length > 0)
 
   const enviar = async () => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -53,7 +57,7 @@ export function TrasladarFiadoDialog({ pedido, monto, userRole, onClose, onCambi
     try {
       const res = await fetch(`/api/pedidos/${pedido.id}/trasladar-fiado`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workerId, reason: motivo.trim(), key: key.current, version: pedido.versionTraslado }),
+        body: JSON.stringify({ workerId, category: categoria, detail: detalle.trim() || undefined, key: key.current, version: pedido.versionTraslado }),
         signal: AbortSignal.timeout(20_000),
       })
       const json = await res.json().catch(() => null) as { monto?: number; error?: { message?: string; code?: string } } | null
@@ -79,8 +83,12 @@ export function TrasladarFiadoDialog({ pedido, monto, userRole, onClose, onCambi
             <option value="">{trabajadores ? 'Elige una persona' : 'Cargando…'}</option>
             {trabajadores?.map(t => <option key={t.id} value={t.id}>{nombreTrabajador(t)}</option>)}
           </select></label>
-        <label className="block text-sm font-medium">Motivo (obligatorio)
-          <textarea aria-label="Motivo" value={motivo} onChange={e => setMotivo(e.target.value)} rows={3} maxLength={4000} className="mt-1 w-full rounded-lg border p-2 text-sm" /></label>
+        {necesitaSegunda && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">El responsable es administrativo: este traslado necesita la aprobación de otro administrador, y esa aprobación aún no está disponible. Elige otra persona.</p>}
+        <fieldset className="space-y-1"><legend className="text-sm font-medium">Motivo (obligatorio)</legend>
+          {CATEGORIAS_TRASLADO.map(c => <label key={c} className="flex min-h-11 items-center gap-2 text-sm">
+            <input type="radio" name="categoria-traslado" checked={categoria === c} onChange={() => setCategoria(c)} />{ETIQUETA_CATEGORIA[c]}</label>)}</fieldset>
+        <label className="block text-sm font-medium">{categoria === 'OTRO' ? 'Describe el motivo (obligatorio)' : 'Detalle (opcional)'}
+          <textarea aria-label="Detalle del motivo" value={detalle} onChange={e => setDetalle(e.target.value)} rows={3} maxLength={3900} className="mt-1 w-full rounded-lg border p-2 text-sm" /></label>
         <p className="text-sm text-gray-600">Autoriza: <strong>Tú ({userRole ?? 'sesión actual'})</strong></p>
         <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><strong>Esta acción no se deshace.</strong> La deuda pasa del cliente al trabajador y queda registrada con quién la autorizó.</p>
         <div className="flex justify-end gap-2">
