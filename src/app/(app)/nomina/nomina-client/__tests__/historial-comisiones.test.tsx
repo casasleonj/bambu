@@ -134,6 +134,19 @@ describe('#1010 F3 historial de lectura', () => {
     await waitFor(() => expect(screen.getByLabelText('Trabajador')).toContainHTML('Trabajador sintético'))
   })
 
+  it('aplicar un rango inválido después de uno válido retira también el total anterior', async () => {
+    render(<HistorialComisiones />)
+    await screen.findByTestId('total-comisiones-filtro')
+    const antes = request.mock.calls.filter(([u]) => String(u).startsWith('/api/nomina/')).length
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-01-01' } })
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-12-05' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Consultar' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('hasta 93 días')
+    expect(screen.queryByTestId('total-comisiones-filtro')).not.toBeInTheDocument()
+    expect(request.mock.calls.filter(([u]) => String(u).startsWith('/api/nomina/'))).toHaveLength(antes)
+    expect(screen.getByTestId('filtro-comisiones-aplicado')).toHaveTextContent('Rango sin consultar')
+  })
+
   it('un detalle corregido después de la lista exige actualizar sin mezclar fechas/totales', async () => {
     const d = detalle(); d.pagos[0] = { ...d.pagos[0], fechaPagoReal: '2026-12-02' }
     request.mockResolvedValue(response({ detalle: d }))
