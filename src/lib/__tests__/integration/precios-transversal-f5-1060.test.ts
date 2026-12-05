@@ -150,7 +150,7 @@ describe('#1060 F5 · precio por tramo y canal, de punta a punta', () => {
       const a = await repartidor()
       const b = await repartidor()
       await entregado(a.id) // tabla: $2.500 × 5
-      await entregado(b.id, 1500) // a mano: $1.500 × 5
+      await entregado(b.id, 2600) // a mano: $2.600 × 5 (≥ mínimo de su tramo; distinto del de tabla $2.500)
       const dia = await comisionDiaConEstado(db, HOY)
       const ca = dia.find((r) => r.trabajadorId === a.id)
       const cb = dia.find((r) => r.trabajadorId === b.id)
