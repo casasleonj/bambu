@@ -565,4 +565,104 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
       await otra.$disconnect()
     }
   })
+
+  it('J · jornada ya cerrada: ni el PUT ni el POST reescriben el inicial', async () => {
+    // Criterio E (jornada cerrada). El día tiene cierre confirmado: la guarda debe ganar SIEMPRE,
+    // incluso cuando el inicial declarado coincide con el vigente. Si el orden se invirtiera (validar
+    // stock antes que el cierre) el 409 de stock enmascararía el bloqueo y el usuario reintentaría en
+    // bucle contra un día que ya no se puede tocar.
+    const d3 = dia(1)
+    await testPrisma.config.upsert({
+      where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' },
+    })
+    const s = await sellador()
+    const prod = (await (await crearProduccion(post(cuerpo(s.id, 'MANANA', 20, { fecha: d3 })))).json()).produccion
+
+    // Se cierra D3.
+    await baseDeCaja(d3, 10_000)
+    const cierre = await crearCierre(postCierre({
+      fecha: d3, baseDia: 10_000,
+      stockIniAgua: 100, prodAgua: 20, stockFinAgua: 120,
+      stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+    }))
+    expect(cierre.status).toBe(201)
+    const cierreGuardado = await testPrisma.cierreDia.findUnique({ where: { fecha: startOfDayInBogota(d3) } })
+
+    // PUT con el inicial correcto: la guarda de cierre cerrado debe dar 409 igualmente.
+    const edit = await editarProduccion(put(prod.id, {
+      obs: 'Intento editar un día cerrado',
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: prod.id }) })
+    expect(edit.status).toBe(409)
+    expect((await edit.json()).error?.message).toMatch(/cerrad/i)
+
+    // Nada se movió: el item conserva su inicial y el cierre su propio valor.
+    const it1 = await testPrisma.produccionItem.findFirst({
+      where: { produccionId: prod.id, producto: 'PACA_AGUA' }, select: { stockIni: true },
+    })
+    expect(it1?.stockIni).toBe(100)
+    const cierreDespues = await testPrisma.cierreDia.findUnique({ where: { fecha: startOfDayInBogota(d3) } })
+    expect(cierreDespues?.stockIniAgua).toBe(cierreGuardado?.stockIniAgua)
+
+    // Y un segundo POST de cierre para el mismo día tampoco duplica ni reescribe.
+    const reintento = await crearCierre(postCierre({
+      fecha: d3, baseDia: 10_000,
+      stockIniAgua: 130, prodAgua: 20, stockFinAgua: 150,
+      stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+      stockInicialEsperado: { stockIniAgua: 130, stockIniHielo: 0 },
+    }))
+    expect(reintento.status).toBe(409)
+    expect(await testPrisma.cierreDia.count({ where: { fecha: startOfDayInBogota(d3) } })).toBe(1)
+    const final = await testPrisma.cierreDia.findUnique({ where: { fecha: startOfDayInBogota(d3) } })
+    expect(final?.stockIniAgua).toBe(100) // el 130 del reintento no se persistió
+  })
+
+  it('K · sin rol ADMIN no se edita ni se cierra, aunque el inicial sea el vigente', async () => {
+    // Criterio E (permisos). El 409 de stock no debe poder alcanzarse sin autorización: si la
+    // comprobación de rol quedara después, un usuario sin permiso podría al menos sondear el inicial.
+    const d3 = dia(1)
+    await testPrisma.config.upsert({
+      where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' },
+    })
+    const s = await sellador()
+    const prod = (await (await crearProduccion(post(cuerpo(s.id, 'MANANA', 20, { fecha: d3 })))).json()).produccion
+    const inicialAntes = (await testPrisma.produccionItem.findFirst({
+      where: { produccionId: prod.id, producto: 'PACA_AGUA' }, select: { stockIni: true },
+    }))?.stockIni
+
+    // Sesión de un rol sin permiso de edición/cierre.
+    mockAuth.mockResolvedValue({
+      user: { id: adminId, role: 'SELLADOR', rol: 'SELLADOR', email: 'sellador@bambu.com' },
+      expires: '2099-01-01T00:00:00.000Z',
+    })
+
+    const edit = await editarProduccion(put(prod.id, {
+      obs: 'Intento sin permiso', stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: prod.id }) })
+    expect(edit.status).toBe(403)
+
+    await baseDeCaja(d3, 10_000)
+    const cierre = await crearCierre(postCierre({
+      fecha: d3, baseDia: 10_000,
+      stockIniAgua: 100, prodAgua: 20, stockFinAgua: 120,
+      stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+    }))
+    expect(cierre.status).toBe(403)
+
+    // Sin efectos: el inicial no cambió y no se creó cierre.
+    const inicialDespues = (await testPrisma.produccionItem.findFirst({
+      where: { produccionId: prod.id, producto: 'PACA_AGUA' }, select: { stockIni: true },
+    }))?.stockIni
+    expect(inicialDespues).toBe(inicialAntes)
+    expect(await testPrisma.cierreDia.count({ where: { fecha: startOfDayInBogota(d3) } })).toBe(0)
+
+    // Se restaura la sesión de admin: `beforeEach` la repone, pero el resto del archivo no debe
+    // heredar este mock si algún caso comparte proceso.
+    mockAuth.mockResolvedValue({
+      user: { id: adminId, role: 'ADMIN', rol: 'ADMIN', email: 'admin@bambu.com' },
+      expires: '2099-01-01T00:00:00.000Z',
+    })
+  })
 })
