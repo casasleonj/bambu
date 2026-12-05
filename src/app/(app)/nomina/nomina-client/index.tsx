@@ -615,7 +615,7 @@ export default function NominaPage() {
   }
   if (status === 'loading') return <p className="p-4" role="status">Cargando Nómina…</p>
   if (!session || (role !== 'ADMIN' && role !== 'CONTADOR')) return <p className="p-4" role="alert">No tienes permiso para consultar Nómina.</p>
-  return <div className="p-3 sm:p-4 space-y-4">
+  return <div className={`${vista === 'comisiones' ? '-mx-6 p-3 sm:mx-0 sm:p-4' : 'p-3 sm:p-4'} space-y-4`}>
     <h1 className="text-2xl font-bold">💰 Nómina</h1>
     <nav className="flex border-b border-gray-200" aria-label="Vistas de Nómina">
       {[['liquidaciones', 'Liquidaciones'], ['comisiones', 'Comisiones pagadas']].map(([value, label]) => <button key={value} type="button" className={`min-h-11 flex-1 px-3 py-3 text-sm font-semibold sm:flex-none sm:px-4 border-b-2 focus-visible:outline-2 focus-visible:outline-blue-600 ${vista === value ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-transparent'}`} aria-pressed={vista === value} onClick={() => cambiarVista(value)}>{label}</button>)}

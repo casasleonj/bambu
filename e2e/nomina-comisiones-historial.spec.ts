@@ -49,6 +49,11 @@ for (const dispositivo of [{ nombre: 'escritorio', ancho: 1280, alto: 900 }, { n
       expect(detalles).toHaveLength(1)
       await expect(page.getByRole('table').getByText('200', { exact: true })).toHaveCount(1)
       await expect(page.getByRole('table').getByText('10', { exact: true })).toHaveCount(1)
+      if (dispositivo.ancho < 640) {
+        const ancho = await page.getByRole('region', { name: 'Comisiones pagadas', exact: true }).boundingBox()
+        expect(ancho?.width).toBeGreaterThan(dispositivo.ancho * 0.85)
+        expect(await page.getByRole('table').evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+      }
       const popupPromise = page.waitForEvent('popup')
       await page.getByRole('link', { name: /Pedido .*abre otra pestaña/ }).click()
       const popup = await popupPromise
