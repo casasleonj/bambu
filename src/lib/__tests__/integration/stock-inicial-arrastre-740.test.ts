@@ -244,6 +244,7 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
       fecha: d3, baseDia: 10_000,
       stockIniAgua: 100, prodAgua: 20, stockFinAgua: 140,
       stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0, stockIniBotellon: 0 },
     }))
 
     expect(res.status).toBe(409)
@@ -265,6 +266,7 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
       fecha: d3, baseDia: 10_000,
       stockIniAgua: 130, prodAgua: 20, stockFinAgua: 140,
       stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+      stockInicialEsperado: { stockIniAgua: 130, stockIniHielo: 0, stockIniBotellon: 0 },
     }))
 
     expect(res.status).toBe(201)
@@ -291,6 +293,7 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
       fecha: d3, baseDia: 10_000,
       stockIniAgua: 55, prodAgua: 20, stockFinAgua: 75,
       stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+      stockInicialEsperado: { stockIniAgua: 55, stockIniHielo: 0, stockIniBotellon: 0 },
     }))
     expect(res.status).toBe(201)
   })
@@ -301,13 +304,45 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
     // no la del cierre atrasado, que ya cubren B–F.
     await testPrisma.cierreDia.create({ data: { fecha: startOfDayInBogota(d2), cerradoPor: adminId, stockFinAgua: 130, stockFinHielo: 0 } })
     await baseDeCaja(d3, 10_000)
-    // Sin stockInicialEsperado: no hay con qué contrastar; se conserva el comportamiento anterior.
+    // Sin stockInicialEsperado: no hay con qué contrastar, así que el cierre procede igual que antes
+    // de #740. Esto es lo que protege a cualquier cliente desplegado que aún no manda el campo
+    // (y lo que un E2E con `stockIniAgua` hardcodeado estaba exigiendo).
     const res = await crearCierre(postCierre({
       fecha: d3, baseDia: 10_000,
       stockIniAgua: 100, prodAgua: 20, stockFinAgua: 140,
       stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
     }))
-    expect([201, 409]).toContain(res.status)
-    void d3
+    expect(res.status).toBe(201)
+    const guardado = await testPrisma.cierreDia.findUnique({ where: { fecha: startOfDayInBogota(d3) } })
+    // Sin declaración no se le corrige el inicial al cliente: se respeta lo que envió.
+    expect(guardado?.stockIniAgua).toBe(100)
+  })
+
+  it('I · dos cierres concurrentes sin declaración: ambos proceden o uno choca, nunca ambos bloqueados', async () => {
+    // Regresión que destapó el E2E `race-conditions/cierre-concurrente.spec.ts`: con el inicial
+    // comparado contra `stockIniAgua` (el número del cálculo, no una declaración), cualquier cliente
+    // que enviara un inicial distinto del ancla recibía 409, y los DOS cierres caían.
+    const { d2, d3 } = await armarEscenario()
+    await testPrisma.cierreDia.create({ data: { fecha: startOfDayInBogota(d2), cerradoPor: adminId, stockFinAgua: 130, stockFinHielo: 0 } })
+    await baseDeCaja(d3, 10_000)
+
+    // Payload como el del E2E: sin `stockInicialEsperado` y con un inicial que no es el ancla.
+    const payload = {
+      fecha: d3, baseDia: 10_000,
+      stockIniAgua: 100, prodAgua: 20, stockFinAgua: 140,
+      stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+    }
+    const [r1, r2] = await Promise.all([
+      crearCierre(postCierre(payload)),
+      crearCierre(postCierre(payload)),
+    ])
+    const status = [r1.status, r2.status]
+
+    // Exactamente uno cierra el día; el otro choca con CIERRE_YA_EXISTE (409).
+    expect(status.filter(s => s === 201)).toHaveLength(1)
+    expect(status.filter(s => s === 409)).toHaveLength(1)
+    // Ninguno se bloqueó por el inicial: no aparece STOCK_INICIAL_CAMBIO.
+    const cuerpos = await Promise.all([r1.json(), r2.json()])
+    expect(cuerpos.some(c => c.error?.code === 'STOCK_INICIAL_CAMBIO')).toBe(false)
   })
 })

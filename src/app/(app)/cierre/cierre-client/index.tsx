@@ -305,6 +305,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         stockIniAgua, prodAgua, stockFinAgua,
         stockIniHielo, prodHielo, stockFinHielo,
         stockIniBotellon, prodBotellon, stockFinBotellon,
+        // #740: se declara el inicial que esta pantalla cree vigente. El servidor lo contrasta con el
+        // que recalcula y, si cambió (un cierre atrasado del día anterior), pide revisar en vez de cerrar
+        // con un dato viejo. Sin este campo el servidor conserva el comportamiento anterior.
+        stockInicialEsperado: { stockIniAgua, stockIniHielo, stockIniBotellon },
         reporte: JSON.stringify({
           cobroVentasHoy: data?.cobroVentasHoy,
           cobroCartera: data?.cobroCartera,

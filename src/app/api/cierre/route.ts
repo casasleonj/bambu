@@ -273,11 +273,7 @@ export async function POST(request: NextRequest) {
         const stockIniVigenteHielo = anclaCierre.stockIniHielo
         const stockIniVigenteBotellon = anclaCierre.stockIniBotellon
         exigirStockInicialVigente(
-          {
-            stockIniAgua: parsed.data.stockIniAgua,
-            stockIniHielo: parsed.data.stockIniHielo,
-            stockIniBotellon: parsed.data.stockIniBotellon,
-          },
+          parsed.data.stockInicialEsperado,
           { stockIniAgua: stockIniVigenteAgua, stockIniHielo: stockIniVigenteHielo, stockIniBotellon: stockIniVigenteBotellon },
         )
 
@@ -333,14 +329,16 @@ export async function POST(request: NextRequest) {
             comisiones: comisiones.total,
             salarios: 0,
             gastos: gastosTotal,
-            stockIniAgua: parsed.data.stockIniAgua,
+            // #740: se persiste el inicial que el servidor verificó, nunca el que manda el navegador.
+            // Si el cliente no declaró nada (compatibilidad), se respeta su valor como antes.
+            stockIniAgua: parsed.data.stockInicialEsperado ? stockIniVigenteAgua : parsed.data.stockIniAgua,
             prodAgua: parsed.data.prodAgua,
             stockFinAgua: parsed.data.stockFinAgua,
-            stockIniHielo: parsed.data.stockIniHielo,
+            stockIniHielo: parsed.data.stockInicialEsperado ? stockIniVigenteHielo : parsed.data.stockIniHielo,
             prodHielo: parsed.data.prodHielo,
             stockFinHielo: parsed.data.stockFinHielo,
             // #618: NULL si el cliente no manda botellones (cierre anterior a este cambio)
-            stockIniBotellon: parsed.data.stockIniBotellon ?? null,
+            stockIniBotellon: parsed.data.stockInicialEsperado && parsed.data.stockIniBotellon != null ? stockIniVigenteBotellon : (parsed.data.stockIniBotellon ?? null),
             prodBotellon: parsed.data.prodBotellon ?? null,
             stockFinBotellon: parsed.data.stockFinBotellon ?? null,
             aguaVendida: resumen.aguaVendida,
