@@ -1,6 +1,6 @@
-// @tests #673 punto 2 (sueldos) — fecha de pago OPCIONAL de un sueldo fijo (Postgres real, handlers REALES, datos sintéticos).
+// @tests #673 / #1029 (sueldos) — fecha explícita desde Cierre; conservar contrato de PUT general de Nómina (Postgres real, handlers REALES, datos sintéticos).
 // `Nomina.fechaPago` y `Gasto.fecha` caen en el día real del pago; `Gasto.createdAt` conserva la captura; el periodo que cubre
-// la nómina no cambia. Sin fecha (o con hoy) todo queda como siempre. Un día ya cerrado no se reescribe.
+// la nómina no cambia. PUT general conserva su contrato opcional; POST desde Cierre exige fecha. Un día ya cerrado no se reescribe.
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
@@ -117,11 +117,30 @@ describe('#673 punto 2 — sueldos con fecha de pago opcional', () => {
     const pagar = (trabajadorId: string, extra: Record<string, unknown> = {}) =>
       pagarSueldo(req('POST', '/api/nomina/sueldo/pagar', { trabajadorId, fecha: FECHA_TOCA, metodo: 'EFECTIVO', ...extra }))
 
-    it('sin fecha de pago: igual que siempre (el egreso queda hoy)', async () => {
+    it('sin fecha de pago: rechaza antes de crear nómina o egreso, también por fuera de caja', async () => {
       const t = await trabajadorConSueldoQueToca()
-      const res = await pagar(t.id)
+      for (const fueraDeCaja of [false, true]) {
+        const res = await pagar(t.id, { fueraDeCaja })
+        expect(res.status).toBe(422)
+        expect((await cuerpo(res)).error?.code).toBe('FECHA_PAGO_REQUERIDA')
+      }
+      expect(await testPrisma.nomina.count({ where: { trabajadorId: t.id } })).toBe(0)
+      expect(await testPrisma.gasto.count({ where: { trabajadorId: t.id } })).toBe(0)
+    })
+    it('fecha de hoy explícita: egreso hoy, sin motivo', async () => {
+      const t = await trabajadorConSueldoQueToca()
+      const res = await pagar(t.id, { fechaPago: HOY })
       expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       expect(dayInBogota((await testPrisma.gasto.findFirstOrThrow({ where: { trabajadorId: t.id } })).fecha)).toBe(HOY)
+    })
+    it('pago adelantado fuera de caja conserva el período y no genera egreso', async () => {
+      const t = await trabajadorConSueldoQueToca()
+      const res = await pagar(t.id, { fechaPago: dia(4), motivoFecha: 'Pago anticipado', fueraDeCaja: true })
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
+      const n = await testPrisma.nomina.findFirstOrThrow({ where: { trabajadorId: t.id } })
+      expect(dayInBogota(n.fechaPago!)).toBe(dia(4))
+      expect(dayInBogota(n.fechaInicio)).toBe(FECHA_TOCA)
+      expect(await testPrisma.gasto.count({ where: { trabajadorId: t.id } })).toBe(0)
     })
 
     it('con fecha de pago y motivo: se reenvía a Nómina; el egreso cae ese día y el periodo cubierto sigue siendo el del sueldo', async () => {

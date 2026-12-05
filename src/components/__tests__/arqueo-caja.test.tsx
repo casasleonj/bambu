@@ -35,4 +35,31 @@ describe('conteo del efectivo: moneda de $1.000 (#624)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $500' }))
     expect(onChange.mock.calls.at(-1)![0].totalContado).toBe(11500)
   })
+
+  it('#1029: identifica cada cantidad y conserva el subtotal de cantidades altas', () => {
+    const onChange = vi.fn()
+    render(<ArqueoCaja efectivoEsperado={0} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Contar Efectivo Físico' }))
+    fireEvent.change(screen.getByLabelText('Cantidad de $10.000'), { target: { value: '1234' } })
+    fireEvent.change(screen.getByLabelText('Cantidad de $1.000'), { target: { value: '7' } })
+    expect(onChange.mock.calls.at(-1)![0]).toMatchObject({
+      arqueo: { 10000: 1234, 1000: 7 }, totalContado: 12347000,
+    })
+  })
+
+  it('#1029: cancelar reinicio conserva el conteo; solo aceptar lo vacía', () => {
+    const onChange = vi.fn()
+    const onConfirm = vi.fn()
+    render(<ArqueoCaja efectivoEsperado={10000} onChange={onChange} onConfirm={onConfirm} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Contar Efectivo Físico' }))
+    fireEvent.change(screen.getByLabelText('Cantidad de $10.000'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Reiniciar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByLabelText('Cantidad de $10.000')).toHaveValue(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Reiniciar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, reiniciar' }))
+    expect(screen.getByLabelText('Cantidad de $10.000')).toHaveValue(null)
+    expect(onChange.mock.calls.at(-1)![0].totalContado).toBe(0)
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
 })

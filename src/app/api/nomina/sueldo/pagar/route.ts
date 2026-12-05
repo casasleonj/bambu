@@ -23,7 +23,7 @@ const PagarSueldoSchema = z.object({
   metodo: z.enum(['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA']).default('EFECTIVO'),
   /** Sin indicarlo se usa lo configurado en el trabajador. */
   fueraDeCaja: z.boolean().optional(),
-  /** #673: día en que realmente se pagó el sueldo (opcional); lo valida y aplica el mismo código de Nómina. */
+  /** #673: día real obligatorio para pagos desde Cierre (#1029); se conserva la validación canónica de Nómina. */
   fechaPago: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha del pago debe ser AAAA-MM-DD').optional(),
   motivoFecha: z.string().max(500).optional(),
 })
@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return apiError(formatZodError(parsed.error), 400)
   const { trabajadorId, fecha, metodo } = parsed.data
   if (fecha > todayStringBogota()) return apiError('No se puede pagar un sueldo de una fecha que no ha llegado', 422, { code: 'FECHA_FUTURA' })
+  if (!parsed.data.fechaPago) return apiError('Indica el día en que entregaste el dinero.', 422, { code: 'FECHA_PAGO_REQUERIDA' })
   // #673: se valida el día real del pago ANTES de crear nada; si no, un rechazo dejaría una nómina pendiente suelta.
   try {
     resolverFechaPago({ fecha: parsed.data.fechaPago, motivo: parsed.data.motivoFecha })
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
     const pagada = await accionNomina(
       json(`/api/nomina/${nominaId}`, 'PUT', {
         action: 'PAGAR', metodo, fueraDeCaja,
-        ...(parsed.data.fechaPago ? { fechaPago: parsed.data.fechaPago, motivoFecha: parsed.data.motivoFecha } : {}),
+        fechaPago: parsed.data.fechaPago, motivoFecha: parsed.data.motivoFecha,
       }),
       { params: Promise.resolve({ id: nominaId }) },
     )
