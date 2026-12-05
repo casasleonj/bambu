@@ -24,6 +24,15 @@ describe('F-29: force-password-change usa prisma.$transaction con optimistic loc
     expect(source).toMatch(/select:\s*\{\s*mustChangePassword:\s*true,[\s\S]+?password:\s*true,[\s\S]+?updatedAt:\s*true\s*\}/)
   })
 
+  // #988: la comprobación de identidad dejó de ser "repetir la temporal" y pasó a
+  // ser una prueba en el servidor de que la sesión se autenticó con la credencial
+  // vigente. El contrato que esta suite protege —lectura del usuario dentro de la
+  // transacción, con los campos que el cambio necesita— exige ahora la versión de
+  // credencial. No se relaja la aserción anterior: se añade la nueva.
+  it('#988: el select incluye credencialVersion (vínculo con la sesión)', () => {
+    expect(source).toMatch(/select:\s*\{[\s\S]*?credencialVersion:\s*true[\s\S]*?\}/)
+  })
+
   it('FIX: el bcrypt compare está DENTRO de tx', () => {
     expect(source).toMatch(/bcrypt\.compare\(currentPassword,\s*dbUser\.password\)/)
   })

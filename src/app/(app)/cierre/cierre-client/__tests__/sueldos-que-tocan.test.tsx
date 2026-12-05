@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { SueldosQueTocan } from '../sueldos-que-tocan'
+import { todayStringBogota } from '@/lib/dates'
 
 const toastOk = vi.fn()
 const toastError = vi.fn()
@@ -42,12 +43,13 @@ describe('SueldosQueTocan', () => {
     fireEvent.change(screen.getByTestId('sueldo-medio-c1'), { target: { value: 'NEQUI' } })
     fireEvent.click(screen.getByTestId('pagar-sueldo-c1'))
     expect(fetchMock).not.toHaveBeenCalled()
-    fireEvent.click(await screen.findByRole('button', { name: 'Sí, pagar' }))
+    fireEvent.change(screen.getByLabelText('Día en que se entregó el dinero'), { target: { value: todayStringBogota() } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pago' }))
 
     await waitFor(() => expect(onPagado).toHaveBeenCalled())
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe('/api/nomina/sueldo/pagar')
-    expect(JSON.parse(init.body)).toEqual({ trabajadorId: 'c1', fecha: '2026-10-31', metodo: 'NEQUI', fueraDeCaja: false })
+    expect(JSON.parse(init.body)).toEqual({ trabajadorId: 'c1', fecha: '2026-10-31', metodo: 'NEQUI', fueraDeCaja: false, fechaPago: todayStringBogota() })
     expect(toastOk).toHaveBeenCalled()
   })
 
@@ -55,7 +57,8 @@ describe('SueldosQueTocan', () => {
     fetchMock.mockResolvedValue({ ok: true, status: 201, json: async () => ({ success: true }) })
     montar()
     fireEvent.click(screen.getByTestId('pagar-sueldo-a1'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Sí, pagar' }))
+    fireEvent.change(screen.getByLabelText('Día en que se entregó el dinero'), { target: { value: todayStringBogota() } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pago' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ trabajadorId: 'a1', metodo: 'EFECTIVO', fueraDeCaja: true })
   })
@@ -64,7 +67,7 @@ describe('SueldosQueTocan', () => {
     montar()
     fireEvent.click(screen.getByTestId('pagar-sueldo-c1'))
     fireEvent.click(await screen.findByRole('button', { name: /cancelar/i }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Sí, pagar' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirmar pago' })).toBeNull())
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -72,7 +75,8 @@ describe('SueldosQueTocan', () => {
     fetchMock.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: { message: 'Ese sueldo no está pendiente' } }) })
     const { onPagado } = montar()
     fireEvent.click(screen.getByTestId('pagar-sueldo-c1'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Sí, pagar' }))
+    fireEvent.change(screen.getByLabelText('Día en que se entregó el dinero'), { target: { value: todayStringBogota() } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar pago' }))
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Ese sueldo no está pendiente'))
     expect(onPagado).toHaveBeenCalled()
   })
