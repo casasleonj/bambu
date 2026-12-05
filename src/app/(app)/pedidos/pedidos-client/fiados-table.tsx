@@ -12,8 +12,8 @@ import { useParametroConsulta } from './use-consulta-contexto'
 import { FiadosActoresDetalle } from './fiados-actores-detalle'
 import { coincideEntregadoPor, ENTREGO_SIN_IDENTIFICAR, opcionesEntregadoPor } from './fiados-actores-vista'
 import { TrasladarFiadoDialog } from './trasladar-fiado-dialog'
+import { RenovarPromesaDialog } from './renovar-promesa-dialog'
 import { TrasladadosLista, useTrasladados } from './trasladados-lista'
-import { CobroSemanalLista, useCobroSemanal } from './cobro-semanal-lista'
 import type { Pedido, Cliente } from './types'
 
 export function diasFiadoDesde(fecha: Date): number {
@@ -84,14 +84,13 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
   // #865: la conversión agregada a deuda de trabajador está desactivada hasta el traslado por pedido.
   const [avisoConvertir, setAvisoConvertir] = useState('')
   const [trasladando, setTrasladando] = useState<Pedido | null>(null)
+  const [renovando, setRenovando] = useState<Pedido | null>(null)
   const mostrarAviso = useCallback((el: HTMLDivElement | null) => { el?.scrollIntoView?.({ block: 'center' }) }, [])
   const puedeCobrar = userRole === 'ADMIN' || userRole === 'ASISTENTE'
-  const [vista, setVista] = useParametroConsulta<string>('fiadosVista', 'cobrar', ['cobrar', 'semanal', 'trasladados'])
-  const cobroSemanal = useCobroSemanal(puedeCobrar)
-  const verSemanal = puedeCobrar && vista === 'semanal'
+  const [vista, setVista] = useParametroConsulta<string>('fiadosVista', 'cobrar', ['cobrar', 'trasladados'])
   const trasladados = useTrasladados(puedeCobrar)
   const verTrasladados = puedeCobrar && vista === 'trasladados'
-  const verCobrar = !verSemanal && !verTrasladados
+  const verCobrar = !verTrasladados
 
   const rows = useMemo(() => filasFiados(pedidos, periodo, entregadoPor), [pedidos, periodo, entregadoPor])
   // Opciones de todo el universo con deuda (no del filtrado) para poder cambiar de persona sin perderlas.
@@ -127,6 +126,7 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
       <p className="text-sm font-medium">Pedido #{p.numero} · {new Date(p.fecha).toLocaleDateString('es-CO', { timeZone: 'America/Bogota' })}</p>
       <p className="text-sm text-gray-600">Fiado en consulta <MoneyDisplay value={p.corteOperativo?.fiado ?? importeFiadoVisible(p)} userRole={userRole} />{Boolean(p.corteOperativo?.sinClasificar) && <> · Por clasificar <MoneyDisplay value={p.corteOperativo!.sinClasificar} userRole={userRole} /></>} · Saldo del pedido <MoneyDisplay value={Number(p.saldo)} userRole={userRole} /> · Total <MoneyDisplay value={Number(p.total)} userRole={userRole} /></p>
       <p className="text-sm text-gray-600">Pagado <MoneyDisplay value={Number(p.totalPagado)} userRole={userRole} /> · {p.estadoEntrega === 'ENTREGADO' ? 'Entrega completa' : 'Entrega parcial'}</p>
+      {puedeCobrar && p.promesaPagoFecha && p.estadoEntrega === 'ENTREGADO' && importeFiadoVisible(p) > 0 && new Date(p.promesaPagoFecha).getTime() < Date.now() && <button type="button" className="mt-2 mr-2 min-h-11 rounded-lg border border-blue-300 px-3 text-sm text-blue-700" onClick={() => setRenovando(p)}>Renovar promesa</button>}
       {puedeCobrar && p.trasladoDisponible && p.versionTraslado && importeFiadoVisible(p) > 0 && <button type="button" className="mt-2 min-h-11 rounded-lg border border-red-300 px-3 text-sm text-red-700" onClick={() => setTrasladando(p)}>Trasladar a trabajador</button>}
       <FiadosActoresDetalle p={p} userRole={userRole ?? undefined} />
       <PedidoDocumentLinks pedidoId={p.id} numero={p.numero} facturaId={p.factura?.id} facturaNumero={p.factura?.numero}
@@ -147,6 +147,7 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
   return <section className="space-y-4" aria-label="Consulta de Fiados">
     {trasladando && <TrasladarFiadoDialog pedido={trasladando} monto={importeFiadoVisible(trasladando)} userRole={userRole}
       onClose={() => setTrasladando(null)} onCambio={() => onPedidosChange?.()} />}
+    {renovando && <RenovarPromesaDialog pedido={renovando} onClose={() => setRenovando(null)} onCambio={() => onPedidosChange?.()} />}
     <div className="rounded-xl border border-red-200 bg-red-50 p-4"><h2 className="text-lg font-bold text-red-900">Control de Fiados</h2>
       <p className="mt-1 text-sm text-red-800">Consulta lo entregado y pendiente de pago, agrupado por cliente. Incluye entregas parciales; la mercancía pendiente de entrega no se cobra aquí.</p>
       <p className="mt-1 text-sm text-red-700">Todas las fechas por defecto. Este período es independiente del filtro de Pedidos.</p>
@@ -156,10 +157,9 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
     </div>
     {puedeCobrar && <div className="flex flex-wrap gap-2" role="group" aria-label="Vista de Fiados">
       <button type="button" aria-pressed={verCobrar} className={`min-h-11 rounded-lg border px-3 text-sm ${verCobrar ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('cobrar')}>Por cobrar</button>
-      <button type="button" aria-pressed={verSemanal} className={`min-h-11 rounded-lg border px-3 text-sm ${verSemanal ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('semanal')}>Cobro semanal{cobroSemanal.items.length > 0 && ` · ${cobroSemanal.items.length}`}</button>
       <button type="button" aria-pressed={verTrasladados} className={`min-h-11 rounded-lg border px-3 text-sm ${verTrasladados ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white text-blue-700'}`} onClick={() => setVista('trasladados')}>Trasladados{trasladados.items.length > 0 && ` · ${trasladados.items.length}`}</button>
     </div>}
-    {verSemanal ? <CobroSemanalLista estado={cobroSemanal} /> : verTrasladados ? <TrasladadosLista estado={trasladados} /> : <>
+    {verTrasladados ? <TrasladadosLista estado={trasladados} /> : <>
     {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
       <p>{pedidos.length ? 'No se pudo actualizar. Se conservan los datos anteriores.' : 'No se pudieron cargar los fiados. No podemos confirmar si hay deudas.'}</p>
       <button className="min-h-11 px-3 font-medium underline" onClick={onPedidosChange}>Reintentar</button>
