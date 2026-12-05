@@ -34,10 +34,6 @@ export const LOCK_NAMESPACES = [
   'OBLIGACION',
   'EMBARQUE_CARGA',
   'CIERRE',
-  // #740: frontera entre un día y el siguiente. El cierre de D y el alta/edición de D+1 comparten
-  // esta clave porque el cierre de D mueve el stock inicial con el que D+1 calcula. Es una clave por
-  // frontera de fecha, no un lock global: días que no se afectan entre sí no se bloquean.
-  'CIERRE_ANCLA',
   'SECUENCIA',
   // Planificador de distribución (ADR-PLANIFICADOR-001 §6 / -005 §4):
   // lock por fecha operativa en generar/replanificar/confirmar/override.

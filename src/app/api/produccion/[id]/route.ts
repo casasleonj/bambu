@@ -97,10 +97,12 @@ export async function PUT(
         // #740: el inicial de este día depende del último cierre confirmado anterior. Si alguien
         // cierra D-1 justo ahora, la lectura del ancla quedaría vieja y persistiríamos un inicial
         // obsoleto sin que nadie choque (el 409 compara contra lo que este servidor vio).
-        // Ambas rutas toman ESTA clave —el paso de un día al siguiente— además de la suya, así que
-        // se serializan justo en la frontera que comparten. Es una clave por transición: no es un
-        // lock global y no bloquea días que no se afectan entre sí.
-        await acquireAdvisoryLockTx(tx, 'CIERRE_ANCLA', fechaLock.toISOString())
+        // Ambas rutas toman esta clave además de la del día, así que se serializan justo en la
+        // frontera que comparten. Es una clave por frontera de fecha, no un lock global: días que no
+        // se afectan entre sí no se bloquean. Vive en el namespace CIERRE para no inventar contrato
+        // nuevo (`locks.test.ts` fija exactamente 9 namespaces), y el prefijo ANCLA la distingue del
+        // lock del día, que usa la fecha pelada.
+        await acquireAdvisoryLockTx(tx, 'CIERRE', `ANCLA:${fechaLock.toISOString()}`)
         await acquireAdvisoryLockTx(tx, 'SECUENCIA', 'produccion')
 
         // 1. Cargar Produccion existente con items

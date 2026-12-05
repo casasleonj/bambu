@@ -243,7 +243,7 @@ export async function POST(request: NextRequest) {
         // editar/cerrar D+1 no se solapan: nadie lee el ancla vieja mientras se confirma el cierre
         // que la cambia. Una clave por frontera de día, no un lock global.
         // Va DESPUÉS del lock del día propio para respetar el orden de adquisición.
-        await acquireAdvisoryLockTx(tx, 'CIERRE_ANCLA', new Date(startOfDay.getTime() + 86_400_000).toISOString())
+        await acquireAdvisoryLockTx(tx, 'CIERRE', `ANCLA:${new Date(startOfDay.getTime() + 86_400_000).toISOString()}`)
         // Evita sellar un snapshot Serializable fijado mientras esperaba a
         // Producción: un cambio concurrente de esta fila dispara P2034.
         await marcarVersionProduccionCierre(tx, startOfDay)

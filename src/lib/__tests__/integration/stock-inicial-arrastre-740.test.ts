@@ -511,7 +511,7 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
     try {
       // Conexión externa que toma la misma clave de frontera que usan las dos rutas.
       const fronteraD3 = startOfDayInBogota(d3).toISOString()
-      const claveFrontera = `CIERRE_ANCLA:${fronteraD3}`
+      const claveFrontera = `CIERRE:ANCLA:${fronteraD3}`
       const mantieneLock = otra.$transaction(async (tx) => {
         // Misma primitiva y misma clave que `acquireAdvisoryLockTx` (locks.ts): solo así la
         // retención externa bloquea de verdad a los dos handlers.
