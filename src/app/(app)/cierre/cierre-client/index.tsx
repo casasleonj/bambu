@@ -27,6 +27,8 @@ import { ProduccionDelCierre } from './produccion-del-cierre'
 import { useBaseCajaCierre } from './use-base-caja-cierre'
 import { useArqueoBorrador } from './use-arqueo-borrador'
 import { FuenteBaseCaja, AvisoBaseActualizada, BaseCajaFaltante, DialogoBaseCambio } from '@/components/cierre/base-caja-cierre'
+// #740: aviso de inicial de jornada cambiado (llega como 409 STOCK_INICIAL_CAMBIO).
+import { DialogoStockInicialCambio, leerCambioStockInicial, type CambioStockInicial } from '@/components/cierre/stock-inicial-cambio'
 import { DiasPendientes, diaQueBloquea, etiquetaDiaLarga, type DiaPendienteUI, type EstadoPendientes } from './dias-pendientes'
 
 const formatMoney = (val: number) => formatCurrency(val)
@@ -61,6 +63,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const [sinProduccion, setSinProduccion] = useState(false)
   // #688: la base de caja que cambió mientras se revisaba (aviso/diálogo); el valor mismo lo lee `useBaseCajaCierre`.
   const [cambioBase, setCambioBase] = useState<{ antes: number; ahora: number } | null>(null)
+  // #740: inicial de la jornada que cambió mientras se revisaba. Se muestra aparte del aviso de base de caja.
+  const [cambioStockInicial, setCambioStockInicial] = useState<CambioStockInicial | null>(null)
   // #644: el campo manual «Salarios» se retiró; los sueldos se pagan con «Pagar» y salen como gasto de nómina.
   const salarios = 0
   // #306: días por cerrar (con o sin movimientos). Un día con movimientos anterior al elegido bloquea el cierre.
@@ -343,6 +347,21 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         const vigente = Number(json.error?.impacto?.baseVigente)
         setCambioBase({ antes: baseDia, ahora: Number.isFinite(vigente) ? vigente : baseDia })
         await base.refrescar()
+      } else if (res.status === 409 && json.error?.code === 'STOCK_INICIAL_CAMBIO') {
+        // #740: el inicial de la jornada cambió (cierres atrasados del día anterior). No se guardó nada:
+        // se muestran antes/ahora por producto, se adopta el valor nuevo en los campos que se envían y
+        // se pide confirmar de nuevo. El conteo físico y las observaciones NO se tocan.
+        const cambio = leerCambioStockInicial(json.error?.impacto)
+        if (cambio) {
+          if (cambio.agua) setStockIniAgua(cambio.agua.ahora)
+          if (cambio.hielo) setStockIniHielo(cambio.hielo.ahora)
+          if (cambio.botellon) setStockIniBotellon(cambio.botellon.ahora)
+          setCambioStockInicial(cambio)
+        } else {
+          toast.error(json.error?.message || 'Cambió el stock inicial de este día.')
+        }
+        const ctrl = new AbortController()
+        await fetchCierre(fecha, ctrl.signal)
       } else if (res.status === 422 && json.error?.code === 'BASE_FALTANTE') {
         toast.error(json.error.message)
         await base.refrescar()
@@ -689,6 +708,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         status={statusCierre}
         embarquesPendientes={embarquesPendientes.length}
       />
+
+      {cambioStockInicial && (
+        <DialogoStockInicialCambio cambio={cambioStockInicial} onRevisar={() => setCambioStockInicial(null)} />
+      )}
 
       {cambioBase && (
         <DialogoBaseCambio antes={cambioBase.antes} ahora={cambioBase.ahora}

@@ -746,6 +746,13 @@ export const ProduccionItemUpdateSchema = z.object({
 
 export const ProduccionUpdateSchema = z.object({
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
+  // #740: inicial del día que la pantalla cree vigente. El servidor lo contrasta y pide revisión si cambió.
+  // Opcional: un cliente anterior no lo envía y se mantiene el comportamiento previo.
+  stockInicialEsperado: z.object({
+    stockIniAgua: z.coerce.number().int().min(0).optional(),
+    stockIniHielo: z.coerce.number().int().min(0).optional(),
+    stockIniBotellon: z.coerce.number().int().min(0).optional(),
+  }).optional(),
   // #645: corrige los botellones llenados.
   botellonesLlenados: z.coerce.number().int().min(0).optional(),
   stockFinBotellones: z.coerce.number().int().min(0).optional(),
