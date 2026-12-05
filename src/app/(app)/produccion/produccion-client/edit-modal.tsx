@@ -70,6 +70,15 @@ function buildInitialForm(registro: ProduccionRegistro | null): EditFormData {
 export function ProduccionEditModal({ open, onClose, registro, onSaved }: ProduccionEditModalProps) {
   const [formData, setFormData] = useState<EditFormData>(() => buildInitialForm(registro))
   const [submitting, setSubmitting] = useState(false)
+  // #740: el inicial que esta pantalla declara al servidor. Vive en estado propio y no se lee del
+  // prop `registro` porque tras un 409 el servidor manda el valor vigente y el prop sigue siendo el
+  // objeto viejo hasta que el padre recarga; si el cálculo se colgara del prop, la persona volvería
+  // a enviar el dato desactualizado y recibiría el mismo 409 en bucle.
+  const [stockIniDeclarado, setStockIniDeclarado] = useState<{ agua: number; hielo: number }>(() => {
+    const a = registro?.items.find(i => i.producto === 'PACA_AGUA')
+    const h = registro?.items.find(i => i.producto === 'PACA_HIELO')
+    return { agua: a?.stockIni ?? 0, hielo: h?.stockIni ?? 0 }
+  })
 
   // Reset form when registro changes
   if (open && registro && formData.obs !== (registro.obs ?? '')) {
@@ -82,8 +91,8 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
   const prodAgua = useMemo(() => Math.round((formData.conteoAAgua + formData.conteoBAgua) / 2), [formData.conteoAAgua, formData.conteoBAgua])
   const prodHielo = useMemo(() => Math.round((formData.conteoAHielo + formData.conteoBHielo) / 2), [formData.conteoAHielo, formData.conteoBHielo])
 
-  const stockFinEsperadoAgua = useMemo(() => (agua?.stockIni ?? 0) + prodAgua - (agua?.ventas ?? 0), [agua, prodAgua])
-  const stockFinEsperadoHielo = useMemo(() => (hielo?.stockIni ?? 0) + prodHielo - (hielo?.ventas ?? 0), [hielo, prodHielo])
+  const stockFinEsperadoAgua = useMemo(() => stockIniDeclarado.agua + prodAgua - (agua?.ventas ?? 0), [stockIniDeclarado.agua, prodAgua, agua?.ventas])
+  const stockFinEsperadoHielo = useMemo(() => stockIniDeclarado.hielo + prodHielo - (hielo?.ventas ?? 0), [stockIniDeclarado.hielo, prodHielo, hielo?.ventas])
 
   const perdidasAgua = useMemo(() => formData.rotasAgua + formData.filtradasAgua + formData.consumoInternoAgua, [formData])
   const perdidasHielo = useMemo(() => formData.rotasHielo + formData.filtradasHielo + formData.consumoInternoHielo, [formData])
@@ -114,8 +123,8 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
           // #740: el inicial que esta pantalla cree vigente. Si el servidor sabe que cambió (un cierre
           // atrasado del día anterior movió el ancla), responde 409 y pide revisar en vez de guardar.
           stockInicialEsperado: {
-            stockIniAgua: agua?.stockIni ?? 0,
-            stockIniHielo: hielo?.stockIni ?? 0,
+            stockIniAgua: stockIniDeclarado.agua,
+            stockIniHielo: stockIniDeclarado.hielo,
           },
           // Registros anteriores a #618 no tienen ítem de botellones: sin conteo se asume que cuadra.
           ...(botellon ? { stockFinBotellones: formData.stockFinBotellones } : {}),
@@ -147,15 +156,25 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
         onSaved()
         onClose()
       } else if (res.status === 409 && data.error?.code === 'STOCK_INICIAL_CAMBIO') {
-        // #740: no se guardó nada. Se explica qué cambió y se recarga el registro para que la
-        // persona vea el inicial vigente; su conteo físico y sus observaciones siguen en el formulario.
+        // #740: no se guardó nada. Se adopta el inicial vigente que manda el servidor para que el
+        // cálculo y el siguiente envío usen ese valor: si solo se mostrara el aviso, la persona
+        // reenviaría el dato viejo y volvería a chocar. El conteo físico y las observaciones se
+        // conservan intactos; tampoco se recarga el formulario.
         const cambio = leerCambioStockInicial(data.error?.impacto)
+        if (cambio) {
+          if (cambio.agua) setStockIniDeclarado(prev => ({ ...prev, agua: cambio.agua!.ahora }))
+          if (cambio.hielo) setStockIniDeclarado(prev => ({ ...prev, hielo: cambio.hielo!.ahora }))
+        }
         const detalle = cambio
-          ? Object.entries(cambio).map(([k, v]) => `${k}: ${v!.antes} → ${v!.ahora}`).join(' · ')
+          ? Object.entries(cambio)
+              .filter(([, v]) => v)
+              .map(([k, v]) => `${k}: ${v!.antes} → ${v!.ahora}`)
+              .join(' · ')
           : ''
-        toast.error('Cambió el stock inicial de este día. Revisa el nuevo valor antes de guardar.', {
+        toast.error('Cambió el stock inicial de este día. Revisa el nuevo valor y vuelve a guardar.', {
           description: detalle || undefined,
         })
+        // Se refresca la lista de fondo (no este formulario) para que la tabla muestre el inicial vigente.
         onSaved()
       } else {
         toast.error(data.error?.message || 'Error al actualizar')

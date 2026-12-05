@@ -345,4 +345,224 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
     const cuerpos = await Promise.all([r1.json(), r2.json()])
     expect(cuerpos.some(c => c.error?.code === 'STOCK_INICIAL_CAMBIO')).toBe(false)
   })
+
+  it('A1 · dos turnos: editar el primero conserva su inicial (no absorbe lo del segundo)', async () => {
+    // Criterio A del plan. Día con dos registros: el primero produce 20, el segundo 30, sin salidas.
+    // El inicial del PRIMERO es el ancla (100); el del SEGUNDO es 100 + 20 = 120.
+    // Con `id: { not: id }` el primero se llevaba también el neto del segundo y daba 150.
+    const d = dia(1)
+    await testPrisma.config.upsert({
+      where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' },
+    })
+
+    const s1 = await sellador()
+    const s2 = await sellador()
+    const r1 = await crearProduccion(post(cuerpo(s1.id, 'MANANA', 20)))
+    expect(r1.status).toBe(201)
+    const p1 = (await r1.json()).produccion
+    const r2 = await crearProduccion(post(cuerpo(s2.id, 'TARDE', 30)))
+    expect(r2.status).toBe(201)
+    const p2 = (await r2.json()).produccion
+
+    // El alta ya calcula cada inicial con su propia posición.
+    const i1 = await testPrisma.produccionItem.findFirst({ where: { produccionId: p1.id, producto: 'PACA_AGUA' } })
+    const i2 = await testPrisma.produccionItem.findFirst({ where: { produccionId: p2.id, producto: 'PACA_AGUA' } })
+    expect(i1?.stockIni).toBe(100)
+    expect(i2?.stockIni).toBe(120)
+
+    // Y el PUT respeta esa posición: editar el primero no lo empuja a 150.
+    const edit1 = await editarProduccion(put(p1.id, {
+      obs: 'Edito el primer turno', items: [item('PACA_AGUA', 20), item('PACA_HIELO', 0)],
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: p1.id }) })
+    expect(edit1.status).toBe(200)
+    const trasEdit1 = await testPrisma.produccionItem.findFirst({ where: { produccionId: p1.id, producto: 'PACA_AGUA' } })
+    expect(trasEdit1?.stockIni).toBe(100)
+
+    // Editar el segundo sí ve lo del primero: 100 + 20 = 120.
+    const edit2 = await editarProduccion(put(p2.id, {
+      obs: 'Edito el segundo turno', items: [item('PACA_AGUA', 30), item('PACA_HIELO', 0)],
+      stockInicialEsperado: { stockIniAgua: 120, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: p2.id }) })
+    expect(edit2.status).toBe(200)
+    const trasEdit2 = await testPrisma.produccionItem.findFirst({ where: { produccionId: p2.id, producto: 'PACA_AGUA' } })
+    expect(trasEdit2?.stockIni).toBe(120)
+
+    // El inicial de la JORNADA (lo que verá el cierre) sigue siendo el ancla: 100, no la suma.
+    const ancla = await resolverStockInicial(testPrisma, startOfDayInBogota(d))
+    expect(ancla.stockIniAgua).toBe(100)
+  })
+
+  it('A2 · el orden real es el de captura, no el nombre del turno', async () => {
+    // MAÑANA/TARDE/NOCHE ordenados alfabéticamente darían NOCHE < MANANA < TARDE: al revés de como
+    // se trabaja. Y si alguien corrige el turno después, el orden de captura no cambia.
+    // Aquí el que se registró primero es TARDE y el segundo es MANANA: si se dedujera por turno,
+    // el segundo (MANANA) se consideraría anterior y su inicial no incluiría las 20 del primero.
+    await testPrisma.config.upsert({
+      where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' },
+    })
+    const s1 = await sellador()
+    const s2 = await sellador()
+    const primero = (await (await crearProduccion(post(cuerpo(s1.id, 'TARDE', 20)))).json()).produccion
+    const segundo = (await (await crearProduccion(post(cuerpo(s2.id, 'MANANA', 30)))).json()).produccion
+
+    // El segundo en capturarse debe ver las 20 del primero aunque su turno se llame MANANA.
+    const edit = await editarProduccion(put(segundo.id, {
+      obs: 'Edito el capturado segundo', items: [item('PACA_AGUA', 30), item('PACA_HIELO', 0)],
+      stockInicialEsperado: { stockIniAgua: 120, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: segundo.id }) })
+    expect(edit.status).toBe(200)
+
+    // Y al revés: el TARDE (capturado primero) sigue anclado en 100.
+    const editPrimero = await editarProduccion(put(primero.id, {
+      obs: 'Edito el capturado primero', items: [item('PACA_AGUA', 20), item('PACA_HIELO', 0)],
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: primero.id }) })
+    expect(editPrimero.status).toBe(200)
+    const item1 = await testPrisma.produccionItem.findFirst({ where: { produccionId: primero.id, producto: 'PACA_AGUA' } })
+    expect(item1?.stockIni).toBe(100)
+  })
+
+  it('A3 · corregir el arrastre no revaloriza la comisión ni toca pagos', async () => {
+    // Criterio E: la tarifa del sellador puede cambiar después del registro; una corrección de
+    // inicial no debe recalcular la comisión con la tarifa nueva ni mover ningún pago.
+    const d3 = dia(1)
+    const d2 = dia(2)
+    await testPrisma.config.upsert({
+      where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' },
+    })
+    const s = await sellador()
+    const prod = (await (await crearProduccion(post(cuerpo(s.id, 'MANANA', 20)))).json()).produccion
+    const comOriginal = Number((await testPrisma.produccion.findUnique({ where: { id: prod.id } }))!.comSellTotal)
+
+    // Sube la tarifa del sellador DESPUÉS del registro.
+    await testPrisma.trabajador.update({ where: { id: s.id }, data: { comPacaAgua: 999 } })
+
+    // Llega tarde el cierre de D2: mueve el ancla de D3.
+    await testPrisma.cierreDia.create({
+      data: { fecha: startOfDayInBogota(d2), cerradoPor: adminId, stockFinAgua: 130, stockFinHielo: 0 },
+    })
+
+    // El PUT con el inicial viejo se rechaza y no escribe: la comisión no se movió.
+    const rechazo = await editarProduccion(put(prod.id, {
+      obs: 'Reintento con el inicial viejo', items: [item('PACA_AGUA', 20), item('PACA_HIELO', 0)],
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: prod.id }) })
+    expect(rechazo.status).toBe(409)
+    const trasRechazo = (await testPrisma.produccion.findUnique({ where: { id: prod.id } }))!
+    expect(Number(trasRechazo.comSellTotal)).toBe(comOriginal)
+
+    // Tras confirmar el inicial nuevo sin tocar cantidades, la comisión se conserva: revisar un
+    // arrastre no revaloriza dinero con la tarifa de hoy.
+    const aceptado = await editarProduccion(put(prod.id, {
+      obs: 'Confirmo el inicial vigente',
+      stockInicialEsperado: { stockIniAgua: 130, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: prod.id }) })
+    expect(aceptado.status).toBe(200)
+    const trasAceptar = (await testPrisma.produccion.findUnique({ where: { id: prod.id } }))!
+    expect(Number(trasAceptar.comSellTotal)).toBe(comOriginal)
+
+    // Y corregir cantidades de verdad sí recalcula, como siempre (#645): el flujo no se rompió.
+    const conCantidades = await editarProduccion(put(prod.id, {
+      obs: 'Corrijo el conteo real',
+      items: [item('PACA_AGUA', 25), item('PACA_HIELO', 0)],
+      stockInicialEsperado: { stockIniAgua: 130, stockIniHielo: 0 },
+    }), { params: Promise.resolve({ id: prod.id }) })
+    expect(conCantidades.status).toBe(200)
+    const trasCorregir = (await testPrisma.produccion.findUnique({ where: { id: prod.id } }))!
+    expect(Number(trasCorregir.comSellTotal)).toBe(25 * 999)
+    void d3
+  })
+
+  it('A4 · un cierre posterior al día no mueve su inicial', async () => {
+    // Criterio E: solo cuenta el último cierre ESTRICTAMENTE anterior. Un cierre más nuevo no ancla.
+    const d3 = dia(1)
+    const d4 = dia(0)
+    await testPrisma.cierreDia.create({
+      data: { fecha: startOfDayInBogota(d4), cerradoPor: adminId, stockFinAgua: 999, stockFinHielo: 0 },
+    })
+    const ancla = await resolverStockInicial(testPrisma, startOfDayInBogota(d3))
+    expect(ancla.stockIniAgua).not.toBe(999)
+    void d3
+  })
+
+  it('D · D2 cerrando y D3 editándose no se solapan sobre la frontera del día', async () => {
+    // Criterio D. La prueba de «dos cierres de la MISMA fecha» no cubre esto: aquí son fechas
+    // distintas, así que no comparten el lock del día. Lo que comparten es la FRONTERA: el cierre
+    // de D2 mueve el ancla con la que D3 calcula su inicial.
+    //
+    // Para que no dependa del azar del planificador, se retiene ese lock desde fuera: mientras está
+    // tomado, ni el cierre de D2 ni la edición de D3 pueden avanzar. Sin la coordinación (sabotaje),
+    // ambos terminarían de inmediato; con ella, ambos esperan.
+    const d2 = dia(2)
+    const d3 = dia(1)
+    await testPrisma.config.upsert({
+      where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' },
+    })
+    await baseDeCaja(d2, 10_000)
+    const s = await sellador()
+    const prod3 = (await (await crearProduccion(post(cuerpo(s.id, 'MANANA', 20, { fecha: d3 })))).json()).produccion
+
+    const { PrismaClient } = await import('@prisma/client')
+    const otra = new PrismaClient({ datasources: { db: { url: process.env.DATABASE_URL } } })
+    let soltar!: () => void
+    const retenido = new Promise<void>((r) => { soltar = r })
+
+    try {
+      // Conexión externa que toma la misma clave de frontera que usan las dos rutas.
+      const fronteraD3 = startOfDayInBogota(d3).toISOString()
+      const claveFrontera = `CIERRE_ANCLA:${fronteraD3}`
+      const mantieneLock = otra.$transaction(async (tx) => {
+        // Misma primitiva y misma clave que `acquireAdvisoryLockTx` (locks.ts): solo así la
+        // retención externa bloquea de verdad a los dos handlers.
+        await tx.$queryRawUnsafe(
+          `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))::text`, claveFrontera,
+        )
+        await retenido
+      }, { timeout: 40_000 })
+
+      await new Promise(r => setTimeout(r, 200))
+
+      // Ambas rutas reales, sin esperar: deben quedarse bloqueadas.
+      const putD3 = editarProduccion(put(prod3.id, {
+        obs: 'Edito D3', stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+      }), { params: Promise.resolve({ id: prod3.id }) })
+      const cierreD2 = crearCierre(postCierre({
+        fecha: d2, baseDia: 10_000,
+        stockIniAgua: 100, prodAgua: 0, stockFinAgua: 130,
+        stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
+        stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0 },
+      }))
+
+      /** true si la promesa sigue sin resolver al vencer el plazo. */
+      const siguePendiente = (pr: Promise<unknown>) =>
+        Promise.race([pr.then(() => false), new Promise<boolean>(r => setTimeout(() => r(true), 600))])
+
+      const [putEspera, cierreEspera] = await Promise.all([siguePendiente(putD3), siguePendiente(cierreD2)])
+      expect(putEspera).toBe(true)
+      expect(cierreEspera).toBe(true)
+
+      // Se libera la frontera y ambas terminan: no quedaron trabadas.
+      soltar()
+      const [resPut, resCierre] = await Promise.all([putD3, cierreD2])
+      await mantieneLock
+      expect([200, 409]).toContain(resPut.status)
+      expect([201, 409]).toContain(resCierre.status)
+
+      // Sin efectos duplicados y sin dato incoherente.
+      expect(await testPrisma.cierreDia.count({ where: { fecha: startOfDayInBogota(d2) } })).toBe(1)
+      const item = await testPrisma.produccionItem.findFirst({
+        where: { produccionId: prod3.id, producto: 'PACA_AGUA' }, select: { stockIni: true },
+      })
+      const ancla = await resolverStockInicial(testPrisma, startOfDayInBogota(d3))
+      // Si el cierre de D2 ya confirmó, el inicial persistido no puede seguir siendo el viejo 100:
+      // o el PUT se negó (409, sin escribir) o vio el ancla nueva.
+      if (ancla.stockIniAgua === 130) {
+        expect([100, 130]).toContain(item?.stockIni)
+        if (resPut.status === 409) expect(item?.stockIni).toBe(100)
+      }
+    } finally {
+      await otra.$disconnect()
+    }
+  })
 })
