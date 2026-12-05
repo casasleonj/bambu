@@ -17,7 +17,7 @@ import { POST as pagarSueldo } from '@/app/api/nomina/sueldo/pagar/route'
 import { POST as crearTrabajador } from '@/app/api/trabajadores/route'
 import { POST as cerrar } from '@/app/api/cierre/route'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
-import { startOfDayInBogota } from '@/lib/date-helpers'
+import { startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
 
 let adminId: string
 const post = (url: string, body: unknown) => new NextRequest(`http://localhost${url}`, {
@@ -70,7 +70,7 @@ describe('#644 — sueldo fijo con frecuencia de pago', () => {
 
   it('pagar un sueldo desde el cierre: efectivo de la caja = UN egreso; no se puede pagar dos veces ni una fecha futura', async () => {
     const t = await trabajador({ frecuenciaPago: 'QUINCENAL' })
-    const res = await pagarSueldo(post('/api/nomina/sueldo/pagar', { trabajadorId: t.id, fecha: '2026-10-15', metodo: 'EFECTIVO' }))
+    const res = await pagarSueldo(post('/api/nomina/sueldo/pagar', { fechaPago: todayInBogota(), trabajadorId: t.id, fecha: '2026-10-15', metodo: 'EFECTIVO' }))
     expect(res.status).toBe(201)
     const g = await gastosNomina(t.id)
     expect(g).toHaveLength(1)
@@ -78,30 +78,30 @@ describe('#644 — sueldo fijo con frecuencia de pago', () => {
     const nom = await testPrisma.nomina.findFirstOrThrow({ where: { trabajadorId: t.id } })
     expect(nom).toMatchObject({ estado: 'PAGADA', metodoPago: 'EFECTIVO', pagoFueraDeCaja: false })
 
-    const otra = await pagarSueldo(post('/api/nomina/sueldo/pagar', { trabajadorId: t.id, fecha: '2026-10-15', metodo: 'EFECTIVO' }))
+    const otra = await pagarSueldo(post('/api/nomina/sueldo/pagar', { fechaPago: todayInBogota(), trabajadorId: t.id, fecha: '2026-10-15', metodo: 'EFECTIVO' }))
     expect(otra.status).toBe(409)
     expect(await gastosNomina(t.id)).toHaveLength(1)
 
-    const futuro = await pagarSueldo(post('/api/nomina/sueldo/pagar', { trabajadorId: t.id, fecha: '2999-01-15', metodo: 'EFECTIVO' }))
+    const futuro = await pagarSueldo(post('/api/nomina/sueldo/pagar', { fechaPago: todayInBogota(), trabajadorId: t.id, fecha: '2999-01-15', metodo: 'EFECTIVO' }))
     expect(futuro.status).toBe(422)
   })
 
   it('por Nequi o por fuera de la caja (administrador): queda pagado sin egreso de caja', async () => {
     const admin = await trabajador({ rol: 'ADMIN', frecuenciaPago: 'QUINCENAL', pagoFueraDeCaja: true })
-    const res = await pagarSueldo(post('/api/nomina/sueldo/pagar', { trabajadorId: admin.id, fecha: '2026-10-15' })) // toma «por fuera» del trabajador
+    const res = await pagarSueldo(post('/api/nomina/sueldo/pagar', { fechaPago: todayInBogota(), trabajadorId: admin.id, fecha: '2026-10-15' })) // toma «por fuera» del trabajador
     expect(res.status).toBe(201)
     expect(await gastosNomina(admin.id)).toHaveLength(0)
     expect(await testPrisma.nomina.findFirstOrThrow({ where: { trabajadorId: admin.id } })).toMatchObject({ estado: 'PAGADA', pagoFueraDeCaja: true })
 
     const t = await trabajador({ frecuenciaPago: 'QUINCENAL' })
-    expect((await pagarSueldo(post('/api/nomina/sueldo/pagar', { trabajadorId: t.id, fecha: '2026-10-15', metodo: 'NEQUI' }))).status).toBe(201)
+    expect((await pagarSueldo(post('/api/nomina/sueldo/pagar', { fechaPago: todayInBogota(), trabajadorId: t.id, fecha: '2026-10-15', metodo: 'NEQUI' }))).status).toBe(201)
     expect(await gastosNomina(t.id)).toHaveLength(0)
   })
 
   it('un trabajador sin sueldo pendiente o inexistente no se puede pagar', async () => {
     const sinPlan = await trabajador() // sin frecuencia
-    expect((await pagarSueldo(post('/api/nomina/sueldo/pagar', { trabajadorId: sinPlan.id, fecha: '2026-10-15' }))).status).toBe(409)
-    expect((await pagarSueldo(post('/api/nomina/sueldo/pagar', { trabajadorId: 'no-existe', fecha: '2026-10-15' }))).status).toBe(409)
+    expect((await pagarSueldo(post('/api/nomina/sueldo/pagar', { fechaPago: todayInBogota(), trabajadorId: sinPlan.id, fecha: '2026-10-15' }))).status).toBe(409)
+    expect((await pagarSueldo(post('/api/nomina/sueldo/pagar', { fechaPago: todayInBogota(), trabajadorId: 'no-existe', fecha: '2026-10-15' }))).status).toBe(409)
   })
 
   it('el cierre ya no recibe «Salarios»: lo que mande un cliente antiguo se ignora', async () => {

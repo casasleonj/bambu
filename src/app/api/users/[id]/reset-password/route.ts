@@ -69,15 +69,24 @@ export async function PATCH(_request: NextRequest, { params }: { params: Promise
       const plainPassword = generatePassword(12)
       const hashed = await bcrypt.hash(plainPassword, 12)
 
+      // #988: incrementar la versión de credencial y revocar las sesiones en la
+      // MISMA transacción. Si alguna parte falla no se entrega la temporal como
+      // válida ni queda estado parcial. Las sesiones de otros usuarios no se tocan.
       const updateResult = await tx.user.updateMany({
         where: { id, updatedAt: user.updatedAt },
-        data: { password: hashed, mustChangePassword: true },
+        data: {
+          password: hashed,
+          mustChangePassword: true,
+          credencialVersion: { increment: 1 },
+        },
       })
       if (updateResult.count === 0) {
         throw new Error('RESET_MODIFICADO_POR_OTRO_ADMIN')
       }
 
-      return { user, plainPassword }
+      const revocadas = await tx.sesionActiva.deleteMany({ where: { usuarioId: id } })
+
+      return { user, plainPassword, sesionesRevocadas: revocadas.count }
     })
 
     logAudit({
