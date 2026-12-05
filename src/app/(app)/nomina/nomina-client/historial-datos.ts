@@ -48,7 +48,7 @@ export function importeComision(v: number | null | undefined): string {
 export function instanteComision(v: string): string {
   const fecha = new Date(v)
   return Number.isFinite(fecha.getTime()) ? new Intl.DateTimeFormat('es-CO', {
-    timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short',
+    timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit',
   }).format(fecha) : 'No verificable'
 }
 export const conceptoComision = (v: string) => v === 'REPARTO' ? 'Reparto' : v === 'PRODUCCION' ? 'Producción' : v
@@ -75,7 +75,8 @@ export function guardarFiltro(f: FiltrosComisiones, pagina: number) {
   const valores = { comisionesDesde: f.desde, comisionesHasta: f.hasta, comisionesPorFecha: f.porFecha,
     comisionesTrabajador: f.trabajadorId, comisionesConcepto: f.concepto, comisionesPagina: String(pagina) }
   for (const [k, v] of Object.entries(valores)) { if (v) url.searchParams.set(k, v); else url.searchParams.delete(k) }
-  window.history.replaceState(window.history.state, '', url)
+  // Serwist reenvía este argumento por postMessage: un URL nativo no es clonable.
+  window.history.replaceState(window.history.state, '', url.toString())
 }
 export const consultaHistorial = (f: FiltrosComisiones, pagina: number) => {
   const p = new URLSearchParams({ desde: f.desde, hasta: f.hasta, porFecha: f.porFecha, pagina: String(pagina), tamano: '20' })

@@ -46,6 +46,7 @@ No se cambian escritores, fecha efectiva, cálculo de comisiones, descuentos de 
 | F3-13/14: permisos y respuestas obsoletas | Rol servidor y cancelación+identidad de consulta | Integración F3 y F1 401/403/200; componentes invierten respuestas y retiran datos al perder permiso |
 | F3-15/16: estados, límites y detalle diferido | Sin totales falsos ni fetch por fila | Unidad: rango >93 no consulta, error de detalle conserva pagos; E2E cuenta cero detalles al listar y uno al expandir |
 | F3-17/18: precisión y experiencia | Centavos registrados, teclado, móvil y links verificables | Unidad 1.234,56; E2E a 1280/390, Enter, pedido real por ID en otra pestaña, recarga y sin overflow |
+| F3-19: navegación con PWA activa | URL como texto serializable al cambiar vista o guardar filtros | E2E F3 habilita service worker y exige cero errores de navegador; unidad comprueba el contrato de navegación |
 
 Rutas de pruebas: componentes bajo `src/app/(app)/nomina/nomina-client/__tests__/`; integración bajo `src/lib/__tests__/integration/`; E2E `e2e/nomina-comisiones-historial.spec.ts`. QA exploratorio y resultados finales se registran en `.qa/pr-<N>.md`; las pruebas previstas no se presentan como ejecutadas por existir en esta matriz.
 
@@ -54,6 +55,10 @@ Rutas de pruebas: componentes bajo `src/app/(app)/nomina/nomina-client/__tests__
 Las tres iteraciones R1/R2 del plan rechazaron otro pagador/ledger, recálculo histórico con tarifa vigente, unidades por cada pago, promedio de tarifas, selector solo activo, formato sin centavos y un endpoint paralelo. Las correcciones completas y las referencias por lotes nacen de brechas comprobadas del detalle previo. El componente Tabs existente carece de selección; F3 usa botones locales accesibles sin repararlo globalmente.
 
 Adversariales de implementación: respuesta anterior pese a AbortSignal, dato sin evidencia, fuente retirada, producción modificada, varias tarifas del mismo producto, trabajador desactivado, fecha corregida después de cargar lista, filtro que deja parte de la jornada afuera y liquidación anulada. Ninguno permite cambiar importes para cuadrar una pantalla.
+
+La refutación posterior detectó dos defectos de la implementación y se corrigieron dentro de F3: aplicar un rango inválido dejaba el total del filtro anterior visible; y pasar un objeto `URL` a `history.replaceState` fallaba cuando Serwist reenviaba esa navegación por `postMessage`. Se oculta el resultado anterior al rechazar el rango y se entrega una dirección como texto. Se añadieron aserciones de regresión y las E2E F3 activan PWA, sin cambiar la configuración global de los demás specs. Las tarjetas usan colores locales explícitos para representar la maqueta aprobada aun cuando faltan tokens del componente genérico.
+
+Para F3-19 se contrastaron Next 16.2.4 (`linking-and-navigating.md`, History API) y la implementación instalada de `@serwist/turbopack` 9.5.12 (`index.react.mjs`, `cacheOnNavigation`). Context7 `/serwist/serwist` aportó la configuración general, pero no confirmó la serialización exacta; esa conclusión se basa en el código instalado y la reproducción con PWA activa.
 
 Investigación primaria del 05/12: [Odoo 19](https://www.odoo.com/documentation/19.0/applications/hr/payroll/payslips.html) (separación conceptual), [WAI Disclosure](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/) (toque/teclado), [React useEffect](https://react.dev/reference/react/useEffect) y Context7 `/reactjs/react.dev` (respuestas fuera de orden), documentación local de Next 16.2.4. Son precedentes adaptados; no reemplazan reglas de Agua Bambú. Los originales privados del Contexto Maestro no se publican ni se reconstruyen.
 

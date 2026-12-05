@@ -610,14 +610,14 @@ export default function NominaPage() {
     const url = new URL(window.location.href)
     if (value === 'comisiones') url.searchParams.set('vista', value)
     else url.searchParams.delete('vista')
-    window.history.replaceState(window.history.state, '', url)
+    window.history.replaceState(window.history.state, '', url.toString())
     window.dispatchEvent(new Event('nomina:vista'))
   }
   if (status === 'loading') return <p className="p-4" role="status">Cargando Nómina…</p>
   if (!session || (role !== 'ADMIN' && role !== 'CONTADOR')) return <p className="p-4" role="alert">No tienes permiso para consultar Nómina.</p>
   return <div className="p-3 sm:p-4 space-y-4">
     <h1 className="text-2xl font-bold">💰 Nómina</h1>
-    <nav className="flex border-b" aria-label="Vistas de Nómina">
+    <nav className="flex border-b border-gray-200" aria-label="Vistas de Nómina">
       {[['liquidaciones', 'Liquidaciones'], ['comisiones', 'Comisiones pagadas']].map(([value, label]) => <button key={value} type="button" className={`min-h-11 flex-1 px-3 py-3 text-sm font-semibold sm:flex-none sm:px-4 border-b-2 focus-visible:outline-2 focus-visible:outline-blue-600 ${vista === value ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-transparent'}`} aria-pressed={vista === value} onClick={() => cambiarVista(value)}>{label}</button>)}
     </nav>
     {vista === 'comisiones' ? <HistorialComisiones key={session.user.id} /> : <Liquidaciones />}

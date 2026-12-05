@@ -14,16 +14,18 @@ const trabajo = dia(-3), pago1 = dia(-2), pago2 = dia(-1)
 for (const dispositivo of [{ nombre: 'escritorio', ancho: 1280, alto: 900 }, { nombre: 'móvil', ancho: 390, alto: 844 }]) {
   test.describe(`#1010 F3 ${dispositivo.nombre}`, () => {
     test.describe.configure({ mode: 'serial' })
-    test.use({ viewport: { width: dispositivo.ancho, height: dispositivo.alto }, storageState: { cookies: [], origins: [] } })
+    test.use({ viewport: { width: dispositivo.ancho, height: dispositivo.alto }, serviceWorkers: 'allow', storageState: { cookies: [], origins: [] } })
     test.beforeAll(() => resetDatabase())
     test.afterAll(async () => { await db.$disconnect() })
 
     test('pagos únicos, evidencia separada, filtro parcial, enlaces y recarga sin escrituras financieras', async ({ page }) => {
+      const erroresNavegador: string[] = []
+      page.on('pageerror', e => erroresNavegador.push(e.message))
       await loginAs(page, 'admin')
       const admin = await db.user.findUniqueOrThrow({ where: { username: 'admin' } })
       const t = await db.trabajador.create({ data: { nombre: `Historial F3 ${randomUUID()}`, rol: 'REPARTIDOR', activo: false, tipoPago: 'COMISION', usaMoto: true } })
       // El pedido se crea por la API habitual. Los pagos históricos son fixtures, no acciones de la nueva vista.
-      const creado = z.object({ pedido: z.object({ id: z.string() }) }).parse(await createPedido(page, { pacaAgua: 5 }))
+      const creado = z.object({ pedido: z.object({ id: z.string(), numero: z.number() }) }).parse(await createPedido(page, { pacaAgua: 5 }))
       const pedidoId: string = creado.pedido.id
       const primero = await db.pagoComisionRepartidor.create({ data: { trabajadorId: t.id, fecha: startOfDayBogota(trabajo), fechaPagoReal: startOfDayBogota(pago1), monto: 20000, metodo: 'EFECTIVO', pagadoPorId: admin.id } })
       const segundo = await db.pagoComisionRepartidor.create({ data: { trabajadorId: t.id, fecha: startOfDayBogota(trabajo), fechaPagoReal: startOfDayBogota(pago2), monto: 35000, metodo: 'NEQUI', pagadoPorId: admin.id } })
@@ -50,7 +52,8 @@ for (const dispositivo of [{ nombre: 'escritorio', ancho: 1280, alto: 900 }, { n
       const popupPromise = page.waitForEvent('popup')
       await page.getByRole('link', { name: /Pedido .*abre otra pestaña/ }).click()
       const popup = await popupPromise
-      await expect(popup).toHaveURL(new RegExp(`openPedido=${pedidoId}`))
+      // El Hub consume y limpia openPedido al abrir el detalle; comprobar el destino visible, no un parámetro efímero.
+      await expect(popup.getByRole('dialog').filter({ hasText: `Pedido #${creado.pedido.numero}` })).toBeVisible()
       await popup.close()
       await page.getByLabel('Registro a consultar').selectOption(primero.id)
       await expect(page.getByText('Evidencia al registrar: No verificable.')).toBeVisible()
@@ -71,7 +74,7 @@ for (const dispositivo of [{ nombre: 'escritorio', ancho: 1280, alto: 900 }, { n
       await page.locator('#comisiones-desde').fill('2026-01-01')
       await page.locator('#comisiones-hasta').fill('2026-05-01')
       await page.getByRole('button', { name: 'Consultar', exact: true }).click()
-      await expect(page.getByRole('alert')).toContainText('hasta 93 días')
+      await expect(page.getByRole('alert').filter({ hasText: 'hasta 93 días' })).toBeVisible()
       await expect(page.getByTestId('total-comisiones-filtro')).toHaveCount(0)
       await page.locator('#comisiones-desde').fill(pago1)
       await page.locator('#comisiones-hasta').fill(pago1)
@@ -82,6 +85,7 @@ for (const dispositivo of [{ nombre: 'escritorio', ancho: 1280, alto: 900 }, { n
       await expect(page.getByRole('button', { name: /Nueva Nómina/ })).toBeVisible()
       const despues = await Promise.all([db.pagoComisionRepartidor.findMany(), db.pagoComisionEvidencia.findMany(), db.nomina.findMany(), db.gasto.findMany()])
       expect(despues).toEqual(antes)
+      expect(erroresNavegador).toEqual([])
     })
   })
 }

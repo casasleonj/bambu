@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HistorialComisiones } from '../historial-comisiones'
 import { DetalleHistorial } from '../historial-detalle'
-import { errorRango, importeComision, leerDetalle, leerLista, useLecturaComisiones, type DetalleComision, type ListaComisiones } from '../historial-datos'
+import { errorRango, guardarFiltro, importeComision, instanteComision, leerDetalle, leerLista, useLecturaComisiones, type DetalleComision, type ListaComisiones } from '../historial-datos'
 import type { PagoHistorialComision } from '@/lib/nomina-historial-comisiones-calculo'
 import { resumirPagosComision } from '@/lib/nomina-historial-comisiones-calculo'
 import { construirEvidenciaComision } from '@/lib/comision-evidencia'
@@ -45,6 +45,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); reques
 describe('#1010 F3 historial de lectura', () => {
   it('conserva creación de liquidaciones y separa filtros de la vista de comisiones', async () => {
     window.history.replaceState(null, '', '/nomina')
+    const navegar = vi.spyOn(window.history, 'replaceState')
     render(<NominaPage />)
     fireEvent.click(screen.getByRole('button', { name: /Nueva Nómina/ }))
     expect(screen.getByLabelText(/Fecha Inicio/)).toBeVisible()
@@ -53,6 +54,9 @@ describe('#1010 F3 historial de lectura', () => {
     await screen.findByText('Trabajador sintético')
     expect(screen.queryByRole('button', { name: /Nueva Nómina/ })).not.toBeInTheDocument()
     expect(request.mock.calls.some(([u]) => String(u) === '/api/trabajadores?activo=all')).toBe(true)
+    expect(typeof navegar.mock.calls.at(-1)?.[2]).toBe('string')
+    guardarFiltro({ desde: dia, hasta: dia, porFecha: 'PAGO' }, 1)
+    expect(typeof navegar.mock.calls.at(-1)?.[2]).toBe('string')
   })
 
   it('un cambio de sesión sin permiso retira el historial anterior', async () => {
@@ -192,6 +196,7 @@ describe('#1010 F3 respuestas fuera de orden', () => {
     expect(importeComision(null)).toBe('No verificable')
     expect(importeComision(0)).not.toBe('No verificable')
     expect(importeComision(1234.56)).toContain('1.234,56')
+    expect(instanteComision('2026-12-02T04:59:00.000Z')).toContain('01/12/2026')
     expect(errorRango({ desde: '2026-02-30', hasta: '2026-03-01', porFecha: 'TRABAJO' })).not.toBeNull()
     expect(errorRango({ desde: '2026-01-01', hasta: '2026-04-03', porFecha: 'PAGO' })).toBeNull()
     expect(errorRango({ desde: '2026-01-01', hasta: '2026-04-04', porFecha: 'PAGO' })).not.toBeNull()
