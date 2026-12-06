@@ -20,7 +20,10 @@ import { resumirFiadoDeDiaPasado } from '@/lib/fiado-al-corte-dia'
 import { calcularNetoCierre, calcularEfectivoEsperado } from '@/lib/cierre-totales'
 import { leerArqueoDeclarado } from '@/lib/cierre-arqueo'
 import { diasObligatoriosAntesDe, type DiaHueco } from '@/lib/cierre-huecos'
-import { exigirBaseVigente, BaseCambioError, BaseFaltanteError } from '@/lib/base-caja-dia'
+import { exigirBaseVigente, BaseFaltanteError, BaseCambioError } from '@/lib/base-caja-dia'
+// #740: el inicial del día se recalcula en el cierre y se contrasta con el que declara la pantalla.
+import { resolverStockInicial } from '@/lib/stock-inicial'
+import { exigirStockInicialVigente, diferenciasDeStockInicial, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 
@@ -235,6 +238,12 @@ export async function POST(request: NextRequest) {
       const cierre = await prisma.$transaction(async (tx) => {
         // 1. Advisory lock por día (ADR-CONCURRENCIA-001, §6 "Cierre").
         await acquireAdvisoryLockTx(tx, 'CIERRE', startOfDay.toISOString())
+        // #740: un cierre tardío mueve el inicial del día SIGUIENTE, así que la clave es la del día
+        // afectado (D+1) — la misma que toma el PUT de Producción de ese día. Así cerrar D y
+        // editar/cerrar D+1 no se solapan: nadie lee el ancla vieja mientras se confirma el cierre
+        // que la cambia. Una clave por frontera de día, no un lock global.
+        // Va DESPUÉS del lock del día propio para respetar el orden de adquisición.
+        await acquireAdvisoryLockTx(tx, 'CIERRE', `ANCLA:${new Date(startOfDay.getTime() + 86_400_000).toISOString()}`)
         // Evita sellar un snapshot Serializable fijado mientras esperaba a
         // Producción: un cambio concurrente de esta fila dispara P2034.
         await marcarVersionProduccionCierre(tx, startOfDay)
@@ -256,6 +265,23 @@ export async function POST(request: NextRequest) {
         // #688: la base de caja es la ingresada para esa fecha. Sin ella, o si la que mandó la pantalla ya no es
         // la vigente (alguien la editó), no se cierra: el efectivo que debe haber saldría de un dato viejo o inventado.
         await exigirBaseVigente(tx, fechaStr, parsed.data.baseDia)
+
+        // #740: el stock inicial del día tampoco se acepta de la pantalla. Se recalcula aquí, dentro del lock y con
+        // el mismo resolutor del alta (#545/#668), y se contrasta con el que la pantalla declara tener.
+        // Un cierre atrasado del día anterior pudo moverlo después de que la pantalla cargó.
+        //
+        // El inicial de la JORNADA es el ancla: el stock final del último cierre confirmado anterior. NO se le suman
+        // las producciones del día —esas ya están dentro de `prodAgua`/`prodHielo` del propio cierre, y sumarlas aquí
+        // contaría el mismo trabajo dos veces—. Distinto es el inicial de un REGISTRO, que sí incorpora lo producido
+        // antes por otros turnos; esa suma vive en el alta y en el PUT, no en el cierre.
+        const anclaCierre = await resolverStockInicial(tx, startOfDay)
+        const stockIniVigenteAgua = anclaCierre.stockIniAgua
+        const stockIniVigenteHielo = anclaCierre.stockIniHielo
+        const stockIniVigenteBotellon = anclaCierre.stockIniBotellon
+        exigirStockInicialVigente(
+          parsed.data.stockInicialEsperado,
+          { stockIniAgua: stockIniVigenteAgua, stockIniHielo: stockIniVigenteHielo, stockIniBotellon: stockIniVigenteBotellon },
+        )
 
         // 4. Verify no open embarques
         const embarquesAbiertos = await tx.embarque.count({
@@ -309,14 +335,16 @@ export async function POST(request: NextRequest) {
             comisiones: comisiones.total,
             salarios: 0,
             gastos: gastosTotal,
-            stockIniAgua: parsed.data.stockIniAgua,
+            // #740: se persiste el inicial que el servidor verificó, nunca el que manda el navegador.
+            // Si el cliente no declaró nada (compatibilidad), se respeta su valor como antes.
+            stockIniAgua: parsed.data.stockInicialEsperado ? stockIniVigenteAgua : parsed.data.stockIniAgua,
             prodAgua: parsed.data.prodAgua,
             stockFinAgua: parsed.data.stockFinAgua,
-            stockIniHielo: parsed.data.stockIniHielo,
+            stockIniHielo: parsed.data.stockInicialEsperado ? stockIniVigenteHielo : parsed.data.stockIniHielo,
             prodHielo: parsed.data.prodHielo,
             stockFinHielo: parsed.data.stockFinHielo,
             // #618: NULL si el cliente no manda botellones (cierre anterior a este cambio)
-            stockIniBotellon: parsed.data.stockIniBotellon ?? null,
+            stockIniBotellon: parsed.data.stockInicialEsperado && parsed.data.stockIniBotellon != null ? stockIniVigenteBotellon : (parsed.data.stockIniBotellon ?? null),
             prodBotellon: parsed.data.prodBotellon ?? null,
             stockFinBotellon: parsed.data.stockFinBotellon ?? null,
             aguaVendida: resumen.aguaVendida,
@@ -342,6 +370,31 @@ export async function POST(request: NextRequest) {
           datos: { fecha: nuevoCierre.fecha, totalVentas: nuevoCierre.totalVentas, cerradoPor: userId },
           usuarioId: userId,
         }, tx)
+
+        // #740 · transición: un cliente anterior a este cambio no declara `stockInicialEsperado`, así que
+        // no hay con qué contrastarlo y su cierre procede —negocio real que no se puede romper—, pero se
+        // respeta el inicial que envió. Eso deja una brecha: si su dato ya era viejo, nadie lo supo.
+        // Queda una huella por cada vez que el servidor conocía otro inicial y el cliente no lo declaró,
+        // para poder medir cuántos consumidores siguen sin actualizarse antes de cerrar esa puerta.
+        if (!parsed.data.stockInicialEsperado) {
+          const sinDeclarar = diferenciasDeStockInicial(
+            { stockIniAgua: parsed.data.stockIniAgua, stockIniHielo: parsed.data.stockIniHielo },
+            { stockIniAgua: stockIniVigenteAgua, stockIniHielo: stockIniVigenteHielo, stockIniBotellon: stockIniVigenteBotellon },
+          )
+          if (sinDeclarar.length > 0) {
+            await logAudit({
+              entidad: 'CierreDia',
+              registroId: nuevoCierre.id,
+              accion: 'UPDATE',
+              datos: {
+                _motivo: 'STOCK_INICIAL_SIN_DECLARAR',
+                clienteLegado: true,
+                productos: sinDeclarar.map(d => ({ producto: d.producto, antes: d.antes, ahora: d.ahora })),
+              },
+              usuarioId: userId,
+            }, tx)
+          }
+        }
 
         return nuevoCierre
       }, {
@@ -389,6 +442,16 @@ export async function POST(request: NextRequest) {
         return apiError('La base de caja cambió mientras revisabas. Revisa los números y confirma de nuevo.', 409, {
           code: 'BASE_CAMBIO', impacto: { baseVigente: error.baseVigente, baseEnviada: error.baseEnviada },
         })
+      }
+      // #740: el inicial del día cambió mientras revisabas (un cierre atrasado del día anterior). No se cierra
+      // con un dato que el servidor ya sabe viejo: se devuelve antes/ahora por producto. Un conflicto no deja
+      // escritura, auditoría de éxito ni notificación.
+      if (error instanceof StockInicialCambioError) {
+        return apiError(
+          'Cambió el stock inicial de este día. Revisa el nuevo valor antes de cerrar.',
+          409,
+          { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
+        )
       }
       if (lastError.message === 'CIERRE_YA_EXISTE') {
         return apiError('Ya existe un cierre para esta fecha', 409)
