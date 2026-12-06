@@ -7,7 +7,8 @@ import { toast } from 'sonner'
 import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { formatCurrency } from '@/lib/utils'
 import { Modal } from '@/components/modal'
-import { offlineDb, queuePedidoOffline } from '@/lib/db/offline'
+import { offlineDb, queuePedidoOffline, type FailedItem } from '@/lib/db/offline'
+import { leerBorradorVentaLibre, mensajeFalloParaUsuario } from '@/lib/db/mensaje-fallo-usuario'
 import { syncWithServer } from '@/lib/db/sync'
 import { useOnlineStatus } from '@/hooks/use-online-status'
 import { logger } from '@/lib/logger'
@@ -119,6 +120,9 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
   const [showPagoInput, setShowPagoInput] = useState(false)
   const [pagoMetodo, setPagoMetodo] = useState<string | null>(null)
   const [pagoMonto, setPagoMonto] = useState('')
+  // Ventas sin conexión que el servidor rechazó, y el id de la que se está corrigiendo ahora.
+  const [ventasFallidas, setVentasFallidas] = useState<FailedItem[]>([])
+  const corrigiendoFallidoIdRef = useRef<number | null>(null)
 
   useEffect(() => {
     fetch(`/api/productos/configs`)
@@ -131,11 +135,13 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
   const productosDomicilio = new Set(productosDomicilioIds.map(id => PRODUCTO_INFO[id].codigo))
 
   const updatePendingCount = useCallback(async () => {
-    const [pedidoCount, failedCount] = await Promise.all([
+    const [pedidoCount, failedCount, fallidasVenta] = await Promise.all([
       offlineDb.pedidos.where('syncStatus').equals('pending').count(),
       offlineDb.failedItems.count(),
+      offlineDb.failedItems.where('localEndpoint').equals('venta-libre').toArray(),
     ])
     setPendingCount(pedidoCount + failedCount)
+    setVentasFallidas(fallidasVenta)
   }, [])
 
   useEffect(() => {
@@ -270,6 +276,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
         )
 
         if (result.status === 'ok') {
+          await liberarVentaCorregida()
           toast.success('Venta libre registrada')
           setShowVentaLibre(false)
           resetForm()
@@ -277,6 +284,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
         }
 
         if (result.status === 'offline') {
+          await liberarVentaCorregida()
           toast.info('Sin conexión. Venta encolada, se enviará al recuperar la red.')
           setShowVentaLibre(false)
           resetForm()
@@ -303,6 +311,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           gpsLng: coordinates.lng,
           obs,
         })
+        await liberarVentaCorregida()
         toast.success('Venta guardada offline. Se sincronizará al recuperar conexión.')
         setShowVentaLibre(false)
         resetForm()
@@ -316,7 +325,42 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     }
   }
 
+  // Al guardar una venta corregida, quita la versión rechazada de la lista de fallidas.
+  const liberarVentaCorregida = async () => {
+    const id = corrigiendoFallidoIdRef.current
+    if (id === null) return
+    corrigiendoFallidoIdRef.current = null
+    await offlineDb.failedItems.delete(id)
+  }
+
+  const corregirVentaFallida = (venta: FailedItem) => {
+    const borrador = leerBorradorVentaLibre(venta.body)
+    if (!borrador || venta.id === undefined) {
+      toast.error('No se pudo abrir esta venta para corregirla.')
+      return
+    }
+    resetForm()
+    setClienteId(borrador.clienteId)
+    setCantidades(borrador.cantidades)
+    setPagos(borrador.pagos)
+    setObs(borrador.obs)
+    setFotoBase64(borrador.fotoEntrega)
+    corrigiendoFallidoIdRef.current = venta.id
+    setShowVentaLibre(true)
+    toast.info('Revisa la venta, cobra el total y vuelve a capturar el GPS para guardarla.')
+  }
+
+  const descartarVentaFallida = async (venta: FailedItem) => {
+    if (venta.id === undefined) return
+    if (!window.confirm('¿Descartar esta venta? No se guardará y no se puede recuperar.')) return
+    await offlineDb.failedItems.delete(venta.id)
+    toast.success('Venta descartada')
+    updatePendingCount()
+  }
+
   const resetForm = () => {
+    // Cerrar el formulario sin guardar abandona la corrección: la venta rechazada se conserva.
+    corrigiendoFallidoIdRef.current = null
     setClienteId('CONSUMIDOR_FINAL')
     setCantidades({})
     setPagos([])
@@ -561,6 +605,36 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           {syncing ? 'Sincronizando...' : 'Sincronizar'}
         </button>
       </div>
+
+      {/* Ventas sin conexión rechazadas por el servidor */}
+      {ventasFallidas.length > 0 && (
+        <section className="max-w-7xl mx-auto space-y-2" data-testid="ventas-no-guardadas">
+          <h2 className="font-semibold text-gray-800">Ventas que no se guardaron</h2>
+          {ventasFallidas.map((venta) => (
+            <div key={venta.id} className="rounded-xl border border-red-200 bg-red-50 p-3" data-testid={`venta-no-guardada-${venta.id}`}>
+              <p className="text-sm text-red-900">{mensajeFalloParaUsuario(venta.lastError)}</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => corregirVentaFallida(venta)}
+                  data-testid={`corregir-venta-${venta.id}`}
+                  className="px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+                >
+                  Corregir venta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void descartarVentaFallida(venta)}
+                  data-testid={`descartar-venta-${venta.id}`}
+                  className="px-3 py-2 rounded-lg bg-white border border-gray-300 text-gray-700 text-sm font-medium hover:bg-gray-50"
+                >
+                  Descartar
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* Pedidos list */}
       {embarque && embarque.pedidos && embarque.pedidos.length > 0 && (
