@@ -57,11 +57,11 @@ Tres iteraciones acotadas R1/R2 sobre la corrección propuesta:
 
 1. **R1:** pago y AUTO correctos; problema visual real. **R2:** descartar cambiar cálculos o esquivar la tarjeta. El nombre se contrae a0 por flex, estado/importe que no ceden y márgenes anidados. Solo aumentar ancho no garantiza legibilidad con nombres/importes largos.
 2. **R1:** recuperar tarjetas y utilidades ya usadas en el historial/Cierre. **R2:** propuesta local: quitar márgenes móviles duplicados, agrupar nombre/estado/fecha, separar importe/acciones en poco espacio, filtros que se acomodan y un solo símbolo monetario. Conservar handlers, campos, estados, precisión almacenada y permisos; escritorio conserva distribución compacta. No rediseño general.
-3. **R1:** intentar romper el prototipo en320/360/390, anchuras intermedias y nombres/importes largos. **R2:** el primer prototipo desbordó el nombre a640; se corrigió solo el prototipo para ese intervalo. Las verificaciones del prototipo no son prueba de la aplicación ni sustituyen repetir el ciclo F4 después de una implementación aprobada.
+3. **R1:** intentar romper el prototipo en320/360/390, anchuras intermedias y nombres/importes largos. **R2:** el primer prototipo desbordó el nombre a640; se corrigió solo el prototipo para ese intervalo. Prototipo final: siete anchuras320/360/390/640/768/1024/1280, nombre largo sin desborde y cero errores JS; solo la maqueta. Las verificaciones del prototipo no son prueba de la aplicación ni sustituyen repetir el ciclo F4 después de una implementación aprobada.
 
 Fuente externa: documentación Tailwind de flex-shrink/flex-basis/min-width vía Context7 `/tailwindlabs/tailwindcss.com`. Se solicitó4.2.4 (instalada), pero el proveedor entregó documentación actual sin índice de esa versión; no se certifica coincidencia exacta de versión. La causa y los tamaños se sustentan en el DOM/Chromium real. No se introduce una librería ni sistema visual nuevo.
 
-Maqueta estática independiente con datos ficticios: escritorio/móvil, confirmación, carga/error y nombre/importe largos. No conecta a APIs ni modifica dinero. Aprobación pendiente conforme instrucción UI del PO en AGENTS.md; no se cambió el componente de aplicación.
+Maqueta independiente sin backend, [original HTML versionado](maquetas/1010-f4-liquidaciones.html), con datos ficticios: escritorio/móvil, confirmación, carga/error y nombre/importe largos. No conecta a APIs ni modifica dinero. Aprobación pendiente conforme instrucción UI del PO en AGENTS.md; no se cambió el componente de aplicación.
 
 ### Roles de Contador — contradicción técnica confirmada, política pendiente
 
