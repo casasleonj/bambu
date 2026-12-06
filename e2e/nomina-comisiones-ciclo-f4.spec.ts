@@ -51,7 +51,7 @@ for (const dispositivo of [{ nombre: 'escritorio', ancho: 1280, alto: 900 }, { n
       const errores: string[] = []
       page.on('pageerror', e => errores.push(e.message))
       await loginAs(page, 'admin')
-      const t = await db.trabajador.create({ data: { nombre: `Ciclo F4 ${dispositivo.nombre}`, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true, comRepartAgua: 250 } })
+      const t = await db.trabajador.create({ data: { nombre: `Ciclo F4 ${dispositivo.nombre}`, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true, capacidadKg: 200, comRepartAgua: 250 } })
       const c = await db.cliente.create({ data: { nombre: 'Cliente ficticio F4', telefono: '3001234567', direccion: 'Dirección ficticia', barrio: 'Centro', limitePedidosFiados: 100 } })
       const primero = await trabajo(page, t.id, c.id, 80)
       await goto(page, '/cierre')
@@ -91,10 +91,13 @@ for (const dispositivo of [{ nombre: 'escritorio', ancho: 1280, alto: 900 }, { n
       expect(Number(n.totalComisiones)).toBe(55000)
       expect(Number(n.comisionPagadaCaja)).toBe(20000)
       expect(Number(n.total)).toBe(35000)
+      await expect(page.getByText(t.nombre, { exact: true }).filter({ visible: true })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(dispositivo.ancho)
       const detalle = page.getByRole('dialog', { name: 'Detalle de Nómina' })
       // La creación conserva su flujo: la tarjeta abre el detalle si no está abierto.
       if (!await detalle.isVisible()) await page.getByText(t.nombre, { exact: true }).filter({ visible: true }).click()
       await expect(detalle).toContainText('35.000')
+      await expect(detalle).not.toContainText(/\$\s*\$/)
       await expect(detalle.getByTestId('nomina-pagado-caja')).toBeVisible()
       const bloqueado = await apiPost(page, '/api/nomina/dia/pagar', { trabajadorId: t.id, fecha: hoy, fechaPagoReal: hoy, concepto: 'REPARTO', metodo: 'EFECTIVO', offlineId: randomUUID() })
       expect(bloqueado.status()).toBe(409)
