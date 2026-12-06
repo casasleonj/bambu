@@ -804,7 +804,6 @@ model PlantillaRecurrente {
 // ====================
 
 model Trabajador {
-  tareasCobroFiado  TareaCobroFiado[]
   fiadosTrasladados FiadoTraslado[]
   id                String             @id @default(cuid())
   createdById       String?
@@ -1011,7 +1010,6 @@ model Nomina {
 // ====================
 
 model Pedido {
-  tareaCobroFiado         TareaCobroFiado?
   totalTrasladado         Decimal              @default(0) @db.Decimal(10, 2)
   fiadoTraslado           FiadoTraslado?
   entregasExigibles       EntregaExigible[]
@@ -3523,24 +3521,3 @@ model FiadoTraslado {
   createdAt    DateTime           @default(now()) @db.Timestamptz()
 }
 
-/// #1060 D10 (diseño A3, maqueta aprobada 2-dic-2026): tarea de cobro de un fiado vencido.
-/// Una tarea abierta por pedido. Se crea el día 7 del vencimiento y se escala el día 14.
-/// Nunca borra ni modifica el saldo: el dinero sigue en el pedido y en Fiados.
-model TareaCobroFiado {
-  id                String      @id @default(cuid())
-  pedidoId          String      @unique
-  pedido            Pedido      @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
-  /// Vencimiento de la promesa vigente cuando se creó la tarea (referencia para los días 7 y 14).
-  vencimientoRef    DateTime    @db.Timestamptz()
-  /// Dueño de seguimiento. Por defecto quien entregó; puede cambiarse a un administrativo.
-  duenoTrabajadorId String?
-  dueno             Trabajador? @relation(fields: [duenoTrabajadorId], references: [id], onDelete: Restrict)
-  estado            String      @default("ABIERTA")
-  creadaAt          DateTime    @default(now()) @db.Timestamptz()
-  avisadaAt         DateTime?   @db.Timestamptz()
-  escaladaAt        DateTime?   @db.Timestamptz()
-  cerradaAt         DateTime?   @db.Timestamptz()
-
-  @@index([estado])
-  @@index([duenoTrabajadorId])
-}

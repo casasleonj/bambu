@@ -35,7 +35,7 @@ describe('FiadosTable · Convertir desactivado (#865, opción A)', () => {
     expect(screen.queryByRole('button', { name: 'Crear deuda' })).toBeNull()
     expect(fetchResilientMock).not.toHaveBeenCalled()
     // La pestaña «Trasladados» (F3d) lee su lista al montar; Convertir no debe llamar a nada más.
-    expect(vi.mocked(fetch).mock.calls.filter(([url]) => !String(url).match(/^\/api\/pedidos\/(trasladados|cobro-semanal)$/))).toEqual([])
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => !String(url).match(/^\/api\/pedidos\/trasladados$/))).toEqual([])
   })
 
   it('«Entendido» cierra el aviso y Registrar pago sigue disponible', () => {

@@ -229,10 +229,12 @@ export async function GET(request: NextRequest) {
       }
     }
     // #865 F3b: versión (updatedAt) que exige la ruta de traslado, e interruptor de activación. Solo Fiados.
-    const versiones = scopeFilter === 'fiados' && puedeTrasladar(session.user?.role)
-      ? new Map((await prisma.pedido.findMany({ where: whereDeuda, select: { id: true, updatedAt: true } }))
-          .map(v => [v.id, v.updatedAt.toISOString()]))
+    // También la fecha de promesa vigente, que habilita «Renovar promesa» (#865 D10).
+    const filasFiados = scopeFilter === 'fiados' && puedeTrasladar(session.user?.role)
+      ? await prisma.pedido.findMany({ where: whereDeuda, select: { id: true, updatedAt: true, promesaPagoFecha: true } })
       : null
+    const versiones = filasFiados ? new Map(filasFiados.map(v => [v.id, v.updatedAt.toISOString()])) : null
+    const promesas = filasFiados ? new Map(filasFiados.map(v => [v.id, v.promesaPagoFecha?.toISOString() ?? null])) : null
     const trasladoDisponible = versiones ? fiadoTrasladoActivado() : false
     const exigibles = deuda
       ? new Map([...deuda.porPedido].map(([id, d]) => [id, d.exigible]))
@@ -258,7 +260,7 @@ export async function GET(request: NextRequest) {
       return {
         ...p,
         exigible: exigibles.get(p.id) ?? 0,
-        ...(versiones ? { versionTraslado: versiones.get(p.id) ?? null, trasladoDisponible } : {}),
+        ...(versiones ? { versionTraslado: versiones.get(p.id) ?? null, trasladoDisponible, promesaPagoFecha: promesas?.get(p.id) ?? undefined } : {}),
         ...(deuda ? { corteOperativo: deuda.porPedido.get(p.id) ?? null } : {}),
         ...(scoped ? { factura: facturaByPedido.get(p.id) ?? null } : {}),
         ...(scopeFilter === 'fiados' && puedeVerActoresFiados(session.user?.role) ? { actores: actores?.get(p.id) ?? null, ...(actoresError ? { actoresError: true } : {}) } : {}),
