@@ -146,6 +146,16 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           setStockIniBotellon(json.cierre.produccion.stockIniBotellon || 0)
           setProdBotellon(json.cierre.produccion.botellonesLlenados || 0)
           setStockFinBotellon(json.cierre.produccion.stockFinBotellon || 0)
+          // #740: en un día abierto el inicial de la jornada es el que el servidor calcula hoy (último cierre anterior),
+          // no la foto guardada en el primer registro de producción: esa foto queda vieja si un cierre atrasado llegó
+          // después. Sin esto, tras un 409 la pantalla releía el valor viejo y no había forma de confirmar. Un día ya
+          // cerrado conserva lo que se guardó.
+          const vigente = json.status === 'CERRADO' ? null : json.cierre.stockInicialSugerido
+          if (vigente) {
+            setStockIniAgua(vigente.stockIniAgua || 0)
+            setStockIniHielo(vigente.stockIniHielo || 0)
+            if (vigente.stockIniBotellon !== undefined) setStockIniBotellon(vigente.stockIniBotellon || 0)
+          }
         } else if (json.cierre.stockInicialSugerido) {
           setStockIniAgua(json.cierre.stockInicialSugerido.stockIniAgua || 0)
           setStockIniHielo(json.cierre.stockInicialSugerido.stockIniHielo || 0)

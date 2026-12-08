@@ -345,4 +345,59 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
     const cuerpos = await Promise.all([r1.json(), r2.json()])
     expect(cuerpos.some(c => c.error?.code === 'STOCK_INICIAL_CAMBIO')).toBe(false)
   })
+
+  /** Dos turnos del mismo sellador el mismo día, con D1 cerrado en 100: Mañana produce 20 y Tarde produce 10. */
+  async function armarDosTurnos() {
+    const s = await sellador()
+    const d1 = dia(3), d2 = dia(2), d3 = dia(1)
+    await testPrisma.cierreDia.create({ data: { fecha: startOfDayInBogota(d1), cerradoPor: adminId, stockFinAgua: 100, stockFinHielo: 0 } })
+    const r1 = await crearProduccion(post(cuerpo(s.id, 'MANANA', 20, { fecha: d3, items: [item('PACA_AGUA', 20, { stockFinFisico: 120 }), item('PACA_HIELO', 0)] })))
+    const r2 = await crearProduccion(post(cuerpo(s.id, 'TARDE', 10, { fecha: d3, items: [item('PACA_AGUA', 10, { stockFinFisico: 130 }), item('PACA_HIELO', 0)] })))
+    expect([r1.status, r2.status]).toEqual([201, 201])
+    const manana = (await r1.json()).produccion.id as string
+    const tarde = (await r2.json()).produccion.id as string
+    return { d2, d3, manana, tarde }
+  }
+  const ctx = (id: string) => ({ params: Promise.resolve({ id }) })
+
+  it('J · editar el primer turno del día no pide revisión si ningún cierre cambió (los turnos posteriores no cuentan)', async () => {
+    const { manana } = await armarDosTurnos()
+    const res = await editarProduccion(put(manana, {
+      obs: 'Solo agrego una nota',
+      items: [item('PACA_AGUA', 20, { stockFinFisico: 120 }), item('PACA_HIELO', 0)],
+      // Es el inicial con el que se creó el registro: 100 (ancla de D1). La Tarde, creada después, no suma.
+      stockInicialEsperado: { stockIniAgua: 100, stockIniHielo: 0, stockIniBotellon: 0 },
+    }), ctx(manana))
+    expect(res.status).toBe(200)
+    const tras = await testPrisma.produccionItem.findFirst({ where: { produccionId: manana, producto: 'PACA_AGUA' }, select: { stockIni: true } })
+    expect(tras?.stockIni).toBe(100)
+  })
+
+  it('K · tras mover el ancla, el segundo turno pide revisión una vez y la confirmación sí se guarda', async () => {
+    const { d2, tarde } = await armarDosTurnos()
+    await testPrisma.cierreDia.create({ data: { fecha: startOfDayInBogota(d2), cerradoPor: adminId, stockFinAgua: 130, stockFinHielo: 0 } })
+    const cuerpoPut = (inicial: number) => ({
+      obs: 'Reviso el inicial',
+      items: [item('PACA_AGUA', 10, { stockFinFisico: 130 }), item('PACA_HIELO', 0)],
+      stockInicialEsperado: { stockIniAgua: inicial, stockIniHielo: 0, stockIniBotellon: 0 },
+    })
+
+    // La pantalla declara lo que tenía guardado el registro: 100 (ancla vieja) + 20 de la mañana = 120.
+    const primero = await editarProduccion(put(tarde, cuerpoPut(120)), ctx(tarde))
+    expect(primero.status).toBe(409)
+    const c = await primero.json()
+    expect(c.error?.code).toBe('STOCK_INICIAL_CAMBIO')
+    // Vigente: ancla 130 + 20 de la mañana = 150. Sin escritura.
+    expect(c.error?.impacto?.antes?.stockIniAgua).toBe(120)
+    expect(c.error?.impacto?.ahora?.stockIniAgua).toBe(150)
+    const sinCambio = await testPrisma.produccionItem.findFirst({ where: { produccionId: tarde, producto: 'PACA_AGUA' }, select: { stockIni: true } })
+    expect(sinCambio?.stockIni).toBe(120)
+
+    // La persona acepta el valor nuevo (el que mostró el 409): se guarda y el inicial queda en 150.
+    const segundo = await editarProduccion(put(tarde, cuerpoPut(150)), ctx(tarde))
+    expect(segundo.status).toBe(200)
+    const tras = await testPrisma.produccionItem.findFirst({ where: { produccionId: tarde, producto: 'PACA_AGUA' }, select: { stockIni: true, stockFinFisico: true } })
+    expect(tras?.stockIni).toBe(150)
+    expect(tras?.stockFinFisico).toBe(130) // el conteo físico digitado se conserva
+  })
 })

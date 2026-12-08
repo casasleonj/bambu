@@ -125,13 +125,18 @@ export async function PUT(
         // anterior llegó tarde. Se recalcula DENTRO de la transacción, con el mismo resolutor que
         // usa el alta (#545/#668), y se contrasta con el que declara la pantalla.
         //
-        // El inicial del día = ancla del último cierre confirmado anterior + neto ya producido
-        // ese día por OTROS registros (no por este: sumar el propio registro inflaría el conteo).
+        // El inicial de un registro = ancla del último cierre confirmado anterior + neto producido ese día por los
+        // registros ANTERIORES a este (mismo criterio que el alta, que solo ve los ya existentes). Los posteriores no
+        // cuentan: sumarlos hacía que editar el primer turno del día pidiera una revisión falsa.
         const anclaDia = await resolverStockInicial(tx, startOfDayInBogota(diaProduccion))
         const previasDelDia = await tx.produccion.findMany({
           where: {
             fecha: { gte: startOfDayInBogota(diaProduccion), lt: new Date(startOfDayInBogota(diaProduccion).getTime() + 86_400_000) },
             id: { not: id },
+            OR: [
+              { createdAt: { lt: existing.createdAt } },
+              { createdAt: existing.createdAt, id: { lt: id } },
+            ],
           },
           select: { items: { select: { producto: true, producido: true, rotas: true, filtradas: true, consumoInterno: true } } },
         })
