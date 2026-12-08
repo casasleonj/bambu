@@ -28,7 +28,14 @@ export interface FormularioProduccionProps {
   onGuardada: () => void
   /** Texto bajo el título (cada pantalla explica a dónde ir para revisar el detalle). */
   textoAyuda?: string
+  /**
+   * `cierre` (por omisión): el conteo final se pide siempre, como hasta hoy.
+   * `produccion`: el conteo final es opcional y declara hasta cuándo cuenta (del turno / del día / aún no se cuenta).
+   */
+  modo?: 'cierre' | 'produccion'
 }
+
+export type AlcanceConteo = 'TURNO' | 'DIA' | 'NINGUNO'
 
 const VACIO = {
   trabajadorId: '', turno: 'MANANA', prodAgua: 0, prodHielo: 0, finAgua: 0, finHielo: 0, botellones: 0, finBotellones: 0,
@@ -39,10 +46,12 @@ const VACIO = {
  * Formulario único de registro de producción (#630 F4A). Lo usan Cierre y Producción: es el MISMO flujo y escribe el MISMO
  * registro por `POST /api/produccion`. Una cifra de unidades buenas por producto.
  */
-export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos, onCancelar, onGuardada, textoAyuda }: FormularioProduccionProps) {
+export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos, onCancelar, onGuardada, textoAyuda, modo = 'cierre' }: FormularioProduccionProps) {
   const hayProducciones = onCancelar !== undefined
   const [selladores, setSelladores] = useState<Sellador[]>([])
   const [form, setForm] = useState(VACIO)
+  // #630 F4A: solo en modo producción el conteo final es opcional; «Aún no se cuenta» no es lo mismo que escribir 0.
+  const [alcance, setAlcance] = useState<AlcanceConteo>('TURNO')
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errorSelladores, setErrorSelladores] = useState(false)
@@ -73,11 +82,12 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
   const perdidasHielo = form.filtHielo + form.mermaHielo + form.consHielo
   const esperadoAgua = esperadoPrevio.agua + form.prodAgua - perdidasAgua
   const esperadoHielo = esperadoPrevio.hielo + form.prodHielo - perdidasHielo
-  const difAgua = form.finAgua - esperadoAgua
-  const difHielo = form.finHielo - esperadoHielo
+  const cuenta = modo === 'cierre' || alcance !== 'NINGUNO'
+  const difAgua = cuenta ? form.finAgua - esperadoAgua : 0
+  const difHielo = cuenta ? form.finHielo - esperadoHielo : 0
   // #618: botellones llenos: Inicial + Llenados − Vendidos (sin pérdidas) contra el conteo final
   const esperadoBotellon = esperadoPrevio.botellon + form.botellones
-  const difBotellon = form.finBotellones - esperadoBotellon
+  const difBotellon = cuenta ? form.finBotellones - esperadoBotellon : 0
   const hayDiferencia = difAgua !== 0 || difHielo !== 0 || difBotellon !== 0
   const falta = !form.trabajadorId
   const faltaObs = hayDiferencia && form.obs.trim() === ''
@@ -93,10 +103,12 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           trabajadorId: form.trabajadorId, turno: form.turno, fecha, offlineId: claveRef.current,
-          botellonesLlenados: form.botellones, stockFinBotellones: form.finBotellones, obs: form.obs.trim() || undefined,
+          botellonesLlenados: form.botellones, ...(cuenta ? { stockFinBotellones: form.finBotellones } : {}),
+          // Cierre cuenta el día; en Producción la persona declara el alcance. Sin conteo no hay alcance.
+          ...(cuenta ? { conteoFinalAlcance: modo === 'cierre' ? 'DIA' : alcance } : {}), obs: form.obs.trim() || undefined,
           items: [
-            { producto: 'PACA_AGUA', conteoA: form.prodAgua, conteoB: form.prodAgua, stockFinFisico: form.finAgua, filtradas: form.filtAgua, rotas: form.mermaAgua, consumoInterno: form.consAgua },
-            { producto: 'PACA_HIELO', conteoA: form.prodHielo, conteoB: form.prodHielo, stockFinFisico: form.finHielo, filtradas: form.filtHielo, rotas: form.mermaHielo, consumoInterno: form.consHielo },
+            { producto: 'PACA_AGUA', producido: form.prodAgua, ...(cuenta ? { stockFinFisico: form.finAgua } : {}), filtradas: form.filtAgua, rotas: form.mermaAgua, consumoInterno: form.consAgua },
+            { producto: 'PACA_HIELO', producido: form.prodHielo, ...(cuenta ? { stockFinFisico: form.finHielo } : {}), filtradas: form.filtHielo, rotas: form.mermaHielo, consumoInterno: form.consHielo },
           ],
         }),
       })
@@ -134,7 +146,7 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
   )
 
   /** Estado de cada producto: «Falta llenar» mientras no se ha tocado y no hay nada que cuadrar. */
-  const estado = (tocado: boolean, dif: number): 'ok' | 'no' | 'espera' => (!tocado ? (dif === 0 ? 'ok' : 'espera') : dif === 0 ? 'ok' : 'no')
+  const estado = (tocado: boolean, dif: number): 'ok' | 'no' | 'espera' | 'sin' => !cuenta ? 'sin' : (!tocado ? (dif === 0 ? 'ok' : 'espera') : dif === 0 ? 'ok' : 'no')
   const tocadoAgua = form.prodAgua > 0 || form.finAgua > 0 || perdidasAgua > 0
   const tocadoHielo = form.prodHielo > 0 || form.finHielo > 0 || perdidasHielo > 0
   const tocadoBotellon = form.botellones > 0 || form.finBotellones > 0
@@ -154,18 +166,20 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
         <div className="flex items-center gap-2 font-bold text-slate-800">
           <span aria-hidden className="text-xl">{icono}</span>{titulo}
           <span data-testid={`produccion-estado-${clave}`} className={cn('ml-auto rounded-full px-2.5 py-0.5 text-[11px] font-bold',
-            e === 'ok' ? 'bg-green-100 text-green-800' : e === 'no' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900')}>
-            {e === 'ok' ? 'Cuadra' : e === 'no' ? 'No cuadra' : 'Falta llenar'}
+            e === 'ok' ? 'bg-green-100 text-green-800' : e === 'no' ? 'bg-red-100 text-red-800' : e === 'sin' ? 'bg-slate-100 text-slate-700' : 'bg-amber-100 text-amber-900')}>
+            {e === 'ok' ? 'Cuadra' : e === 'no' ? 'No cuadra' : e === 'sin' ? 'Sin conteo final' : 'Falta llenar'}
           </span>
         </div>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {campo(prodEtiqueta, prodValor, onProd, prodId)}
-          {campo('Conteo final *', finValor, onFin, finId, undefined, e === 'no')}
+          {cuenta
+            ? campo('Conteo final *', finValor, onFin, finId, undefined, e === 'no')
+            : <div className="text-[11px] font-semibold text-slate-600"><span>Conteo final</span><p className="mt-1 flex h-11 items-center rounded-md border border-dashed border-slate-300 bg-white px-3 text-sm font-normal text-slate-500" data-testid={`produccion-sin-conteo-${clave}`}>Aún no se cuenta</p></div>}
         </div>
         <p className="mt-2 border-t border-dashed border-black/10 pt-2 text-[11px] text-slate-600">
           {formula}{' '}
-          {tocado && dif !== 0 && <b className={dif < 0 ? 'text-red-700' : 'text-blue-700'}>· {dif < 0 ? `Faltan ${-dif}` : `Sobran ${dif}`}</b>}
-          {tocado && dif === 0 && <b className="text-green-700">· Cuadra ✔</b>}
+          {cuenta && tocado && dif !== 0 && <b className={dif < 0 ? 'text-red-700' : 'text-blue-700'}>· {dif < 0 ? `Faltan ${-dif}` : `Sobran ${dif}`}</b>}
+          {cuenta && tocado && dif === 0 && <b className="text-green-700">· Cuadra ✔</b>}
         </p>
         {extra}
       </div>
@@ -209,6 +223,20 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
               </div>
             </div>
           </div>
+
+          {modo === 'produccion' && (
+            <div className="mt-3" data-testid="alcance-conteo">
+              <span id="pc-alcance-etiqueta" className="text-[11px] font-semibold text-slate-600">Conteo final del stock: ¿hasta cuándo cuenta?</span>
+              <div role="radiogroup" aria-labelledby="pc-alcance-etiqueta" className="mt-1 flex flex-wrap gap-2">
+                {([['TURNO', 'Del turno'], ['DIA', 'Del día'], ['NINGUNO', 'Aún no se cuenta']] as const).map(([v, t]) => (
+                  <button key={v} type="button" role="radio" aria-checked={alcance === v} disabled={guardando} onClick={() => setAlcance(v)} data-testid={`pc-alcance-${v}`}
+                    className={cn('inline-flex min-h-[40px] items-center rounded-xl border px-3 text-xs font-semibold',
+                      alcance === v ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50')}>{t}</button>
+                ))}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">No hace falta contar a mediodía. «Aún no se cuenta» deja el conteo vacío; no es lo mismo que escribir 0. En Cierre el conteo final se pide como hoy.</p>
+            </div>
+          )}
 
           <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
             {tarjeta({ clave: 'agua', icono: '💧', titulo: 'Agua', tono: 'border-blue-200 bg-blue-50/60', tocado: tocadoAgua, dif: difAgua,
