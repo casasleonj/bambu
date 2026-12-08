@@ -1,3 +1,17 @@
+# Actualización de certificación — 08/12/2026
+
+El PO concedió el turno CI de #1176 ([registro](https://github.com/casasleonj/bambu/issues/896#issuecomment-7527270742)); no autorizó merge. Main avanzó a `b1b8653088fa5227e9799ee5c8223e8ae0f7250a`, con #1177 (descuentos) y #1178 (stock). Se rebasó sin conflictos, conservando su código y las decisiones de permisos ya aprobadas.
+
+Sobre el producto `c28c1e8414c60538975dc19f0aa21cbd718b63a7`, build `vLSJnNtiuePssOELyzcY4`, se repitieron: 6.896 unitarias/695 archivos, 60 de integración en siete suites, 15 E2E en una sola ejecución sin retries/omitidas y seis recorridos exploratorios ADMIN/CONTADOR en PC/móvil. Build, TypeScript explícito, lint y diff-check exit0. No se reutilizan los conteos antiguos como evidencia de esta combinación.
+
+La investigación de la nueva base añadió a la prueba el caso positivo Contador/comisión diaria con descuento autorizado: bruto $10.000, descuento $3.000, efectivo neto $7.000, deuda restante $6.000 y reintento sin otra deducción. Se verifican también las filas de autorización al rechazar escrituras de liquidaciones. Este caso preserva #569; no cambia fórmulas ni reglas de pago.
+
+**Brecha heredada y abierta:** se reprodujo en navegador que el historial aún muestra esos $10.000 como efectivo, aunque Cierre descuenta correctamente $7.000. Fuente: [Hallazgo en el Issue existente #569](https://github.com/casasleonj/bambu/issues/569#issuecomment-7527863938) y [#1010](https://github.com/casasleonj/bambu/issues/1010#issuecomment-7527864378). Los lectores afectados no cambian en #1176. Se mantiene su corrección separada, sin alterar pagos originales ni hacer pasar bruto por efectivo. Permisos validados no equivale a conciliación global terminada.
+
+La evidencia vigente y los límites están al inicio de [.qa/pr-1176.md](../../.qa/pr-1176.md); la certificación CI final se informa en el PR. Lo que sigue se conserva como investigación y evidencia de la base anterior, con sus SHA y conteos propios.
+
+## Registro original de la fase
+
 # #1010 — Contador solo consulta liquidaciones
 
 ## Decisión y alcance
