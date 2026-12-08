@@ -81,3 +81,20 @@ describe('ProduccionUpdateSchema · conteo único (#630 F4A)', () => {
     expect(r.items![0].stockFinFisico).toBeNull()
   })
 })
+
+describe('conteoFinalAlcance (#630 F4A)', () => {
+  const items = [{ producto: 'PACA_AGUA' as const, producido: 5, stockFinFisico: 5 }, { producto: 'PACA_HIELO' as const, producido: 0 }]
+  it('acepta TURNO y DIA en el alta y la corrección', () => {
+    for (const a of ['TURNO', 'DIA'] as const) {
+      expect(ProduccionCreateSchema.parse({ ...base, items, conteoFinalAlcance: a }).conteoFinalAlcance).toBe(a)
+      expect(ProduccionUpdateSchema.parse({ conteoFinalAlcance: a }).conteoFinalAlcance).toBe(a)
+    }
+  })
+  it('es opcional (cliente anterior) y rechaza otros valores', () => {
+    expect(ProduccionCreateSchema.parse({ ...base, items }).conteoFinalAlcance).toBeUndefined()
+    expect(ProduccionCreateSchema.safeParse({ ...base, items, conteoFinalAlcance: 'SEMANA' }).success).toBe(false)
+  })
+  it('en la corrección null lo borra y basta como único campo', () => {
+    expect(ProduccionUpdateSchema.parse({ conteoFinalAlcance: null }).conteoFinalAlcance).toBeNull()
+  })
+})

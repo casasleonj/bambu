@@ -7,5 +7,8 @@ BEGIN
 
   ALTER TABLE public."ProduccionItem" ALTER COLUMN "stockFinFisico" DROP NOT NULL;
   ALTER TABLE public."ProduccionItem" ALTER COLUMN "stockFinFisico" DROP DEFAULT;
+
+  -- Alcance del conteo final (TURNO | DIA). NULL en todo lo existente: no se infiere.
+  ALTER TABLE public."Produccion" ADD COLUMN IF NOT EXISTS "conteoFinalAlcance" TEXT;
 END
 $migration$;

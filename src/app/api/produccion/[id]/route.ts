@@ -271,6 +271,8 @@ export async function PUT(
           where: { id },
           data: {
             obs: obsFinal,
+            // #630 F4A: omitido = no tocar; null = borrar.
+            ...(parsed.data.conteoFinalAlcance !== undefined ? { conteoFinalAlcance: parsed.data.conteoFinalAlcance } : {}),
             comSellTotal: comSell.total,
             // Updates anidados de items
             items: {

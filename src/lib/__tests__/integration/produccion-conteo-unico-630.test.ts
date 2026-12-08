@@ -181,4 +181,30 @@ describe('#630 F4A — conteo único y stock final físico opcional', () => {
       expect((await listar('?turno=MADRUGADA')).status).toBe(400)
     })
   })
+
+  describe('alcance del conteo final', () => {
+    it('O · se guarda con el registro y se puede cambiar o borrar', async () => {
+      const { res } = await alta([{ producto: 'PACA_AGUA', producido: 25, stockFinFisico: 25 }, { producto: 'PACA_HIELO', producido: 0, stockFinFisico: 0 }], { conteoFinalAlcance: 'TURNO' })
+      expect(res.status).toBe(201)
+      const id = (await res.json()).produccion.id as string
+      const leer = async () => (await testPrisma.produccion.findUnique({ where: { id }, select: { conteoFinalAlcance: true } }))?.conteoFinalAlcance
+      expect(await leer()).toBe('TURNO')
+      expect((await editarProduccion(put(id, { conteoFinalAlcance: 'DIA' }), ctx(id))).status).toBe(200)
+      expect(await leer()).toBe('DIA')
+      expect((await editarProduccion(put(id, { conteoFinalAlcance: null }), ctx(id))).status).toBe(200)
+      expect(await leer()).toBeNull()
+    })
+    it('P · sin alcance (cliente anterior) queda NULL, no se inventa', async () => {
+      const { res } = await alta([{ producto: 'PACA_AGUA', producido: 25, stockFinFisico: 25 }, { producto: 'PACA_HIELO', producido: 0, stockFinFisico: 0 }])
+      const id = (await res.json()).produccion.id as string
+      expect((await testPrisma.produccion.findUnique({ where: { id }, select: { conteoFinalAlcance: true } }))?.conteoFinalAlcance).toBeNull()
+    })
+    it('Q · el reintento con otro alcance NO se toma por el mismo envío (huella)', async () => {
+      const s = await sellador()
+      const base = { turno: 'MANANA', trabajadorId: s.id, offlineId: randomUUID(), items: [{ producto: 'PACA_AGUA', producido: 5, stockFinFisico: 5 }, { producto: 'PACA_HIELO', producido: 0, stockFinFisico: 0 }] }
+      expect((await crearProduccion(post({ ...base, conteoFinalAlcance: 'TURNO' }))).status).toBe(201)
+      expect((await crearProduccion(post({ ...base, conteoFinalAlcance: 'TURNO' }))).status).toBe(200)
+      expect((await crearProduccion(post({ ...base, conteoFinalAlcance: 'DIA' }))).status).toBeGreaterThanOrEqual(400)
+    })
+  })
 })

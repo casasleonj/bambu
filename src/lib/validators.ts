@@ -698,6 +698,8 @@ const conteoUnico = {
   conteoA: z.coerce.number().int().min(0).optional(),
   conteoB: z.coerce.number().int().min(0).optional(),
 }
+// #630 F4A: hasta cuándo cuenta el conteo final físico. Opcional; ausente = no se declara (nunca se infiere).
+export const ALCANCES_CONTEO_FINAL = ['TURNO', 'DIA'] as const
 const CONTEO_CONTRADICTORIO = 'producido no coincide con conteoA/conteoB'
 
 export const ProduccionItemCreateSchema = z.object({
@@ -733,6 +735,7 @@ export const ProduccionCreateSchema = z.object({
   botellonesLlenados: z.coerce.number().int().min(0).default(0),
   // #618: conteo final de botellones llenos (sin él se asume que cuadra, para clientes anteriores).
   stockFinBotellones: z.coerce.number().int().min(0).optional(),
+  conteoFinalAlcance: z.enum(ALCANCES_CONTEO_FINAL).optional(),
   // Items: exactamente 2 (PACA_AGUA, PACA_HIELO). El server completa el
   // resto (producido, stockIni, ventas, stockFinEsperado, diferencia).
   items: z.array(ProduccionItemCreateSchema).length(2),
@@ -773,6 +776,8 @@ export const ProduccionUpdateSchema = z.object({
   // el servidor responde 409 PRODUCCION_CONCURRENTE en lugar de pisar el cambio. Opcional: un cliente anterior no
   // lo envía y se mantiene el comportamiento previo (último en guardar gana).
   expectedUpdatedAt: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'expectedUpdatedAt inválido').optional(),
+  // null = borrar el alcance; omitido = no tocar.
+  conteoFinalAlcance: z.enum(ALCANCES_CONTEO_FINAL).nullable().optional(),
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
   // #740: inicial del día que la pantalla cree vigente. El servidor lo contrasta y pide revisión si cambió.
   // Opcional: un cliente anterior no lo envía y se mantiene el comportamiento previo.
@@ -788,8 +793,8 @@ export const ProduccionUpdateSchema = z.object({
   // El cliente puede pasar obs='' explícitamente para "borrar" la observación.
   // Si no se envía obs, no se modifica.
 }).strict().refine(
-  (data) => data.items !== undefined || data.obs !== undefined || data.botellonesLlenados !== undefined || data.stockFinBotellones !== undefined,
-  { message: 'Debe enviar al menos un campo (items, obs, botellonesLlenados o stockFinBotellones)' },
+  (data) => data.items !== undefined || data.obs !== undefined || data.botellonesLlenados !== undefined || data.stockFinBotellones !== undefined || data.conteoFinalAlcance !== undefined,
+  { message: 'Debe enviar al menos un campo (items, obs, botellonesLlenados, stockFinBotellones o conteoFinalAlcance)' },
 ).refine(
   (data) => {
     if (!data.items) return true

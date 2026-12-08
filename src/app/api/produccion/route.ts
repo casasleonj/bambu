@@ -298,6 +298,7 @@ export async function POST(request: NextRequest) {
               comSellTotal: comSell.total,
               comRepartTotal: comRepartTotal,
               obs: obsTrim || null,
+              conteoFinalAlcance: parsed.data.conteoFinalAlcance ?? null,
               offlineId: parsed.data.offlineId ?? null, // Bloque 5
               // Bloque 2: crear 2 ProduccionItem (PACA_AGUA, PACA_HIELO)
               items: {

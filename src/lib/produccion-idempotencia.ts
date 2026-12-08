@@ -17,6 +17,7 @@ export type ProduccionComparable = {
   turno: string
   fecha: Date
   obs: string | null
+  conteoFinalAlcance?: string | null
   items: ItemComparable[]
 }
 
@@ -40,6 +41,8 @@ export function huellaCreacionProduccion(entrada: Entrada, fecha: Date): string 
     botellonesLlenados: entrada.botellonesLlenados,
     // null conserva diferencia entre no haber contado y contar expresamente.
     stockFinBotellones: entrada.stockFinBotellones ?? null,
+    // Solo si se envió: así la huella de un envío anterior a F4A (sin este campo) no cambia.
+    ...(entrada.conteoFinalAlcance !== undefined ? { conteoFinalAlcance: entrada.conteoFinalAlcance } : {}),
     items,
   })
   return createHash('sha256').update(contenido).digest('hex')
@@ -54,6 +57,7 @@ export function coincideProduccionPersistida(
   if (original.fecha.getTime() !== fecha.getTime()) return false
   if (original.trabajadorId !== entrada.trabajadorId || original.turno !== entrada.turno) return false
   if ((original.obs ?? '') !== (entrada.obs?.trim() ?? '')) return false
+  if ((original.conteoFinalAlcance ?? null) !== (entrada.conteoFinalAlcance ?? null)) return false
 
   for (const nuevo of entrada.items) {
     const viejo = original.items.find(i => i.producto === nuevo.producto)
