@@ -12,10 +12,10 @@ export default async function TrabajadorDetailPage({
 
   // #566: el ASISTENTE ve la lista de trabajadores (con su deuda), no la ficha completa
   // (nómina, deudas con acciones) que sigue siendo de ADMIN y CONTADOR.
-  // #569: salvo una vista mínima, solo para registrar la autorización de descuento del trabajador.
+  // #569: el asistente registra la autorización de descuento en su propia página (/trabajadores/[id]/autorizacion).
   const session = await auth()
   const rol = (session?.user as { role?: string } | undefined)?.role ?? ''
-  if (!['ADMIN', 'CONTADOR', 'ASISTENTE'].includes(rol)) redirect('/trabajadores')
+  if (rol === 'ASISTENTE') redirect('/trabajadores')
 
   const trabajador = await prisma.trabajador.findUnique({
     where: { id },

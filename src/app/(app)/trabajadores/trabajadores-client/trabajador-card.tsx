@@ -103,6 +103,16 @@ export function TrabajadorCard({
           </div>
         )}
 
+        {trabajador.activo && (
+          <Link
+            href={`/trabajadores/${trabajador.id}/autorizacion`}
+            data-testid="trabajador-autorizacion-link"
+            className="inline-flex min-h-8 items-center text-xs font-semibold text-emerald-700 underline hover:text-emerald-800 dark:text-emerald-400"
+          >
+            Autorización de descuento
+          </Link>
+        )}
+
         <div className="border-t pt-2 mt-3 space-y-1">
           <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">
             Configuración de pago

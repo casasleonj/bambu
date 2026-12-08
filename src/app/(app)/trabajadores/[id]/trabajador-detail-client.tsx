@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import AutorizacionDescuentoPanel from './autorizacion-descuento-panel'
 import Link from 'next/link'
 import { formatCurrency } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -40,7 +39,7 @@ export default function TrabajadorDetailClient({
   trabajador: TrabajadorDetail
   rol: string
 }) {
-  const puedeAutorizar = rol === 'ADMIN' || rol === 'ASISTENTE'
+  const puedeAutorizar = rol === 'ADMIN'
   const [trabajador, setTrabajador] = useState<TrabajadorDetail>(initialTrabajador)
   const [activeTab, setActiveTab] = useState<'info' | 'deudas'>('info')
 
@@ -85,8 +84,6 @@ export default function TrabajadorDetailClient({
         </div>
       </div>
 
-      {/* #569: el asistente solo registra la autorización; nómina y deudas siguen siendo de ADMIN y CONTADOR (#566). */}
-      {rol === 'ASISTENTE' ? <AutorizacionDescuentoPanel trabajadorId={trabajador.id} puedeEditar /> : (<>
       {/* Tabs */}
       <div className="border-b border-gray-200 mb-6">
         <nav className="flex gap-6">
@@ -121,7 +118,6 @@ export default function TrabajadorDetailClient({
       {/* Tab Content */}
       {activeTab === 'info' && <InfoTab trabajador={trabajador} />}
       {activeTab === 'deudas' && <DeudasTab trabajadorId={trabajador.id} puedeAutorizar={puedeAutorizar} />}
-      </>)}
     </div>
   )
 }
