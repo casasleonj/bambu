@@ -178,6 +178,13 @@ describe('#630 F4A — conteo único y stock final físico opcional', () => {
       expect((await listar('?turno=TARDE')).body.produccion).toHaveLength(0)
       expect((await listar('?turno=MANANA')).body.produccion).toHaveLength(2)
     })
+    it('M2 · informa los días cerrados del rango (solo lectura en el historial)', async () => {
+      await alta([{ producto: 'PACA_AGUA', producido: 10 }, { producto: 'PACA_HIELO', producido: 0 }])
+      const hoy = (await listar('')).body.produccion[0].fecha.slice(0, 10)
+      expect((await listar('')).body.diasCerrados).toEqual([])
+      await testPrisma.cierreDia.create({ data: { fecha: new Date(`${hoy}T05:00:00.000Z`), cerradoPor: adminId, stockFinAgua: 0, stockFinHielo: 0 } })
+      expect((await listar('')).body.diasCerrados).toEqual([hoy])
+    })
     it('N · parámetros inválidos responden 400', async () => {
       expect((await listar('?desde=2026-13-45')).status).toBe(400)
       expect((await listar('?turno=MADRUGADA')).status).toBe(400)

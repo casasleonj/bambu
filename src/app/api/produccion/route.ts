@@ -15,7 +15,7 @@ import { calcComSellador, itemBotellon } from '@/lib/comisiones'
 import { getDateRange } from '@/lib/dates'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
-import { startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
+import { dayInBogota, startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
 import { captureApiError, addApiBreadcrumb } from '@/lib/sentry-helpers'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
@@ -41,7 +41,9 @@ export async function GET(request: NextRequest) {
       orderBy: [{ fecha: 'asc' }, { turno: 'asc' }],
       include: { trabajador: true, items: true },
     })
-    return apiSuccess({ produccion: registros })
+    // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
+    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lte: filtro.where.fecha.lte } }, select: { fecha: true } })
+    return apiSuccess({ produccion: registros, diasCerrados: cierres.map((c) => dayInBogota(c.fecha)) })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error fetching produccion:')
     return apiError('Error', 500)
