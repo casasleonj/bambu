@@ -42,6 +42,13 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { netoPrevioDelDia } from '@/lib/produccion-previas'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 
+/** #630 F4A: el registro cambió desde la versión que la pantalla tenía abierta. */
+class ProduccionConcurrenteError extends Error {
+  constructor(readonly actualizadoEn: Date) {
+    super('PRODUCCION_CONCURRENTE')
+  }
+}
+
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -101,6 +108,11 @@ export async function PUT(
         }
         if (existing.fecha.getTime() !== fechaLock.getTime()) {
           throw new Error('PRODUCCION_FECHA_CAMBIO_CONCURRENTE')
+        }
+        // #630 F4A: precondición optimista, bajo lock. Se compara el instante (no el texto) para tolerar formatos ISO.
+        if (parsed.data.expectedUpdatedAt !== undefined
+          && new Date(parsed.data.expectedUpdatedAt).getTime() !== existing.updatedAt.getTime()) {
+          throw new ProduccionConcurrenteError(existing.updatedAt)
         }
 
         // 2. #645: se puede corregir la producción de hoy y de los 30 días anteriores (cierre atrasado), nunca más antigua.
@@ -328,6 +340,13 @@ export async function PUT(
 
     if (err.message === 'PRODUCCION_NO_ENCONTRADA') {
       return apiError('Producción no encontrada', 404)
+    }
+    if (error instanceof ProduccionConcurrenteError) {
+      return apiError(
+        'Otra persona modificó este registro mientras lo editabas. Recarga para ver la versión actual antes de guardar.',
+        409,
+        { code: 'PRODUCCION_CONCURRENTE', impacto: { actualizadoEn: error.actualizadoEn.toISOString() } },
+      )
     }
     if (err.message === 'PRODUCCION_NO_EDITABLE_HISTORICA') {
       return apiError(`Solo se pueden corregir producciones de hoy y de los ${DIAS_MAX_PRODUCCION_ATRASADA} días anteriores`, 400)

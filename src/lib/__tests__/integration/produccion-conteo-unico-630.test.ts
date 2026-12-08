@@ -117,4 +117,46 @@ describe('#630 F4A — conteo único y stock final físico opcional', () => {
     expect(r2.status).toBe(200)
     expect(await testPrisma.produccion.count({ where: { trabajadorId: s.id } })).toBe(1)
   })
+
+  describe('edición concurrente (precondición `expectedUpdatedAt`)', () => {
+    const crear = async () => {
+      const { res } = await alta([{ producto: 'PACA_AGUA', producido: 25 }, { producto: 'PACA_HIELO', producido: 0 }])
+      const p = (await res.json()).produccion as { id: string; updatedAt: string }
+      return p
+    }
+    const cambiarObs = (id: string, obs: string, expectedUpdatedAt?: string) =>
+      editarProduccion(put(id, { obs, ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}) }), ctx(id))
+
+    it('I · con la versión vigente guarda y devuelve una versión nueva', async () => {
+      const p = await crear()
+      const r = await cambiarObs(p.id, 'primera', p.updatedAt)
+      expect(r.status).toBe(200)
+      const nueva = (await r.json()).produccion.updatedAt as string
+      expect(nueva).not.toBe(p.updatedAt)
+    })
+
+    it('J · dos pantallas con la misma versión: la segunda NO pisa en silencio (409 con el estado actual)', async () => {
+      const p = await crear()
+      const a = await cambiarObs(p.id, 'de la pantalla A', p.updatedAt)
+      expect(a.status).toBe(200)
+      const b = await cambiarObs(p.id, 'de la pantalla B', p.updatedAt)
+      expect(b.status).toBe(409)
+      const cuerpo = await b.json()
+      expect(cuerpo.error?.code).toBe('PRODUCCION_CONCURRENTE')
+      expect(cuerpo.error?.impacto?.actualizadoEn).toBeTruthy()
+      const guardado = await testPrisma.produccion.findUnique({ where: { id: p.id }, select: { obs: true } })
+      expect(guardado?.obs).toBe('de la pantalla A')
+    })
+
+    it('K · sin `expectedUpdatedAt` (cliente anterior) se comporta como hasta hoy', async () => {
+      const p = await crear()
+      expect((await cambiarObs(p.id, 'uno')).status).toBe(200)
+      expect((await cambiarObs(p.id, 'dos')).status).toBe(200)
+    })
+
+    it('L · fecha de versión inválida se rechaza', async () => {
+      const p = await crear()
+      expect((await cambiarObs(p.id, 'x', 'no-es-fecha')).status).toBe(400)
+    })
+  })
 })

@@ -769,6 +769,10 @@ export const ProduccionItemUpdateSchema = z.object({
 });
 
 export const ProduccionUpdateSchema = z.object({
+  // #630 F4A: versión (`updatedAt`) del registro que la pantalla tiene abierta. Si otra persona lo cambió después,
+  // el servidor responde 409 PRODUCCION_CONCURRENTE en lugar de pisar el cambio. Opcional: un cliente anterior no
+  // lo envía y se mantiene el comportamiento previo (último en guardar gana).
+  expectedUpdatedAt: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'expectedUpdatedAt inválido').optional(),
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
   // #740: inicial del día que la pantalla cree vigente. El servidor lo contrasta y pide revisión si cambió.
   // Opcional: un cliente anterior no lo envía y se mantiene el comportamiento previo.
