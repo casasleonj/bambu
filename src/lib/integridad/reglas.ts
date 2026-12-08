@@ -431,4 +431,27 @@ export const REGLAS: readonly Regla[] = [
       ORDER BY e.id`,
   },
 
+
+  {
+    // #570: el efectivo recibido por abonos de deudas de trabajadores entra a la caja del día. Si el cierre guardó otra
+    // cifra que la suma de los abonos en EFECTIVO de ese día, hubo un abono posterior al cierre o un cierre editado.
+    // Solo cierres que ya guardan el campo (anteriores a #570 no lo tienen y sus abonos no tienen medio).
+    id: 'V20',
+    titulo: 'Abonos de deuda del trabajador en efectivo no cuadran con el cierre del día',
+    severidad: 'ALTA',
+    consulta: () => Prisma.sql`
+      SELECT c.id AS ref, NULL::int AS numero,
+        json_build_object('fecha', c.fecha,
+          'enCierre', (c.reporte->>'abonosDeudaEfectivo')::float8,
+          'abonosDelDia', COALESCE(a.s, 0)::float8) AS detalle
+      FROM "CierreDia" c
+      LEFT JOIN LATERAL (
+        SELECT SUM(x.monto) AS s FROM "AbonoDeuda" x
+        WHERE x.metodo = 'EFECTIVO' AND x.fecha >= c.fecha AND x.fecha < c.fecha + interval '1 day'
+      ) a ON true
+      WHERE jsonb_typeof(c.reporte->'abonosDeudaEfectivo') = 'number'
+        AND ABS((c.reporte->>'abonosDeudaEfectivo')::numeric - COALESCE(a.s, 0)) > 0.005
+      ORDER BY c.id`,
+  },
+
 ]

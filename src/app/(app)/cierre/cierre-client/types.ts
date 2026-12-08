@@ -49,6 +49,11 @@ export interface CierreData {
   cobroCartera: number
   /** #601: parte de `cobroCartera` recibida en efectivo (abonos independientes menos ajustes). */
   cobroCarteraEfectivo?: number
+  /** #570: abonos de deudas de trabajadores recibidos hoy en efectivo (entran a la caja física). */
+  abonosDeudaEfectivo?: number
+  /** #570: abonos de deudas de trabajadores por transferencia/Nequi/Daviplata (informativo, no suma a la caja). */
+  abonosDeudaOtrosMedios?: number
+  abonosDeuda?: Array<{ id: string; monto: number; metodo: string; fecha: string; trabajador: string; registradoPor: string | null }>
   /** #601: efectivo que entró en la caja hoy (pagos + abonos en efectivo). */
   cobroEfectivoHoy?: number
   /** #601: dinero que llegó por Nequi, transferencia, Daviplata o bono (no está en la caja). */

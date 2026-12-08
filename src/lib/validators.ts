@@ -1270,7 +1270,9 @@ export const AutorizacionDescuentoSchema = z.object({
 
 export const AbonoDeudaSchema = z.object({
   monto: z.coerce.number().positive('El monto debe ser mayor a 0'),
-  nota: z.string().max(500).optional(),
+  // #570: con qué se abona. Obligatorio: sin medio no se sabe si el dinero entró a la caja (un cliente anterior debe actualizarse).
+  metodo: z.enum(['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA'], { message: 'Indica el medio de pago del abono' }),
+  nota: z.string().max(500).nullish().transform(v => v ?? undefined),
 })
 
 // ====================

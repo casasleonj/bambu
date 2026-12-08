@@ -19,7 +19,7 @@ interface Deuda {
   descripcion: string
   fecha: string
   embarqueId: string | null
-  abonos: Array<{ id: string; monto: number; fecha: string; nota: string | null }>
+  abonos: Array<{ id: string; monto: number; fecha: string; nota: string | null; metodo: string | null; registradoPor?: { nombre: string; username: string } | null }>
   deducciones: Array<{ id: string; monto: number; createdAt: string; nomina: { id: string; estado: string } | null; pagoComision: { id: string; fecha: string } | null }>
 }
 
@@ -231,6 +231,7 @@ function DeudaCard({
             {deuda.abonos.slice(0, 3).map(a => (
               <span key={a.id} className="text-xs bg-gray-100 px-2 py-0.5 rounded">
                 {formatCurrency(a.monto)} - {new Date(a.fecha).toLocaleDateString('es-CO')}
+                {' · '}{a.metodo === 'EFECTIVO' ? 'Efectivo (en caja)' : a.metodo ? a.metodo.charAt(0) + a.metodo.slice(1).toLowerCase() : 'sin medio'}
               </span>
             ))}
             {deuda.abonos.length > 3 && (

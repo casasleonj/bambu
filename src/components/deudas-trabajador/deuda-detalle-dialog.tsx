@@ -4,17 +4,20 @@ import { Modal } from '@/components/modal'
 import { DeudaLista } from './deuda-lista'
 import { useDeudasTrabajador } from './use-deudas'
 
-/** Detalle de la deuda de un trabajador: ventana en escritorio, hoja desde abajo en móvil. Solo lectura. */
+/** Detalle de la deuda de un trabajador: ventana en escritorio, hoja desde abajo en móvil. Solo lectura salvo que se pase `onAbonar` (#570). */
 export function DeudaDetalleDialog({
   trabajadorId,
   nombre,
   rol,
   onClose,
+  onAbonar,
 }: {
   trabajadorId: string
   nombre: string
   rol: string
   onClose: () => void
+  /** #570: ADMIN/ASISTENTE pueden abonar desde aquí; sin esto el detalle es solo lectura. */
+  onAbonar?: (deudaId: string) => void
 }) {
   const { estado, datos, reintentar } = useDeudasTrabajador(trabajadorId)
   return (
@@ -29,7 +32,7 @@ export function DeudaDetalleDialog({
       <div className="flex items-start justify-between gap-3 p-4 border-b">
         <div>
           <h2 className="text-lg font-semibold text-gray-800">Deudas de {nombre}</h2>
-          <p className="text-xs text-gray-500">{rol} · solo lectura</p>
+          <p className="text-xs text-gray-500">{rol}{onAbonar ? '' : ' · solo lectura'}</p>
         </div>
         <button
           type="button"
@@ -40,7 +43,7 @@ export function DeudaDetalleDialog({
           ✕
         </button>
       </div>
-      <DeudaLista estado={estado} datos={datos} onReintentar={reintentar} />
+      <DeudaLista estado={estado} datos={datos} onReintentar={reintentar} onAbonar={onAbonar} />
     </Modal>
   )
 }
