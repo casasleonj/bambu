@@ -105,7 +105,10 @@ export interface PagoComisionCaja {
   id: string
   trabajadorId: string
   nombre: string
+  /** Bruto liquidado de la comisión. */
   monto: number
+  /** #569: parte del bruto descontada de deudas; no sale de caja. */
+  descuentoDeuda: number
   metodo: string
   fechaTrabajo: string
   fechaPagoReal: string | null
@@ -126,7 +129,7 @@ export async function leerPagosComisionCaja(tx: Pick<Prisma.TransactionClient, '
   const pagos: PagoComisionCaja[] = filas.map(p => {
     const c = p.correcciones[0]
     return {
-      id: p.id, trabajadorId: p.trabajadorId, nombre: p.trabajador.nombre, monto: num(p.monto), metodo: p.metodo,
+      id: p.id, trabajadorId: p.trabajadorId, nombre: p.trabajador.nombre, monto: num(p.monto), descuentoDeuda: num(p.descuentoDeuda), metodo: p.metodo,
       fechaTrabajo: dayInBogota(p.fecha), fechaPagoReal: p.fechaPagoReal ? dayInBogota(p.fechaPagoReal) : null,
       registradoAt: p.createdAt.toISOString(),
       correccion: c ? {
@@ -135,7 +138,7 @@ export async function leerPagosComisionCaja(tx: Pick<Prisma.TransactionClient, '
       } : null,
     }
   })
-  const suma = (efectivo: boolean) => pagos.reduce((s, p) => s + ((p.metodo === 'EFECTIVO') === efectivo ? Math.round(p.monto * 100) : 0), 0) / 100
+  const suma = (efectivo: boolean) => pagos.reduce((s, p) => s + ((p.metodo === 'EFECTIVO') === efectivo ? Math.round((p.monto - p.descuentoDeuda) * 100) : 0), 0) / 100
   return { pagos, efectivo: suma(true), otrosMedios: suma(false), sinFechaVerificada: pagos.filter(p => p.fechaPagoReal === null).length }
 }
 
@@ -167,7 +170,7 @@ export async function leerCorreccionesPosterioresAlCierre(
     where: { corregidoAt: { gt: cierre.createdAt }, pago: { metodo: 'EFECTIVO' } },
     orderBy: { corregidoAt: 'asc' },
     include: {
-      pago: { select: { monto: true, createdAt: true, trabajador: { select: { nombre: true } } } },
+      pago: { select: { monto: true, descuentoDeuda: true, createdAt: true, trabajador: { select: { nombre: true } } } },
       corregidoPor: { select: { nombre: true, username: true } },
     },
   })
@@ -177,7 +180,7 @@ export async function leerCorreccionesPosterioresAlCierre(
     const despues = dayInBogota(f.fechaRealNueva)
     if ((antes === dia) === (despues === dia)) continue
     resultado.push({
-      pagoId: f.pagoId, trabajador: f.pago.trabajador.nombre, monto: num(f.pago.monto),
+      pagoId: f.pagoId, trabajador: f.pago.trabajador.nombre, monto: Math.round((num(f.pago.monto) - num(f.pago.descuentoDeuda)) * 100) / 100,
       anterior: f.fechaRealAnterior ? dayInBogota(f.fechaRealAnterior) : null, nueva: despues,
       por: f.corregidoPor.nombre || f.corregidoPor.username, at: f.corregidoAt.toISOString(), motivo: f.motivo,
       efecto: antes === dia ? 'sale' : 'entra',

@@ -7,6 +7,7 @@ import { AbonoDeudaSchema } from '@/lib/validators'
 import { ROLES } from '@/lib/constants'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
 
 export async function POST(
   request: NextRequest,
@@ -30,6 +31,10 @@ export async function POST(
     const { monto, nota } = parsed.data
 
     const result = await prisma.$transaction(async (tx) => {
+      const existente = await tx.deudaTrabajador.findUnique({ where: { id }, select: { trabajadorId: true } })
+      if (!existente) throw new Error('DEUDA_NOT_FOUND')
+      // #569: mismo bloqueo que el descuento al pagar; sin él un abono y un descuento simultáneos podían dejar la deuda en negativo.
+      await acquireAdvisoryLockTx(tx, 'DEUDA_TRABAJADOR', existente.trabajadorId)
       const deuda = await tx.deudaTrabajador.findUnique({
         where: { id },
         include: { trabajador: { select: { id: true, nombre: true } } },

@@ -12,6 +12,7 @@ import { dayInBogota } from '@/lib/date-helpers'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { nominaQueCubre } from '@/lib/nomina-cobertura'
 import { comisionDiaConEstado, comisionSelladoresDia } from '@/lib/comision-pagada'
+import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
 import { centavosComision, construirEvidenciaComision, evidenciaReparto, evidenciaProduccion } from '@/lib/comision-evidencia'
 
 /**
@@ -29,6 +30,8 @@ const PagarComisionSchema = z.object({
   fechaPagoReal: z.string().refine(v => parseDateParam(v, '') === v && v !== '', 'Día del pago inválido (YYYY-MM-DD)').optional(),
   offlineId: z.string().min(8).max(100),
   montoEsperado: z.coerce.number().min(0).optional(),
+  // #569: descuento de deudas que la pantalla mostró. Si el cálculo vigente es otro, no se paga nada (409).
+  descuentoEsperado: z.coerce.number().min(0).optional(),
   // #305: con qué se pagó. Sin indicarlo se asume EFECTIVO (clientes anteriores). Solo EFECTIVO sale de la caja del cierre.
   metodo: z.enum(['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA']).default('EFECTIVO'),
   // #645: REPARTO = comisión del repartidor por entregas; PRODUCCION = comisión del sellador por lo producido. Sin indicarlo se
@@ -62,7 +65,7 @@ export async function POST(request: NextRequest) {
   }
   const parsed = PagarComisionSchema.safeParse(body)
   if (!parsed.success) return apiError(formatZodError(parsed.error), 400)
-  const { trabajadorId, fecha, fechaPagoReal, offlineId, montoEsperado, metodo, concepto: conceptoPedido } = parsed.data
+  const { trabajadorId, fecha, fechaPagoReal, offlineId, montoEsperado, descuentoEsperado, metodo, concepto: conceptoPedido } = parsed.data
 
   const dia = startOfDayBogota(fecha)
   if (Number.isNaN(dia.getTime())) return apiError('Fecha inválida', 400)
@@ -127,9 +130,16 @@ export async function POST(request: NextRequest) {
           } },
         }))
 
+      // #569: descuento automático de deudas con plan en días, calculado en el servidor sobre el bruto de ESTE pago.
+      await bloquearDeudasTrabajador(tx, trabajadorId)
+      const descuento = await calcularDescuentoDelPago(tx, trabajadorId, centavosComision(fila.pendiente), todayStringBogota())
+      if (descuentoEsperado !== undefined && Math.round(descuentoEsperado * 100) !== descuento.descuentoCentavos) {
+        throw new PagoComisionError(409, 'El descuento de deudas cambió mientras mirabas la pantalla. Revisa los valores nuevos', 'DESCUENTO_CAMBIO', { descuento: descuento.descuentoCentavos / 100, pendiente: fila.pendiente })
+      }
       const pago = await tx.pagoComisionRepartidor.create({
-        data: { trabajadorId, fecha: dia, fechaPagoReal: diaPago, monto: fila.pendiente, metodo, concepto, pagadoPorId: userId ?? null, offlineId },
+        data: { trabajadorId, fecha: dia, fechaPagoReal: diaPago, monto: fila.pendiente, descuentoDeuda: descuento.descuentoCentavos / 100, metodo, concepto, pagadoPorId: userId ?? null, offlineId },
       })
+      if (descuento.deducciones.length > 0) await aplicarDeducciones(tx, { pagoComisionId: pago.id }, descuento.deducciones)
       // Una única evidencia por pago. Si no se puede guardar, la transacción completa revierte.
       // Los reintentos retornan arriba y jamás reconstruyen la evidencia original.
       const evidencia = construirEvidenciaComision({
@@ -140,14 +150,14 @@ export async function POST(request: NextRequest) {
       await tx.pagoComisionEvidencia.create({ data: { pagoId: pago.id, datos: evidencia } })
       await logAudit({
         entidad: 'PagoComisionRepartidor', registroId: pago.id, accion: 'CREATE',
-        datos: { trabajadorId, fecha, fechaPagoReal, monto: Number(pago.monto), metodo: pago.metodo, concepto, registradoAt: pago.createdAt.toISOString(), evidenciaVersion: evidencia.version, evidenciaDesgloseCuadra: evidencia.desgloseCuadra },
+        datos: { trabajadorId, fecha, fechaPagoReal, monto: Number(pago.monto), descuentoDeuda: Number(pago.descuentoDeuda), metodo: pago.metodo, concepto, registradoAt: pago.createdAt.toISOString(), evidenciaVersion: evidencia.version, evidenciaDesgloseCuadra: evidencia.desgloseCuadra },
         usuarioId: userId,
       }, tx)
       return { pago, deduped: false as const }
     }, 'nomina/dia/pagar')
 
     return apiSuccess({
-      pago: { id: resultado.pago.id, monto: Number(resultado.pago.monto), metodo: resultado.pago.metodo, fecha,
+      pago: { id: resultado.pago.id, monto: Number(resultado.pago.monto), descuentoDeuda: Number(resultado.pago.descuentoDeuda), neto: Math.round((Number(resultado.pago.monto) - Number(resultado.pago.descuentoDeuda)) * 100) / 100, metodo: resultado.pago.metodo, fecha,
         fechaPagoReal: resultado.pago.fechaPagoReal ? dayInBogota(resultado.pago.fechaPagoReal) : null,
         createdAt: resultado.pago.createdAt },
       deduped: resultado.deduped,
@@ -155,6 +165,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof PagoComisionError) {
       return apiError(error.message, error.status, { code: error.codigo, ...(error.datos ? { impacto: error.datos } : {}) })
+    }
+    if (error instanceof Error && error.message === 'DEUDA_SALDO_CAMBIO') {
+      return apiError('El saldo de una deuda cambió mientras se pagaba. No se pagó nada; revisa y reintenta.', 409, { code: 'DESCUENTO_CAMBIO' })
     }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return apiError('Esa clave de reintento ya se usó para otro pago', 409, { code: 'OFFLINE_ID_EN_USO' })

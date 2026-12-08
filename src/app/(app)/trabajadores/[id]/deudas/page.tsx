@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { notFound } from 'next/navigation'
+import { auth } from '@/lib/auth'
 import TrabajadorDetailClient from '../trabajador-detail-client'
 
 export default async function DeudasPage({
@@ -8,6 +9,7 @@ export default async function DeudasPage({
   params: Promise<{ id: string }>
 }) {
   const { id } = await params
+  const rol = ((await auth())?.user as { role?: string } | undefined)?.role ?? ''
 
   const trabajador = await prisma.trabajador.findUnique({
     where: { id },
@@ -26,5 +28,5 @@ export default async function DeudasPage({
 
   const serialized = JSON.parse(JSON.stringify(trabajador))
 
-  return <TrabajadorDetailClient trabajador={serialized} />
+  return <TrabajadorDetailClient trabajador={serialized} rol={rol} />
 }

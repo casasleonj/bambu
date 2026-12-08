@@ -11,6 +11,8 @@ import { executeSerializableWithRetry } from '@/lib/serializable'
 import { calcularDeduccionesDeuda } from '@/lib/nomina-deudas'
 import { calcularComisionRepartidor, tarifasRepartidor } from '@/lib/comision-repartidor'
 import { comisionPagadaEnPeriodo } from '@/lib/comision-pagada'
+import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
+import { todayStringBogota } from '@/lib/dates'
 import { fechasDePago } from '@/lib/sueldos-fijos'
 
 export async function GET(request: NextRequest) {
@@ -212,7 +214,8 @@ export async function POST(request: NextRequest) {
         // Aplicar deducciones de deudas (FIFO; ADELANTO_NOMINA primero).
         const deudasPendientes = await tx.deudaTrabajador.findMany({
           // #865: transferred receivables require the payment-time recovery workflow.
-          where: { trabajadorId, montoPendiente: { gt: 0 }, tipo: { not: 'FIADO_NO_COBRADO' }, fiadoTraslado: { is: null } },
+          // #569: las deudas con plan en días (plazoDias) las descuenta el motor autorizado de más abajo, no este (que no tiene tope).
+          where: { trabajadorId, montoPendiente: { gt: 0 }, plazoDias: null, tipo: { not: 'FIADO_NO_COBRADO' }, fiadoTraslado: { is: null } },
         })
         const { descuentoDeudas, deducciones: deduccionesDeuda } = calcularDeduccionesDeuda(
           deudasPendientes.map((d) => ({
@@ -239,6 +242,12 @@ export async function POST(request: NextRequest) {
 
         total -= descuentoDeudas
 
+        // #569: deudas con plan en días, sobre el neto que queda y solo con autorización vigente del trabajador.
+        await bloquearDeudasTrabajador(tx, trabajadorId)
+        const planDias = await calcularDescuentoDelPago(tx, trabajadorId, Math.round(Math.max(0, total) * 100), todayStringBogota())
+        const descuentoPlanDias = planDias.descuentoCentavos / 100
+        total -= descuentoPlanDias
+
         const nomina = await tx.nomina.create({
           data: {
             trabajadorId,
@@ -255,7 +264,7 @@ export async function POST(request: NextRequest) {
             salario: salarioFijo,
             total,
             totalDescuentos,
-            descuentoDeudas,
+            descuentoDeudas: descuentoDeudas + descuentoPlanDias,
             comisionPagadaCaja,
             estado: 'PENDIENTE',
           },
@@ -271,6 +280,8 @@ export async function POST(request: NextRequest) {
           })
         }
 
+        if (planDias.deducciones.length > 0) await aplicarDeducciones(tx, { nominaId: nomina.id }, planDias.deducciones)
+
         return {
           nomina,
           entregasAgua,
@@ -281,7 +292,7 @@ export async function POST(request: NextRequest) {
           comBotellon,
           totalComisiones,
           totalDescuentos,
-          descuentoDeudas,
+          descuentoDeudas: descuentoDeudas + descuentoPlanDias,
           comisionPagadaCaja,
         }
       }, 'nomina.POST:AUTO')

@@ -347,7 +347,7 @@ export const REGLAS: readonly Regla[] = [
         -- #834: se compara con el día real que cada pago tenía CUANDO se hizo el cierre. Una corrección posterior (solo ADMIN)
         -- no descuadra un cierre que ya estaba bien: sin correcciones es el mismo criterio de #770 (día real o, sin verificar, captura).
         SELECT SUM(x.monto) AS s FROM (
-          SELECT g.monto,
+          SELECT g.monto - g."descuentoDeuda" AS monto,
             CASE
               WHEN a.v IS NOT NULL THEN a.v
               WHEN d.existe THEN COALESCE(d.v, g."createdAt")

@@ -9,6 +9,16 @@ import { parseDateParam, todayStringBogota } from '@/lib/dates'
 const mostrarDia = (fecha: string) => new Date(`${fecha}T12:00:00-05:00`).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short', year: 'numeric' })
 
 /** #673 / #1029: mismo formulario de confirmación para pagos al personal, sin compartir sus reglas de negocio. */
+/** #569: descuento de deudas que se aplicará al pagar esta comisión (lo calcula el servidor). */
+export interface VistaDescuento {
+  bruto: number
+  descuento: number
+  neto: number
+  vencidoSinCobrar: number
+  autorizacion: { porcentaje: number; referencia: string } | null
+  sinAutorizacionConDeuda: boolean
+}
+
 type PropsConfirmarPago = {
   nombre: string
   monto: number
@@ -21,6 +31,8 @@ type PropsConfirmarPago = {
   error: string | null
   onClose: () => void
   onConfirmar: (fechaPagoReal: string) => Promise<void>
+  /** Solo comisiones. `cargando` bloquea la confirmación; `error` permite reintentar el cálculo. */
+  descuento?: { estado: 'cargando' | 'ok' | 'error'; datos: VistaDescuento | null; onReintentar: () => void }
 }
 
 export function ConfirmarPagoComision(props: PropsConfirmarPago) {
@@ -34,7 +46,7 @@ export function ConfirmarPagoSueldo({ id, onConfirmar, ...props }: Omit<PropsCon
   return <ConfirmarPagoPersonal {...props} porProduccion={false} incierto={false} sueldoId={id} onConfirmar={onConfirmar} />
 }
 
-function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, medio, fechaInicial, ocupado, incierto, error, onClose, onConfirmar, sueldoId }: Omit<PropsConfirmarPago, 'onConfirmar'> & {
+function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, medio, fechaInicial, ocupado, incierto, error, onClose, onConfirmar, sueldoId, descuento }: Omit<PropsConfirmarPago, 'onConfirmar'> & {
   sueldoId?: string
   onConfirmar: (fecha: string, motivo: string) => Promise<void>
 }) {
@@ -45,7 +57,8 @@ function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, med
   const titulo = sueldo ? 'Confirmar pago de sueldo' : 'Registrar pago de comisión'
   const valida = !!fecha && parseDateParam(fecha, '') === fecha && fecha <= hoy
   const requiereMotivo = sueldo && valida && fecha < hoy
-  const listo = valida && (!requiereMotivo || motivo.trim().length >= 3)
+  const descuentoListo = !descuento || descuento.estado === 'ok'
+  const listo = valida && (!requiereMotivo || motivo.trim().length >= 3) && descuentoListo
   const efectivo = medio === 'Efectivo' || (sueldo && medio === 'Efectivo de la caja')
   return (
     <Modal open onClose={() => { if (!ocupado) onClose() }} title={titulo}
@@ -69,9 +82,10 @@ function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, med
             disabled={ocupado} className="mt-2 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base" data-testid={`sueldo-motivo-${sueldoId}`} />
           <span className="mt-1 block text-xs font-normal text-slate-500">Queda guardado con el pago.</span>
         </label>}
+        {descuento && <BloqueDescuento d={descuento} monto={monto} />}
         <p className="text-xs text-slate-500">{sueldo ? 'El período salarial se conserva.' : 'El día trabajado se conserva.'} La fecha y hora en que haces este registro se guardan por separado.</p>
         {valida && <div className={`rounded-xl border p-3 text-sm ${efectivo ? 'border-blue-100 bg-blue-50 text-blue-900' : 'border-green-100 bg-green-50 text-green-900'}`}>
-          <p className="font-bold">{efectivo ? `Sale de la caja del ${mostrarDia(fecha)}` : 'No se descuenta del efectivo de la caja'}</p>
+          <p className="font-bold">{efectivo ? `Sale de la caja del ${mostrarDia(fecha)}${descuento?.datos ? `: ${formatCurrency(descuento.datos.neto)}` : ''}` : 'No se descuenta del efectivo de la caja'}</p>
           <p className="mt-1">{efectivo ? 'Se cuenta el día en que entregaste los billetes y monedas.' : `Queda registrado como pago por ${medio}.`}</p>
         </div>}
         {incierto && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -86,5 +100,30 @@ function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, med
         </div>
       </form>
     </Modal>
+  )
+}
+
+function BloqueDescuento({ d, monto }: { d: NonNullable<PropsConfirmarPago['descuento']>; monto: number }) {
+  if (d.estado === 'cargando') return <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600" data-testid="descuento-cargando">Calculando descuento de deudas…</p>
+  if (d.estado === 'error' || !d.datos) {
+    return <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="descuento-error">
+      No se pudo calcular el descuento de deudas. No se pagó nada.
+      <button type="button" className="ml-2 font-semibold underline" onClick={d.onReintentar}>Reintentar</button>
+    </div>
+  }
+  const v = d.datos
+  if (v.descuento <= 0 && !v.sinAutorizacionConDeuda) return null
+  if (v.descuento <= 0) {
+    return <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="descuento-sin-autorizacion">
+      Este trabajador tiene deuda pendiente pero <b>no tiene autorización registrada</b>: se paga completo. Registra la autorización en Trabajadores → Deudas para descontar en próximos pagos.
+    </p>
+  }
+  return (
+    <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950" data-testid="descuento-deuda">
+      <div className="flex justify-between"><span>Comisión (bruto)</span><b>{formatCurrency(monto)}</b></div>
+      <div className="flex justify-between"><span>Descuento de deudas{v.autorizacion ? ` (${v.autorizacion.porcentaje} %)` : ''}</span><b>− {formatCurrency(v.descuento)}</b></div>
+      <div className="flex justify-between text-base"><b>Neto a pagar</b><b>{formatCurrency(v.neto)}</b></div>
+      <p className="text-xs">El descuento no entra a la caja: reduce la deuda y cuenta como comisión liquidada.{v.vencidoSinCobrar > 0 ? ` Quedan ${formatCurrency(v.vencidoSinCobrar)} vencidos por el tope.` : ''}</p>
+    </div>
   )
 }

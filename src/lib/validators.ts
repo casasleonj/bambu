@@ -1221,9 +1221,15 @@ export const DeudaCreateSchema = z.object({
   embarqueId: z.string().optional(),
   plazoNominas: z.coerce.number().int().min(1).optional(),
   porcentajePorNomina: z.coerce.number().int().min(1).max(100).optional(),
+  // #569: plan en días. Si no se indica ningún plan, la deuda nueva queda a 1 día (lo antes posible dentro del tope autorizado).
+  plazoDias: z.coerce.number().int().min(1).max(365).optional(),
 }).refine(
+  (data) => data.plazoDias === undefined || (data.plazoNominas === undefined && data.porcentajePorNomina === undefined),
+  { message: 'Elige el plan en días o el plan por nóminas, no ambos', path: ['plazoDias'] },
+).refine(
   (data) => {
     if (data.tipo === 'ADELANTO_NOMINA') {
+      if (data.plazoDias !== undefined) return false
       return data.plazoNominas === undefined && data.porcentajePorNomina === undefined
     }
     return true
@@ -1240,6 +1246,12 @@ export const DeudaUpdateSchema = z.object({
   plazoNominas: z.coerce.number().int().min(1).optional(),
   porcentajePorNomina: z.coerce.number().int().min(1).max(100).optional(),
 })
+
+/** #569: autorización escrita del trabajador para descontar de sus pagos. */
+export const AutorizacionDescuentoSchema = z.object({
+  porcentaje: z.union([z.literal(30), z.literal(40), z.literal(50)]),
+  referencia: z.string().trim().min(5, 'La referencia es obligatoria (mín. 5 caracteres)').max(300),
+}).strict()
 
 export const AbonoDeudaSchema = z.object({
   monto: z.coerce.number().positive('El monto debe ser mayor a 0'),

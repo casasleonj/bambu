@@ -18,7 +18,7 @@ const largo = (d: string) => new Date(`${d}T12:00:00-05:00`).toLocaleDateString(
 const corto = (d: string) => new Date(`${d}T12:00:00-05:00`).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short' })
 
 const pago: PagoComisionCaja = {
-  id: 'p1', trabajadorId: 't1', nombre: 'Repartidor Ejemplo', monto: 1200, metodo: 'EFECTIVO',
+  id: 'p1', trabajadorId: 't1', nombre: 'Repartidor Ejemplo', monto: 1200, descuentoDeuda: 0, metodo: 'EFECTIVO',
   fechaTrabajo: '2026-11-12', fechaPagoReal: '2026-11-13', registradoAt: '2026-11-16T15:42:00.000Z', correccion: null,
 }
 const sinVerificar: PagoComisionCaja = { ...pago, id: 'p2', fechaPagoReal: null }

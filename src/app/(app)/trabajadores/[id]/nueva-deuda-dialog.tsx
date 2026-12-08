@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { formatCurrency } from '@/lib/utils'
 
 const TIPOS = [
   { value: 'PRESTAMO', label: 'Prestamo' },
@@ -28,6 +29,8 @@ export default function NuevaDeudaDialog({
   const [tipo, setTipo] = useState('PRESTAMO')
   const [monto, setMonto] = useState('')
   const [descripcion, setDescripcion] = useState('')
+  const [plazoDias, setPlazoDias] = useState('1')
+  const [planNominas, setPlanNominas] = useState(false)
   const [plazoNominas, setPlazoNominas] = useState('')
   const [porcentajePorNomina, setPorcentajePorNomina] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -52,8 +55,12 @@ export default function NuevaDeudaDialog({
         descripcion: descripcion.trim(),
       }
       if (requierePlanPago(tipo)) {
-        if (plazoNominas) payload.plazoNominas = parseInt(plazoNominas, 10)
-        if (porcentajePorNomina) payload.porcentajePorNomina = parseInt(porcentajePorNomina, 10)
+        if (planNominas) {
+          if (plazoNominas) payload.plazoNominas = parseInt(plazoNominas, 10)
+          if (porcentajePorNomina) payload.porcentajePorNomina = parseInt(porcentajePorNomina, 10)
+        } else {
+          payload.plazoDias = Math.max(1, parseInt(plazoDias, 10) || 1)
+        }
       }
 
       const res = await fetch('/api/deudas', {
@@ -72,6 +79,8 @@ export default function NuevaDeudaDialog({
       setDescripcion('')
       setPlazoNominas('')
       setPorcentajePorNomina('')
+      setPlazoDias('1')
+      setPlanNominas(false)
       onCreated()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error de conexion')
@@ -130,7 +139,39 @@ export default function NuevaDeudaDialog({
             />
           </div>
 
+          {requierePlanPago(tipo) && !planNominas && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Repartir en (días)</label>
+              <input
+                type="number"
+                value={plazoDias}
+                onChange={e => setPlazoDias(e.target.value)}
+                min="1"
+                max="365"
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                data-testid="deuda-plazo-dias"
+              />
+              <p className="text-xs text-gray-500 mt-1">1 = lo antes posible. Cada día se vuelve exigible una cuota; nunca se descuenta más de lo autorizado por pago.</p>
+              {(() => {
+                const m = parseFloat(monto)
+                const d = Math.max(1, parseInt(plazoDias, 10) || 1)
+                if (!m || m <= 0 || d > 12 || !Number.isInteger(m)) return null
+                const q = Math.floor(m / d); const r = m % d
+                return <p className="text-xs text-gray-600 mt-1" data-testid="deuda-plan-vista">Cuotas: {Array.from({ length: d }, (_, i) => formatCurrency(q + (i < r ? 1 : 0))).join(' · ')}</p>
+              })()}
+              <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+                Si el trabajador no tiene autorización registrada, la deuda se crea igual pero no se descuenta hasta registrarla.
+              </div>
+            </div>
+          )}
+
           {requierePlanPago(tipo) && (
+            <button type="button" className="text-xs text-blue-700 underline" onClick={() => setPlanNominas(v => !v)}>
+              {planNominas ? 'Usar plan en días' : 'Usar plan por nóminas (avanzado)'}
+            </button>
+          )}
+
+          {requierePlanPago(tipo) && planNominas && (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
