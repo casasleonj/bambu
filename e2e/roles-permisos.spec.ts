@@ -312,9 +312,12 @@ test.describe('4. CONTADOR — acceso financiero', () => {
     expect(res.ok()).toBe(true)
   })
 
-  test('Crea nómina (API) → 200', async ({ page }) => {
+  test('#1010: consulta nómina pero no puede crearla (API) → 403 sin cambios', async ({ page }) => {
     const trabajador = await getFirstTrabajador(page)
-    if (!trabajador) { test.skip(); return }
+    if (!trabajador) throw new Error('La prueba requiere un trabajador del seed')
+    const antes = await apiGet(page, '/api/nomina')
+    expect(antes.status()).toBe(200)
+    const nominasAntes = await antes.json()
 
     const hoy = new Date()
     const hace7 = new Date(hoy)
@@ -333,7 +336,11 @@ test.describe('4. CONTADOR — acceso financiero', () => {
       salario: 0,
       total: 23000,
     })
-    expect(res.ok()).toBe(true)
+    expect(res.status()).toBe(403)
+    expect((await res.json()).error.message).toMatch(/permisos/i)
+    const despues = await apiGet(page, '/api/nomina')
+    expect(despues.status()).toBe(200)
+    expect(await despues.json()).toEqual(nominasAntes)
   })
 
   test('NO puede crear embarque (API) → 403', async ({ page }) => {

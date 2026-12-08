@@ -1,3 +1,5 @@
+> Actualización de permisos: el PO eligió Contador solo consulta; [fase y evidencia #1176](1010-contador-solo-consulta.md). Las observaciones de permisos pendientes de este informe del 06/12 se conservan como evidencia histórica. La conciliación bruto/neto sigue pendiente según #569/#1010.
+
 # #1010 F4 · validación transversal del motor vigente y el historial
 
 **Estado: corrección #1174 IMPLEMENTADA / VALIDADA EN LOCAL. F4 sigue PARCIAL: permisos de Contador, revisión y certificación de integración pendientes. No certifica el cierre de #1010.**

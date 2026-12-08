@@ -1,3 +1,5 @@
+> R2 de certificación: el CI48138046125 detectó dos expectativas antiguas de permisos en roles-permisos/security-fixes. Se actualizaron al 403 aprobado, preservando lectura, inmutabilidad y el bloque ADMIN. Las seis suites locales ampliadas terminaron con98 aprobadas/4 omitidas preexistentes, sin fallos ni retries; tipos/lint exit0. No cambia código de producto. [Detalle y límites de la repetición](../../.qa/pr-1176.md).
+
 # Actualización de certificación — 08/12/2026
 
 El PO concedió el turno CI de #1176 ([registro](https://github.com/casasleonj/bambu/issues/896#issuecomment-7527270742)); no autorizó merge. Main avanzó a `b1b8653088fa5227e9799ee5c8223e8ae0f7250a`, con #1177 (descuentos) y #1178 (stock). Se rebasó sin conflictos, conservando su código y las decisiones de permisos ya aprobadas.

@@ -781,7 +781,8 @@ export const ALL_MODULES: ModuleDef[] = [
   { name: 'Nueva Ruta', path: '/rutas/nuevo', accessibleBy: ['admin', 'asistente'], expectedCTAs: ['Guardar'], category: 'operaciones' },
   { name: 'Análisis Rutas', path: '/rutas/analisis', accessibleBy: ['admin', 'asistente', 'contador'], expectedCTAs: [], category: 'operaciones' },
   { name: 'Trabajadores', path: '/trabajadores', accessibleBy: ['admin', 'contador'], expectedCTAs: ['Nuevo', 'Crear'], category: 'operaciones' },
-  { name: 'Nómina', path: '/nomina', accessibleBy: ['admin', 'contador'], expectedCTAs: ['Calcular', 'Crear', 'Nuevo'], category: 'operaciones' },
+  // #1010: vistas comunes de lectura; creación ADMIN se verifica en nomina.spec.ts.
+  { name: 'Nómina', path: '/nomina', accessibleBy: ['admin', 'contador'], expectedCTAs: ['Liquidaciones', 'Comisiones pagadas'], category: 'operaciones' },
 
   // Admin
   { name: 'Configuración', path: '/configuracion', accessibleBy: ['admin', 'contador'], expectedCTAs: ['Guardar'], category: 'admin' },
