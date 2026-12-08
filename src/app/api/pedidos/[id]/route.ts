@@ -1,4 +1,5 @@
 import { formatZodError } from '@/lib/utils'
+import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import { NextRequest } from 'next/server'
 import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedido-http'
 import { Prisma } from '@prisma/client'
@@ -395,6 +396,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }
     if (error instanceof Error && error.message === 'CANTIDAD_YA_ENTREGADA_USE_AJUSTAR_CANTIDAD') {
       return apiError('Ya se entregó cantidad de este pedido — use el flujo de corrección de cantidad', 409, { code: 'CANTIDAD_YA_ENTREGADA_USE_AJUSTAR_CANTIDAD' })
+    }
+    if (error instanceof PrecioBajoMinimoError) {
+      return apiError('Hay precios por debajo del mínimo de venta. Corrige el precio para guardar el cambio.', 422, { code: 'PRECIO_BAJO_MINIMO', violaciones: error.violaciones })
     }
     if (error instanceof Error && error.name === 'UbicacionEntregaInvalidaError') {
       return apiError('La ubicación del domicilio debe traer latitud y longitud válidas.', 422, { code: 'UBICACION_ENTREGA_INVALIDA' })

@@ -34,6 +34,7 @@ import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
 import type { ResolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import { EntregaInsuficienteError } from '../../domain/services/entrega-suficiencia.errors'
+import { PrecioBajoMinimoError, encontrarViolacionesPrecioMinimo } from '../../domain/services/precio-minimo.service'
 import { UbicacionEntregaInvalidaError, UbicacionSoloDomicilioError } from '../../domain/services/pedido-edicion.errors'
 import {
   estadoEntregaAlCrear,
@@ -262,6 +263,17 @@ export class CrearPedidoUseCase {
         input.canal,
         pricingData,
       )
+
+      // D5 (#1060): ningún precio por debajo del mínimo de su tramo, ni a mano ni de tabla.
+      // El precio especial del cliente queda exento (origen 'cliente').
+      const violaciones = encontrarViolacionesPrecioMinimo(
+        preciosResueltos.map(pr => ({ codigo: pr.producto, cantidad: pr.cantidad, precio: pr.precio, origen: pr.origen })),
+        input.canal,
+        pricingData.tiersByCode,
+      )
+      if (violaciones.length > 0) {
+        throw new PrecioBajoMinimoError(violaciones)
+      }
 
       // 5. Build domain entities
       const canal = CanalVO.create(input.canal)

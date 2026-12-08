@@ -94,6 +94,8 @@ export interface PrecioTier {
   precio: number
   /** Ausente = `AMBOS` (datos anteriores a #1056). */
   canal?: CanalTarifa
+  /** Precio mínimo de venta del tramo (D5, #1060). Ausente o null = sin mínimo. */
+  precioMinimo?: number | null
 }
 
 export interface FacturaSnapshot {

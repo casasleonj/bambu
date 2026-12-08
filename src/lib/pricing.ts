@@ -5,6 +5,7 @@ import {
   resolverPrecioUnitario,
 } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
 import type { CanalTarifa } from '@/modules/pedidos/domain/types'
+import { encontrarViolacionesPrecioMinimo, type VioladorPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
 
 export type { CanalTarifa }
 
@@ -76,7 +77,7 @@ export async function resolverPrecio(
     codigo, cantidad, canal, null, null,
     // La consulta ya eligió el tramo que cubre la cantidad: el dominio solo
     // necesita su precio, así que no se vuelve a filtrar por límites.
-    tier ? [{ cantMin: 0, cantMax: null, precio: Number(tier.precio) }] : [],
+    tier ? [{ cantMin: 0, cantMax: null, precio: Number(tier.precio), precioMinimo: tier.precioMinimo !== null ? Number(tier.precioMinimo) : null }] : [],
     producto
       ? {
           aplicaDomicilio: producto.aplicaDomicilio,
@@ -123,7 +124,7 @@ export async function cargarPreciosEspeciales(
   return null
 }
 
-export type TiersByCode = Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number; canal?: CanalTarifa }>>
+export type TiersByCode = Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number; canal?: CanalTarifa; precioMinimo?: number | null }>>
 export type ProductosByCode = Record<string, { aplicaDomicilio: boolean; sobreCostoDomicilio: number; precioBase: number }>
 
 /**
@@ -167,6 +168,7 @@ export async function cargarTiersYProductos(
       cantMax: tier.cantMax,
       precio: Number(tier.precio),
       canal: tier.canal as CanalTarifa,
+      precioMinimo: tier.precioMinimo !== null ? Number(tier.precioMinimo) : null,
     })
   }
 
@@ -272,4 +274,23 @@ export async function getPrecioMinimos(): Promise<
     precioMinimo: r.precioMinimo !== null ? Number(r.precioMinimo) : null,
     canal: r.canal as CanalTarifa,
   }))
+}
+
+/**
+ * D5 (#1060): líneas resueltas por debajo del mínimo de su tramo. Lista vacía = se puede guardar.
+ * Carga los tramos con el mismo cargador que `resolverPreciosPedido`.
+ */
+export async function validarPreciosMinimos(
+  resueltos: PrecioResuelto[],
+  canal: Canal,
+  db?: PrismaClient | Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>,
+): Promise<VioladorPrecioMinimo[]> {
+  const codigos = resueltos.filter(r => r.cantidad > 0 && r.origen !== 'cliente').map(r => r.codigo)
+  if (codigos.length === 0) return []
+  const { tiersByCode } = await cargarTiersYProductos(codigos, db)
+  return encontrarViolacionesPrecioMinimo(
+    resueltos.map(r => ({ codigo: r.codigo, cantidad: r.cantidad, precio: r.precio, origen: r.origen })),
+    canal,
+    tiersByCode,
+  )
 }

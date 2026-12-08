@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { generateUUID } from '@/lib/uuid'
 import { cantidadesRegaloValidas } from '@/shared/domain/cantidades-regalo'
 import { PRODUCTO_INFO, getProductosForCanal } from '@/lib/prices'
+import { encontrarViolacionesPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import { useClienteSearch } from '@/hooks/use-cliente-search'
 import type { NegocioPreseleccionado } from '@/lib/cliente-coincidencia'
 import { PedidoPricingSummary } from '@/components/pedido-form-unified/pedido-pricing-summary'
@@ -426,6 +427,29 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     [state.draft.items, state.draft.canal, calc, preciosLocales, tabla],
   )
 
+  // D5 (#1060): precio por debajo del mínimo del tramo. Solo se evalúa cuando el origen del
+  // precio ya es conocido (vista previa o estimación local); el servidor valida igual al guardar.
+  const violacionesMinimo = useMemo(() => {
+    const lineas = state.draft.items
+      .filter((i) => i.cantidad > 0)
+      .flatMap((i) => {
+        const previewItem = calc?.items.find((c) => c.producto === i.producto)
+        const localItem = preciosLocales?.find((c) => c.producto === i.producto)
+        const origen = localItem?.origen ?? previewItem?.precioOrigen
+        const precio = localItem?.precio ?? previewItem?.precioUnitario
+        if (origen === undefined || precio === undefined) return []
+        return [{ codigo: i.producto, cantidad: i.cantidad, precio, origen }]
+      })
+    return encontrarViolacionesPrecioMinimo(lineas, state.draft.canal, tabla)
+  }, [state.draft.items, state.draft.canal, calc, preciosLocales, tabla])
+  const textoPrecioBajoMinimo = (() => {
+    const v = violacionesMinimo[0]
+    if (!v) return null
+    const nombre = Object.values(PRODUCTO_INFO).find((p) => p.codigo === v.codigo)?.nombre ?? v.codigo
+    const canal = v.canal === 'DOMICILIO' ? 'Domicilio' : 'Punto'
+    return `Precio por debajo del mínimo: ${nombre}. El mínimo para ${canal} es $${v.minimo.toLocaleString('es-CO')} por unidad. Corrige el precio para guardar el pedido.`
+  })()
+
   const handleSelectCliente = (c: Cliente, negocio?: NegocioPreseleccionado | null) => {
     setClientesEncontrados((prev) => (prev.some((x) => x.id === c.id) ? prev : [...prev, c]))
     dispatch({ type: 'SET_CLIENTE', clienteId: c.id })
@@ -551,7 +575,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     : null
   // #1088: sin conexión no se guarda una venta sin cliente que quedaría con saldo.
   const anonimaConSaldoOffline = sinConexion && !modoEdicion && ventaAnonimaConSaldo(state.draft, totalLocal ?? totalEstimado)
-  const commitEnabled = !precioDesactualizado && !anonimaConSaldoOffline && canCommit(state, accionCommit)
+  const commitEnabled = !precioDesactualizado && !anonimaConSaldoOffline && violacionesMinimo.length === 0 && canCommit(state, accionCommit)
     && (state.phase === 'PREVIEW_READY' || (sinConexion && state.phase === 'DRAFTING'))
     && !faltaCompradorParaDespues
     && !compradorSinResolver
@@ -559,6 +583,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     && !faltaElegirUbicacion
   const blockedReason = precioDesactualizado
     ? 'Los precios cambiaron. Espera la actualización antes de registrar el pedido.'
+    : textoPrecioBajoMinimo
+    ? textoPrecioBajoMinimo
     : anonimaConSaldoOffline
     ? 'Con saldo pendiente hace falta elegir un cliente. Elige un cliente o cobra el total.'
     : compradorSinResolver

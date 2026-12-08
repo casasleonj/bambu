@@ -5,7 +5,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 const fetchResilient = vi.fn()
 vi.mock('@/lib/fetch-resilient', () => ({ fetchResilient: (...a: unknown[]) => fetchResilient(...a) }))
 vi.mock('@/lib/db/offline', () => ({
-  offlineDb: { pedidos: { where: () => ({ equals: () => ({ count: async () => 0 }) }) }, failedItems: { count: async () => 0 } },
+  offlineDb: { pedidos: { where: () => ({ equals: () => ({ count: async () => 0 }) }) }, failedItems: { count: async () => 0, where: () => ({ equals: () => ({ toArray: async () => [] }) }) } },
   queuePedidoOffline: vi.fn(),
 }))
 vi.mock('@/lib/db/sync', () => ({ syncWithServer: vi.fn() }))
