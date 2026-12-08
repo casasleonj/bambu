@@ -24,11 +24,14 @@ async function createDeuda(page: Page, data: {
   return apiPost(page, '/api/deudas', data)
 }
 
+// #570: el abono exige medio de pago. Por defecto TRANSFERENCIA: el efectivo suma a la caja del día y se rechaza si hoy ya está cerrado
+// (otras pruebas pueden cerrar el día); los casos de efectivo y de medio faltante se prueban aparte.
 async function abonarDeuda(page: Page, deudaId: string, data: {
   monto: number
   nota?: string
+  metodo?: string
 }) {
-  return apiPost(page, `/api/deudas/${deudaId}/abonar`, data)
+  return apiPost(page, `/api/deudas/${deudaId}/abonar`, { metodo: 'TRANSFERENCIA', ...data })
 }
 
 
@@ -248,6 +251,17 @@ test.describe('Deudas API', () => {
     expect(resumenT1!.cantidadDeudas).toBe(2)
   })
 
+  test('#570: el abono exige medio de pago y guarda con qué se pagó', async ({ page }) => {
+    const trabajador = await createTrabajador(page, { nombre: `AbonoMedio ${Date.now()}` })
+    const res1 = await createDeuda(page, { trabajadorId: trabajador.trabajador.id, tipo: 'PRESTAMO', monto: 40000, descripcion: 'Medio del abono' })
+    const deudaId = (await res1.json()).deuda.id
+    const sinMedio = await apiPost(page, `/api/deudas/${deudaId}/abonar`, { monto: 10000 })
+    expect(sinMedio.status()).toBe(400)
+    const conMedio = await abonarDeuda(page, deudaId, { monto: 10000, metodo: 'NEQUI' })
+    expect(conMedio.status()).toBe(201)
+    expect((await conMedio.json()).abono.metodo).toBe('NEQUI')
+  })
+
   test('obtener detalle de deuda con abonos', async ({ page }) => {
     const trabajador = await createTrabajador(page, { nombre: `DetailWorker ${Date.now()}` })
     const tid = trabajador.trabajador.id
@@ -413,17 +427,20 @@ test.describe('Deudas UI', () => {
     // once the abono form renders, other amounts on the page can coincide.
     await expect(page.locator('.bg-amber-50').getByText('$ 80.000')).toBeVisible()
 
-    // Fill abono
+    // Fill abono (#570: con medio de pago; transferencia para no depender de que el día de hoy siga abierto)
+    await page.getByTestId('abono-metodo-TRANSFERENCIA').click()
     const numberInputs = page.locator('input[type="number"]')
     await numberInputs.first().fill('30000')
     await page.locator('textarea').fill('Abono parcial desde UI')
 
     // Submit. Scoped to the dialog's form: the card's own "Registrar Abono"
     // trigger button stays mounted underneath the dialog overlay and shares
-    // the exact same accessible name.
+    // the exact same accessible name. #570: pide confirmación antes de guardar.
     await page.locator('form').getByRole('button', { name: 'Registrar Abono' }).click()
+    await expect(page.getByTestId('abono-confirmacion')).toContainText('No suma a la caja')
+    await page.getByTestId('abono-confirmar').click()
 
-    await waitForToast(page, 'Abono registrado exitosamente')
+    await waitForToast(page, 'registrado (Transferencia)')
 
     // Verify remaining amount. Scoped to this debt's card -- with a single
     // debt on the page, the "Total Pendiente" summary shows the same amount.
@@ -871,6 +888,7 @@ test.describe('Deudas Permissions', () => {
     // Abono as asistente
     const res2 = await apiPost(page, `/api/deudas/${deudaId}/abonar`, {
       monto: 10000,
+      metodo: 'TRANSFERENCIA',
       nota: 'Abono por asistente'})
 
     expect(res2.status()).toBe(201)
