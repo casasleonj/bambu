@@ -20,8 +20,10 @@ export function calcularNetoCierre(d: {
 export function calcularEfectivoEsperado(d: {
   baseDia: number; efectivoPagos: number; cobroCarteraEfectivo: number;
   totalGastos: number; comisiones: number; salariosEfectivo: number;
+  /** #570: abonos de deudas de trabajadores recibidos en efectivo ese día (entran a la caja física). */
+  abonosDeudaEfectivo?: number;
 }): number {
-  return (centavos(d.baseDia) + centavos(d.efectivoPagos) + centavos(d.cobroCarteraEfectivo)
+  return (centavos(d.baseDia) + centavos(d.efectivoPagos) + centavos(d.cobroCarteraEfectivo) + centavos(d.abonosDeudaEfectivo ?? 0)
     - centavos(d.totalGastos) - centavos(d.comisiones) - centavos(d.salariosEfectivo)) / 100
 }
 

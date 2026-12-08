@@ -6,7 +6,10 @@ import TrabajadoresClient from './trabajadores-client'
 export default async function TrabajadoresPage() {
   const session = await auth()
   // Crear, editar y desactivar trabajadores es solo del ADMIN (las rutas responden 403 al resto).
-  const soloLectura = (session?.user as { role?: string } | undefined)?.role !== 'ADMIN'
+  const rol = (session?.user as { role?: string } | undefined)?.role
+  const soloLectura = rol !== 'ADMIN'
+  // #570: abonar a una deuda del trabajador (el efectivo entra a la caja) es de ADMIN y ASISTENTE.
+  const puedeAbonar = rol === 'ADMIN' || rol === 'ASISTENTE'
   const trabajadores = await prisma.trabajador.findMany({
     // #863: catálogo administrativo completo; el cliente filtra activos por defecto.
     orderBy: { nombre: 'asc' },
@@ -19,5 +22,5 @@ export default async function TrabajadoresPage() {
   // Serialize to plain JSON to handle Prisma Decimal and Date objects
   const serialized = JSON.parse(JSON.stringify(conDeuda))
 
-  return <TrabajadoresClient initialTrabajadores={serialized} soloLectura={soloLectura} />
+  return <TrabajadoresClient initialTrabajadores={serialized} soloLectura={soloLectura} puedeAbonar={puedeAbonar} />
 }

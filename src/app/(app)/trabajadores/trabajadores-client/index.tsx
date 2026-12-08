@@ -11,6 +11,7 @@ import { TrabajadorCard } from './trabajador-card'
 import { TrabajadorFormModal } from './trabajador-form-modal'
 import { buscarDifuso } from '@/lib/busqueda-fuzzy'
 import { DeudaDetalleDialog } from '@/components/deudas-trabajador/deuda-detalle-dialog'
+import AbonoDeudaDialog from '../[id]/abono-deuda-dialog'
 
 const FILTROS_ESTADO = [
   { value: 'activos', label: 'Activos' },
@@ -39,7 +40,7 @@ const EMPTY_FORM: TrabajadorFormData = {
   telefono: '',
 }
 
-export default function TrabajadoresClient({ initialTrabajadores, soloLectura = false }: TrabajadoresClientProps) {
+export default function TrabajadoresClient({ initialTrabajadores, soloLectura = false, puedeAbonar = false }: TrabajadoresClientProps) {
   const [trabajadores, setTrabajadores] = useState<Trabajador[]>(initialTrabajadores)
   const { confirm, modal } = useConfirm()
   const [search, setSearch] = useState('')
@@ -52,6 +53,7 @@ export default function TrabajadoresClient({ initialTrabajadores, soloLectura = 
   const [formData, setFormData] = useState<TrabajadorFormData>(EMPTY_FORM)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [deudaAbierta, setDeudaAbierta] = useState<Trabajador | null>(null)
+  const [abonando, setAbonando] = useState<{ deudaId: string; trabajador: Trabajador } | null>(null)
 
   async function fetchTrabajadores() {
     const solicitud = ++solicitudActual.current
@@ -250,6 +252,15 @@ export default function TrabajadoresClient({ initialTrabajadores, soloLectura = 
           nombre={deudaAbierta.nombre}
           rol={rolLabels[deudaAbierta.rol] || deudaAbierta.rol}
           onClose={() => setDeudaAbierta(null)}
+          // #570: ADMIN y ASISTENTE abonan desde el detalle; CONTADOR solo consulta. Se cierra el detalle y se abre el abono (un solo diálogo a la vez).
+          onAbonar={puedeAbonar ? (deudaId) => { setAbonando({ deudaId, trabajador: deudaAbierta }); setDeudaAbierta(null) } : undefined}
+        />
+      )}
+      {abonando && (
+        <AbonoDeudaDialog
+          deudaId={abonando.deudaId}
+          onClose={() => { setDeudaAbierta(abonando.trabajador); setAbonando(null) }}
+          onAbonado={() => { setDeudaAbierta(abonando.trabajador); setAbonando(null); void fetchTrabajadores() }}
         />
       )}
       {modal}

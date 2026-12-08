@@ -302,7 +302,7 @@ export async function POST(request: NextRequest) {
         // #601: el conteo del efectivo se compara con el efectivo esperado en la caja física
         // (sin Nequi, transferencias ni demás pagos digitales), no con el neto total.
         const efectivoEsperado = calcularEfectivoEsperado({
-          baseDia: parsed.data.baseDia, efectivoPagos: efectivo, cobroCarteraEfectivo: resumen.cobroCarteraEfectivo,
+          baseDia: parsed.data.baseDia, efectivoPagos: efectivo, cobroCarteraEfectivo: resumen.cobroCarteraEfectivo, abonosDeudaEfectivo: resumen.abonosDeudaEfectivo,
           totalGastos: gastosTotal, comisiones: comisiones.total, salariosEfectivo,
         })
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)

@@ -18,6 +18,15 @@ function PedidoCelda({ item }: { item: DeudaItem }) {
   )
 }
 
+function BotonAbonar({ id, onAbonar, bloque = false }: { id: string; onAbonar: (id: string) => void; bloque?: boolean }) {
+  return (
+    <button type="button" onClick={() => onAbonar(id)} data-testid="deuda-abonar"
+      className={`min-h-[40px] rounded-lg border border-green-600 bg-green-50 px-3 text-sm font-semibold text-green-800 hover:bg-green-100 ${bloque ? 'mt-2 w-full' : ''}`}>
+      Abonar
+    </button>
+  )
+}
+
 /** #865 F3c: de dónde viene la deuda. Solo si el servidor mandó el origen (roles administrativos). */
 function OrigenTraslado({ item }: { item: DeudaItem }) {
   if (item.traslado === undefined) return null
@@ -42,10 +51,13 @@ export function DeudaLista({
   estado,
   datos,
   onReintentar,
+  onAbonar,
 }: {
   estado: EstadoCarga
   datos: DeudasTrabajador | null
   onReintentar: () => void
+  /** #570: si viene (ADMIN/ASISTENTE), cada deuda con saldo muestra «Abonar». Sin esto la lista es solo lectura. */
+  onAbonar?: (deudaId: string) => void
 }) {
   if (estado === 'cargando') {
     return (
@@ -85,6 +97,7 @@ export function DeudaLista({
               <th className="px-4 pt-3 pb-1 font-medium">Pedido</th>
               <th className="px-4 pt-3 pb-1 font-medium text-right">Total</th>
               <th className="px-4 pt-3 pb-1 font-medium text-right">Falta pagar</th>
+              {onAbonar && <th className="px-4 pt-3 pb-1 font-medium"><span className="sr-only">Acciones</span></th>}
             </tr>
           </thead>
           <tbody>
@@ -99,6 +112,7 @@ export function DeudaLista({
                 <td className="px-4 py-2.5"><PedidoCelda item={i} /></td>
                 <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{formatCurrency(i.total)}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap font-semibold">{formatCurrency(i.pendiente)}</td>
+                {onAbonar && <td className="px-4 py-2.5 text-right">{i.origen === 'DEUDA' && i.pendiente > 0 && <BotonAbonar id={i.id} onAbonar={onAbonar} />}</td>}
               </tr>
             ))}
           </tbody>
@@ -119,6 +133,7 @@ export function DeudaLista({
               {fechaCorta(i.fecha)} · Total {formatCurrency(i.total)}
               {i.pendiente < i.total ? ` · Falta ${formatCurrency(i.pendiente)}` : ''}
             </p>
+            {onAbonar && i.origen === 'DEUDA' && i.pendiente > 0 && <BotonAbonar id={i.id} onAbonar={onAbonar} bloque />}
           </li>
         ))}
       </ul>

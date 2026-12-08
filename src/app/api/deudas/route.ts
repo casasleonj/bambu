@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
       orderBy: [{ fecha: 'desc' }, { createdAt: 'desc' }],
       include: {
         trabajador: { select: { id: true, nombre: true, rol: true } },
-        abonos: { orderBy: { fecha: 'desc' } },
+        abonos: { orderBy: { fecha: 'desc' }, include: { registradoPor: { select: { nombre: true, username: true } } } },
         deducciones: { include: { nomina: { select: { id: true, fechaInicio: true, fechaFin: true, estado: true } }, pagoComision: { select: { id: true, fecha: true, fechaPagoReal: true } } } },
       },
     })

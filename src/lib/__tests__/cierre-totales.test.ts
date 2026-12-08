@@ -21,6 +21,12 @@ describe('cierre: conceptos financieros y conteo declarado', () => {
     expect(calcularEfectivoEsperado({ baseDia: 10000, efectivoPagos: 5000.1, cobroCarteraEfectivo: 2000.2, totalGastos: 1000, comisiones: 500, salariosEfectivo: 300.3 })).toBe(15200)
     expect(calcularEfectivoEsperado({ baseDia: 0, efectivoPagos: 0, cobroCarteraEfectivo: -100, totalGastos: 0, comisiones: 0, salariosEfectivo: 0 })).toBe(-100)
   })
+  it('#570: los abonos de deudas de trabajadores en efectivo suman a la caja (centavos); sin el campo no cambia nada', () => {
+    const base = { baseDia: 10000, efectivoPagos: 5000, cobroCarteraEfectivo: 0, totalGastos: 1000, comisiones: 500, salariosEfectivo: 0 }
+    expect(calcularEfectivoEsperado(base)).toBe(13500)
+    expect(calcularEfectivoEsperado({ ...base, abonosDeudaEfectivo: 50000.1 })).toBe(63500.1)
+    expect(calcularEfectivoEsperado({ ...base, abonosDeudaEfectivo: 0 })).toBe(13500)
+  })
   it('no resta otra vez notas de pedidos de la fecha o futuros', () => {
     const inicio = new Date('2026-03-10T00:00:00-05:00')
     const r = resumirVentasCierre([{ total: 280000 }], [
