@@ -121,7 +121,7 @@ se repite la suite completa con ese entorno, sin editar ni debilitar la aserció
 | `NODE_OPTIONS=--max-old-space-size=4096 npm run build` | exit 0, Next 16.2.4/Turbopack |
 | E2E Playwright, seis casos nuevos (1280 y 390 px) | 6/6, exit 0; nueve regresiones existentes aprobadas por separado |
 | QA exploratorio por agente (Playwright + Chromium) | 6/6; cero errores JS y cero mutaciones financieras durante consulta/cancelación |
-| Unitarias completas con reporter TAP | PENDIENTE de resultado final |
+| `NODE_OPTIONS=--test-reporter=tap npx vitest run --maxWorkers=4` | 6.873/6.873, 692 archivos, exit 0 (511,05 s) |
 
 El QA exploratorio hizo login por formulario con ADMIN y CONTADOR, comprobó
 teclado, cierre de detalle, recarga, historial, filtros, carga, vacío, error
@@ -136,3 +136,5 @@ Logs, capturas y JSON sintéticos locales: `/workspace/scratch/1010-contador-lec
 El producto probado corresponde a `06326eed9a5cbb64fcd643cdd15a5f23e3c0b450`;
 las correcciones posteriores afectan únicamente el guion de prueba y esta evidencia.
 Build local: `vKYqRnMCiglczmSZS3eP6`. No es validación humana ni auditoría independiente.
+
+Baseline CI de main `76aedbb3`: [run 47975474349](https://github.com/casasleonj/bambu/actions/runs/47975474349), SUCCESS. Este verde pertenece a main; no certifica el nuevo PR. El CI final del candidato requiere turno en #896 y no se sustituye por resultados de borrador.
