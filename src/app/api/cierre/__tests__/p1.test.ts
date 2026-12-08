@@ -29,6 +29,7 @@ const tx = {
   gasto: { aggregate: vi.fn(async () => ({ _sum: { monto: 0 } })), groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
   notaCredito: { findMany: vi.fn(async () => []) }, factura: { findMany: vi.fn(async () => []) },
   cliente: { count: vi.fn(async () => 0) }, descuentoRepartidor: { findMany: vi.fn(async () => []) },
+  abonoDeuda: { findMany: vi.fn(async () => []) }, // #570: abonos de deudas de trabajadores del día
   pago: { findMany: pagoFind, aggregate: vi.fn(async () => ({ _count: 0, _sum: { monto: 0 } })) },
 } as unknown as Prisma.TransactionClient
 
