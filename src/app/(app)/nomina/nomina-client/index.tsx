@@ -301,7 +301,7 @@ function Liquidaciones() {
   const formatCOP = (v: number) => formatCurrency(v)
 
   return (
-    <div className="p-4 space-y-4">
+    <div className="space-y-4 sm:p-4">
 
       <Button onClick={() => setShowCrear(!showCrear)}>➕ Nueva Nómina</Button>
 
@@ -334,12 +334,12 @@ function Liquidaciones() {
       {detalles && selectedNomina && (
         <Modal open={detalles !== null} onClose={() => { setDetalles(null); setSelectedNomina(null); }} title="Detalle de Nómina">
           <div className="space-y-5">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-xl font-bold">{selectedNomina.trabajador?.nombre}</h2>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold [overflow-wrap:anywhere]">{selectedNomina.trabajador?.nombre}</h2>
                 <p className="text-sm text-muted-foreground">{selectedNomina.trabajador?.rol}</p>
               </div>
-              <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${badgeColor(selectedNomina.estado)}`}>
+              <span className={`shrink-0 text-xs font-medium px-2.5 py-1 rounded-full ${badgeColor(selectedNomina.estado)}`}>
                 {badgeText(selectedNomina.estado)}
               </span>
             </div>
@@ -359,14 +359,14 @@ function Liquidaciones() {
             <div className="border-t pt-4">
               <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-2">Comisiones</h3>
               <div className="grid grid-cols-2 gap-3 text-sm">
-                <div className="text-muted-foreground">Agua</div><div className="font-medium text-right">${formatCOP(detalles.comAgua)}</div>
-                <div className="text-muted-foreground">Hielo</div><div className="font-medium text-right">${formatCOP(detalles.comHielo)}</div>
-                <div className="text-muted-foreground">Botellón</div><div className="font-medium text-right">${formatCOP(detalles.comBotellon)}</div>
-                <div className="font-semibold border-t pt-2">Total comisiones</div><div className="font-semibold text-right border-t pt-2">${formatCOP(detalles.comisionTotal)}</div>
+                <div className="text-muted-foreground">Agua</div><div className="font-medium text-right">{formatCOP(detalles.comAgua)}</div>
+                <div className="text-muted-foreground">Hielo</div><div className="font-medium text-right">{formatCOP(detalles.comHielo)}</div>
+                <div className="text-muted-foreground">Botellón</div><div className="font-medium text-right">{formatCOP(detalles.comBotellon)}</div>
+                <div className="font-semibold border-t pt-2">Total comisiones</div><div className="font-semibold text-right border-t pt-2">{formatCOP(detalles.comisionTotal)}</div>
                 {detalles.comisionPagadaCaja > 0 && (
                   <>
                     <div className="text-muted-foreground" data-testid="nomina-pagado-caja">Ya pagado día a día (caja)</div>
-                    <div className="font-medium text-right text-red-600">-${formatCOP(detalles.comisionPagadaCaja)}</div>
+                    <div className="font-medium text-right text-red-600">-{formatCOP(detalles.comisionPagadaCaja)}</div>
                   </>
                 )}
               </div>
@@ -374,19 +374,19 @@ function Liquidaciones() {
 
             <div className="border-t pt-4">
               <div className="grid grid-cols-2 gap-3 text-sm">
-                <div className="text-muted-foreground">Salario fijo</div><div className="font-medium text-right">${formatCOP(detalles.salarioFijo)}</div>
+                <div className="text-muted-foreground">Salario fijo</div><div className="font-medium text-right">{formatCOP(detalles.salarioFijo)}</div>
                 {detalles.descuentos !== undefined && detalles.descuentos > 0 && (
-                  <><div className="text-muted-foreground">Descuentos</div><div className="font-medium text-right text-red-600">-${formatCOP(detalles.descuentos)}</div></>
+                  <><div className="text-muted-foreground">Descuentos</div><div className="font-medium text-right text-red-600">-{formatCOP(detalles.descuentos)}</div></>
                 )}
                 {detalles.descuentoDeudas > 0 && (
-                  <><div className="text-muted-foreground">Descuento deudas</div><div className="font-medium text-right text-red-600">-${formatCOP(detalles.descuentoDeudas)}</div></>
+                  <><div className="text-muted-foreground">Descuento deudas</div><div className="font-medium text-right text-red-600">-{formatCOP(detalles.descuentoDeudas)}</div></>
                 )}
               </div>
             </div>
 
             <div className="border-t pt-4 flex items-center justify-between">
               <span className="text-lg font-bold">TOTAL</span>
-              <span className="text-2xl font-bold">${formatCOP(Number(selectedNomina.total))}</span>
+              <span className="text-2xl font-bold">{formatCOP(Number(selectedNomina.total))}</span>
             </div>
 
             {selectedNomina.estado === 'PENDIENTE' && canManage && (
@@ -414,9 +414,9 @@ function Liquidaciones() {
           <div className="space-y-5">
             <div><h2 className="text-xl font-bold">Confirmar pago</h2><p className="text-muted-foreground mt-1">¿Marcar como pagada la siguiente nómina?</p></div>
             <div className="bg-muted rounded-lg p-4 space-y-2">
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Trabajador</span><span className="font-medium">{confirmPayNomina.trabajador?.nombre}</span></div>
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Período</span><span>{mostrarInstanteBogota(confirmPayNomina.fechaInicio)} — {mostrarInstanteBogota(confirmPayNomina.fechaFin)}</span></div>
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Total a pagar</span><span className="font-bold text-lg">${formatCOP(Number(confirmPayNomina.total))}</span></div>
+              <div className="flex justify-between gap-3 text-sm"><span className="shrink-0 text-muted-foreground">Trabajador</span><span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">{confirmPayNomina.trabajador?.nombre}</span></div>
+              <div className="flex justify-between gap-3 text-sm"><span className="shrink-0 text-muted-foreground">Período</span><span className="text-right">{mostrarInstanteBogota(confirmPayNomina.fechaInicio)} — {mostrarInstanteBogota(confirmPayNomina.fechaFin)}</span></div>
+              <div className="flex justify-between gap-3 text-sm"><span className="text-muted-foreground">Total a pagar</span><span className="font-bold text-lg">{formatCOP(Number(confirmPayNomina.total))}</span></div>
             </div>
             <div>
               <label htmlFor="nomina-medio-pago" className="text-sm font-medium">¿Con qué se paga?</label>
@@ -452,9 +452,9 @@ function Liquidaciones() {
           <div className="space-y-5">
             <div><h2 className="text-xl font-bold">Confirmar anulación</h2><p className="text-muted-foreground mt-1">¿Anular la siguiente nómina?</p></div>
             <div className="bg-muted rounded-lg p-4 space-y-2">
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Trabajador</span><span className="font-medium">{confirmAnularNomina.trabajador?.nombre}</span></div>
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Período</span><span>{mostrarInstanteBogota(confirmAnularNomina.fechaInicio)} — {mostrarInstanteBogota(confirmAnularNomina.fechaFin)}</span></div>
-              <div className="flex justify-between text-sm"><span className="text-muted-foreground">Total</span><span className="font-bold text-lg">${formatCOP(Number(confirmAnularNomina.total))}</span></div>
+              <div className="flex justify-between gap-3 text-sm"><span className="shrink-0 text-muted-foreground">Trabajador</span><span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">{confirmAnularNomina.trabajador?.nombre}</span></div>
+              <div className="flex justify-between gap-3 text-sm"><span className="shrink-0 text-muted-foreground">Período</span><span className="text-right">{mostrarInstanteBogota(confirmAnularNomina.fechaInicio)} — {mostrarInstanteBogota(confirmAnularNomina.fechaFin)}</span></div>
+              <div className="flex justify-between gap-3 text-sm"><span className="text-muted-foreground">Total</span><span className="font-bold text-lg">{formatCOP(Number(confirmAnularNomina.total))}</span></div>
             </div>
             {confirmAnularNomina.estado === 'PAGADA' && (
               <p className="text-sm text-amber-600">⚠️ La nómina ya fue pagada. Se creará un egreso negativo para revertir el pago.</p>
@@ -473,24 +473,24 @@ function Liquidaciones() {
         <div className="bg-yellow-50 rounded-lg px-4 py-2 border border-yellow-200"><span className="text-yellow-700">Pendientes: </span><span className="font-bold text-yellow-800">{resumen.pendientes}</span></div>
         <div className="bg-green-50 rounded-lg px-4 py-2 border border-green-200"><span className="text-green-700">Pagadas: </span><span className="font-bold text-green-800">{resumen.pagadas}</span></div>
         {resumen.anuladas > 0 && <div className="bg-gray-50 rounded-lg px-4 py-2 border border-gray-200"><span className="text-gray-600">Anuladas: </span><span className="font-bold text-gray-700">{resumen.anuladas}</span></div>}
-        {resumen.totalPendiente > 0 && <div className="bg-orange-50 rounded-lg px-4 py-2 border border-orange-200"><span className="text-orange-700">Por pagar: </span><span className="font-bold text-orange-800">${formatCOP(resumen.totalPendiente)}</span></div>}
+        {resumen.totalPendiente > 0 && <div className="bg-orange-50 rounded-lg px-4 py-2 border border-orange-200"><span className="text-orange-700">Por pagar: </span><span className="font-bold text-orange-800">{formatCOP(resumen.totalPendiente)}</span></div>}
       </div>
 
       {/* Filtros */}
       <div className="flex flex-wrap gap-2 items-center">
-        <div className="flex gap-1">
+        <div className="grid w-full grid-cols-2 gap-1 sm:flex sm:w-auto">
           {(['TODAS', 'PENDIENTE', 'PAGADA', 'ANULADA'] as EstadoFilter[]).map(f => (
-            <Button key={f} variant={estadoFilter === f ? 'default' : 'outline'} size="sm" onClick={() => setEstadoFilter(f)} className={estadoFilter === f ? '' : 'text-muted-foreground'}>
+            <Button key={f} variant={estadoFilter === f ? 'default' : 'outline'} size="sm" onClick={() => setEstadoFilter(f)} className={`min-h-11 sm:min-h-0 ${estadoFilter === f ? '' : 'text-muted-foreground'}`}>
               {f === 'TODAS' ? 'Todas' : f === 'PENDIENTE' ? 'Pendientes' : f === 'PAGADA' ? 'Pagadas' : 'Anuladas'}
             </Button>
           ))}
         </div>
-        <select className="h-8 rounded-md border border-input bg-background px-2 text-sm" value={trabajadorFilter} onChange={(e) => setTrabajadorFilter(e.target.value)}>
+        <select className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm sm:h-8 sm:w-auto sm:max-w-full" value={trabajadorFilter} onChange={(e) => setTrabajadorFilter(e.target.value)}>
           <option value="">Todos los trabajadores</option>
           {trabajadores.map(t => (<option key={t.id} value={t.id}>{t.nombre}</option>))}
         </select>
-        <Input placeholder="Buscar por nombre..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className="h-8 w-40 text-sm" />
-        <select className="h-8 rounded-md border border-input bg-background px-2 text-sm" value={sortOption} onChange={(e) => setSortOption(e.target.value as SortOption)}>
+        <Input placeholder="Buscar por nombre..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className="h-11 w-full text-sm sm:h-8 sm:w-40" />
+        <select className="h-11 w-full rounded-md border border-input bg-background px-2 text-sm sm:h-8 sm:w-auto" value={sortOption} onChange={(e) => setSortOption(e.target.value as SortOption)}>
           <option value="fecha-desc">Fecha ↓ reciente</option>
           <option value="fecha-asc">Fecha ↑ antigua</option>
           <option value="nombre">Trabajador A-Z</option>
@@ -547,38 +547,40 @@ function Liquidaciones() {
                     onClick={() => selectNomina(nom)}
                   >
                     <CardContent className="p-3">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold shrink-0 ${avatarColor(nom.estado)}`}>
-                          {iniciales(nom.trabajador?.nombre || '?')}
+                      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold shrink-0 ${avatarColor(nom.estado)}`}>
+                            {iniciales(nom.trabajador?.nombre || '?')}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-start gap-2">
+                              <button type="button" className="min-w-0 text-left font-semibold [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-primary" onClick={(e) => { e.stopPropagation(); selectNomina(nom); }}>{nom.trabajador?.nombre}</button>
+                              <span className={`text-xs font-medium px-2 py-0.5 rounded-full shrink-0 ${badgeColor(nom.estado)}`}>
+                                {badgeText(nom.estado)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                              <span>{nom.trabajador?.rol}</span>
+                              <span>·</span>
+                              <span>{mostrarInstanteBogota(nom.fechaInicio)} — {mostrarInstanteBogota(nom.fechaFin)}</span>
+                            </div>
+                            <div className="text-xs text-muted-foreground mt-0.5">
+                              Comisiones {formatCOP(Number(nom.totalComisiones))}
+                              {Number(nom.comisionPagadaCaja ?? 0) > 0 && <> − pagado en caja {formatCOP(Number(nom.comisionPagadaCaja))}</>}
+                              {' '}+ Salario {formatCOP(Number(nom.salario))}
+                            </div>
+                          </div>
                         </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold truncate">{nom.trabajador?.nombre}</span>
-                            <span className={`text-xs font-medium px-2 py-0.5 rounded-full shrink-0 ${badgeColor(nom.estado)}`}>
-                              {badgeText(nom.estado)}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <span>{nom.trabajador?.rol}</span>
-                            <span>·</span>
-                            <span>{mostrarInstanteBogota(nom.fechaInicio)} — {mostrarInstanteBogota(nom.fechaFin)}</span>
-                          </div>
-                          <div className="text-xs text-muted-foreground mt-0.5">
-                            Comisiones ${formatCOP(Number(nom.totalComisiones))}
-                            {Number(nom.comisionPagadaCaja ?? 0) > 0 && <> − pagado en caja ${formatCOP(Number(nom.comisionPagadaCaja))}</>}
-                            {' '}+ Salario ${formatCOP(Number(nom.salario))}
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className="font-bold text-lg">${formatCOP(Number(nom.total))}</div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 lg:block lg:shrink-0 lg:border-0 lg:pt-0 lg:text-right">
+                          <div className="font-bold text-lg [overflow-wrap:anywhere]">{formatCOP(Number(nom.total))}</div>
                           {canManage && nom.estado === 'PENDIENTE' && (
-                            <div className="flex gap-1 mt-1">
-                              <Button size="sm" variant="outline" className="text-xs h-6 px-2 py-0" onClick={(e) => { e.stopPropagation(); pagarNomina(nom); }} disabled={payingId === nom.id}>💵 Pagar</Button>
-                              <Button size="sm" variant="ghost" className="text-xs h-6 px-2 py-0 text-red-600 hover:text-red-700 hover:bg-red-50" onClick={(e) => { e.stopPropagation(); anularNomina(nom); }} disabled={payingId === nom.id}>Anular</Button>
+                            <div className="flex flex-wrap gap-1 lg:mt-1">
+                              <Button size="sm" variant="outline" className="text-xs h-11 px-2 py-0 sm:h-8 lg:h-6" onClick={(e) => { e.stopPropagation(); pagarNomina(nom); }} disabled={payingId === nom.id}>💵 Pagar</Button>
+                              <Button size="sm" variant="ghost" className="text-xs h-11 px-2 py-0 sm:h-8 lg:h-6 text-red-600 hover:text-red-700 hover:bg-red-50" onClick={(e) => { e.stopPropagation(); anularNomina(nom); }} disabled={payingId === nom.id}>Anular</Button>
                             </div>
                           )}
                           {canManage && nom.estado === 'PAGADA' && (
-                            <Button size="sm" variant="ghost" className="text-xs h-6 px-2 py-0 text-red-600 hover:text-red-700 hover:bg-red-50 mt-1" onClick={(e) => { e.stopPropagation(); anularNomina(nom); }} disabled={payingId === nom.id}>Anular</Button>
+                            <Button size="sm" variant="ghost" className="text-xs h-11 px-2 py-0 sm:h-8 lg:h-6 text-red-600 hover:text-red-700 hover:bg-red-50 lg:mt-1" onClick={(e) => { e.stopPropagation(); anularNomina(nom); }} disabled={payingId === nom.id}>Anular</Button>
                           )}
                         </div>
                       </div>
@@ -615,7 +617,7 @@ export default function NominaPage() {
   }
   if (status === 'loading') return <p className="p-4" role="status">Cargando Nómina…</p>
   if (!session || (role !== 'ADMIN' && role !== 'CONTADOR')) return <p className="p-4" role="alert">No tienes permiso para consultar Nómina.</p>
-  return <div className={`${vista === 'comisiones' ? '-mx-6 p-3 sm:mx-0 sm:p-4' : 'p-3 sm:p-4'} space-y-4`}>
+  return <div className="-mx-6 p-3 space-y-4 sm:mx-0 sm:p-4">
     <h1 className="text-2xl font-bold">💰 Nómina</h1>
     <nav className="flex border-b border-gray-200" aria-label="Vistas de Nómina">
       {[['liquidaciones', 'Liquidaciones'], ['comisiones', 'Comisiones pagadas']].map(([value, label]) => <button key={value} type="button" className={`min-h-11 flex-1 px-3 py-3 text-sm font-semibold sm:flex-none sm:px-4 border-b-2 focus-visible:outline-2 focus-visible:outline-blue-600 ${vista === value ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-transparent'}`} aria-pressed={vista === value} onClick={() => cambiarVista(value)}>{label}</button>)}
