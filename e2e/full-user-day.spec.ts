@@ -442,8 +442,8 @@ test.describe('Dia completo de usuario', () => {
     if (optCount > 1) await trabSelect.selectOption({ index: 1 })
 
     await page.getByTestId('pc-alcance-NINGUNO').click()
-    await page.getByTestId('pc-prod-agua').fill('10')
-    await page.getByTestId('pc-prod-hielo').fill('10')
+    await page.locator('#pc-prod-agua').fill('10')
+    await page.locator('#pc-prod-hielo').fill('10')
 
     if (optCount > 1) {
       await page.getByTestId('guardar-produccion').click()
