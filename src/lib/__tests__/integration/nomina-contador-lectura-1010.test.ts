@@ -38,6 +38,7 @@ async function estadoFinanciero() {
     db.descuentoRepartidor.findMany({ orderBy }), db.pagoComisionRepartidor.findMany({ orderBy }),
     db.pagoComisionEvidencia.findMany({ orderBy: { pagoId: 'asc' } }),
     db.pagoComisionFechaCorreccion.findMany({ orderBy }), db.cierreDia.findMany({ orderBy }),
+    db.autorizacionDescuentoDeuda.findMany({ orderBy }),
   ]))
 }
 
@@ -160,5 +161,28 @@ describe('#1010 — Contador consulta liquidaciones; solo ADMIN las modifica', (
     const res = await historial(new NextRequest(`http://localhost/api/nomina/comisiones?desde=${hoy}&hasta=${hoy}&trabajadorId=${t.id}`))
     expect(res.status).toBe(200)
     expect((await res.json()).resumen.monto).toBe(1234.56)
+  })
+
+  it('conserva el descuento autorizado de main al pagar comisión como Contador, sin crear liquidación', async () => {
+    const t = await db.trabajador.create({ data: { nombre: 'Comisión con deuda sintética', rol: 'SELLADOR', tipoPago: 'COMISION' } })
+    await db.produccion.create({ data: { trabajadorId: t.id, fecha: startOfDayBogota(hoy), turno: 'JORNADA', comSellTotal: 10000,
+      items: { create: { producto: 'PACA_AGUA', producido: 10, comSellador: 10000 } } } })
+    const deuda = await db.deudaTrabajador.create({ data: { trabajadorId: t.id, tipo: 'PRESTAMO', descripcion: 'Plan sintético vigente',
+      fecha: startOfDayBogota(hoy), montoOriginal: 9000, montoPendiente: 9000, plazoDias: 3 } })
+    await db.autorizacionDescuentoDeuda.create({ data: { trabajadorId: t.id, porcentaje: 30, referencia: 'Autorización sintética', registradaPorId: adminId } })
+    const body = { trabajadorId: t.id, fecha: hoy, fechaPagoReal: hoy, concepto: 'PRODUCCION', metodo: 'EFECTIVO',
+      offlineId: randomUUID(), montoEsperado: 10000, descuentoEsperado: 3000 }
+    const res = await comision(req('/api/nomina/dia/pagar', body))
+    expect(res.status).toBe(201)
+    expect((await res.json()).pago).toMatchObject({ monto: 10000, descuentoDeuda: 3000, neto: 7000 })
+    const antesDelReintento = await estadoFinanciero()
+    expect((await comision(req('/api/nomina/dia/pagar', body))).status).toBe(200)
+    expect(await estadoFinanciero()).toBe(antesDelReintento)
+    expect(Number((await db.deudaTrabajador.findUniqueOrThrow({ where: { id: deuda.id } })).montoPendiente)).toBe(6000)
+    const deducciones = await db.deduccionDeuda.findMany({ where: { deudaId: deuda.id } })
+    expect(deducciones).toHaveLength(1)
+    expect(deducciones[0].nominaId).toBeNull()
+    expect(Number(deducciones[0].monto)).toBe(3000)
+    expect(await db.nomina.count({ where: { trabajadorId: t.id } })).toBe(0)
   })
 })
