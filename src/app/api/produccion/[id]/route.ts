@@ -19,6 +19,7 @@
  *   Al menos uno de items u obs debe estar presente.
  */
 
+import { diferenciaFisica } from '@/lib/produccion-conteo'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -162,6 +163,8 @@ export async function PUT(
             const target = updatedItems.find(i => i.producto === upd.producto)
             if (!target) continue
             // Aplicar solo campos presentes
+            // #630 F4A: `producido` es el conteo único; A/B solo llegan de clientes anteriores.
+            if (upd.producido !== undefined) { target.conteoA = upd.producido; target.conteoB = upd.producido }
             if (upd.conteoA !== undefined) target.conteoA = upd.conteoA
             if (upd.conteoB !== undefined) target.conteoB = upd.conteoB
             if (upd.stockFinFisico !== undefined) target.stockFinFisico = upd.stockFinFisico
@@ -184,8 +187,8 @@ export async function PUT(
         itemHielo.stockFinEsperado = stockIniHielo + prodHielo - ventas.hieloVendido
         const perdidasAgua = itemAgua.rotas + itemAgua.filtradas + itemAgua.consumoInterno
         const perdidasHielo = itemHielo.rotas + itemHielo.filtradas + itemHielo.consumoInterno
-        itemAgua.diferencia = itemAgua.stockFinEsperado - itemAgua.stockFinFisico - perdidasAgua
-        itemHielo.diferencia = itemHielo.stockFinEsperado - itemHielo.stockFinFisico - perdidasHielo
+        itemAgua.diferencia = diferenciaFisica(itemAgua.stockFinEsperado, itemAgua.stockFinFisico, perdidasAgua)
+        itemHielo.diferencia = diferenciaFisica(itemHielo.stockFinEsperado, itemHielo.stockFinFisico, perdidasHielo)
 
         // #618: inventario de botellones llenos (sin pérdidas): Inicial + Llenados − Vendidos = Esperado vs conteo final.
         // #645: los llenados se digitan; sin dato nuevo se conserva lo registrado.

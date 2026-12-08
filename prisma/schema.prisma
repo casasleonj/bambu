@@ -2374,8 +2374,10 @@ model ProduccionItem {
 
   // Resultado
   stockFinEsperado Int @default(0)
-  stockFinFisico   Int @default(0)
-  diferencia       Int @default(0) // stockFinEsperado - stockFinFisico - perdidasTotales
+  // #630 F4A: NULL = «sin dato» (no se contó el stock final físico). No es 0: 0 es un conteo real.
+  // Con NULL no hay diferencia calculable y `diferencia` queda en 0 (no afirma que cuadre).
+  stockFinFisico   Int?
+  diferencia       Int @default(0) // stockFinEsperado - stockFinFisico - perdidasTotales (0 si stockFinFisico es NULL)
 
   // Pérdidas
   filtradas      Int @default(0)

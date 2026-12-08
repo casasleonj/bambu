@@ -1,3 +1,4 @@
+import { diferenciaFisica } from '@/lib/produccion-conteo'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -130,8 +131,8 @@ export async function POST(request: NextRequest) {
     const stockIniBotellon = base.stockIniBotellon + netoPrevioDelDia(prev, 'BOTELLON')
     const stockFinEsperadoAgua = stockIniAgua + prodAgua - ventas.aguaVendida
     const stockFinEsperadoHielo = stockIniHielo + prodHielo - ventas.hieloVendido
-    const diferenciaAgua = stockFinEsperadoAgua - itemAgua.stockFinFisico - perdidasAgua
-    const diferenciaHielo = stockFinEsperadoHielo - itemHielo.stockFinFisico - perdidasHielo
+    const diferenciaAgua = diferenciaFisica(stockFinEsperadoAgua, itemAgua.stockFinFisico, perdidasAgua)
+    const diferenciaHielo = diferenciaFisica(stockFinEsperadoHielo, itemHielo.stockFinFisico, perdidasHielo)
     // #618: inventario de botellones llenos. Sin conteo se asume que cuadra (clientes anteriores).
     const stockFinEsperadoBotellon = stockIniBotellon + parsed.data.botellonesLlenados - ventas.botellonVendido
     const stockFinFisicoBotellon = parsed.data.stockFinBotellones ?? stockFinEsperadoBotellon

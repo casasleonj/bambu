@@ -26,7 +26,8 @@ export function huellaCreacionProduccion(entrada: Entrada, fecha: Date): string 
     producto: i.producto,
     conteoA: i.conteoA,
     conteoB: i.conteoB,
-    stockFinFisico: i.stockFinFisico,
+    // null = «sin dato»; distinto de un 0 contado expresamente.
+    stockFinFisico: i.stockFinFisico ?? null,
     filtradas: i.filtradas,
     rotas: i.rotas,
     consumoInterno: i.consumoInterno,
@@ -60,7 +61,7 @@ export function coincideProduccionPersistida(
     if (
       viejo.conteoA !== nuevo.conteoA ||
       viejo.conteoB !== nuevo.conteoB ||
-      viejo.stockFinFisico !== nuevo.stockFinFisico ||
+      (viejo.stockFinFisico ?? null) !== (nuevo.stockFinFisico ?? null) ||
       viejo.filtradas !== nuevo.filtradas ||
       viejo.rotas !== nuevo.rotas ||
       viejo.consumoInterno !== nuevo.consumoInterno

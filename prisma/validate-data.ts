@@ -286,11 +286,11 @@ async function checkProduccionStock() {
 
     // Sin ventas en ProduccionItem (viven en Pedidos), validamos solo:
     // stockFinFisico >= 0  y  producido == conteoA + conteoB (no se modela acá, skip)
-    if (itemAgua.stockFinFisico < 0) {
+    if (itemAgua.stockFinFisico !== null && itemAgua.stockFinFisico < 0) {
       mismatches++
       samples.push({ fecha: p.fecha, turno: p.turno, error: 'stockFinAgua negativo', valor: itemAgua.stockFinFisico })
     }
-    if (itemHielo.stockFinFisico < 0) {
+    if (itemHielo.stockFinFisico !== null && itemHielo.stockFinFisico < 0) {
       mismatches++
       samples.push({ fecha: p.fecha, turno: p.turno, error: 'stockFinHielo negativo', valor: itemHielo.stockFinFisico })
     }

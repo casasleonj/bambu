@@ -690,16 +690,36 @@ export const CompraCreateSchema = z.object({
   notas: z.string().optional(),
 });
 
+// #630 F4A: UN solo conteo de unidades buenas por producto (`producido`). `conteoA`/`conteoB` quedan solo para clientes
+// anteriores y colas offline ya encoladas: se aceptan y se promedian como hasta hoy. El stock final físico es OPCIONAL:
+// omitido = «sin dato» (undefined), nunca 0.
+const conteoUnico = {
+  producido: z.coerce.number().int().min(0).optional(),
+  conteoA: z.coerce.number().int().min(0).optional(),
+  conteoB: z.coerce.number().int().min(0).optional(),
+}
+const CONTEO_CONTRADICTORIO = 'producido no coincide con conteoA/conteoB'
+
 export const ProduccionItemCreateSchema = z.object({
   producto: z.enum(['PACA_AGUA', 'PACA_HIELO']),
   stockIni: z.coerce.number().int().min(0).default(0),
-  conteoA: z.coerce.number().int().min(0),
-  conteoB: z.coerce.number().int().min(0),
-  stockFinFisico: z.coerce.number().int().min(0).default(0),
+  ...conteoUnico,
+  stockFinFisico: z.coerce.number().int().min(0).optional(),
   filtradas: z.coerce.number().int().min(0).default(0),
   rotas: z.coerce.number().int().min(0).default(0),
   consumoInterno: z.coerce.number().int().min(0).default(0),
-}).strict();
+}).strict().superRefine((i, ctx) => {
+  if (i.producido !== undefined) {
+    if ((i.conteoA !== undefined && i.conteoA !== i.producido) || (i.conteoB !== undefined && i.conteoB !== i.producido)) {
+      ctx.addIssue({ code: 'custom', message: CONTEO_CONTRADICTORIO, path: ['producido'] })
+    }
+  } else if (i.conteoA === undefined || i.conteoB === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'Falta el conteo (producido)', path: ['producido'] })
+  }
+}).transform((i) => {
+  const producido = i.producido ?? Math.round(((i.conteoA ?? 0) + (i.conteoB ?? 0)) / 2)
+  return { ...i, producido, conteoA: i.conteoA ?? producido, conteoB: i.conteoB ?? producido }
+});
 
 export const ProduccionCreateSchema = z.object({
   // NOTA: la fecha la determina el servidor (medianoche Bogotá del día actual).
@@ -736,13 +756,17 @@ export const ProduccionCreateSchema = z.object({
  */
 export const ProduccionItemUpdateSchema = z.object({
   producto: z.enum(['PACA_AGUA', 'PACA_HIELO']),
-  conteoA: z.coerce.number().int().min(0).optional(),
-  conteoB: z.coerce.number().int().min(0).optional(),
-  stockFinFisico: z.coerce.number().int().min(0).optional(),
+  ...conteoUnico,
+  // null = borrar el conteo físico (vuelve a «sin dato»); omitido = no tocar.
+  stockFinFisico: z.coerce.number().int().min(0).nullable().optional(),
   filtradas: z.coerce.number().int().min(0).optional(),
   rotas: z.coerce.number().int().min(0).optional(),
   consumoInterno: z.coerce.number().int().min(0).optional(),
-}).strict();
+}).strict().superRefine((i, ctx) => {
+  if (i.producido !== undefined && ((i.conteoA !== undefined && i.conteoA !== i.producido) || (i.conteoB !== undefined && i.conteoB !== i.producido))) {
+    ctx.addIssue({ code: 'custom', message: CONTEO_CONTRADICTORIO, path: ['producido'] })
+  }
+});
 
 export const ProduccionUpdateSchema = z.object({
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
