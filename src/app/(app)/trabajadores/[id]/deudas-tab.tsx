@@ -6,6 +6,7 @@ import { formatCurrency } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import NuevaDeudaDialog from './nueva-deuda-dialog'
 import AbonoDeudaDialog from './abono-deuda-dialog'
+import AutorizacionDescuentoPanel from './autorizacion-descuento-panel'
 
 interface Deuda {
   id: string
@@ -14,11 +15,12 @@ interface Deuda {
   montoPendiente: number
   plazoNominas: number | null
   porcentajePorNomina: number | null
+  plazoDias: number | null
   descripcion: string
   fecha: string
   embarqueId: string | null
   abonos: Array<{ id: string; monto: number; fecha: string; nota: string | null }>
-  deducciones: Array<{ id: string; monto: number; createdAt: string; nomina: { id: string; estado: string } }>
+  deducciones: Array<{ id: string; monto: number; createdAt: string; nomina: { id: string; estado: string } | null; pagoComision: { id: string; fecha: string } | null }>
 }
 
 const tipoLabels: Record<string, string> = {
@@ -28,7 +30,7 @@ const tipoLabels: Record<string, string> = {
   OTRO: 'Otro',
 }
 
-export default function DeudasTab({ trabajadorId }: { trabajadorId: string }) {
+export default function DeudasTab({ trabajadorId, puedeAutorizar = false }: { trabajadorId: string; puedeAutorizar?: boolean }) {
   const [deudas, setDeudas] = useState<Deuda[]>([])
   const [loading, setLoading] = useState(true)
   const [showNuevaDeuda, setShowNuevaDeuda] = useState(false)
@@ -70,6 +72,7 @@ export default function DeudasTab({ trabajadorId }: { trabajadorId: string }) {
 
   return (
     <div>
+      <AutorizacionDescuentoPanel trabajadorId={trabajadorId} puedeEditar={puedeAutorizar} />
       {/* Summary */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-4">
@@ -190,6 +193,11 @@ function DeudaCard({
       </div>
 
       {/* Plan de pago */}
+      {deuda.plazoDias && (
+        <div className="flex flex-wrap gap-2 mb-3 text-xs text-gray-600">
+          <span className="bg-gray-100 px-2 py-0.5 rounded" data-testid="plan-dias">Plan: {deuda.plazoDias} {deuda.plazoDias === 1 ? 'día' : 'días'}</span>
+        </div>
+      )}
       {deuda.tipo !== 'ADELANTO_NOMINA' && (deuda.plazoNominas || deuda.porcentajePorNomina) && (
         <div className="flex flex-wrap gap-2 mb-3 text-xs text-gray-600">
           {deuda.plazoNominas && (
@@ -235,11 +243,11 @@ function DeudaCard({
       {/* Deducciones por nomina */}
       {deuda.deducciones.length > 0 && (
         <div className="mb-3">
-          <p className="text-xs font-medium text-gray-500 mb-1">Descontado en nomina</p>
+          <p className="text-xs font-medium text-gray-500 mb-1">Descontado al pagar</p>
           <div className="flex flex-wrap gap-1">
             {deuda.deducciones.map(d => (
               <span key={d.id} className="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded">
-                {formatCurrency(d.monto)} ({d.nomina.estado})
+                {formatCurrency(d.monto)} ({d.nomina ? `nómina ${d.nomina.estado}` : `comisión del ${new Date(d.pagoComision?.fecha ?? d.createdAt).toLocaleDateString('es-CO')}`})
               </span>
             ))}
           </div>

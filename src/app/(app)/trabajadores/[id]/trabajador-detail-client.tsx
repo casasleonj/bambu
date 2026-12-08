@@ -34,9 +34,12 @@ interface TrabajadorDetail {
 
 export default function TrabajadorDetailClient({
   trabajador: initialTrabajador,
+  rol,
 }: {
   trabajador: TrabajadorDetail
+  rol: string
 }) {
+  const puedeAutorizar = rol === 'ADMIN'
   const [trabajador, setTrabajador] = useState<TrabajadorDetail>(initialTrabajador)
   const [activeTab, setActiveTab] = useState<'info' | 'deudas'>('info')
 
@@ -114,7 +117,7 @@ export default function TrabajadorDetailClient({
 
       {/* Tab Content */}
       {activeTab === 'info' && <InfoTab trabajador={trabajador} />}
-      {activeTab === 'deudas' && <DeudasTab trabajadorId={trabajador.id} />}
+      {activeTab === 'deudas' && <DeudasTab trabajadorId={trabajador.id} puedeAutorizar={puedeAutorizar} />}
     </div>
   )
 }

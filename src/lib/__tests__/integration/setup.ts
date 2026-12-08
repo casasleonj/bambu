@@ -54,7 +54,7 @@ export async function limpiarPagosComisionDePrueba(): Promise<void> {
   if (process.env.NODE_ENV !== 'test' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     throw new Error('Limpieza de comisiones permitida solo en la base local de pruebas')
   }
-  await testPrisma.$executeRaw`TRUNCATE TABLE "PagoComisionEvidencia", "PagoComisionFechaCorreccion", "PagoComisionRepartidor"`
+  await testPrisma.$executeRaw`TRUNCATE TABLE "DeduccionDeuda", "PagoComisionEvidencia", "PagoComisionFechaCorreccion", "PagoComisionRepartidor"`  // #569: DeduccionDeuda referencia al pago (FK)
 }
 
 /**

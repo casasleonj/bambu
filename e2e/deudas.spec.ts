@@ -18,6 +18,8 @@ async function createDeuda(page: Page, data: {
   tipo: string
   monto: number
   descripcion: string
+  /** #569: sin plan elegido la deuda nueva va a 1 día y solo se descuenta con autorización. `plazoNominas` mantiene el plan anterior por nóminas. */
+  plazoNominas?: number
 }) {
   return apiPost(page, '/api/deudas', data)
 }
@@ -576,7 +578,8 @@ test.describe('Deudas + Nomina Integration', () => {
       trabajadorId: tid,
       tipo: 'PRESTAMO',
       monto: MONTO_DEUDA,
-      descripcion: 'Prestamo antes de nomina'})
+      descripcion: 'Prestamo antes de nomina',
+      plazoNominas: 1})
 
     const { cerrarBody } = await cerrarMisionDeRepartidor(page, tid, { cantidad: 5 })
     expect(cerrarBody.success).toBe(true)
@@ -610,6 +613,38 @@ test.describe('Deudas + Nomina Integration', () => {
     expect(deuda.montoPendiente).toBe(MONTO_DEUDA - descuentoDeudas)
   })
 
+  test('#569: la deuda nueva (plan en días) no se descuenta de la nómina sin autorización, y con ella respeta el porcentaje', async ({ page }) => {
+    test.setTimeout(120000)
+    const hoy = new Date()
+    const desde = new Date(hoy)
+    desde.setDate(hoy.getDate() - 7)
+    const rango = { fechaInicio: desde.toISOString().split('T')[0], fechaFin: hoy.toISOString().split('T')[0], tipoCalculo: 'AUTO' }
+
+    // Sin autorización: se paga completo y la deuda no se toca.
+    const sinAut = await createTrabajador(page, { nombre: `SinAut569 ${Date.now()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true })
+    const t1 = sinAut.trabajador.id
+    await createDeuda(page, { trabajadorId: t1, tipo: 'PRESTAMO', monto: 50000, descripcion: 'Sin autorización' })
+    expect((await cerrarMisionDeRepartidor(page, t1, { cantidad: 5 })).cerrarBody.success).toBe(true)
+    const n1 = await (await apiPost(page, '/api/nomina', { trabajadorId: t1, ...rango })).json()
+    expect(n1.success).toBe(true)
+    expect(n1.detalles.comisionTotal).toBeGreaterThan(0)
+    expect(n1.detalles.descuentoDeudas).toBe(0)
+    expect((await (await apiGet(page, `/api/deudas?trabajadorId=${t1}`)).json()).deudas[0].montoPendiente).toBe(50000)
+
+    // Con autorización del 40 %: descuenta, sin pasar del 40 % de lo ganado.
+    const conAut = await createTrabajador(page, { nombre: `ConAut569 ${Date.now()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true })
+    const t2 = conAut.trabajador.id
+    expect((await apiPost(page, `/api/trabajadores/${t2}/autorizacion-descuento`, { porcentaje: 40, referencia: 'Carta firmada E2E F-0001' })).status()).toBe(201)
+    await createDeuda(page, { trabajadorId: t2, tipo: 'PRESTAMO', monto: 50000, descripcion: 'Con autorización' })
+    expect((await cerrarMisionDeRepartidor(page, t2, { cantidad: 5 })).cerrarBody.success).toBe(true)
+    const n2 = await (await apiPost(page, '/api/nomina', { trabajadorId: t2, ...rango })).json()
+    expect(n2.success).toBe(true)
+    const desc = n2.detalles.descuentoDeudas
+    expect(desc).toBeGreaterThan(0)
+    expect(desc).toBeLessThanOrEqual(n2.detalles.comisionTotal * 0.4)
+    expect((await (await apiGet(page, `/api/deudas?trabajadorId=${t2}`)).json()).deudas[0].montoPendiente).toBe(50000 - desc)
+  })
+
   test('nomina con deuda mayor al total deja remanente', async ({ page }) => {
     test.setTimeout(60000)
 
@@ -626,7 +661,8 @@ test.describe('Deudas + Nomina Integration', () => {
       trabajadorId: tid,
       tipo: 'PRESTAMO',
       monto: 500000,
-      descripcion: 'Deuda grande'})
+      descripcion: 'Deuda grande',
+      plazoNominas: 1})
 
     // Create nomina with small total
     const today = new Date()
@@ -671,7 +707,8 @@ test.describe('Deudas + Nomina Integration', () => {
       trabajadorId: tid,
       tipo: 'PRESTAMO',
       monto: MONTO_DEUDA,
-      descripcion: 'Deuda para anular'})
+      descripcion: 'Deuda para anular',
+      plazoNominas: 1})
 
     const { cerrarBody } = await cerrarMisionDeRepartidor(page, tid, { cantidad: 5 })
     expect(cerrarBody.success).toBe(true)

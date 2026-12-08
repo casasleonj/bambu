@@ -304,6 +304,8 @@ model User {
   notificationTargets NotificationRuleTargetUser[] @relation("NotificationRuleTargetUser")
 
   deudasCreadas DeudaTrabajador[] @relation("DeudaCreador")
+  autorizacionesDescuentoRegistradas AutorizacionDescuentoDeuda[] @relation("AutorizacionDescuentoRegistra")
+  autorizacionesDescuentoRevocadas   AutorizacionDescuentoDeuda[] @relation("AutorizacionDescuentoRevoca")
 
   // ADR-PAGO-REPORTADO-CONFIRMADO-001: pagos que este usuario confirmó/marcó discrepantes.
   pagosConfirmados            Pago[]           @relation("PagoConfirmador")
@@ -847,6 +849,7 @@ model Trabajador {
   gpsTracks    GpsTrack[]
   descuentos   DescuentoRepartidor[]
   deudas       DeudaTrabajador[]
+  autorizacionesDescuento AutorizacionDescuentoDeuda[]
 
   // FASE 6 (responsabilidad)
   responsibilityCases ResponsibilityCase[]
@@ -909,6 +912,9 @@ model PagoComisionRepartidor {
   pagadoPorId   String?
   pagadoPor     User?                         @relation("PagoComisionPagador", fields: [pagadoPorId], references: [id], onDelete: SetNull)
   offlineId     String?                       @unique
+  /// #569: parte del `monto` (bruto liquidado) que se descontó de deudas del trabajador. No sale de caja: el efectivo es monto - descuentoDeuda.
+  descuentoDeuda Decimal                      @default(0) @db.Decimal(10, 2)
+  deducciones   DeduccionDeuda[]
   createdAt     DateTime                      @default(now()) @db.Timestamptz()
   /// #834: correcciones administrativas del día real (solo añaden filas; `createdAt` y `fecha` nunca cambian).
   correcciones  PagoComisionFechaCorreccion[]
@@ -2897,6 +2903,8 @@ model DeudaTrabajador {
   // Plan de pago via nomina
   plazoNominas        Int? // cuantas nominas se reparte (null = hasta pagar)
   porcentajePorNomina Int? // tope % de la nomina a descontar por periodo (null = sin tope)
+  // #569: plan en DIAS (cuota diaria = montoOriginal / plazoDias). null = deuda legada: solo la nomina la descuenta.
+  plazoDias           Int?
 
   embarqueId  String?
   // Pedido de origen (#566). Solo lo llevan las deudas por «Fiado no cobrado»; préstamos,
@@ -2937,16 +2945,38 @@ model AbonoDeuda {
 
 model DeduccionDeuda {
   id        String          @id @default(cuid())
-  nominaId  String
-  nomina    Nomina          @relation(fields: [nominaId], references: [id])
+  // Exactamente uno de nominaId / pagoComisionId (CHECK en la migración #569).
+  nominaId  String?
+  nomina    Nomina?         @relation(fields: [nominaId], references: [id], onDelete: Restrict)
+  pagoComisionId String?
+  pagoComision   PagoComisionRepartidor? @relation(fields: [pagoComisionId], references: [id], onDelete: Restrict)
   deudaId   String
   deuda     DeudaTrabajador @relation(fields: [deudaId], references: [id])
   monto     Decimal         @db.Decimal(10, 2)
   createdAt DateTime        @default(now()) @db.Timestamptz()
 
   @@unique([nominaId, deudaId])
+  @@unique([pagoComisionId, deudaId])
   @@index([nominaId])
+  @@index([pagoComisionId])
   @@index([deudaId])
+}
+
+/// #569: autorización escrita del trabajador para descontar de sus pagos. Solo se añaden filas (la vigente es la que no está revocada).
+model AutorizacionDescuentoDeuda {
+  id             String     @id @default(cuid())
+  trabajadorId   String
+  trabajador     Trabajador @relation(fields: [trabajadorId], references: [id])
+  porcentaje     Int // 30, 40 o 50 (CHECK en la migración)
+  referencia     String     @db.Text
+  registradaPorId String?
+  registradaPor  User?      @relation("AutorizacionDescuentoRegistra", fields: [registradaPorId], references: [id], onDelete: SetNull)
+  createdAt      DateTime   @default(now()) @db.Timestamptz()
+  revocadaAt     DateTime?  @db.Timestamptz()
+  revocadaPorId  String?
+  revocadaPor    User?      @relation("AutorizacionDescuentoRevoca", fields: [revocadaPorId], references: [id], onDelete: SetNull)
+
+  @@index([trabajadorId, revocadaAt])
 }
 
 // ====================

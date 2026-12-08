@@ -1,13 +1,13 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ComisionRepartidorDetalle } from '@/components/comision-repartidor-detalle'
 import type { ComisionRepartidor } from '@/lib/comision-repartidor-calculo'
 import { Button } from '@/components/ui/button'
 import { formatCurrency } from '@/lib/utils'
 import { todayStringBogota } from '@/lib/dates'
-import { ConfirmarPagoComision } from './confirmar-pago-comision'
+import { ConfirmarPagoComision, type VistaDescuento } from './confirmar-pago-comision'
 import type { CierreData } from './types'
 
 type Repartidor = NonNullable<CierreData['comisionesAuto']>['repartidores'][number]
@@ -27,6 +27,8 @@ interface IntentoComision {
   fecha: string
   fechaPagoReal: string
   montoEsperado: number
+  /** #569: descuento de deudas que mostró la pantalla; el servidor responde 409 si ya es otro. */
+  descuentoEsperado: number
   metodo: MedioComision
   concepto: 'PRODUCCION' | 'REPARTO'
   offlineId: string
@@ -81,12 +83,27 @@ export function ComisionesRepartidores({
   const [pagando, setPagando] = useState<string | null>(null)
   const [revision, setRevision] = useState<{ r: Repartidor; medio: MedioComision; fechaInicial: string; fechaTrabajo: string; concepto: IntentoComision['concepto']; incierto: boolean } | null>(null)
   const [errorPago, setErrorPago] = useState<string | null>(null)
+  const [vista, setVista] = useState<{ estado: 'cargando' | 'ok' | 'error'; datos: VistaDescuento | null }>({ estado: 'cargando', datos: null })
   const [medios, setMedios] = useState<Record<string, MedioComision>>({})
   const medioDe = (id: string): MedioComision => medios[id] ?? 'EFECTIVO'
   // Un mismo toque reintentado (por una falla de red) reusa la clave y no paga dos veces.
   const claves = useRef(new Map<string, IntentoComision>())
   const conceptoActual: IntentoComision['concepto'] = tipo === 'sellador' ? 'PRODUCCION' : 'REPARTO'
   const llaveDe = (id: string, trabajo = fecha, concepto = conceptoActual) => `${id}|${trabajo}|${concepto}`
+
+  const cargarDescuento = useCallback(async (trabajadorId: string, bruto: number) => {
+    setVista({ estado: 'cargando', datos: null })
+    try {
+      const res = await fetch(`/api/nomina/dia/descuento?trabajadorId=${encodeURIComponent(trabajadorId)}&bruto=${bruto}`)
+      const cuerpo: unknown = await res.json().catch(() => null)
+      if (!res.ok || !cuerpo || typeof cuerpo !== 'object' || !('descuento' in cuerpo) || typeof cuerpo.descuento !== 'number' || !('neto' in cuerpo) || typeof cuerpo.neto !== 'number') {
+        setVista({ estado: 'error', datos: null }); return
+      }
+      setVista({ estado: 'ok', datos: cuerpo as VistaDescuento })
+    } catch {
+      setVista({ estado: 'error', datos: null })
+    }
+  }, [])
 
   const visibles = visiblesDeComision(repartidores)
   if (visibles.length === 0) {
@@ -100,6 +117,7 @@ export function ComisionesRepartidores({
     setRevision({ r: intento ? { ...r, pendiente: intento.montoEsperado } : r,
       medio: intento?.metodo ?? medioDe(r.trabajadorId), fechaInicial: intento?.fechaPagoReal ?? todayStringBogota(),
       fechaTrabajo: fecha, concepto: conceptoActual, incierto: !!intento })
+    void cargarDescuento(r.trabajadorId, intento?.montoEsperado ?? r.pendiente)
   }
 
   const confirmarPago = async (fechaPagoReal: string) => {
@@ -107,7 +125,7 @@ export function ComisionesRepartidores({
     const { r, medio, fechaTrabajo, concepto } = revision
     const llave = llaveDe(r.trabajadorId, fechaTrabajo, concepto)
     const intento = claves.current.get(llave) ?? { trabajadorId: r.trabajadorId, fecha: fechaTrabajo, fechaPagoReal,
-      offlineId: `cp-${crypto.randomUUID()}`, montoEsperado: r.pendiente, metodo: medio,
+      offlineId: `cp-${crypto.randomUUID()}`, montoEsperado: r.pendiente, descuentoEsperado: vista.datos?.descuento ?? 0, metodo: medio,
       concepto }
     claves.current.set(llave, intento)
     setRevision(actual => actual ? { ...actual, incierto: true } : null)
@@ -128,7 +146,10 @@ export function ComisionesRepartidores({
         }
         claves.current.delete(llave)
         setRevision(null)
-        toast.success(`Pago registrado: ${formatCurrency(pago.monto)} a ${r.nombre} por ${etiquetaMedio(pago.metodo)}.`)
+        const desc = cuerpo && typeof cuerpo === 'object' && 'pago' in cuerpo && cuerpo.pago && typeof cuerpo.pago === 'object' && 'descuentoDeuda' in cuerpo.pago && typeof cuerpo.pago.descuentoDeuda === 'number' ? cuerpo.pago.descuentoDeuda : 0
+        toast.success(desc > 0
+          ? `Pago registrado: ${formatCurrency(pago.monto - desc)} a ${r.nombre} por ${etiquetaMedio(pago.metodo)} y ${formatCurrency(desc)} descontados de sus deudas.`
+          : `Pago registrado: ${formatCurrency(pago.monto)} a ${r.nombre} por ${etiquetaMedio(pago.metodo)}.`)
         onPagado()
       } else {
         const error = respuestaError(cuerpo)
@@ -140,6 +161,7 @@ export function ComisionesRepartidores({
         // Una actualización a «cerrado» desmontaría el formulario y borraría su explicación.
         // Un pendiente cambiado sí necesita refrescar sus cifras, como antes.
         if (error.codigo === 'MONTO_CAMBIO') onPagado()
+        if (error.codigo === 'DESCUENTO_CAMBIO') void cargarDescuento(r.trabajadorId, intento.montoEsperado)
       }
     } catch {
       setErrorPago('Sin respuesta de la conexión: no sabemos si se guardó. Reintenta el mismo pago; no se vuelve a descontar.')
@@ -233,6 +255,7 @@ export function ComisionesRepartidores({
       {revision && <ConfirmarPagoComision nombre={revision.r.nombre} monto={revision.r.pendiente} fechaTrabajo={revision.fechaTrabajo} porProduccion={revision.concepto === 'PRODUCCION'}
         medio={etiquetaMedio(revision.medio)} fechaInicial={revision.fechaInicial} ocupado={!!pagando}
         incierto={!pagando && revision.incierto} error={errorPago}
+        descuento={{ ...vista, onReintentar: () => void cargarDescuento(revision.r.trabajadorId, revision.r.pendiente) }}
         onClose={() => { setRevision(null); if (errorPago) onPagado() }} onConfirmar={confirmarPago} />}
     </div>
   )

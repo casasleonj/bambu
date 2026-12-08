@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
       include: {
         trabajador: { select: { id: true, nombre: true, rol: true } },
         abonos: { orderBy: { fecha: 'desc' } },
-        deducciones: { include: { nomina: { select: { id: true, fechaInicio: true, fechaFin: true, estado: true } } } },
+        deducciones: { include: { nomina: { select: { id: true, fechaInicio: true, fechaFin: true, estado: true } }, pagoComision: { select: { id: true, fecha: true, fechaPagoReal: true } } } },
       },
     })
 
@@ -68,6 +68,9 @@ export async function POST(request: NextRequest) {
     }
 
     const { trabajadorId, tipo, monto, descripcion, embarqueId, plazoNominas, porcentajePorNomina } = parsed.data
+    // #569: sin plan elegido (ni nóminas ni %), la deuda nueva va a 1 día. Los adelantos de nómina conservan su regla (100 % en la siguiente).
+    const plazoDias = parsed.data.plazoDias
+      ?? (tipo !== 'ADELANTO_NOMINA' && plazoNominas === undefined && porcentajePorNomina === undefined ? 1 : null)
 
     const userId = (authResult as { user?: { id?: string } })?.user?.id
 
@@ -87,6 +90,7 @@ export async function POST(request: NextRequest) {
           montoOriginal: monto,
           montoPendiente: monto,
           plazoNominas: plazoNominas ?? null,
+          plazoDias,
           porcentajePorNomina: porcentajePorNomina ?? null,
           descripcion,
           embarqueId: embarqueId || null,

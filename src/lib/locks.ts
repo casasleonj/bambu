@@ -41,6 +41,8 @@ export const LOCK_NAMESPACES = [
   // Permiso de autorizar excepciones de crédito (P0-3): serializa los cambios
   // que pueden dejar al sistema sin ninguna persona autorizadora.
   'AUTORIZADOR_CREDITO',
+  // #569: serializa descuentos de deuda (pago de comisión, nómina) y abonos de un mismo trabajador.
+  'DEUDA_TRABAJADOR',
 ] as const
 
 export type LockNamespace = (typeof LOCK_NAMESPACES)[number]
