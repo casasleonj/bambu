@@ -52,7 +52,8 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
   const [selladores, setSelladores] = useState<Sellador[]>([])
   const [form, setForm] = useState(VACIO)
   // #630 F4A: solo en modo producción el conteo final es opcional; «Aún no se cuenta» no es lo mismo que escribir 0.
-  const [alcance, setAlcance] = useState<AlcanceConteo>('TURNO')
+  // Por omisión NO se cuenta: un conteo sin hacer no debe guardarse como 0 ni obligar a explicar una «diferencia» inexistente.
+  const [alcance, setAlcance] = useState<AlcanceConteo>(modo === 'produccion' ? 'NINGUNO' : 'DIA')
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [errorSelladores, setErrorSelladores] = useState(false)

@@ -35,7 +35,7 @@ describe('FormularioProduccion · modo producción (#630 F4A)', () => {
   it('«Aún no se cuenta»: sin campos de conteo final, sin diferencia, sin observación, y no envía stockFinFisico ni alcance', async () => {
     const { onGuardada } = montar()
     await elegirSellador()
-    fireEvent.click(screen.getByTestId('pc-alcance-NINGUNO'))
+    expect(screen.getByTestId('pc-alcance-NINGUNO')).toHaveAttribute('aria-checked', 'true') // por omisión no se cuenta
     escribir('pc-prod-agua', '50'); escribir('pc-prod-hielo', '25')
     expect(document.getElementById('pc-fin-agua')).toBeNull()
     expect(screen.queryByTestId('produccion-diferencia')).toBeNull()
@@ -49,9 +49,10 @@ describe('FormularioProduccion · modo producción (#630 F4A)', () => {
     expect(c).not.toHaveProperty('stockFinBotellones')
   })
 
-  it('«Del turno» (por omisión): el conteo final cuenta, una diferencia obliga a explicar y se envía el alcance', async () => {
+  it('«Del turno»: el conteo final cuenta, una diferencia obliga a explicar y se envía el alcance', async () => {
     const { onGuardada } = montar()
     await elegirSellador()
+    fireEvent.click(screen.getByTestId('pc-alcance-TURNO'))
     escribir('pc-prod-agua', '50'); escribir('pc-fin-agua', '47'); escribir('pc-fin-hielo', '0')
     expect(screen.getByTestId('produccion-diferencia')).toBeInTheDocument()
     expect(screen.getByTestId('guardar-produccion')).toBeDisabled()
