@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { Desplegable } from '@/components/ui/desplegable'
 import { cn } from '@/lib/utils'
+import { fetchResilient } from '@/lib/fetch-resilient'
 
 export const TURNOS_PRODUCCION: { valor: string; etiqueta: string; icono: string }[] = [
   { valor: 'MANANA', etiqueta: 'Mañana', icono: '☀️' },
@@ -97,29 +98,45 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
     setError(null)
     setGuardando(true)
     claveRef.current ??= crypto.randomUUID()
+    const cuerpo = {
+      trabajadorId: form.trabajadorId, turno: form.turno, fecha, offlineId: claveRef.current,
+      botellonesLlenados: form.botellones, ...(cuenta ? { stockFinBotellones: form.finBotellones } : {}),
+      // Cierre cuenta el día; en Producción la persona declara el alcance. Sin conteo no hay alcance.
+      ...(cuenta ? { conteoFinalAlcance: modo === 'cierre' ? 'DIA' : alcance } : {}), obs: form.obs.trim() || undefined,
+      items: [
+        { producto: 'PACA_AGUA', producido: form.prodAgua, ...(cuenta ? { stockFinFisico: form.finAgua } : {}), filtradas: form.filtAgua, rotas: form.mermaAgua, consumoInterno: form.consAgua },
+        { producto: 'PACA_HIELO', producido: form.prodHielo, ...(cuenta ? { stockFinFisico: form.finHielo } : {}), filtradas: form.filtHielo, rotas: form.mermaHielo, consumoInterno: form.consHielo },
+      ],
+    }
+    const terminar = () => { claveRef.current = null; setForm(VACIO); onGuardada() }
     try {
+      if (modo === 'produccion') {
+        // Producción conserva la cola offline (#630 F0): sin red se encola con el mismo offlineId y se envía al volver.
+        const r = await fetchResilient<{ deduped?: boolean }>('/api/produccion', { method: 'POST', body: cuerpo, localEndpoint: 'produccion' })
+        if (r.status === 'ok') {
+          if (r.data?.deduped) toast.info('Producción ya estaba registrada (sincronizada)')
+          else toast.success('Producción registrada')
+          terminar()
+        } else if (r.status === 'offline') {
+          toast.info('Sin conexión. Producción guardada, se enviará al recuperar la red.')
+          terminar()
+        } else {
+          setError(r.error || 'No se pudo registrar la producción')
+          if (r.statusCode !== 500) claveRef.current = null
+        }
+        return
+      }
       const res = await fetch('/api/produccion', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          trabajadorId: form.trabajadorId, turno: form.turno, fecha, offlineId: claveRef.current,
-          botellonesLlenados: form.botellones, ...(cuenta ? { stockFinBotellones: form.finBotellones } : {}),
-          // Cierre cuenta el día; en Producción la persona declara el alcance. Sin conteo no hay alcance.
-          ...(cuenta ? { conteoFinalAlcance: modo === 'cierre' ? 'DIA' : alcance } : {}), obs: form.obs.trim() || undefined,
-          items: [
-            { producto: 'PACA_AGUA', producido: form.prodAgua, ...(cuenta ? { stockFinFisico: form.finAgua } : {}), filtradas: form.filtAgua, rotas: form.mermaAgua, consumoInterno: form.consAgua },
-            { producto: 'PACA_HIELO', producido: form.prodHielo, ...(cuenta ? { stockFinFisico: form.finHielo } : {}), filtradas: form.filtHielo, rotas: form.mermaHielo, consumoInterno: form.consHielo },
-          ],
-        }),
+        body: JSON.stringify(cuerpo),
       })
       if (res.ok) {
         toast.success('Producción registrada')
-        claveRef.current = null
-        setForm(VACIO)
-        onGuardada()
+        terminar()
       } else {
-        const cuerpo = await res.json().catch(() => null)
-        setError(cuerpo?.error?.message ?? 'No se pudo registrar la producción')
+        const cuerpoError = await res.json().catch(() => null)
+        setError(cuerpoError?.error?.message ?? 'No se pudo registrar la producción')
         if (res.status !== 500) claveRef.current = null
       }
     } catch {

@@ -144,6 +144,8 @@ describe('#630 F4A — conteo único y stock final físico opcional', () => {
       const cuerpo = await b.json()
       expect(cuerpo.error?.code).toBe('PRODUCCION_CONCURRENTE')
       expect(cuerpo.error?.impacto?.actualizadoEn).toBeTruthy()
+      // La pantalla muestra lo que dice ahora el registro: 25 pacas de agua.
+      expect(cuerpo.error?.impacto?.producidoAgua).toBe(25)
       const guardado = await testPrisma.produccion.findUnique({ where: { id: p.id }, select: { obs: true } })
       expect(guardado?.obs).toBe('de la pantalla A')
     })

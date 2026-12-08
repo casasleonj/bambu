@@ -5,6 +5,7 @@ import { Modal } from '@/components/modal'
 import { toast } from 'sonner'
 import type { ProduccionRegistro } from './types'
 import { TURNO_LABEL } from './types'
+import { diferenciaFisica } from '@/lib/produccion-conteo'
 // #740: lectura del 409 STOCK_INICIAL_CAMBIO (mismo formato que el aviso del cierre).
 import { leerCambioStockInicial, type CambioStockInicial } from '@/components/cierre/stock-inicial-cambio'
 
@@ -13,15 +14,18 @@ interface ProduccionEditModalProps {
   onClose: () => void
   registro: ProduccionRegistro | null
   onSaved: () => void
+  /** #630 F4A: otra persona cambió el registro; el padre recarga y vuelve a abrir con la versión nueva. */
+  onRecargar?: () => void
 }
 
 interface EditFormData {
-  conteoAAgua: number
-  conteoBAgua: number
-  conteoAHielo: number
-  conteoBHielo: number
-  stockFinFisicoAgua: number
-  stockFinFisicoHielo: number
+  /** #630 F4A: una sola cifra de unidades buenas por producto. */
+  producidoAgua: number
+  producidoHielo: number
+  /** null = «sin dato» (campo vacío): no es lo mismo que contar 0. */
+  stockFinFisicoAgua: number | null
+  stockFinFisicoHielo: number | null
+  conteoFinalAlcance: 'TURNO' | 'DIA'
   filtradasAgua: number
   filtradasHielo: number
   rotasAgua: number
@@ -36,8 +40,8 @@ interface EditFormData {
 function buildInitialForm(registro: ProduccionRegistro | null): EditFormData {
   if (!registro) {
     return {
-      conteoAAgua: 0, conteoBAgua: 0, conteoAHielo: 0, conteoBHielo: 0,
-      stockFinFisicoAgua: 0, stockFinFisicoHielo: 0,
+      producidoAgua: 0, producidoHielo: 0,
+      stockFinFisicoAgua: null, stockFinFisicoHielo: null, conteoFinalAlcance: 'TURNO',
       filtradasAgua: 0, filtradasHielo: 0,
       rotasAgua: 0, rotasHielo: 0,
       consumoInternoAgua: 0, consumoInternoHielo: 0,
@@ -49,12 +53,11 @@ function buildInitialForm(registro: ProduccionRegistro | null): EditFormData {
   const agua = registro.items.find(i => i.producto === 'PACA_AGUA')
   const hielo = registro.items.find(i => i.producto === 'PACA_HIELO')
   return {
-    conteoAAgua: agua?.conteoA ?? 0,
-    conteoBAgua: agua?.conteoB ?? 0,
-    conteoAHielo: hielo?.conteoA ?? 0,
-    conteoBHielo: hielo?.conteoB ?? 0,
-    stockFinFisicoAgua: agua?.stockFinFisico ?? 0,
-    stockFinFisicoHielo: hielo?.stockFinFisico ?? 0,
+    producidoAgua: agua?.producido ?? 0,
+    producidoHielo: hielo?.producido ?? 0,
+    stockFinFisicoAgua: agua?.stockFinFisico ?? null,
+    stockFinFisicoHielo: hielo?.stockFinFisico ?? null,
+    conteoFinalAlcance: registro.conteoFinalAlcance ?? 'TURNO',
     filtradasAgua: agua?.filtradas ?? 0,
     filtradasHielo: hielo?.filtradas ?? 0,
     rotasAgua: agua?.rotas ?? 0,
@@ -67,13 +70,16 @@ function buildInitialForm(registro: ProduccionRegistro | null): EditFormData {
   }
 }
 
-export function ProduccionEditModal({ open, onClose, registro, onSaved }: ProduccionEditModalProps) {
+export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecargar }: ProduccionEditModalProps) {
   const [formData, setFormData] = useState<EditFormData>(() => buildInitialForm(registro))
   const [submitting, setSubmitting] = useState(false)
   // #740: inicial que el servidor dijo que es el vigente tras un 409. Se envía al confirmar y se usa para recalcular
   // la diferencia en pantalla; sin esto el modal reenviaba siempre el inicial viejo y la persona no podía confirmar.
   const [inicialAjustado, setInicialAjustado] = useState<{ agua?: number; hielo?: number } | null>(null)
   const [avisoInicial, setAvisoInicial] = useState<CambioStockInicial | null>(null)
+  // #630 F4A: conflicto de edición simultánea (409 PRODUCCION_CONCURRENTE). `versionBase` = versión que se acepta pisar.
+  const [conflicto, setConflicto] = useState<{ actualizadoEn: string; agua: number; hielo: number } | null>(null)
+  const [versionBase, setVersionBase] = useState<string | null>(null)
 
   // Reset form when registro changes
   if (open && registro && formData.obs !== (registro.obs ?? '')) {
@@ -83,8 +89,8 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
   const agua = useMemo(() => registro?.items.find(i => i.producto === 'PACA_AGUA'), [registro])
   const hielo = useMemo(() => registro?.items.find(i => i.producto === 'PACA_HIELO'), [registro])
 
-  const prodAgua = useMemo(() => Math.round((formData.conteoAAgua + formData.conteoBAgua) / 2), [formData.conteoAAgua, formData.conteoBAgua])
-  const prodHielo = useMemo(() => Math.round((formData.conteoAHielo + formData.conteoBHielo) / 2), [formData.conteoAHielo, formData.conteoBHielo])
+  const prodAgua = formData.producidoAgua
+  const prodHielo = formData.producidoHielo
 
   const iniAgua = inicialAjustado?.agua ?? agua?.stockIni ?? 0
   const iniHielo = inicialAjustado?.hielo ?? hielo?.stockIni ?? 0
@@ -94,8 +100,10 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
   const perdidasAgua = useMemo(() => formData.rotasAgua + formData.filtradasAgua + formData.consumoInternoAgua, [formData])
   const perdidasHielo = useMemo(() => formData.rotasHielo + formData.filtradasHielo + formData.consumoInternoHielo, [formData])
 
-  const diferenciaAgua = useMemo(() => stockFinEsperadoAgua - formData.stockFinFisicoAgua - perdidasAgua, [stockFinEsperadoAgua, formData.stockFinFisicoAgua, perdidasAgua])
-  const diferenciaHielo = useMemo(() => stockFinEsperadoHielo - formData.stockFinFisicoHielo - perdidasHielo, [stockFinEsperadoHielo, formData.stockFinFisicoHielo, perdidasHielo])
+  // Sin conteo físico («sin dato») no hay diferencia que calcular: mismo criterio que el servidor.
+  const diferenciaAgua = diferenciaFisica(stockFinEsperadoAgua, formData.stockFinFisicoAgua, perdidasAgua)
+  const diferenciaHielo = diferenciaFisica(stockFinEsperadoHielo, formData.stockFinFisicoHielo, perdidasHielo)
+  const hayConteoFinal = formData.stockFinFisicoAgua !== null || formData.stockFinFisicoHielo !== null
 
   // #618: botellones llenos (sin pérdidas)
   const botellon = registro?.items.find(i => i.producto === 'BOTELLON')
@@ -116,6 +124,9 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           obs: formData.obs,
+          // #630 F4A: precondición de versión; `confirmarVersion` sustituye la vieja tras «Aplicar mi cambio encima».
+          expectedUpdatedAt: versionBase ?? registro.updatedAt,
+          conteoFinalAlcance: hayConteoFinal ? formData.conteoFinalAlcance : null,
           botellonesLlenados: formData.botellonesLlenados,
           // #740: el inicial que esta pantalla cree vigente. Si el servidor sabe que cambió (un cierre
           // atrasado del día anterior movió el ancla), responde 409 y pide revisar en vez de guardar.
@@ -128,8 +139,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
           items: [
             {
               producto: 'PACA_AGUA',
-              conteoA: formData.conteoAAgua,
-              conteoB: formData.conteoBAgua,
+              producido: formData.producidoAgua,
               stockFinFisico: formData.stockFinFisicoAgua,
               filtradas: formData.filtradasAgua,
               rotas: formData.rotasAgua,
@@ -137,8 +147,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
             },
             {
               producto: 'PACA_HIELO',
-              conteoA: formData.conteoAHielo,
-              conteoB: formData.conteoBHielo,
+              producido: formData.producidoHielo,
               stockFinFisico: formData.stockFinFisicoHielo,
               filtradas: formData.filtradasHielo,
               rotas: formData.rotasHielo,
@@ -152,6 +161,10 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
         toast.success('Producción actualizada correctamente')
         onSaved()
         onClose()
+      } else if (res.status === 409 && data.error?.code === 'PRODUCCION_CONCURRENTE') {
+        // Nada se guardó. La persona elige: ver lo nuevo (se pierde lo digitado) o aplicar su cambio sobre la versión nueva.
+        const i = data.error?.impacto ?? {}
+        setConflicto({ actualizadoEn: String(i.actualizadoEn ?? ''), agua: Number(i.producidoAgua ?? 0), hielo: Number(i.producidoHielo ?? 0) })
       } else if (res.status === 409 && data.error?.code === 'STOCK_INICIAL_CAMBIO') {
         // #740: no se guardó nada. Se explica qué cambió y se recarga el registro para que la
         // persona vea el inicial vigente; su conteo físico y sus observaciones siguen en el formulario.
@@ -189,6 +202,22 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
     </div>
   )
 
+  /** Conteo físico opcional: vacío = «sin dato» (null), distinto de escribir 0. */
+  const campoOpcional = (label: string, value: number | null, onChange: (v: number | null) => void, testid: string) => (
+    <div>
+      <label className="block text-sm text-gray-600 mb-1">{label}</label>
+      <input
+        type="number"
+        min="0"
+        value={value ?? ''}
+        placeholder="Aún no se cuenta"
+        data-testid={testid}
+        onChange={(e) => onChange(e.target.value === '' ? null : Math.max(0, Math.trunc(Number(e.target.value))))}
+        className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+      />
+    </div>
+  )
+
   return (
     <Modal open={open} onClose={onClose} title={`Editar producción — ${registro?.trabajador.nombre} (${registro ? (TURNO_LABEL[registro.turno] ?? registro.turno) : ''})`}>
       <div className="space-y-6 max-h-[80vh] overflow-y-auto p-1">
@@ -209,15 +238,30 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
           </div>
         )}
 
+        {conflicto && (
+          <div role="alert" data-testid="aviso-edicion-concurrente" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <p className="font-semibold">Otra persona editó este registro mientras lo corregías.</p>
+            <p>Ahora dice {conflicto.agua} pacas de agua; tú ibas a guardar {formData.producidoAgua}. No se guardó nada.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" data-testid="ver-version-nueva" className="rounded-lg border border-amber-400 bg-white px-3 py-2 font-semibold"
+                onClick={() => { setConflicto(null); onRecargar?.() }}>Ver la versión nueva</button>
+              <button type="button" data-testid="aplicar-mi-cambio" className="rounded-lg bg-amber-600 px-3 py-2 font-semibold text-white"
+                onClick={() => { setVersionBase(conflicto.actualizadoEn); setConflicto(null) }}>Aplicar mi cambio encima</button>
+            </div>
+            <p className="mt-1 text-xs">«Aplicar mi cambio encima» reemplaza lo que escribió la otra persona; después pulsa «Guardar cambios».</p>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="bg-blue-50 border border-blue-100 p-4 rounded-xl">
             <h3 className="font-semibold text-blue-800 mb-3">💧 Agua</h3>
-            <div className="grid grid-cols-2 gap-3 mb-3">
-              {numberField('Conteo A', formData.conteoAAgua, (v) => setFormData({ ...formData, conteoAAgua: v }))}
-              {numberField('Conteo B', formData.conteoBAgua, (v) => setFormData({ ...formData, conteoBAgua: v }))}
+            <div className="mb-3">
+              {numberField('Pacas producidas', formData.producidoAgua, (v) => setFormData({ ...formData, producidoAgua: v }))}
+              {agua && agua.conteoA !== agua.conteoB && (
+                <p className="mt-1 text-xs text-gray-500" data-testid="formato-anterior-agua">(formato anterior: A {agua.conteoA} · B {agua.conteoB})</p>
+              )}
             </div>
-            <p className="text-sm text-gray-600 mb-3">Producido: <span className="font-bold text-blue-700">{prodAgua}</span></p>
-            {numberField('Stock físico', formData.stockFinFisicoAgua, (v) => setFormData({ ...formData, stockFinFisicoAgua: v }))}
+            {campoOpcional('Conteo final', formData.stockFinFisicoAgua, (v) => setFormData({ ...formData, stockFinFisicoAgua: v }), 'edit-fin-agua')}
             <div className="grid grid-cols-3 gap-2 mt-3">
               {numberField('Rotas', formData.rotasAgua, (v) => setFormData({ ...formData, rotasAgua: v }))}
               {numberField('Filtradas', formData.filtradasAgua, (v) => setFormData({ ...formData, filtradasAgua: v }))}
@@ -227,12 +271,13 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
 
           <div className="bg-cyan-50 border border-cyan-100 p-4 rounded-xl">
             <h3 className="font-semibold text-cyan-800 mb-3">🧊 Hielo</h3>
-            <div className="grid grid-cols-2 gap-3 mb-3">
-              {numberField('Conteo A', formData.conteoAHielo, (v) => setFormData({ ...formData, conteoAHielo: v }))}
-              {numberField('Conteo B', formData.conteoBHielo, (v) => setFormData({ ...formData, conteoBHielo: v }))}
+            <div className="mb-3">
+              {numberField('Pacas producidas', formData.producidoHielo, (v) => setFormData({ ...formData, producidoHielo: v }))}
+              {hielo && hielo.conteoA !== hielo.conteoB && (
+                <p className="mt-1 text-xs text-gray-500" data-testid="formato-anterior-hielo">(formato anterior: A {hielo.conteoA} · B {hielo.conteoB})</p>
+              )}
             </div>
-            <p className="text-sm text-gray-600 mb-3">Producido: <span className="font-bold text-cyan-700">{prodHielo}</span></p>
-            {numberField('Stock físico', formData.stockFinFisicoHielo, (v) => setFormData({ ...formData, stockFinFisicoHielo: v }))}
+            {campoOpcional('Conteo final', formData.stockFinFisicoHielo, (v) => setFormData({ ...formData, stockFinFisicoHielo: v }), 'edit-fin-hielo')}
             <div className="grid grid-cols-3 gap-2 mt-3">
               {numberField('Rotas', formData.rotasHielo, (v) => setFormData({ ...formData, rotasHielo: v }))}
               {numberField('Filtradas', formData.filtradasHielo, (v) => setFormData({ ...formData, filtradasHielo: v }))}
@@ -249,6 +294,17 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
           </div>
           <p className="text-xs text-gray-500 mt-2">Llenados, no vendidos: la comisión del sellador usa los llenados.</p>
         </div>
+
+        {hayConteoFinal && (
+          <div data-testid="edit-alcance">
+            <label className="block text-sm text-gray-600 mb-1" htmlFor="edit-alcance-select">El conteo final es…</label>
+            <select id="edit-alcance-select" className="w-full p-2 border rounded-lg" value={formData.conteoFinalAlcance}
+              onChange={(e) => setFormData({ ...formData, conteoFinalAlcance: e.target.value === 'DIA' ? 'DIA' : 'TURNO' })}>
+              <option value="TURNO">Del turno</option>
+              <option value="DIA">Del día</option>
+            </select>
+          </div>
+        )}
 
         {(diferenciaAgua !== 0 || diferenciaHielo !== 0) && (
           <div className={`p-4 rounded-lg text-sm border ${diferenciaAgua < 0 || diferenciaHielo < 0 ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>

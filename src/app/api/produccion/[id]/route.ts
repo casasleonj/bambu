@@ -44,7 +44,7 @@ import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-
 
 /** #630 F4A: el registro cambió desde la versión que la pantalla tenía abierta. */
 class ProduccionConcurrenteError extends Error {
-  constructor(readonly actualizadoEn: Date) {
+  constructor(readonly actualizadoEn: Date, readonly producido: { agua: number; hielo: number }) {
     super('PRODUCCION_CONCURRENTE')
   }
 }
@@ -112,7 +112,10 @@ export async function PUT(
         // #630 F4A: precondición optimista, bajo lock. Se compara el instante (no el texto) para tolerar formatos ISO.
         if (parsed.data.expectedUpdatedAt !== undefined
           && new Date(parsed.data.expectedUpdatedAt).getTime() !== existing.updatedAt.getTime()) {
-          throw new ProduccionConcurrenteError(existing.updatedAt)
+          throw new ProduccionConcurrenteError(existing.updatedAt, {
+            agua: existing.items.find(i => i.producto === 'PACA_AGUA')?.producido ?? 0,
+            hielo: existing.items.find(i => i.producto === 'PACA_HIELO')?.producido ?? 0,
+          })
         }
 
         // 2. #645: se puede corregir la producción de hoy y de los 30 días anteriores (cierre atrasado), nunca más antigua.
@@ -347,7 +350,7 @@ export async function PUT(
       return apiError(
         'Otra persona modificó este registro mientras lo editabas. Recarga para ver la versión actual antes de guardar.',
         409,
-        { code: 'PRODUCCION_CONCURRENTE', impacto: { actualizadoEn: error.actualizadoEn.toISOString() } },
+        { code: 'PRODUCCION_CONCURRENTE', impacto: { actualizadoEn: error.actualizadoEn.toISOString(), producidoAgua: error.producido.agua, producidoHielo: error.producido.hielo } },
       )
     }
     if (err.message === 'PRODUCCION_NO_EDITABLE_HISTORICA') {
