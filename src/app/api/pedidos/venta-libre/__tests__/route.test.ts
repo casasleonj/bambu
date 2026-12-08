@@ -136,6 +136,8 @@ vi.mock('@/lib/sequence', () => ({
 }))
 vi.mock('@/lib/pricing', () => ({
   resolverPreciosPedido: (...args: unknown[]) => mockResolverPreciosPedido(...args),
+  // D5 (#1060): sin líneas bajo el mínimo en estas pruebas de contrato.
+  validarPreciosMinimos: async () => [],
 }))
 vi.mock('@/lib/pedido-utils', () => ({
   calcularEstadoPago: (total: number, pagado: number, estadoEntrega?: string) =>

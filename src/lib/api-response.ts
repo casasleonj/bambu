@@ -58,7 +58,7 @@ export function apiList<T>(
 export function apiError(
   message: string,
   status = 500,
-  details?: { code?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; impacto?: Record<string, number | string>; cobrosPendientes?: Array<{ referencia: string; importe: number }> }
+  details?: { code?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; impacto?: Record<string, number | string>; cobrosPendientes?: Array<{ referencia: string; importe: number }>; violaciones?: Array<{ codigo: string; cantidad: number; precio: number; minimo: number; canal: string }> }
 ): NextResponse<ApiErrorResponse> {
   return NextResponse.json(
     { success: false, error: { message, ...details } },

@@ -1,4 +1,5 @@
 import { leerFiadosVigentes } from '@/lib/fiados-vigentes-db'
+import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { leerActoresFiados, puedeVerActoresFiados, type ActoresFiado } from '@/lib/fiados-actores'
 import { formatZodError } from '@/lib/utils'
@@ -501,6 +502,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof Error && error.message === 'PRECIO_CAMBIO_CONFIRMACION') {
       return apiError('El precio cambió antes de guardar. Revisa el total actualizado e inténtalo de nuevo.', 409, { code: 'PRECIO_CAMBIO_CONFIRMACION' })
+    }
+    if (error instanceof PrecioBajoMinimoError) {
+      return apiError('Hay precios por debajo del mínimo de venta. Corrige el precio para guardar el pedido.', 422, {
+        code: 'PRECIO_BAJO_MINIMO',
+        violaciones: error.violaciones,
+      })
     }
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })

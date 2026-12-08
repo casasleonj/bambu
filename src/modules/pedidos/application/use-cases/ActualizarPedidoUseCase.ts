@@ -41,6 +41,7 @@ import { lineaSinCambio as lineaSinCambioPlana } from '@/lib/pedido-edicion-item
 import type { ResolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import { EntregaInsuficienteError } from '../../domain/services/entrega-suficiencia.errors'
+import { PrecioBajoMinimoError, encontrarViolacionesPrecioMinimo } from '../../domain/services/precio-minimo.service'
 import {
   EdicionEconomicaN2Error,
   EdicionNoPersistidaError,
@@ -202,15 +203,27 @@ export class ActualizarPedidoUseCase {
           if (obligaciones > 0 || ajustesConDiferencial > 0) throw new EdicionEconomicaN2Error()
 
           const aResolver = solicitados.filter((i) => !lineaSinCambio(previoPorProducto.get(i.producto), i))
-          const resueltos = aResolver.length === 0
+          const pricingDataEdicion = aResolver.length === 0
+            ? null
+            : await this.pricingPort.loadPricingContext(
+                pedido.clienteId, pedido.negocioId, aResolver.map((i) => i.producto), tx,
+              )
+          const resueltos = pricingDataEdicion === null
             ? []
             : await this.pricingPort.resolverPrecios(
                 aResolver.map((i) => ({ codigo: i.producto, cantidad: i.cantidad, precioManual: i.precioManual })),
                 pedido.canal.get(),
-                await this.pricingPort.loadPricingContext(
-                  pedido.clienteId, pedido.negocioId, aResolver.map((i) => i.producto), tx,
-                ),
+                pricingDataEdicion,
               )
+          // D5 (#1060): ninguna línea reeditada puede quedar por debajo del mínimo de su tramo.
+          if (pricingDataEdicion !== null) {
+            const violaciones = encontrarViolacionesPrecioMinimo(
+              resueltos.map((r) => ({ codigo: r.producto, cantidad: r.cantidad, precio: r.precio, origen: r.origen })),
+              pedido.canal.get(),
+              pricingDataEdicion.tiersByCode,
+            )
+            if (violaciones.length > 0) throw new PrecioBajoMinimoError(violaciones)
+          }
           const resueltoPorProducto = new Map(resueltos.map((r) => [r.producto as string, r]))
 
           const nuevosItems = solicitados.map((i) => {
