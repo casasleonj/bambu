@@ -1,6 +1,5 @@
 // @tests E2E Producción — Suite exhaustiva
 import {test, expect, loginAs, goto, apiPost, apiGet, apiPut, createSellador, getSellador,  resetDatabase} from './fixtures'
-import type { Page } from '@playwright/test'
 
 /** #645: el asistente pide confirmar cuando hay diferencia de stock; si el diálogo aparece, lo confirma (si no, sigue). */
 async function confirmarSiPregunta(page: import('@playwright/test').Page) {
@@ -19,232 +18,89 @@ test.describe('Producción — E2E Exhaustivo', () => {
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
 
-  async function fillConteos(page: Page, aguaA: number, aguaB: number, hieloA: number, hieloB: number) {
-    await page.getByTestId('conteo-agua-a').fill(String(aguaA))
-    await page.getByTestId('conteo-agua-b').fill(String(aguaB))
-    await page.getByTestId('conteo-hielo-a').fill(String(hieloA))
-    await page.getByTestId('conteo-hielo-b').fill(String(hieloB))
-  }
+  // ─── 1. #630 F4A: Producción con un solo conteo por producto ───────────────
 
-  // ─── 1. Carga inicial ─────────────────────────────────────────────────────
-
-  test('carga inicial con stepper y stock', async ({ page }) => {
+  test('carga inicial: formulario compartido e historial', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, '/produccion')
 
-    await expect(page.getByRole('heading', { name: 'Registro de Producción' })).toBeVisible()
-    // Los rótulos del stepper son `hidden sm:block` (< 640 px solo se ven los círculos
-    // numerados): en móvil se comprueba que existen, en escritorio que se ven.
-    const rotulosVisibles = (page.viewportSize()?.width ?? 1280) >= 640
-    for (const rotulo of ['Stock Inicial', 'Conteos', 'Datos del Turno', 'Conciliar']) {
-      const el = page.getByText(rotulo, { exact: true }).first()
-      if (rotulosVisibles) await expect(el).toBeVisible()
-      else await expect(el).toBeAttached()
-    }
-
-    await expect(page.getByText('AGUA').first()).toBeVisible()
-    await expect(page.getByText('HIELO').first()).toBeVisible()
-    await expect(page.getByText('Balance del día').filter({ visible: true }).first()).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Producción', exact: true })).toBeVisible()
+    await expect(page.getByTestId('form-produccion-cierre')).toBeVisible()
+    await expect(page.getByTestId('historial-produccion')).toBeVisible()
+    // Un solo conteo por producto: no hay A/B ni asistente de pasos.
+    await expect(page.getByTestId('conteo-agua-a')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Siguiente →' })).toHaveCount(0)
+    await expect(page.getByTestId('pc-prod-agua')).toBeVisible()
+    await expect(page.getByTestId('pc-prod-hielo')).toBeVisible()
   })
 
-  // ─── 2. Navegación de steps ───────────────────────────────────────────────
-
-  test('navegación avanzada y retroceso sin perder datos', async ({ page }) => {
+  test('guardar deshabilitado sin sellador y con motivo visible', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await expect(page.getByTestId('conteos-section')).toBeVisible()
-
-    // Llenar conteos
-    await fillConteos(page, 100, 102, 50, 52)
-
-    // Step 2 → Step 3
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await expect(page.getByTestId('step3-sections')).toBeVisible()
-
-    // Step 3 → Step 4
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-    await expect(page.getByRole('heading', { name: 'Balance del día' }).first()).toBeVisible()
-
-    // Retroceder a Step 3
-    await page.getByRole('button', { name: '← Atrás' }).first().click()
-    await page.waitForTimeout(300)
-    const activeStep = page.locator('[class*="bg-blue-600"].rounded-full')
-    await expect(activeStep).toContainText('3')
-
-    // Retroceder a Step 2
-    await page.getByRole('button', { name: '← Atrás' }).first().click()
-    await page.waitForTimeout(300)
-    await expect(activeStep).toContainText('2')
-
-    // Verificar que los datos persisten
-    await expect(page.getByTestId('conteo-agua-a')).toHaveValue('100')
-    await expect(page.getByTestId('conteo-hielo-a')).toHaveValue('50')
+    await page.getByTestId('pc-prod-agua').fill('10')
+    await expect(page.getByTestId('guardar-produccion')).toBeDisabled()
+    await expect(page.getByTestId('produccion-motivo')).toContainText('sellador')
   })
 
-  // ─── 3. Conteos con promedio ──────────────────────────────────────────────
-
-  test('promedio calculado en UI', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    await fillConteos(page, 120, 124, 60, 64)
-
-    await expect(page.getByTestId('conteo-agua').getByText('Promedio:')).toBeVisible()
-    // Agua: (120+124)/2 = 122
-    await expect(page.getByTestId('conteo-agua').getByText('122')).toBeVisible()
-    // Hielo: (60+64)/2 = 62
-    await expect(page.getByTestId('conteo-hielo').getByText('62')).toBeVisible()
-  })
-
-  // ─── 4. Alerta de diferencia de conteos ───────────────────────────────────
-
-  test('alerta cuando conteos A y B difieren > 5', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    await fillConteos(page, 120, 130, 50, 52)
-
-    await expect(page.getByText(/Diferencia de \d+ pacas.*conteos de agua/)).toBeVisible()
-    // Hielo no debe mostrar alerta (diferencia = 2)
-    await expect(page.getByText(/conteos de hielo/)).not.toBeVisible()
-  })
-
-  // ─── 5. Datos del turno ───────────────────────────────────────────────────
-
-  test('seleccionar sellador, turno, stock físico y pérdidas', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 100, 100, 50, 50)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    // Sellador
-    const sellador = await getSellador(page)
-    if (sellador) {
-      await page.locator('label:has-text("Sellador")').locator('..').locator('select').selectOption(sellador.id)
-    }
-
-    // Turno
-    await page.locator('label:has-text("Turno")').locator('..').locator('select').selectOption('NOCHE')
-
-    // Stock físico
-    await page.getByTestId('stock-fisico-agua').fill('40')
-    await page.getByTestId('stock-fisico-hielo').fill('25')
-
-    // Pérdidas con data-testid
-    await page.getByTestId('perdidas-rotasAgua').fill('2')
-    await page.getByTestId('perdidas-rotasHielo').fill('1')
-    await page.getByTestId('perdidas-filtradasAgua').fill('1')
-    await page.getByTestId('perdidas-consumoInternoAgua').fill('1')
-
-    // Verificar total de pérdidas
-    await expect(page.getByText('Total pérdidas')).toBeVisible()
-    await expect(page.getByText(/💧 4/)).toBeVisible()
-    await expect(page.getByText(/🧊 1/)).toBeVisible()
-  })
-
-  // ─── 6. Conciliación OK ───────────────────────────────────────────────────
-
-  test('conciliación verde cuando cuentas cuadran exacto', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    // Prod agua = 100, prod hielo = 50
-    await fillConteos(page, 100, 100, 50, 50)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    // Stock físico: esperado = ini + prod - ventas
-    // Si ini=0, prod=100, ventas=0 → esperado=100
-    // Stock físico = 100 - 0 pérdidas = 100
-    await page.getByTestId('stock-fisico-agua').fill('100')
-    await page.getByTestId('stock-fisico-hielo').fill('50')
-
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-
-    await expect(page.getByText('Todo cuadra')).toBeVisible()
-    await expect(page.getByText('Las cuentas dan exacto')).toBeVisible()
-  })
-
-  // ─── 7. Conciliación Warning ──────────────────────────────────────────────
-
-  test('conciliación amarilla con diferencia faltante', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 100, 100, 50, 50)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    // Esperado: agua=100, hielo=50. Físico: agua=95, hielo=48
-    // Diferencia: agua=5, hielo=2
-    await page.getByTestId('stock-fisico-agua').fill('95')
-    await page.getByTestId('stock-fisico-hielo').fill('48')
-
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-
-    await expect(page.locator('p.font-bold').filter({ hasText: /Faltan \d+ paca.*agua/ })).toBeVisible()
-    await expect(page.locator('p.font-bold').filter({ hasText: /Faltan \d+ paca.*hielo/ })).toBeVisible()
-  })
-
-  // ─── 8. Conciliación Danger (sobrantes) ───────────────────────────────────
-
-  test('conciliación roja con sobrantes de stock', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 100, 100, 50, 50)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    // Físico > esperado → sobrantes
-    await page.getByTestId('stock-fisico-agua').fill('110')
-    await page.getByTestId('stock-fisico-hielo').fill('60')
-
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-
-    await expect(page.locator('p.font-bold').filter({ hasText: /Sobran \d+ paca.*agua/ })).toBeVisible()
-    await expect(page.locator('p.font-bold').filter({ hasText: /Sobran \d+ paca.*hielo/ })).toBeVisible()
-  })
-
-  // ─── 9. Submit exitoso ────────────────────────────────────────────────────
-
-  test('completar wizard y guardar producción', async ({ page }) => {
+  test('alta sin conteo final: queda «aún no se contó» (no 0) en el historial', async ({ page }) => {
     test.slow()
     await loginAs(page, 'admin')
-
-    // Asegurar que hay un sellador
     let sellador = await getSellador(page)
     if (!sellador) {
       await createSellador(page)
       const res = await apiGet(page, '/api/trabajadores?rol=SELLADOR&activo=true')
-      const body = await res.json()
-      sellador = body.trabajadores?.[0]
+      sellador = (await res.json()).trabajadores?.[0]
     }
-    if (!sellador) test.skip(true, 'No sellador available')
+    if (!sellador) throw new Error('No hay sellador disponible para el escenario')
 
     await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 80, 80, 40, 40)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await page.waitForTimeout(300)
+    await page.locator('#pc-sellador').selectOption(sellador.id)
+    await page.getByTestId('pc-turno-NOCHE').click()
+    await page.getByTestId('pc-alcance-NINGUNO').click()
+    await page.getByTestId('pc-prod-agua').fill('40')
+    await page.getByTestId('pc-prod-hielo').fill('20')
+    await page.getByTestId('guardar-produccion').click()
+    await confirmarSiPregunta(page)
 
-    await page.locator('label:has-text("Sellador")').locator('..').locator('select').selectOption(sellador.id)
-    await page.locator('label:has-text("Turno")').locator('..').locator('select').selectOption('TARDE')
-    await page.getByTestId('stock-fisico-agua').fill('80')
-    await page.getByTestId('stock-fisico-hielo').fill('40')
+    await expect(page.getByTestId('historial-produccion')).toContainText('aún no se contó', { timeout: 15000 })
+  })
 
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-    await page.waitForTimeout(300)
+  test('conteo final con diferencia exige observación', async ({ page }) => {
+    await loginAs(page, 'admin')
+    const sellador = await getSellador(page)
+    if (!sellador) throw new Error('No hay sellador disponible para el escenario')
+    await goto(page, '/produccion')
+    await page.locator('#pc-sellador').selectOption(sellador.id)
+    await page.getByTestId('pc-turno-MANANA').click()
+    await page.getByTestId('pc-alcance-TURNO').click()
+    await page.getByTestId('pc-prod-agua').fill('30')
+    await page.getByTestId('pc-fin-agua').fill('1')
+    await page.getByTestId('pc-prod-hielo').fill('10')
+    await page.getByTestId('pc-fin-hielo').fill('1')
+    await expect(page.getByTestId('produccion-diferencia')).toBeVisible()
+    await expect(page.getByTestId('guardar-produccion')).toBeDisabled()
+    await page.locator('#pc-obs').fill('Diferencia explicada en la prueba E2E')
+    await expect(page.getByTestId('guardar-produccion')).toBeEnabled()
+  })
 
-    const confirmarBtn = page.getByRole('button', { name: '✓ Confirmar y Guardar' })
-    await expect(confirmarBtn).toBeEnabled()
-    await confirmarBtn.click()
+  test('mismo formulario en Cierre', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await goto(page, '/cierre')
+    await expect(page.getByTestId('form-produccion-cierre').or(page.getByText('Producciones del día').first())).toBeVisible({ timeout: 15000 })
+  })
 
-    // Verificar que algo cambió (page reload o toast)
-    await page.waitForTimeout(3000)
-    const bodyText = await page.locator('body').innerText()
-    expect(bodyText.length).toBeGreaterThan(0)
+  test('GET /api/produccion/preview retorna estructura correcta', async ({ page }) => {
+    await loginAs(page, 'admin')
+    const res = await apiGet(page, '/api/produccion/preview')
+    expect(res.status()).toBe(200)
+    const body = await res.json()
+    expect(body).toHaveProperty('stockIniAgua')
+    expect(body).toHaveProperty('stockIniHielo')
+    expect(body).toHaveProperty('ventasAgua')
+    expect(body).toHaveProperty('ventasHielo')
+    expect(body).toHaveProperty('repartidores')
+    expect(body).toHaveProperty('embarquesAbiertos')
+    expect(Array.isArray(body.repartidores)).toBe(true)
   })
 
   // ─── 10. Submit duplicado (409) ───────────────────────────────────────────
@@ -253,62 +109,31 @@ test.describe('Producción — E2E Exhaustivo', () => {
     test.slow()
     await loginAs(page, 'admin')
 
-    const selladoresRes = await apiGet(page, '/api/trabajadores?rol=SELLADOR&activo=true')
-    const selladoresBody = await selladoresRes.json()
-    let sellador = selladoresBody.trabajadores?.[0]
+    let sellador = await getSellador(page)
     if (!sellador) {
       await createSellador(page)
       const res2 = await apiGet(page, '/api/trabajadores?rol=SELLADOR&activo=true')
-      const body2 = await res2.json()
-      sellador = body2.trabajadores?.[0]
+      sellador = (await res2.json()).trabajadores?.[0]
     }
-    if (!sellador) test.skip(true, 'No sellador available')
+    if (!sellador) throw new Error('No hay sellador disponible para el escenario')
 
-    // Primer registro
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 90, 90, 45, 45)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await page.waitForTimeout(300)
+    const registrar = async () => {
+      await goto(page, '/produccion')
+      await page.locator('#pc-sellador').selectOption(sellador.id)
+      await page.getByTestId('pc-turno-TARDE').click()
+      await page.getByTestId('pc-alcance-NINGUNO').click()
+      await page.getByTestId('pc-prod-agua').fill('90')
+      await page.getByTestId('pc-prod-hielo').fill('45')
+      await page.getByTestId('guardar-produccion').click()
+      await confirmarSiPregunta(page)
+    }
 
-    await page.locator('label:has-text("Sellador")').locator('..').locator('select').selectOption(sellador.id)
-    await page.locator('label:has-text("Turno")').locator('..').locator('select').selectOption('NOCHE')
-    await page.getByTestId('stock-fisico-agua').fill('90')
-    await page.getByTestId('stock-fisico-hielo').fill('45')
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-    await page.waitForTimeout(300)
-    // #645: el stock del día es uno solo; con otra producción ya registrada hoy, el stock inicial incluye lo producido antes,
-    // así que este test (que escribe un stock físico propio) tiene diferencia: se explica y se confirma. El servidor decide el 409.
-    await page.locator('textarea').first().fill('Diferencia sintética del E2E: otra producción del mismo día', { timeout: 3000 }).catch(() => undefined)
-    await page.getByRole('button', { name: '✓ Confirmar y Guardar' }).click()
-    await confirmarSiPregunta(page)
-    await page.waitForTimeout(3000)
+    await registrar()
+    await expect(page.getByTestId('historial-produccion')).toContainText('Agua 90', { timeout: 15000 })
 
-    // Segundo registro MISMO sellador + MISMO turno → 409
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 90, 90, 45, 45)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await page.waitForTimeout(300)
-
-    await page.locator('label:has-text("Sellador")').locator('..').locator('select').selectOption(sellador.id)
-    await page.locator('label:has-text("Turno")').locator('..').locator('select').selectOption('NOCHE')
-    await page.getByTestId('stock-fisico-agua').fill('90')
-    await page.getByTestId('stock-fisico-hielo').fill('45')
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-    await page.waitForTimeout(300)
-    // #645: el stock del día es uno solo; con otra producción ya registrada hoy, el stock inicial incluye lo producido antes,
-    // así que este test (que escribe un stock físico propio) tiene diferencia: se explica y se confirma. El servidor decide el 409.
-    await page.locator('textarea').first().fill('Diferencia sintética del E2E: otra producción del mismo día', { timeout: 3000 }).catch(() => undefined)
-    await page.getByRole('button', { name: '✓ Confirmar y Guardar' }).click()
-    await confirmarSiPregunta(page)
-    await page.waitForTimeout(3000)
-
-    const bodyText = await page.locator('body').innerText()
-    // Bloque 5: toast ahora dice "Ya existe producción para este trabajador
-    // y turno hoy" (más específico que el mensaje del server). Aceptar
-    // cualquiera de los mensajes posibles.
-    expect(bodyText).toMatch(/Ya existe producción|registrada|409|Error|trabajador y turno/i)
+    // Segundo registro MISMO sellador + MISMO turno → el servidor rechaza (409) y la pantalla lo dice.
+    await registrar()
+    await expect(page.getByText(/Ya existe producción|trabajador y turno/i).first()).toBeVisible({ timeout: 15000 })
   })
 
   // ─── 11. Validación de rol sellador (API) ─────────────────────────────────
@@ -354,122 +179,6 @@ test.describe('Producción — E2E Exhaustivo', () => {
     expect(res.status()).toBe(400)
     const errBody = await res.json()
     expect(errBody.error).toContain('SELLADOR')
-  })
-
-  // ─── 12. Stock esperado negativo ──────────────────────────────────────────
-
-  test('stock esperado negativo se muestra correctamente', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    // Prod = 0
-    await fillConteos(page, 0, 0, 0, 0)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    // Si ventas > stockIni, el esperado debe ser negativo
-    // El balance card debe mostrar número negativo
-    await page.getByTestId('stock-fisico-agua').fill('0')
-    await page.getByTestId('stock-fisico-hielo').fill('0')
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-
-    // Verificar que la tabla de balance muestra valores (pueden ser negativos)
-    await expect(page.getByRole('heading', { name: 'Balance del día' }).first()).toBeVisible()
-  })
-
-  // ─── 13. API Preview ──────────────────────────────────────────────────────
-
-  test('GET /api/produccion/preview retorna estructura correcta', async ({ page }) => {
-    await loginAs(page, 'admin')
-    const res = await apiGet(page, '/api/produccion/preview')
-    expect(res.status()).toBe(200)
-    const body = await res.json()
-    expect(body).toHaveProperty('stockIniAgua')
-    expect(body).toHaveProperty('stockIniHielo')
-    expect(body).toHaveProperty('ventasAgua')
-    expect(body).toHaveProperty('ventasHielo')
-    expect(body).toHaveProperty('repartidores')
-    expect(body).toHaveProperty('embarquesAbiertos')
-    expect(Array.isArray(body.repartidores)).toBe(true)
-  })
-
-  // ─── 14. Campos vacíos — validación ───────────────────────────────────────
-
-  test('avanzar sin sellador muestra error', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 100, 100, 50, 50)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await page.getByTestId('stock-fisico-agua').fill('50')
-    await page.getByTestId('stock-fisico-hielo').fill('25')
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-
-    // Sin sellador seleccionado
-    await page.getByRole('button', { name: '✓ Confirmar y Guardar' }).click()
-    await expect(page.getByText('Selecciona un trabajador')).toBeVisible()
-  })
-
-  test('avanzar sin conteos muestra error al confirmar', async ({ page }) => {
-    await loginAs(page, 'admin')
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    // No llenar conteos — ambos en 0
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-    await page.getByRole('button', { name: '✓ Confirmar y Guardar' }).click()
-    // Sonner toasts tienen data-type="error"
-    await page.waitForTimeout(1000)
-    const errorToast = page.locator('[data-sonner-toast][data-type="error"]')
-    await expect(errorToast).toBeVisible({ timeout: 10000 })
-  })
-
-  // ─── 15. Comisiones según tipoPago ────────────────────────────────────────
-
-  test('comisiones FIJAS muestran salario fijo', async ({ page }) => {
-    await loginAs(page, 'admin')
-
-    // Crear sellador FIJO
-    await createSellador(page, { tipoPago: 'FIJO' })
-
-    await goto(page, '/produccion')
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-    await fillConteos(page, 100, 100, 50, 50)
-    await page.getByRole('button', { name: 'Siguiente →' }).click()
-
-    // Seleccionar sellador FIJO
-    const selladores = await apiGet(page, '/api/trabajadores?rol=SELLADOR&activo=true')
-    const body = await selladores.json()
-    const fijo = (body.trabajadores as Array<{ id: string; tipoPago: string }> | undefined)?.find((t) => t.tipoPago === 'FIJO')
-    if (fijo) {
-      await page.locator('label:has-text("Sellador")').locator('..').locator('select').selectOption(fijo.id)
-    }
-
-    await page.locator('label:has-text("Turno")').locator('..').locator('select').selectOption('NOCHE')
-    await page.getByTestId('stock-fisico-agua').fill('100')
-    await page.getByTestId('stock-fisico-hielo').fill('50')
-    await page.getByRole('button', { name: 'Ver resumen →' }).click()
-
-    await expect(page.getByText('Salario fijo')).toBeVisible()
-    await expect(page.getByText('No aplica comisión por producción')).toBeVisible()
-  })
-
-  // ─── 16. Responsive layout ────────────────────────────────────────────────
-
-  test('balance card abajo en mobile, sidebar en desktop', async ({ page }) => {
-    await loginAs(page, 'admin')
-
-    // Desktop: sidebar visible
-    await page.setViewportSize({ width: 1280, height: 720 })
-    await goto(page, '/produccion')
-    const desktopBalance = page.locator('.sticky').locator('text=Balance del día')
-    await expect(desktopBalance).toBeVisible()
-
-    // Mobile: sidebar oculto, balance al final
-    await page.setViewportSize({ width: 375, height: 667 })
-    await page.reload()
-    await page.waitForLoadState('domcontentloaded')
-    const mobileBalance = page.locator('.lg\\:hidden').locator('text=Balance del día')
-    await expect(mobileBalance).toBeVisible()
   })
 
   // ─── 17. GET /api/produccion con filtro por fecha ─────────────────────────

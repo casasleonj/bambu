@@ -430,62 +430,27 @@ test.describe('Dia completo de usuario', () => {
   })
 
   // ═══════════════════════════════════════════
-  // 13. PRODUCCION — 4-step wizard (Stock Inicial → Conteos → Datos del
-  // Turno → Conciliar). Antes era un wizard de 3 pasos ("Confirmar" era
-  // el paso 3); ahora "Datos del Turno" es un paso intermedio separado y
-  // el botón final vive en el paso 4 "Conciliar".
+  // 13. PRODUCCION — #630 F4A: un solo conteo por producto, mismo formulario que Cierre.
   // ═══════════════════════════════════════════
-  test('13. Registrar produccion (wizard 4 pasos)', async ({ page }) => {
+  test('13. Registrar produccion (un conteo por producto)', async ({ page }) => {
     await login(page)
     await nav(page, '/produccion')
 
-    // Step 1: Stock inicial — click Siguiente
-    await expect(page.locator('body')).toContainText('Stock Inicial', { timeout: 5000 })
-    await page.click('button:has-text("Siguiente")')
-    await page.waitForTimeout(500)
-
-    // Step 2: Conteos
-    await expect(page.locator('body')).toContainText('Conteo', { timeout: 5000 })
-    await page.getByTestId('conteo-agua-a').fill('10')
-    await page.getByTestId('conteo-agua-b').fill('10')
-    await page.getByTestId('conteo-hielo-a').fill('10')
-    await page.getByTestId('conteo-hielo-b').fill('10')
-
-    await page.click('button:has-text("Siguiente")')
-    await page.waitForTimeout(500)
-
-    // Step 3: Datos del Turno
-    await expect(page.locator('body')).toContainText('Datos del Turno', { timeout: 5000 })
-
-    // Select sellador
-    const trabSelect = page.locator('select').first()
+    await expect(page.getByTestId('form-produccion-cierre')).toBeVisible({ timeout: 10000 })
+    const trabSelect = page.locator('#pc-sellador')
     const optCount = await trabSelect.locator('option').count()
+    if (optCount > 1) await trabSelect.selectOption({ index: 1 })
+
+    await page.getByTestId('pc-alcance-NINGUNO').click()
+    await page.getByTestId('pc-prod-agua').fill('10')
+    await page.getByTestId('pc-prod-hielo').fill('10')
+
     if (optCount > 1) {
-      await trabSelect.selectOption({ index: 1 })
+      await page.getByTestId('guardar-produccion').click()
+      const confirmModalBtn = page.locator('[role="dialog"] button:has-text("Confirmar")')
+      if (await confirmModalBtn.isVisible({ timeout: 2000 }).catch(() => false)) await confirmModalBtn.click()
+      await expect(page.getByTestId('historial-produccion')).toContainText('Agua 10', { timeout: 15000 })
     }
-
-    // Stock físico contado — no puede quedar en 0/0, handleSubmit lo rechaza.
-    await page.getByTestId('stock-fisico-agua').fill('5')
-    await page.getByTestId('stock-fisico-hielo').fill('5')
-
-    await page.click('button:has-text("Ver resumen")')
-    await page.waitForTimeout(500)
-
-    // Step 4: Conciliar
-    await expect(page.locator('body')).toContainText('Confirmar y Guardar', { timeout: 5000 })
-    await page.click('button:has-text("Confirmar y Guardar")')
-    await page.waitForTimeout(500)
-
-    // Si el conteo físico no cuadra exacto con lo esperado, handleSubmit
-    // abre un modal de confirmación (useConfirm) antes de enviar.
-    const confirmModalBtn = page.locator('[role="dialog"] button:has-text("Confirmar")')
-    if (await confirmModalBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-      await confirmModalBtn.click()
-    }
-    await page.waitForTimeout(2000)
-
-    // Should show success toast or redirect
-    // At minimum we didn't get an error
   })
 
   // ═══════════════════════════════════════════
