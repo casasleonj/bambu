@@ -8,6 +8,7 @@ import { ROLES } from '@/lib/constants'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { startOfDayBogota, todayStringBogota } from '@/lib/dates'
 
 export async function POST(
   request: NextRequest,
@@ -28,9 +29,17 @@ export async function POST(
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    const { monto, nota } = parsed.data
+    const { monto, nota, metodo } = parsed.data
 
     const result = await prisma.$transaction(async (tx) => {
+      // #570: el efectivo entra a la caja del día de hoy; si hoy ya está cerrado no puede sumarse a un cierre guardado.
+      // Misma exclusión que el cierre y el pago de comisión (lock CIERRE por día).
+      if (metodo === 'EFECTIVO') {
+        const hoy = startOfDayBogota(todayStringBogota())
+        await acquireAdvisoryLockTx(tx, 'CIERRE', hoy.toISOString())
+        const cerrado = await tx.cierreDia.findUnique({ where: { fecha: hoy }, select: { id: true } })
+        if (cerrado) throw new Error('DIA_CERRADO')
+      }
       const existente = await tx.deudaTrabajador.findUnique({ where: { id }, select: { trabajadorId: true } })
       if (!existente) throw new Error('DEUDA_NOT_FOUND')
       // #569: mismo bloqueo que el descuento al pagar; sin él un abono y un descuento simultáneos podían dejar la deuda en negativo.
@@ -54,6 +63,8 @@ export async function POST(
           deudaId: id,
           monto,
           nota: nota || null,
+          metodo,
+          registradoPorId: userId ?? null,
         },
       })
 
@@ -72,7 +83,7 @@ export async function POST(
         entidad: 'AbonoDeuda',
         registroId: abono.id,
         accion: 'CREATE',
-        datos: { deudaId: id, monto, nuevoPendiente },
+        datos: { deudaId: id, monto, metodo, nuevoPendiente },
         usuarioId: userId,
       }).catch(() => {})
 
@@ -92,6 +103,7 @@ export async function POST(
     const msg = error instanceof Error ? error.message : 'Unknown'
     logger.error({ err: msg }, 'Error abonando deuda:')
     if (msg === 'DEUDA_NOT_FOUND') return apiError('Deuda no encontrada', 404)
+    if (msg === 'DIA_CERRADO') return apiError('El día de hoy ya está cerrado: un abono en efectivo no puede sumarse a la caja. Pide a un administrador que lo registre al reabrir el día, o abona por transferencia.', 409)
     if (msg.startsWith('El abono')) return apiError(msg, 400)
     return apiError('Error registrando abono', 500)
   }

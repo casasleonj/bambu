@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#570 · Abono de deuda del trabajador que entra a la caja (maqueta para aprobación)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#f3f4f6;color:#111827}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 8px}p.n{color:#6b7280;font-size:13px;margin:4px 0 12px;max-width:980px}
+.fila{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}.marco{background:#fff;border:1px solid #d1d5db;border-radius:14px;padding:16px}
+.pc{width:560px}.tel{width:360px}.etq{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#374151;margin-bottom:8px}
+.btn{display:inline-block;border:1px solid #9ca3af;border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600;background:#fff}.btn.p{background:#111827;color:#fff;border-color:#111827}.btn.x{opacity:.5}
+.ok{border:1px solid #86efac;background:#f0fdf4;color:#166534;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.warn{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.err{border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:8px;padding:8px 10px;font-size:12px;margin:8px 0}
+.in{border:1px solid #9ca3af;border-radius:6px;padding:6px 8px;background:#fff;font-size:13px;display:block;margin:4px 0 10px}.in.ro{background:#f3f4f6;color:#374151;border-color:#e5e7eb}
+.lbl{font-size:12px;font-weight:600;color:#374151}.m{color:#6b7280;font-size:12px}
+.seg{display:flex;gap:6px;margin:4px 0 10px}.seg span{flex:1;text-align:center;border:1px solid #9ca3af;border-radius:8px;padding:6px;font-size:13px;font-weight:600}.seg span.on{background:#111827;color:#fff;border-color:#111827}
+.modal{border:1px solid #9ca3af;border-radius:12px;padding:14px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.15);font-size:13px}
+.sheet{border:1px solid #9ca3af;border-radius:16px 16px 0 0;padding:14px;background:#fff;box-shadow:0 -6px 20px rgba(0,0,0,.15);font-size:13px}
+.tabla{width:100%;border-collapse:collapse;font-size:13px}.tabla th{text-align:left;color:#6b7280;font-weight:600;padding:6px;border-bottom:1px solid #e5e7eb}.tabla td{padding:7px 6px;border-bottom:1px solid #f3f4f6}.tabla td.r,.tabla th.r{text-align:right}
+.skel{background:linear-gradient(90deg,#e5e7eb,#f3f4f6,#e5e7eb);border-radius:6px;height:16px;margin:10px 0}
+.linea{display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-bottom:1px solid #f3f4f6}.linea.nueva{background:#eff6ff;border-radius:6px;padding:6px 8px;border:1px solid #bfdbfe}.linea.tot{font-weight:700;border-bottom:0}
+.item{border:1px solid #e5e7eb;border-radius:10px;padding:10px;margin:8px 0;font-size:13px}
+.badge{display:inline-block;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;border-radius:99px;padding:1px 9px;font-size:11px;font-weight:700}
+ul{margin:6px 0;padding-left:18px;font-size:13px}.nota{font-size:12px;color:#6b7280;margin-top:8px}
+</style></head><body>
+<h1>#570 · El abono de una deuda del trabajador entra a la caja del día</h1>
+<p class="n"><b>Estado: PENDIENTE DE APROBACIÓN del PO.</b> Maqueta HTML estática hecha a mano; no es la aplicación. <b>Qué resuelve:</b> hoy, cuando un trabajador entrega efectivo para abonar a su deuda (adelanto, faltante…), el sistema baja el saldo pero <b>no registra medio de pago ni toca la caja</b>: el cierre queda con un sobrante que nadie explica. <b>Qué NO es:</b> no es el pago de fiados de clientes ni el descuento automático al pagar la comisión (#569, ya en producción; ese no mueve caja).</p>
+<p class="n"><b>Propuesta a aprobar:</b> (1) el diálogo «Registrar abono» pide <b>medio de pago</b> (Efectivo, Transferencia, Otro); (2) los abonos en <b>efectivo</b> se suman solos en el cierre del día en que se reciben, como la línea «Abonos de deudas recibidos»; los de otros medios quedan solo informativos; (3) el asistente abona desde la ficha del trabajador sin entrar al cierre; (4) la cifra la calcula el servidor, no la pantalla; (5) un día ya cerrado no admite abonos nuevos con esa fecha: el abono entra a la caja del día en curso.</p>
+
+<h2>1 · Diálogo «Registrar abono» (ADMIN y ASISTENTE) — estados</h2>
+<div class="fila">
+ <div class="marco pc"><div class="etq">Escritorio · formulario</div>
+  <div class="modal"><b style="font-size:15px">Registrar abono</b>
+   <div class="warn">Deuda pendiente: <b>$ 120.000</b> · Juan Pérez · Adelanto 2 dic.</div>
+   <span class="lbl">Medio de pago</span><div class="seg"><span class="on">Efectivo</span><span>Transferencia</span><span>Otro</span></div>
+   <span class="lbl">Monto</span><span class="in" style="text-align:right">50.000</span>
+   <span class="lbl">Nota (opcional)</span><span class="in">Entregó en la oficina</span>
+   <div class="ok">Entra a la caja de hoy (8 dic): el efectivo del cierre sube <b>$ 50.000</b>. Pendiente después: <b>$ 70.000</b>.</div>
+   <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn">Cancelar</span><span class="btn p">Registrar abono</span></div>
+  </div></div>
+ <div class="marco tel"><div class="etq">Móvil · hoja inferior</div>
+  <div class="sheet"><b style="font-size:15px">Registrar abono</b>
+   <div class="warn">Pendiente: <b>$ 120.000</b></div>
+   <span class="lbl">Medio de pago</span><div class="seg"><span class="on">Efectivo</span><span>Transf.</span><span>Otro</span></div>
+   <span class="lbl">Monto</span><span class="in" style="text-align:right">50.000</span>
+   <div class="ok">Entra a la caja de hoy. Quedan <b>$ 70.000</b>.</div>
+   <span class="btn p" style="display:block;text-align:center">Registrar abono</span>
+  </div></div>
+</div>
+
+<h2>2 · Confirmación, carga y error</h2>
+<div class="fila">
+ <div class="marco tel"><div class="etq">Confirmación (antes de guardar)</div>
+  <div class="modal"><b>¿Confirmar abono en efectivo?</b>
+   <p class="m">Juan Pérez entrega <b>$ 50.000</b>. Se suma a la caja del 8 dic y la deuda queda en $ 70.000. No se puede editar después; un error se corrige con una anotación.</p>
+   <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn">Volver</span><span class="btn p">Sí, registrar</span></div></div></div>
+ <div class="marco tel"><div class="etq">Carga</div>
+  <div class="modal"><b>Registrando abono…</b><div class="skel"></div><div class="skel" style="width:60%"></div><span class="btn p x">Registrando…</span></div></div>
+ <div class="marco tel"><div class="etq">Éxito</div>
+  <div class="ok" style="font-size:13px">✓ Abono de $ 50.000 registrado. Deuda pendiente: $ 70.000. Sumado a la caja de hoy.</div>
+  <div class="etq" style="margin-top:14px">Errores</div>
+  <div class="err">El abono ($ 150.000) supera la deuda pendiente ($ 120.000).</div>
+  <div class="err">La deuda cambió mientras abonabas (otro abono o un descuento). Se recargó el saldo: revisa y confirma de nuevo.</div>
+  <div class="err">No se pudo registrar. Sin conexión: el abono no se guardó, vuelve a intentarlo.</div></div>
+</div>
+
+<h2>3 · Ficha del trabajador · historial de abonos con medio</h2>
+<div class="fila">
+ <div class="marco pc"><div class="etq">Escritorio</div>
+  <div class="item"><b>Adelanto 2 dic · $ 120.000</b> <span class="m">· pendiente $ 70.000</span>
+   <table class="tabla" style="margin-top:8px"><tr><th>Fecha</th><th>Medio</th><th class="r">Monto</th><th>Registró</th></tr>
+   <tr><td>8 dic 10:42</td><td><span class="badge">Efectivo · en caja</span></td><td class="r">$ 50.000</td><td>asistente</td></tr>
+   <tr><td>5 dic 16:10</td><td>Transferencia</td><td class="r">$ 20.000</td><td>admin</td></tr>
+   <tr><td>3 dic</td><td class="m">Sin medio (anterior)</td><td class="r">$ 10.000</td><td class="m">—</td></tr></table></div></div>
+ <div class="marco tel"><div class="etq">Móvil</div>
+  <div class="item"><b>Adelanto 2 dic</b><br><span class="m">Pendiente $ 70.000 de $ 120.000</span>
+   <div class="linea"><span>8 dic · <span class="badge">Efectivo</span></span><b>$ 50.000</b></div>
+   <div class="linea"><span>5 dic · Transferencia</span><b>$ 20.000</b></div>
+   <div class="linea"><span class="m">3 dic · sin medio</span><span class="m">$ 10.000</span></div></div></div>
+</div>
+
+<h2>4 · Cierre del día (solo ADMIN; el asistente no entra aquí)</h2>
+<div class="fila">
+ <div class="marco pc"><div class="etq">Escritorio · efectivo de la caja</div>
+  <div class="linea"><span>Efectivo cobrado en ventas</span><span>$ 1.240.000</span></div>
+  <div class="linea"><span>Cobros de fiados</span><span>$ 310.000</span></div>
+  <div class="linea nueva"><span><b>Abonos de deudas recibidos</b> <span class="m">(1 · Juan Pérez)</span></span><b>+ $ 50.000</b></div>
+  <div class="linea"><span>Comisiones pagadas en efectivo</span><span>− $ 85.000</span></div>
+  <div class="linea tot"><span>Efectivo esperado en caja</span><span>$ 1.515.000</span></div>
+  <p class="nota">La línea resaltada es nueva. Se calcula en el servidor y reutiliza el patrón del pago de comisión: cifra del cliente ignorada, verificador de integridad cuadra abonos en efectivo ↔ caja. Transferencias y «Otro» no suman aquí; se listan aparte como informativas.</p></div>
+ <div class="marco tel"><div class="etq">Móvil</div>
+  <div class="linea"><span>Ventas efectivo</span><span>$ 1.240.000</span></div>
+  <div class="linea"><span>Cobros fiados</span><span>$ 310.000</span></div>
+  <div class="linea nueva"><span><b>Abonos de deudas</b></span><b>+ $ 50.000</b></div>
+  <div class="linea"><span>Comisiones en efectivo</span><span>− $ 85.000</span></div>
+  <div class="linea tot"><span>Esperado en caja</span><span>$ 1.515.000</span></div>
+  <div class="warn" style="margin-top:12px">Día ya cerrado: «Registrar abono» no cuenta para esta fecha. El abono entra a la caja del día en curso y la pantalla lo avisa antes de guardar.</div></div>
+</div>
+
+<h2>Decisiones pendientes (necesito tu respuesta)</h2>
+<ul>
+<li><b>Fecha de caja:</b> propongo el día en que se recibe el efectivo (nunca un día ya cerrado). ¿De acuerdo?</li>
+<li><b>Medios:</b> Efectivo (suma a caja), Transferencia y Otro (informativos). ¿Falta alguno?</li>
+<li><b>CONTADOR:</b> hoy no abona (solo consulta). Propongo mantenerlo así.</li>
+<li><b>Abonos anteriores:</b> los ya registrados quedan «sin medio» y no tocan ninguna caja pasada (no se reescribe historia).</li>
+<li><b>Errores:</b> el abono no se edita ni borra; un error se corrige con anotación contraria (mismo criterio que el pago de comisión). ¿Lo quieres así?</li>
+</ul>
+<p class="nota">Fuera de alcance: pago de fiados de clientes, descuento al pagar la comisión (#569), traslado masivo (#865). Efectos técnicos: columna aditiva de medio en <code>AbonoDeuda</code>, migración aditiva e idempotente (producción solo con tu autorización), regla nueva del verificador, pruebas con Postgres real.</p>
+</body></html>

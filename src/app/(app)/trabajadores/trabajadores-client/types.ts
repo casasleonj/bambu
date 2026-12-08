@@ -66,6 +66,8 @@ export interface TrabajadoresClientProps {
   initialTrabajadores: Trabajador[]
   /** Sin crear, editar ni desactivar (todo rol que no sea ADMIN). */
   soloLectura?: boolean
+  /** #570: ADMIN y ASISTENTE pueden abonar a una deuda desde el detalle (el efectivo entra a la caja). */
+  puedeAbonar?: boolean
 }
 
 export const frecuenciaLabels: Record<FrecuenciaPago, string> = {

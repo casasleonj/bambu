@@ -305,6 +305,7 @@ model User {
 
   deudasCreadas DeudaTrabajador[] @relation("DeudaCreador")
   autorizacionesDescuentoRegistradas AutorizacionDescuentoDeuda[] @relation("AutorizacionDescuentoRegistra")
+  abonosDeudaRegistrados AbonoDeuda[] @relation("AbonoDeudaRegistra")
   autorizacionesDescuentoRevocadas   AutorizacionDescuentoDeuda[] @relation("AutorizacionDescuentoRevoca")
 
   // ADR-PAGO-REPORTADO-CONFIRMADO-001: pagos que este usuario confirmó/marcó discrepantes.
@@ -2941,8 +2942,14 @@ model AbonoDeuda {
   monto   Decimal         @db.Decimal(10, 2)
   fecha   DateTime        @default(now()) @db.Timestamptz()
   nota    String?         @db.Text
+  /// #570: con qué se abonó. NULL = abono anterior a #570 (sin medio; no toca ninguna caja pasada). Solo EFECTIVO entra a la caja del día.
+  metodo          MetodoPago?
+  /// #570: quién lo registró (ADMIN/ASISTENTE).
+  registradoPorId String?
+  registradoPor   User?       @relation("AbonoDeudaRegistra", fields: [registradoPorId], references: [id], onDelete: SetNull)
 
   @@index([deudaId])
+  @@index([fecha, metodo])
 }
 
 // ====================

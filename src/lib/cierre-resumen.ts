@@ -4,6 +4,7 @@ import { startOfDayInBogota } from '@/lib/date-helpers'
 import { whereEmbarquesPendientesCierreDia } from '@/lib/cierre-dia-embarques'
 import { comisionesDelCierre } from '@/lib/comision-pagada'
 import { resumirAbonosDelDia } from '@/lib/cobro-cartera'
+import { leerAbonosDeudaDelDia } from '@/lib/abono-deuda-caja'
 import { resumirVentasCierre } from '@/lib/cierre-totales'
 import { logger } from '@/lib/logger'
 import { unidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
@@ -245,6 +246,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     // #513: el Abono espejo de pagar-fiado ya está en `cobroVentasHoy` (su Pago); no se cuenta dos veces.
     const abonos = await resumirAbonosDelDia(prisma, startOfDay, endOfDay)
     const cobroCartera = abonos.total
+    // #570: abonos de deudas de trabajadores recibidos hoy. Solo el efectivo entra a la caja; se informan aparte de los de clientes.
+    const abonosDeuda = await leerAbonosDeudaDelDia(prisma, startOfDay, endOfDay)
     // #745: BONO aplica crédito previamente recibido; permanece en `bono` para auditoría,
     // pero nunca se vuelve a sumar a dinero recibido ni al neto del cierre.
     const cobroVentasHoy = efectivo + transferencia + nequi + daviplata
@@ -374,6 +377,9 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         cobroVentasHoy,
         cobroCartera,
         cobroCarteraEfectivo,
+        abonosDeudaEfectivo: abonosDeuda.efectivo,
+        abonosDeudaOtrosMedios: abonosDeuda.otrosMedios,
+        abonosDeuda: abonosDeuda.abonos,
         cobroEfectivoHoy,
         cobroDigitalHoy,
         // #1142: lo que se puede llamar «cobrado» (verificado) y lo que sigue sin
