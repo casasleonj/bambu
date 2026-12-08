@@ -5,6 +5,8 @@ import { Modal } from '@/components/modal'
 import { toast } from 'sonner'
 import type { ProduccionRegistro } from './types'
 import { TURNO_LABEL } from './types'
+// #740: lectura del 409 STOCK_INICIAL_CAMBIO (mismo formato que el aviso del cierre).
+import { leerCambioStockInicial } from '@/components/cierre/stock-inicial-cambio'
 
 interface ProduccionEditModalProps {
   open: boolean
@@ -109,6 +111,12 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
         body: JSON.stringify({
           obs: formData.obs,
           botellonesLlenados: formData.botellonesLlenados,
+          // #740: el inicial que esta pantalla cree vigente. Si el servidor sabe que cambió (un cierre
+          // atrasado del día anterior movió el ancla), responde 409 y pide revisar en vez de guardar.
+          stockInicialEsperado: {
+            stockIniAgua: agua?.stockIni ?? 0,
+            stockIniHielo: hielo?.stockIni ?? 0,
+          },
           // Registros anteriores a #618 no tienen ítem de botellones: sin conteo se asume que cuadra.
           ...(botellon ? { stockFinBotellones: formData.stockFinBotellones } : {}),
           items: [
@@ -138,6 +146,17 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved }: Produc
         toast.success('Producción actualizada correctamente')
         onSaved()
         onClose()
+      } else if (res.status === 409 && data.error?.code === 'STOCK_INICIAL_CAMBIO') {
+        // #740: no se guardó nada. Se explica qué cambió y se recarga el registro para que la
+        // persona vea el inicial vigente; su conteo físico y sus observaciones siguen en el formulario.
+        const cambio = leerCambioStockInicial(data.error?.impacto)
+        const detalle = cambio
+          ? Object.entries(cambio).map(([k, v]) => `${k}: ${v!.antes} → ${v!.ahora}`).join(' · ')
+          : ''
+        toast.error('Cambió el stock inicial de este día. Revisa el nuevo valor antes de guardar.', {
+          description: detalle || undefined,
+        })
+        onSaved()
       } else {
         toast.error(data.error?.message || 'Error al actualizar')
       }
