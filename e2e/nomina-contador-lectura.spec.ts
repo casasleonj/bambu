@@ -44,6 +44,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         expect(res.status()).toBe(403)
       }
       await page.getByRole('button', { name: 'Comisiones pagadas', exact: true }).click()
+      if (viewport.width < 640) await page.getByRole('button', { name: /Filtros · trabajador/ }).click()
       await expect(page.getByRole('button', { name: 'Consultar', exact: true })).toBeVisible()
       expect(await estadoFinanciero()).toBe(antes)
     })

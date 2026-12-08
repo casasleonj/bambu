@@ -95,3 +95,44 @@ ni escritores para satisfacer esas pruebas. El primer typecheck agotó el heap
 predeterminado y el primer build rechazó un symlink externo de dependencias; la
 verificación se repite con heap suficiente y dependencias locales, sin cambiar la
 configuración del producto.
+
+La primera ejecución E2E completó 12 casos, falló uno y dejó dos sin ejecutar:
+el guion nuevo buscaba Consultar sin desplegar los filtros móviles existentes.
+Se inspeccionó la captura y se añadió esa acción, sin retirar aserciones ni
+modificar producto. La repetición de los seis casos nuevos terminó 6/6, sin
+reintentos ni omitidos; los nueve casos existentes de Nómina, F3 y F4 ya habían
+pasado sobre el mismo runtime. No se presenta el primer run como íntegramente verde.
+
+En Node 24, el primer run unitario completo terminó con 6.872 aprobadas y una
+fallida: la suite auxiliar `baseline-ci-vitest` esperaba TAP y recibió el reporter
+spec aunque sus doce subcasos pasaron. El caso pasó con `NODE_OPTIONS=--test-reporter=tap`;
+se repite la suite completa con ese entorno, sin editar ni debilitar la aserción.
+
+### Resultados locales
+
+| Comando / comprobación | Resultado |
+| --- | --- |
+| `npx vitest run` sobre los cinco archivos UI afectados y de regresión | 50/50, exit 0 |
+| Repetición de `contador-lectura.test.tsx` tras preservar la variante del botón ADMIN | 8/8, exit 0 |
+| Integración PostgreSQL `nomina-contador-lectura-1010.test.ts` | 11/11, exit 0 |
+| Integración #641, #644, historial F3 y comisión sin embarque | 30/30, cuatro archivos aprobados |
+| `NODE_OPTIONS=--max-old-space-size=4096 npx tsc --noEmit` | exit 0, también después del ajuste del guion móvil |
+| ESLint sobre archivos modificados | exit 0, sin advertencias |
+| `NODE_OPTIONS=--max-old-space-size=4096 npm run build` | exit 0, Next 16.2.4/Turbopack |
+| E2E Playwright, seis casos nuevos (1280 y 390 px) | 6/6, exit 0; nueve regresiones existentes aprobadas por separado |
+| QA exploratorio por agente (Playwright + Chromium) | 6/6; cero errores JS y cero mutaciones financieras durante consulta/cancelación |
+| Unitarias completas con reporter TAP | PENDIENTE de resultado final |
+
+El QA exploratorio hizo login por formulario con ADMIN y CONTADOR, comprobó
+teclado, cierre de detalle, recarga, historial, filtros, carga, vacío, error
+inyectado y cancelación de confirmaciones. Se inspeccionaron capturas reales de
+escritorio/móvil. El primer intento encontró la exigencia existente de base
+diaria; se preparó una base ficticia antes de comenzar la repetición. Crear las
+fixtures y esa base son preparación de datos de prueba, no operaciones realizadas
+por consultar Nómina. Los pagos y anulaciones sintéticos del ciclo positivo se
+ejecutaron en E2E/integración; la exploración posterior solo consultó/canceló.
+
+Logs, capturas y JSON sintéticos locales: `/workspace/scratch/1010-contador-lectura/`.
+El producto probado corresponde a `06326eed9a5cbb64fcd643cdd15a5f23e3c0b450`;
+las correcciones posteriores afectan únicamente el guion de prueba y esta evidencia.
+Build local: `vKYqRnMCiglczmSZS3eP6`. No es validación humana ni auditoría independiente.
