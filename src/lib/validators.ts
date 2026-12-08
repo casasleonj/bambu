@@ -746,6 +746,13 @@ export const ProduccionItemUpdateSchema = z.object({
 
 export const ProduccionUpdateSchema = z.object({
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
+  // #740: inicial del día que la pantalla cree vigente. El servidor lo contrasta y pide revisión si cambió.
+  // Opcional: un cliente anterior no lo envía y se mantiene el comportamiento previo.
+  stockInicialEsperado: z.object({
+    stockIniAgua: z.coerce.number().int().min(0).optional(),
+    stockIniHielo: z.coerce.number().int().min(0).optional(),
+    stockIniBotellon: z.coerce.number().int().min(0).optional(),
+  }).optional(),
   // #645: corrige los botellones llenados.
   botellonesLlenados: z.coerce.number().int().min(0).optional(),
   stockFinBotellones: z.coerce.number().int().min(0).optional(),
@@ -800,6 +807,14 @@ export const CierreCreateSchema = z.object({
     .optional(),
   // Client only sends data the server CANNOT calculate:
   baseDia: z.coerce.number().min(0),
+  // #740: el inicial del día que la pantalla cree vigente. El servidor lo contrasta con el que
+  // recalcula dentro de la transacción y, si difiere, pide revisión (409) en vez de guardarlo.
+  // Opcional a propósito: un cliente anterior no lo envía y conserva el comportamiento previo.
+  stockInicialEsperado: z.object({
+    stockIniAgua: z.coerce.number().int().min(0).optional(),
+    stockIniHielo: z.coerce.number().int().min(0).optional(),
+    stockIniBotellon: z.coerce.number().int().min(0).optional(),
+  }).optional(),
   stockIniAgua: z.coerce.number().int().min(0),
   prodAgua: z.coerce.number().int().min(0),
   stockFinAgua: z.coerce.number().int().min(0),
