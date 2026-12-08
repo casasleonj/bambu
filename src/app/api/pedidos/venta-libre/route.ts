@@ -6,7 +6,8 @@ import { requireAuth, requireRole } from '@/lib/auth-check'
 import { VentaLibreSchema } from '@/lib/validators'
 import { withAdvisoryLock, acquireAdvisoryLockTx } from '@/lib/locks'
 import { getNextNumero } from '@/lib/sequence'
-import { resolverPreciosPedido, type Canal, type ProductCode } from '@/lib/pricing'
+import { resolverPreciosPedido, validarPreciosMinimos, type Canal, type ProductCode } from '@/lib/pricing'
+import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import type { MetodoPago } from '@prisma/client'
 import { calcularEstadoPago, puedeFiar } from '@/lib/pedido-utils'
 import { normalizarPagos } from '@/modules/pedidos/domain/services/pagos-calculator.service'
@@ -205,6 +206,11 @@ export async function POST(request: NextRequest) {
         }))
 
       const preciosResueltos = await resolverPreciosPedido(itemsParaPrecios, canal, clienteId, null, tx)
+      // D5 (#1060): ningún precio por debajo del mínimo de su tramo, ni a mano ni de tabla.
+      const violaciones = await validarPreciosMinimos(preciosResueltos, canal, tx)
+      if (violaciones.length > 0) {
+        throw new PrecioBajoMinimoError(violaciones)
+      }
       const precioMap: Record<string, number> = {}
       const origenMap: Record<string, string> = {}
       for (const pr of preciosResueltos) {
@@ -478,6 +484,9 @@ export async function POST(request: NextRequest) {
       if (error.message === 'PAGO_COMPLETO_OBLIGATORIO') return apiError('Cliente no verificado/anónimo debe pagar completo', 400)
       if (error.message.startsWith('CLIENTE_DEBE:')) return apiError(error.message.replace('CLIENTE_DEBE: ', ''), 400)
       if (error.message === 'EXCEPCION_CREDITO_YA_CONSUMIDA') return apiError('La excepción de crédito ya fue utilizada por otro pedido', 409)
+      if (error instanceof PrecioBajoMinimoError) {
+        return apiError('Hay precios por debajo del mínimo de venta. Corrige el precio para guardar la venta.', 422, { code: 'PRECIO_BAJO_MINIMO', violaciones: error.violaciones })
+      }
       if (error.message === 'ENTREGA_INSUFICIENTE') {
         return apiError('Necesitamos información para localizar el domicilio: una dirección escrita o una ubicación.', 422, { code: 'ENTREGA_INSUFICIENTE' })
       }

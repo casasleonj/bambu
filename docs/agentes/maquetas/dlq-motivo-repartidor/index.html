@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maqueta · Motivo del fallo de sincronización (repartidor)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; background: #f3f4f6; color: #111827; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #6b7280; font-size: 14px; margin-bottom: 20px; }
+  .estados { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+  .card { background: #fff; border-radius: 12px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; margin: 0 0 10px; }
+  .pantalla { border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; background: #f9fafb; }
+  .barra { background: #1d4ed8; color: #fff; padding: 10px 14px; font-weight: 600; display: flex; justify-content: space-between; font-size: 14px; }
+  .contenido { padding: 14px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .ok { background: #dcfce7; color: #166534; }
+  .pend { background: #fef3c7; color: #92400e; }
+  .falla { background: #fee2e2; color: #991b1b; }
+  .aviso { border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-top: 10px; }
+  .aviso.error { background: #fef2f2; border: 1px solid #fecaca; color: #7f1d1d; }
+  .aviso.info { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; }
+  .aviso.ok { background: #f0fdf4; border: 1px solid #bbf7d0; color: #14532d; }
+  .btn { display: block; width: 100%; box-sizing: border-box; text-align: center; padding: 10px; border-radius: 10px; font-weight: 600; font-size: 14px; margin-top: 10px; border: 0; }
+  .btn.primario { background: #2563eb; color: #fff; }
+  .btn.secundario { background: #e5e7eb; color: #374151; }
+  .btn.cargando { background: #93c5fd; color: #fff; }
+  .linea { display: flex; justify-content: space-between; font-size: 14px; padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
+  .motivo { font-size: 13px; color: #7f1d1d; background: #fff; border: 1px dashed #fca5a5; border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+  .nota { font-size: 12px; color: #6b7280; margin-top: 8px; }
+  .movil { width: 320px; }
+  .escritorio { width: 100%; }
+  .pantalla.movil .contenido { padding: 10px; }
+  .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid #fff; border-right-color: transparent; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<h1>Motivo del fallo de sincronización · repartidor</h1>
+<div class="sub">Maqueta para aprobación del PO (regla de UI/UX). Cambia solo cómo se ve un elemento que el servidor rechazó al sincronizar. Sin cambios de flujo ni de datos. Estados: confirmación, carga y error.</div>
+
+<div class="estados">
+
+  <div class="card">
+    <h2>1 · Confirmación (en línea, sincronizado)</h2>
+    <div class="pantalla escritorio">
+      <div class="barra"><span>Mi Ruta · Embarque #551</span><span class="badge ok">En línea</span></div>
+      <div class="contenido">
+        <div class="aviso ok">Venta libre sincronizada · pedido #4406.</div>
+        <div class="linea"><span>Pendientes por enviar</span><b>0</b></div>
+        <button class="btn secundario" disabled>Sincronizar</button>
+      </div>
+    </div>
+    <div class="nota">Escritorio. Se mantiene el aviso verde actual.</div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Carga (sincronizando)</h2>
+    <div class="pantalla escritorio">
+      <div class="barra"><span>Mi Ruta · Embarque #551</span><span class="badge pend">1 pendiente</span></div>
+      <div class="contenido">
+        <div class="linea"><span>Venta libre · 2 pacas · pago parcial</span><b>Enviando…</b></div>
+        <button class="btn cargando"><span class="spinner"></span>Sincronizando…</button>
+      </div>
+    </div>
+    <div class="nota">Escritorio. Estado existente; sin cambios.</div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Error con motivo del servidor (propuesta)</h2>
+    <div class="pantalla escritorio">
+      <div class="barra"><span>Mi Ruta · Embarque #551</span><span class="badge falla">1 no sincronizado</span></div>
+      <div class="contenido">
+        <div class="linea"><span>Venta libre · 2 pacas · pago parcial</span><b>Rechazada</b></div>
+        <div class="motivo"><b>Motivo:</b> Cliente no verificado/anónimo debe pagar completo. Cobra el total o no guardes la venta.</div>
+        <div class="aviso info">Este cambio no se envió. Corrige la venta y vuelve a registrarla.</div>
+        <button class="btn primario">Corregir venta</button>
+        <button class="btn secundario">Descartar</button>
+      </div>
+    </div>
+    <div class="nota">Escritorio. Hoy solo aparece «1 cambio fallido de sincronizar» sin motivo.</div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Error con motivo (móvil 390×844)</h2>
+    <div class="pantalla movil movil">
+      <div class="barra"><span>Mi Ruta</span><span class="badge falla">1 no sincronizado</span></div>
+      <div class="contenido">
+        <div class="linea"><span>Venta libre · 2 pacas</span><b>Rechazada</b></div>
+        <div class="motivo"><b>Motivo:</b> Cliente no verificado/anónimo debe pagar completo. Cobra el total o no guardes la venta.</div>
+        <button class="btn primario">Corregir venta</button>
+        <button class="btn secundario">Descartar</button>
+      </div>
+    </div>
+    <div class="nota">Móvil. Botones a ancho completo, texto del motivo sin cortar.</div>
+  </div>
+
+</div>
+
+<div class="card" style="margin-top:20px">
+  <h2>Decisiones pendientes del PO</h2>
+  <div class="nota" style="font-size:14px;color:#111827">
+    1. ¿Se aprueba mostrar el motivo del servidor en la tarjeta de cada elemento rechazado (estado 3)?<br>
+    2. ¿«Corregir venta» reabre el formulario con los datos guardados, o solo muestra el motivo y «Descartar»? (la maqueta muestra ambas acciones)<br>
+    3. ¿Se acepta el texto del motivo tal como lo devuelve el servidor, o hay que traducirlo a un mensaje de negocio?
+  </div>
+</div>
+</body>
+</html>
