@@ -1,0 +1,97 @@
+# #1010 — Contador solo consulta liquidaciones
+
+## Decisión y alcance
+
+El PO eligió **«Solo consultar»** para Contador en Nómina. Se sustituye el permiso
+anterior de crear, pagar y anular liquidaciones mediante API; se conserva la
+consulta de Liquidaciones y Comisiones pagadas. Fuentes primarias:
+
+- [Decisión del PO](https://github.com/casasleonj/bambu/issues/1010#issuecomment-7503298570).
+- [Decisión delegada sobre Cierre](https://github.com/casasleonj/bambu/issues/1010#issuecomment-7504094683):
+  el PO indicó «Decide tú» y el agente eligió restringir también el pago de sueldo
+  fijo desde Cierre, porque crea y paga una liquidación. No se atribuye al PO una
+  elección literal de esa alternativa.
+- [Aprobación del plan y las maquetas](https://github.com/casasleonj/bambu/issues/1010#issuecomment-7504341561),
+  recibida en la conversación el 08/12/2026. Maquetas elaboradas con datos
+  sintéticos sobre las tarjetas existentes, en escritorio y móvil.
+
+**Ejemplo hipotético:** Contador consulta un sueldo pendiente de $100.000 en
+Cierre, pero su pago lo registra Administrador. Contador puede consultar después
+la liquidación pagada y su detalle. Las comisiones diarias siguen siendo un flujo
+distinto: se conservan sus permisos ADMIN/CONTADOR.
+
+Base técnica investigada: `2b1eedc5f6e80403ae7a541e243c4ca9f5c39e4f`.
+Base de implementación: `76aedbb3906abaa2f66c36e48aacc0a0b787fcae`.
+El cambio intermedio #1171 afecta precios, sin modificar estos escritores ni UI.
+
+## Causa verificada y cambio mínimo
+
+La API admitía ADMIN/CONTADOR en POST de liquidaciones, PUT de pago/anulación y
+POST de sueldo fijo. La UI ocultaba Pagar/Anular a Contador, pero mostraba Nueva
+Nómina. Ocultar botones no protegía las peticiones directas.
+
+Se reutiliza `requireRole` para autorizar ADMIN antes de leer el cuerpo, consultar
+la liquidación o escribir. GET conserva ADMIN/CONTADOR. No se añade un sistema de
+permisos ni se cambia la autorización de todo el prefijo `/api/nomina`.
+
+En Nómina, creación y confirmaciones quedan reservadas a ADMIN. Una nueva sesión
+o un cambio de rol descarta formularios e intenciones anteriores. El lector puede
+cerrar explícitamente el detalle y el vacío deja de invitarle a crear.
+
+En Cierre se separa el permiso de sueldo del de comisión en el componente
+existente PagosPersonal. Se conservan importes y estados; cuando corresponde se
+indica una sola vez quién registra el sueldo. Cambiar de usuario/rol descarta las
+confirmaciones abiertas de la sección.
+
+## Escenarios y matriz de verificación
+
+| Escenario | Cambio o preservación | Prueba ejecutable |
+| --- | --- | --- |
+| C1: Contador consulta liquidaciones e historial | GET mantiene su permiso; filtros y detalle de lectura | Integración `nomina-contador-lectura-1010`; UI `contador-lectura`; E2E `nomina-contador-lectura` |
+| C2: Contador intenta crear AUTO/MANUAL, pagar o anular | Guard ADMIN en los escritores existentes | Integración: dos reintentos por operación y comparación de filas financieras completas |
+| C3: Contador intenta pagar sueldo desde Cierre | Guard ADMIN temprano y permiso visual independiente | Integración: 403 sin liquidación huérfana; UI PagosPersonal y E2E |
+| C4: petición anónima, cuerpo roto o rol falsificado | 401 anónimo; 403 para rol no autorizado antes del JSON; la sesión manda | Integración: roles ASISTENTE/SELLADOR/REPARTIDOR/desconocido/sin rol y cuerpo `role: ADMIN` |
+| C5: Administrador crea, paga y anula | Escritores, cálculos, egreso y contrapartida preservados | Integración nueva y suites #641/#644; E2E de Nómina y ciclo ADMIN |
+| C6: Contador paga comisión diaria | Mantener autorización y escritor; no crear liquidación | Integración producción con centavos, evidencia y reintento; E2E Cierre; regresión #1010 F3/F4 |
+| C7: cambio de sesión con una intención abierta | Remontar la sección por usuario/rol; guardas visuales y de servidor | UI: creación, pago y anulación ADMIN→CONTADOR→ADMIN no reviven la intención |
+| C8: lectura en móvil, vacío y cierre de detalle | Mantener tarjetas; botón Cerrar para el lector y texto coherente | UI tres estados de liquidación; E2E 1280/390; QA exploratorio documentado en el PR |
+
+La comparación de denegaciones incluye filas y valores de Nómina, Gasto,
+DeudaTrabajador, DeduccionDeuda, DescuentoRepartidor, pagos diarios, sus evidencias,
+correcciones de fecha y CierreDia. No basta que el conteo de egresos sea igual.
+
+## Refutación y límites
+
+1. **Solo esconder Nueva Nómina:** descartado; un cliente antiguo conserva acceso
+   directo a la API. Se restringen los tres escritores.
+2. **Cambiar solo POST/PUT de liquidaciones:** insuficiente; sueldo/pagar los llama
+   internamente. Se restringe también su entrada y se separan capacidades en Cierre.
+3. **Bloquear todos los POST de Nómina a Contador:** descartado; rompería comisiones
+   diarias. Sus permisos se conservan y se prueban.
+4. **Solo ocultar una confirmación tras perder permiso:** insuficiente si reaparece
+   una intención antigua al recuperar el rol. La identidad/rol reinicia la sección.
+
+No cambia el mecanismo de autenticación o renovación de sesiones. La autorización
+usa el rol que entrega el mecanismo vigente, sin confiar en campos del cliente.
+Una petición ya autorizada en curso conserva las garantías transaccionales
+existentes; no se introduce una regla nueva de cancelación de operaciones.
+
+No hay migraciones, fórmulas nuevas, redondeo, modificación de datos de producción,
+reescritura histórica ni activación de #1130. El registro histórico del pago sigue
+visible; consultar no registra egresos. Esta fase no cierra el conjunto de #1010.
+
+## Evidencia de ejecución
+
+Las pruebas usan exclusivamente PostgreSQL local con datos sintéticos. La
+evidencia final de comandos, resultados, SHA, QA y CI se conserva en el PR y su
+archivo `.qa/pr-<N>.md`. Los escenarios descritos son criterios; solo se consideran
+aprobados cuando el registro de ejecución correspondiente lo confirma.
+
+Durante la preparación, una prueba usó por error `role` en vez del campo Prisma
+`rol`; se corrigió la fixture. Otra consulta de prueba omitía la contrapartida de
+anulación vigente, registrada como OTRO sin trabajadorId; se incluyó esa fila y se
+exige conservar el egreso original y su reversión exacta. No se cambiaron fórmulas
+ni escritores para satisfacer esas pruebas. El primer typecheck agotó el heap
+predeterminado y el primer build rechazó un symlink externo de dependencias; la
+verificación se repite con heap suficiente y dependencias locales, sin cambiar la
+configuración del producto.
