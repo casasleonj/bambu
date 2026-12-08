@@ -1,4 +1,5 @@
 import { diferenciaFisica } from '@/lib/produccion-conteo'
+import { construirFiltroProduccion } from '@/lib/produccion-filtros'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -11,7 +12,7 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
-import { getTodayRange, getDateRange } from '@/lib/dates'
+import { getDateRange } from '@/lib/dates'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
 import { startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
@@ -31,21 +32,13 @@ export async function GET(request: NextRequest) {
   if (roleCheck instanceof Response) return roleCheck
   try {
     const { searchParams } = new URL(request.url)
-    const fecha = searchParams.get('fecha')
-
-    const where = fecha
-      ? (() => {
-          const { startDate, endDate } = getDateRange(fecha, fecha)
-          return { fecha: { gte: startDate, lt: endDate } }
-        })()
-      : (() => {
-          const { startOfDay, endOfDay } = getTodayRange()
-          return { fecha: { gte: startOfDay, lt: endOfDay } }
-        })()
+    // #630 F4A: `fecha` (un día, como siempre) o `desde`/`hasta`, más `trabajadorId` y `turno`. Sin parámetros: hoy.
+    const filtro = construirFiltroProduccion(searchParams, todayInBogota())
+    if (!filtro.ok) return apiError(filtro.error, 400)
 
     const registros = await prisma.produccion.findMany({
-      where,
-      orderBy: { turno: 'asc' },
+      where: filtro.where,
+      orderBy: [{ fecha: 'asc' }, { turno: 'asc' }],
       include: { trabajador: true, items: true },
     })
     return apiSuccess({ produccion: registros })

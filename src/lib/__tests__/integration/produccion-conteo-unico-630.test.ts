@@ -11,7 +11,7 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn().mockRe
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefined) }))
 
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
-import { POST as crearProduccion } from '@/app/api/produccion/route'
+import { GET as listarProduccion, POST as crearProduccion } from '@/app/api/produccion/route'
 import { PUT as editarProduccion } from '@/app/api/produccion/[id]/route'
 
 let adminId: string
@@ -157,6 +157,28 @@ describe('#630 F4A — conteo único y stock final físico opcional', () => {
     it('L · fecha de versión inválida se rechaza', async () => {
       const p = await crear()
       expect((await cambiarObs(p.id, 'x', 'no-es-fecha')).status).toBe(400)
+    })
+  })
+
+  describe('historial filtrable (GET)', () => {
+    const listar = async (qs: string) => {
+      const r = await listarProduccion(new NextRequest(`http://localhost/api/produccion${qs}`))
+      return { status: r.status, body: await r.json() }
+    }
+    it('M · filtra por sellador y turno; sin filtros devuelve lo de hoy como siempre', async () => {
+      const { s } = await alta([{ producto: 'PACA_AGUA', producido: 10 }, { producto: 'PACA_HIELO', producido: 0 }])
+      await alta([{ producto: 'PACA_AGUA', producido: 20 }, { producto: 'PACA_HIELO', producido: 0 }])
+      const todo = await listar('')
+      expect(todo.body.produccion).toHaveLength(2)
+      const uno = await listar(`?trabajadorId=${s.id}`)
+      expect(uno.body.produccion).toHaveLength(1)
+      expect(uno.body.produccion[0].trabajadorId).toBe(s.id)
+      expect((await listar('?turno=TARDE')).body.produccion).toHaveLength(0)
+      expect((await listar('?turno=MANANA')).body.produccion).toHaveLength(2)
+    })
+    it('N · parámetros inválidos responden 400', async () => {
+      expect((await listar('?desde=2026-13-45')).status).toBe(400)
+      expect((await listar('?turno=MADRUGADA')).status).toBe(400)
     })
   })
 })
