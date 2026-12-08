@@ -36,6 +36,10 @@ import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/l
 import { captureApiError, addApiBreadcrumb } from '@/lib/sentry-helpers'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { marcarVersionProduccionCierre } from '@/lib/produccion-cierre-version'
+// #740: inicial vigente del día y su contrato de revisión.
+import { resolverStockInicial } from '@/lib/stock-inicial'
+import { netoPrevioDelDia } from '@/lib/produccion-previas'
+import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 
 export async function PUT(
   request: NextRequest,
@@ -114,9 +118,38 @@ export async function PUT(
         }
 
         // 4. Re-leer ventas al momento del PUT (no usar cache), del día de la producción
-        const ventas = await getVentasDelDia(diaProduccion === hoy ? undefined : new Date(existing.fecha.getTime() + 12 * 3_600_000))
-        const stockIniAgua = existing.items.find(i => i.producto === 'PACA_AGUA')?.stockIni ?? 0
-        const stockIniHielo = existing.items.find(i => i.producto === 'PACA_HIELO')?.stockIni ?? 0
+        // #740: con `tx` para no leer fuera de la transacción que ya tomó los locks.
+        const ventas = await getVentasDelDia(diaProduccion === hoy ? undefined : new Date(existing.fecha.getTime() + 12 * 3_600_000), tx)
+
+        // #740: el inicial de una jornada abierta puede haber cambiado si el cierre de un día
+        // anterior llegó tarde. Se recalcula DENTRO de la transacción, con el mismo resolutor que
+        // usa el alta (#545/#668), y se contrasta con el que declara la pantalla.
+        //
+        // El inicial de un registro = ancla del último cierre confirmado anterior + neto producido ese día por los
+        // registros ANTERIORES a este (mismo criterio que el alta, que solo ve los ya existentes). Los posteriores no
+        // cuentan: sumarlos hacía que editar el primer turno del día pidiera una revisión falsa.
+        const anclaDia = await resolverStockInicial(tx, startOfDayInBogota(diaProduccion))
+        const previasDelDia = await tx.produccion.findMany({
+          where: {
+            fecha: { gte: startOfDayInBogota(diaProduccion), lt: new Date(startOfDayInBogota(diaProduccion).getTime() + 86_400_000) },
+            id: { not: id },
+            OR: [
+              { createdAt: { lt: existing.createdAt } },
+              { createdAt: existing.createdAt, id: { lt: id } },
+            ],
+          },
+          select: { items: { select: { producto: true, producido: true, rotas: true, filtradas: true, consumoInterno: true } } },
+        })
+        const inicialVigente = {
+          stockIniAgua: anclaDia.stockIniAgua + netoPrevioDelDia(previasDelDia, 'PACA_AGUA'),
+          stockIniHielo: anclaDia.stockIniHielo + netoPrevioDelDia(previasDelDia, 'PACA_HIELO'),
+          stockIniBotellon: anclaDia.stockIniBotellon + netoPrevioDelDia(previasDelDia, 'BOTELLON'),
+        }
+        // Lanza StockInicialCambioError → 409 recuperable. Un conflicto no deja escritura ni auditoría.
+        exigirStockInicialVigente(parsed.data.stockInicialEsperado, inicialVigente)
+
+        const stockIniAgua = inicialVigente.stockIniAgua
+        const stockIniHielo = inicialVigente.stockIniHielo
 
         // 5. Construir items actualizados (merge con existentes)
         const before = JSON.parse(JSON.stringify(existing)) // snapshot para audit diff
@@ -158,7 +191,8 @@ export async function PUT(
         // #645: los llenados se digitan; sin dato nuevo se conserva lo registrado.
         const itemBot = updatedItems.find(i => i.producto === 'BOTELLON')
         const llenados = parsed.data.botellonesLlenados ?? itemBot?.producido ?? 0
-        const stockIniBot = itemBot?.stockIni ?? 0
+        // #740: el inicial de botellones también sale del vigente, no del snapshot.
+        const stockIniBot = inicialVigente.stockIniBotellon
         const esperadoBot = stockIniBot + llenados - ventas.botellonVendido
         const finBot = parsed.data.stockFinBotellones ?? itemBot?.stockFinFisico ?? esperadoBot
         const diferenciaBot = esperadoBot - finBot
@@ -203,6 +237,10 @@ export async function PUT(
             conteoA: it.conteoA,
             conteoB: it.conteoB,
             producido: it.producido,
+            // #740: el inicial del día se persiste con el valor vigente verificado, no con el del snapshot.
+            stockIni: it.producto === 'PACA_AGUA' ? inicialVigente.stockIniAgua
+              : it.producto === 'PACA_HIELO' ? inicialVigente.stockIniHielo
+              : inicialVigente.stockIniBotellon,
             stockFinEsperado: it.stockFinEsperado,
             stockFinFisico: it.stockFinFisico,
             diferencia: it.diferencia,
@@ -299,6 +337,15 @@ export async function PUT(
     }
     if (err.message === 'TRABAJADOR_NO_ENCONTRADO') {
       return apiError('Trabajador no encontrado', 400)
+    }
+    // #740: el inicial del día cambió con la pantalla abierta. No se guarda: se devuelve
+    // antes/ahora por producto para que la persona lo revise y confirme. Mismo patrón que BASE_CAMBIO (#688).
+    if (error instanceof StockInicialCambioError) {
+      return apiError(
+        'Cambió el stock inicial de este día. Revisa el nuevo valor antes de guardar.',
+        409,
+        { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
+      )
     }
 
     logger.error({ err: err.message, id }, 'Error updating produccion:')
