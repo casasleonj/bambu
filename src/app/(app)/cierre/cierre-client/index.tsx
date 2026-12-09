@@ -90,6 +90,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #618: botellones llenos (sin pérdidas): Inicial + Llenados − Vendidos (fábrica + domicilio)
   const esperadoBotellon = stockIniBotellon + prodBotellon - (data?.botellonVendido || 0)
   const puedePagarComision = userRole === 'ADMIN' || userRole === 'CONTADOR'
+  const puedePagarSueldos = userRole === 'ADMIN'
   const diaCerrado = yaCerrado || (statusCierre as string | null) === 'CERRADO'
 
   // #688: el efectivo con el que empezó el día es la base de caja de la fecha. Aquí solo se LEE (se refresca al volver
@@ -840,9 +841,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         status={resumenPagosPersonal(data).pendiente > 0 ? 'actual' : 'completo'}
       >
         <PagosPersonal
+          key={`${session?.user?.id}:${userRole}`}
           data={data}
           fecha={fecha}
           puedePagar={puedePagarComision}
+          puedePagarSueldos={puedePagarSueldos}
           puedeCorregirFecha={userRole === 'ADMIN'}
           diaCerrado={diaCerrado}
           onPagado={() => {

@@ -66,7 +66,7 @@ function avatarColor(estado: string): string {
 function Liquidaciones() {
   const { data: session } = useSession()
   const userRole = (session?.user as { role?: string } | undefined)?.role
-  const canManage = userRole === 'ADMIN' || userRole === 'ASISTENTE'
+  const canManage = userRole === 'ADMIN'
 
   const [nominas, setNominas] = useState<Nomina[]>([])
   const [trabajadores, setTrabajadores] = useState<Trabajador[]>([])
@@ -133,6 +133,7 @@ function Liquidaciones() {
 
   const crearNomina = async (e?: React.FormEvent) => {
     e?.preventDefault()
+    if (!canManage) return
     if (!trabajadorId || !fechaInicio || !fechaFin) {
       toast.error('Completa todos los campos')
       return
@@ -171,6 +172,7 @@ function Liquidaciones() {
   }
 
   const executePay = async (nom: Nomina) => {
+    if (!canManage) return
     setPayingId(nom.id)
     setConfirmPayNomina(null)
     try {
@@ -200,6 +202,7 @@ function Liquidaciones() {
   }
 
   const executeAnular = async (nom: Nomina) => {
+    if (!canManage) return
     setPayingId(nom.id)
     setConfirmAnularNomina(null)
     try {
@@ -303,9 +306,9 @@ function Liquidaciones() {
   return (
     <div className="space-y-4 sm:p-4">
 
-      <Button onClick={() => setShowCrear(!showCrear)}>➕ Nueva Nómina</Button>
+      {canManage && <Button onClick={() => setShowCrear(!showCrear)}>➕ Nueva Nómina</Button>}
 
-      {showCrear && (
+      {canManage && showCrear && (
         <Card>
           <form onSubmit={crearNomina}>
             <CardContent className="pt-4 space-y-3">
@@ -402,14 +405,14 @@ function Liquidaciones() {
                 <Button variant="destructive" onClick={() => anularNomina(selectedNomina)} disabled={payingId === selectedNomina.id}>Anular</Button>
               </div>
             )}
-            {selectedNomina.estado === 'ANULADA' && (
-              <div className="flex justify-end pt-2"><Button onClick={() => { setDetalles(null); setSelectedNomina(null); }}>Cerrar</Button></div>
+            {(!canManage || selectedNomina.estado === 'ANULADA') && (
+              <div className="flex justify-end pt-2"><Button variant={canManage ? 'default' : 'outline'} onClick={() => { setDetalles(null); setSelectedNomina(null); }}>Cerrar</Button></div>
             )}
           </div>
         </Modal>
       )}
 
-      {confirmPayNomina && (
+      {canManage && confirmPayNomina && (
         <Modal open={confirmPayNomina !== null} onClose={() => setConfirmPayNomina(null)} title="Confirmar pago">
           <div className="space-y-5">
             <div><h2 className="text-xl font-bold">Confirmar pago</h2><p className="text-muted-foreground mt-1">¿Marcar como pagada la siguiente nómina?</p></div>
@@ -447,7 +450,7 @@ function Liquidaciones() {
         </Modal>
       )}
 
-      {confirmAnularNomina && (
+      {canManage && confirmAnularNomina && (
         <Modal open={confirmAnularNomina !== null} onClose={() => setConfirmAnularNomina(null)} title="Confirmar anulación">
           <div className="space-y-5">
             <div><h2 className="text-xl font-bold">Confirmar anulación</h2><p className="text-muted-foreground mt-1">¿Anular la siguiente nómina?</p></div>
@@ -522,7 +525,7 @@ function Liquidaciones() {
           <EmptyState
             icon={<svg className="w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" /></svg>}
             title="No hay nóminas registradas"
-            description="Registra las nóminas de tu equipo"
+            description={canManage ? "Registra las nóminas de tu equipo" : "Las liquidaciones registradas aparecerán aquí"}
           />
         ) : (
           <div className="text-center py-12">
@@ -622,6 +625,6 @@ export default function NominaPage() {
     <nav className="flex border-b border-gray-200" aria-label="Vistas de Nómina">
       {[['liquidaciones', 'Liquidaciones'], ['comisiones', 'Comisiones pagadas']].map(([value, label]) => <button key={value} type="button" className={`min-h-11 flex-1 px-3 py-3 text-sm font-semibold sm:flex-none sm:px-4 border-b-2 focus-visible:outline-2 focus-visible:outline-blue-600 ${vista === value ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-transparent'}`} aria-pressed={vista === value} onClick={() => cambiarVista(value)}>{label}</button>)}
     </nav>
-    {vista === 'comisiones' ? <HistorialComisiones key={session.user.id} /> : <Liquidaciones />}
+    {vista === 'comisiones' ? <HistorialComisiones key={session.user.id} /> : <Liquidaciones key={`${session.user.id}:${role}`} />}
   </div>
 }

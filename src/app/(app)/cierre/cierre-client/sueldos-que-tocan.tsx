@@ -110,6 +110,7 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
           )}
         </div>
       ))}
+      {!puedePagar && !diaCerrado && <p className="text-xs text-slate-500">Solo un administrador puede registrar el pago de estos sueldos.</p>}
       {revision && puedePagar && !diaCerrado && <ConfirmarPagoSueldo
         key={llave(revision.sueldo)} id={`${revision.sueldo.trabajadorId}-${revision.sueldo.fecha}`}
         nombre={revision.sueldo.nombre} monto={revision.sueldo.monto} fechaTrabajo={revision.sueldo.fecha}

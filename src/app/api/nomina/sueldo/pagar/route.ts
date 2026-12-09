@@ -34,7 +34,7 @@ const json = (url: string, method: string, body: unknown) =>
 export async function POST(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const roleCheck = await requireRole(['ADMIN', 'CONTADOR'], authResult)
+  const roleCheck = await requireRole(['ADMIN'], authResult)
   if (roleCheck instanceof Response) return roleCheck
 
   let body: unknown

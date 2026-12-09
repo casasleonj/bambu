@@ -24,7 +24,7 @@ export async function PUT(
 ) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const roleCheck = await requireRole(['ADMIN', 'CONTADOR'], authResult)
+  const roleCheck = await requireRole(['ADMIN'], authResult)
   if (roleCheck instanceof Response) return roleCheck
 
   try {

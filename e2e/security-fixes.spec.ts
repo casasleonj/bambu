@@ -65,9 +65,9 @@ test.describe('Fix #6 + #11: Route protection for restricted roles', () => {
 })
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Fix #5: Nomina PUT restricted to ADMIN/CONTADOR only
+// Fix #5 / #1010: liquidaciones mutables solo por ADMIN
 // ═══════════════════════════════════════════════════════════════════════════════
-test.describe('Fix #5: Nomina PUT restricted to ADMIN/CONTADOR', () => {
+test.describe('Fix #5 / #1010: Nomina PUT restricted to ADMIN', () => {
   test('ASISTENTE cannot PUT /api/nomina/[id] (pay/cancel)', async ({ page }) => {
     await loginAs(page, 'asistente', 'asist123')
     const context = page.context()
@@ -78,15 +78,17 @@ test.describe('Fix #5: Nomina PUT restricted to ADMIN/CONTADOR', () => {
     expect(putRes.status()).toBe(403)
   })
 
-  test('CONTADOR can PUT /api/nomina/[id]', async ({ page }) => {
+  test('#1010: CONTADOR no puede pagar ni anular liquidaciones', async ({ page }) => {
     await loginAs(page, 'contador', 'cont123')
     const context = page.context()
 
-    const putRes = await context.request.put(`${BASE}/api/nomina/dummy-id`, {
-      data: { action: 'PAGAR' },
-    })
-    // Should be 404 (not found) or 409 (already paid), NOT 403
-    expect(putRes.status()).not.toBe(403)
+    for (const action of ['PAGAR', 'ANULAR']) {
+      const putRes = await context.request.put(`${BASE}/api/nomina/dummy-id`, {
+        data: { action },
+      })
+      expect(putRes.status()).toBe(403)
+      expect((await putRes.json()).error.message).toMatch(/permisos/i)
+    }
   })
 })
 

@@ -9,8 +9,8 @@
  * - PUT /api/nomina/[id] action: 'ANULAR' — revierte el gasto
  * - Validaciones: rango solapado, fechaFin >= fechaInicio
  *
- * NOTA: la API nomina solo permite ADMIN o CONTADOR (no ASISTENTE, a pesar
- * de lo que dice la UI). Por eso los tests usan admin/contador.
+ * #1010: GET permite ADMIN/CONTADOR; crear/pagar/anular liquidaciones solo ADMIN.
+ * Los pagos diarios de Cierre conservan sus permisos propios.
  *
  * Mobile-first.
  */

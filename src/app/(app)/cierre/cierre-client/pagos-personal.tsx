@@ -27,10 +27,11 @@ export function resumenPagosPersonal(data: CierreData | null) {
   }
 }
 
-export function PagosPersonal({ data, fecha, puedePagar, diaCerrado, onPagado, puedeCorregirFecha = false }: {
+export function PagosPersonal({ data, fecha, puedePagar, puedePagarSueldos, diaCerrado, onPagado, puedeCorregirFecha = false }: {
   data: CierreData | null
   fecha: string
   puedePagar: boolean
+  puedePagarSueldos: boolean
   diaCerrado: boolean
   onPagado: () => void
   /** #834: solo un ADMIN puede cambiar el día de caja de un pago ya registrado. */
@@ -74,7 +75,7 @@ export function PagosPersonal({ data, fecha, puedePagar, diaCerrado, onPagado, p
         <ComisionesRepartidores tipo="sellador" fecha={fecha} repartidores={r.selladores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false} />
       )}
       {r.sueldos.length > 0 && (
-        <SueldosQueTocan sueldos={r.sueldos} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} />
+        <SueldosQueTocan sueldos={r.sueldos} puedePagar={puedePagarSueldos} diaCerrado={diaCerrado} onPagado={onPagado} />
       )}
 
       {r.hayComisionPendiente && (
