@@ -1,3 +1,15 @@
+# Estado vigente R3 — 09/12/2026
+
+El PO autorizó «Merge» del PR #1176 ([registro](https://github.com/casasleonj/bambu/issues/896#issuecomment-7539098008)). Antes de fusionar se detectó main avanzado a `5036c5071a8862a60a75b4f8ecb1be308d4c1961` por #1179/#570: abonos de deuda con medio, responsable e ingreso de efectivo a Caja. Se volvió a borrador y se rebasó sin conflictos; se conservan sus reglas y los permisos de la fase aprobada. Producto revalidado: `112ec5af8a4b084a6b62641d782f33699ec6e1ed`, build `C7zYGiwBQp02Ok-Z_50XE`.
+
+Validación nueva: **6.902/6.902 unitarias**, **67/67 integración PostgreSQL** en ocho archivos, **133 E2E aprobadas/4omitidas preexistentes** en siete suites y **6/6 recorridos exploratorios** ADMIN/CONTADOR PC/móvil. Build, TypeScript explícito, lint focal y diff-check exit0. El informe incluye el fallo inicial de espera en un test de venta repetida, reproducido también sobre main limpio, y la repetición completa aprobada sin modificar código, timeouts ni aserciones. No se sustituye evidencia fallida por una afirmación de éxito inicial.
+
+Los escritores de liquidaciones y sueldo solo cambian su guard ADMIN. GET y pagos diarios conservan permisos, descuentos autorizados y el nuevo ingreso de abonos a Caja. No hay migración propia, cambios monetarios históricos ni activación #1130. QA aprobado se limita a permisos; el hallazgo bruto/neto anterior de #569/#1010 sigue pendiente y el issue global no se cierra.
+
+[Evidencia vigente, intentos y límites](../../.qa/pr-1176.md). Se preparó antes de la certificación final del candidato nuevo. Sus resultados CI, merge autorizado y comprobación postmerge se publican en el PR. El verde anterior sobre b1 no certifica esta base.
+
+## Evidencia histórica R2 — base b1b86530
+
 > R2 de certificación: el CI48138046125 detectó dos expectativas antiguas de permisos en roles-permisos/security-fixes. Se actualizaron al 403 aprobado, preservando lectura, inmutabilidad y el bloque ADMIN. Las seis suites locales ampliadas terminaron con98 aprobadas/4 omitidas preexistentes, sin fallos ni retries; tipos/lint exit0. No cambia código de producto. [Detalle y límites de la repetición](../../.qa/pr-1176.md).
 
 # Actualización de certificación — 08/12/2026
