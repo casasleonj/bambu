@@ -25,7 +25,7 @@ const datos = (over: Record<string, unknown> = {}) => ({
 
 function montar(data: CierreData | null, over: Partial<React.ComponentProps<typeof PagosPersonal>> = {}) {
   const onPagado = vi.fn()
-  render(<PagosPersonal data={data} fecha="2026-11-05" puedePagar diaCerrado={false} onPagado={onPagado} {...over} />)
+  render(<PagosPersonal data={data} fecha="2026-11-05" puedePagar puedePagarSueldos diaCerrado={false} onPagado={onPagado} {...over} />)
   return { onPagado }
 }
 
@@ -47,6 +47,17 @@ describe('resumenPagosPersonal', () => {
 })
 
 describe('PagosPersonal', () => {
+  it('#1010 Contador conserva pagar comisión, pero el sueldo queda consultable sin botón ni selector', () => {
+    montar(datos(), { puedePagar: true, puedePagarSueldos: false })
+    expect(screen.getByTestId('pagar-comision-c1')).toBeVisible()
+    expect(screen.getByTestId('sueldo-a1-2026-11-05')).toHaveTextContent('900.000')
+    expect(screen.getByTestId('sueldo-a1-2026-11-05')).toHaveTextContent('Pendiente')
+    expect(screen.queryByTestId('pagar-sueldo-a1')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('sueldo-medio-a1')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Solo un administrador puede registrar el pago de estos sueldos.')).toHaveLength(1)
+    expect(screen.getByTestId('pagos-personal-pendiente')).toHaveTextContent('935.000')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
   const pagoCaja = { id: 'pago-ficticio', trabajadorId: 'c1', nombre: 'Trabajador sintético', monto: 3300,
     metodo: 'EFECTIVO', fechaTrabajo: '2026-11-03', fechaPagoReal: '2026-11-04', registradoAt: '2026-11-05T13:00:00.000Z' }
 
@@ -130,12 +141,12 @@ describe('PagosPersonal', () => {
   })
 
   it('quien no puede pagar ve el estado pero no el botón, y con el día cerrado queda de solo lectura', () => {
-    const { unmount } = render(<PagosPersonal data={datos()} fecha="2026-11-05" puedePagar={false} diaCerrado={false} onPagado={vi.fn()} />)
+    const { unmount } = render(<PagosPersonal data={datos()} fecha="2026-11-05" puedePagar={false} puedePagarSueldos={false} diaCerrado={false} onPagado={vi.fn()} />)
     expect(screen.queryByTestId('pagar-comision-c1')).toBeNull()
     expect(screen.queryByTestId('pagar-sueldo-a1')).toBeNull()
     expect(screen.getByTestId('comisiones-aviso-pendiente')).toHaveTextContent('Un administrador debe pagar')
     unmount()
-    render(<PagosPersonal data={datos()} fecha="2026-11-05" puedePagar diaCerrado onPagado={vi.fn()} />)
+    render(<PagosPersonal data={datos()} fecha="2026-11-05" puedePagar puedePagarSueldos diaCerrado onPagado={vi.fn()} />)
     expect(screen.queryByTestId('pagar-comision-c1')).toBeNull()
     expect(within(screen.getByTestId('pagos-personal')).getByTestId('comisiones-aviso-pendiente')).toHaveTextContent('no salió de la caja de este día')
   })
