@@ -19,6 +19,7 @@
  *   Al menos uno de items u obs debe estar presente.
  */
 
+import { diferenciaFisica } from '@/lib/produccion-conteo'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -40,6 +41,13 @@ import { marcarVersionProduccionCierre } from '@/lib/produccion-cierre-version'
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { netoPrevioDelDia } from '@/lib/produccion-previas'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
+
+/** #630 F4A: el registro cambió desde la versión que la pantalla tenía abierta. */
+class ProduccionConcurrenteError extends Error {
+  constructor(readonly actualizadoEn: Date, readonly producido: { agua: number; hielo: number }) {
+    super('PRODUCCION_CONCURRENTE')
+  }
+}
 
 export async function PUT(
   request: NextRequest,
@@ -100,6 +108,14 @@ export async function PUT(
         }
         if (existing.fecha.getTime() !== fechaLock.getTime()) {
           throw new Error('PRODUCCION_FECHA_CAMBIO_CONCURRENTE')
+        }
+        // #630 F4A: precondición optimista, bajo lock. Se compara el instante (no el texto) para tolerar formatos ISO.
+        if (parsed.data.expectedUpdatedAt !== undefined
+          && new Date(parsed.data.expectedUpdatedAt).getTime() !== existing.updatedAt.getTime()) {
+          throw new ProduccionConcurrenteError(existing.updatedAt, {
+            agua: existing.items.find(i => i.producto === 'PACA_AGUA')?.producido ?? 0,
+            hielo: existing.items.find(i => i.producto === 'PACA_HIELO')?.producido ?? 0,
+          })
         }
 
         // 2. #645: se puede corregir la producción de hoy y de los 30 días anteriores (cierre atrasado), nunca más antigua.
@@ -162,6 +178,8 @@ export async function PUT(
             const target = updatedItems.find(i => i.producto === upd.producto)
             if (!target) continue
             // Aplicar solo campos presentes
+            // #630 F4A: `producido` es el conteo único; A/B solo llegan de clientes anteriores.
+            if (upd.producido !== undefined) { target.conteoA = upd.producido; target.conteoB = upd.producido }
             if (upd.conteoA !== undefined) target.conteoA = upd.conteoA
             if (upd.conteoB !== undefined) target.conteoB = upd.conteoB
             if (upd.stockFinFisico !== undefined) target.stockFinFisico = upd.stockFinFisico
@@ -184,8 +202,8 @@ export async function PUT(
         itemHielo.stockFinEsperado = stockIniHielo + prodHielo - ventas.hieloVendido
         const perdidasAgua = itemAgua.rotas + itemAgua.filtradas + itemAgua.consumoInterno
         const perdidasHielo = itemHielo.rotas + itemHielo.filtradas + itemHielo.consumoInterno
-        itemAgua.diferencia = itemAgua.stockFinEsperado - itemAgua.stockFinFisico - perdidasAgua
-        itemHielo.diferencia = itemHielo.stockFinEsperado - itemHielo.stockFinFisico - perdidasHielo
+        itemAgua.diferencia = diferenciaFisica(itemAgua.stockFinEsperado, itemAgua.stockFinFisico, perdidasAgua)
+        itemHielo.diferencia = diferenciaFisica(itemHielo.stockFinEsperado, itemHielo.stockFinFisico, perdidasHielo)
 
         // #618: inventario de botellones llenos (sin pérdidas): Inicial + Llenados − Vendidos = Esperado vs conteo final.
         // #645: los llenados se digitan; sin dato nuevo se conserva lo registrado.
@@ -256,6 +274,8 @@ export async function PUT(
           where: { id },
           data: {
             obs: obsFinal,
+            // #630 F4A: omitido = no tocar; null = borrar.
+            ...(parsed.data.conteoFinalAlcance !== undefined ? { conteoFinalAlcance: parsed.data.conteoFinalAlcance } : {}),
             comSellTotal: comSell.total,
             // Updates anidados de items
             items: {
@@ -325,6 +345,13 @@ export async function PUT(
 
     if (err.message === 'PRODUCCION_NO_ENCONTRADA') {
       return apiError('Producción no encontrada', 404)
+    }
+    if (error instanceof ProduccionConcurrenteError) {
+      return apiError(
+        'Otra persona modificó este registro mientras lo editabas. Recarga para ver la versión actual antes de guardar.',
+        409,
+        { code: 'PRODUCCION_CONCURRENTE', impacto: { actualizadoEn: error.actualizadoEn.toISOString(), producidoAgua: error.producido.agua, producidoHielo: error.producido.hielo } },
+      )
     }
     if (err.message === 'PRODUCCION_NO_EDITABLE_HISTORICA') {
       return apiError(`Solo se pueden corregir producciones de hoy y de los ${DIAS_MAX_PRODUCCION_ATRASADA} días anteriores`, 400)

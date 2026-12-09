@@ -690,16 +690,38 @@ export const CompraCreateSchema = z.object({
   notas: z.string().optional(),
 });
 
+// #630 F4A: UN solo conteo de unidades buenas por producto (`producido`). `conteoA`/`conteoB` quedan solo para clientes
+// anteriores y colas offline ya encoladas: se aceptan y se promedian como hasta hoy. El stock final físico es OPCIONAL:
+// omitido = «sin dato» (undefined), nunca 0.
+const conteoUnico = {
+  producido: z.coerce.number().int().min(0).optional(),
+  conteoA: z.coerce.number().int().min(0).optional(),
+  conteoB: z.coerce.number().int().min(0).optional(),
+}
+// #630 F4A: hasta cuándo cuenta el conteo final físico. Opcional; ausente = no se declara (nunca se infiere).
+export const ALCANCES_CONTEO_FINAL = ['TURNO', 'DIA'] as const
+const CONTEO_CONTRADICTORIO = 'producido no coincide con conteoA/conteoB'
+
 export const ProduccionItemCreateSchema = z.object({
   producto: z.enum(['PACA_AGUA', 'PACA_HIELO']),
   stockIni: z.coerce.number().int().min(0).default(0),
-  conteoA: z.coerce.number().int().min(0),
-  conteoB: z.coerce.number().int().min(0),
-  stockFinFisico: z.coerce.number().int().min(0).default(0),
+  ...conteoUnico,
+  stockFinFisico: z.coerce.number().int().min(0).optional(),
   filtradas: z.coerce.number().int().min(0).default(0),
   rotas: z.coerce.number().int().min(0).default(0),
   consumoInterno: z.coerce.number().int().min(0).default(0),
-}).strict();
+}).strict().superRefine((i, ctx) => {
+  if (i.producido !== undefined) {
+    if ((i.conteoA !== undefined && i.conteoA !== i.producido) || (i.conteoB !== undefined && i.conteoB !== i.producido)) {
+      ctx.addIssue({ code: 'custom', message: CONTEO_CONTRADICTORIO, path: ['producido'] })
+    }
+  } else if (i.conteoA === undefined || i.conteoB === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'Falta el conteo (producido)', path: ['producido'] })
+  }
+}).transform((i) => {
+  const producido = i.producido ?? Math.round(((i.conteoA ?? 0) + (i.conteoB ?? 0)) / 2)
+  return { ...i, producido, conteoA: i.conteoA ?? producido, conteoB: i.conteoB ?? producido }
+});
 
 export const ProduccionCreateSchema = z.object({
   // NOTA: la fecha la determina el servidor (medianoche Bogotá del día actual).
@@ -713,6 +735,7 @@ export const ProduccionCreateSchema = z.object({
   botellonesLlenados: z.coerce.number().int().min(0).default(0),
   // #618: conteo final de botellones llenos (sin él se asume que cuadra, para clientes anteriores).
   stockFinBotellones: z.coerce.number().int().min(0).optional(),
+  conteoFinalAlcance: z.enum(ALCANCES_CONTEO_FINAL).optional(),
   // Items: exactamente 2 (PACA_AGUA, PACA_HIELO). El server completa el
   // resto (producido, stockIni, ventas, stockFinEsperado, diferencia).
   items: z.array(ProduccionItemCreateSchema).length(2),
@@ -736,15 +759,25 @@ export const ProduccionCreateSchema = z.object({
  */
 export const ProduccionItemUpdateSchema = z.object({
   producto: z.enum(['PACA_AGUA', 'PACA_HIELO']),
-  conteoA: z.coerce.number().int().min(0).optional(),
-  conteoB: z.coerce.number().int().min(0).optional(),
-  stockFinFisico: z.coerce.number().int().min(0).optional(),
+  ...conteoUnico,
+  // null = borrar el conteo físico (vuelve a «sin dato»); omitido = no tocar.
+  stockFinFisico: z.coerce.number().int().min(0).nullable().optional(),
   filtradas: z.coerce.number().int().min(0).optional(),
   rotas: z.coerce.number().int().min(0).optional(),
   consumoInterno: z.coerce.number().int().min(0).optional(),
-}).strict();
+}).strict().superRefine((i, ctx) => {
+  if (i.producido !== undefined && ((i.conteoA !== undefined && i.conteoA !== i.producido) || (i.conteoB !== undefined && i.conteoB !== i.producido))) {
+    ctx.addIssue({ code: 'custom', message: CONTEO_CONTRADICTORIO, path: ['producido'] })
+  }
+});
 
 export const ProduccionUpdateSchema = z.object({
+  // #630 F4A: versión (`updatedAt`) del registro que la pantalla tiene abierta. Si otra persona lo cambió después,
+  // el servidor responde 409 PRODUCCION_CONCURRENTE en lugar de pisar el cambio. Opcional: un cliente anterior no
+  // lo envía y se mantiene el comportamiento previo (último en guardar gana).
+  expectedUpdatedAt: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'expectedUpdatedAt inválido').optional(),
+  // null = borrar el alcance; omitido = no tocar.
+  conteoFinalAlcance: z.enum(ALCANCES_CONTEO_FINAL).nullable().optional(),
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
   // #740: inicial del día que la pantalla cree vigente. El servidor lo contrasta y pide revisión si cambió.
   // Opcional: un cliente anterior no lo envía y se mantiene el comportamiento previo.
@@ -760,8 +793,8 @@ export const ProduccionUpdateSchema = z.object({
   // El cliente puede pasar obs='' explícitamente para "borrar" la observación.
   // Si no se envía obs, no se modifica.
 }).strict().refine(
-  (data) => data.items !== undefined || data.obs !== undefined || data.botellonesLlenados !== undefined || data.stockFinBotellones !== undefined,
-  { message: 'Debe enviar al menos un campo (items, obs, botellonesLlenados o stockFinBotellones)' },
+  (data) => data.items !== undefined || data.obs !== undefined || data.botellonesLlenados !== undefined || data.stockFinBotellones !== undefined || data.conteoFinalAlcance !== undefined,
+  { message: 'Debe enviar al menos un campo (items, obs, botellonesLlenados, stockFinBotellones o conteoFinalAlcance)' },
 ).refine(
   (data) => {
     if (!data.items) return true

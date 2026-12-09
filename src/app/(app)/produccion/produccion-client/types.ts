@@ -68,7 +68,8 @@ export interface ProduccionItem {
   stockIni: number
   ventas: number
   stockFinEsperado: number
-  stockFinFisico: number
+  /** #630 F4A: null = «sin dato» (no se contó). No es 0. */
+  stockFinFisico: number | null
   diferencia: number
   filtradas: number
   rotas: number
@@ -82,6 +83,10 @@ export interface ProduccionRegistro {
   trabajadorId: string
   trabajador: { id: string; nombre: string }
   obs: string | null
+  /** #630 F4A: versión del registro (precondición de la edición) y alcance del conteo final. */
+  updatedAt: string
+  conteoFinalAlcance: 'TURNO' | 'DIA' | null
+  comSellTotal?: number | string | null
   items: ProduccionItem[]
 }
 

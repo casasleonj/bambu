@@ -17,6 +17,7 @@ export type ProduccionComparable = {
   turno: string
   fecha: Date
   obs: string | null
+  conteoFinalAlcance?: string | null
   items: ItemComparable[]
 }
 
@@ -26,7 +27,8 @@ export function huellaCreacionProduccion(entrada: Entrada, fecha: Date): string 
     producto: i.producto,
     conteoA: i.conteoA,
     conteoB: i.conteoB,
-    stockFinFisico: i.stockFinFisico,
+    // null = «sin dato»; distinto de un 0 contado expresamente.
+    stockFinFisico: i.stockFinFisico ?? null,
     filtradas: i.filtradas,
     rotas: i.rotas,
     consumoInterno: i.consumoInterno,
@@ -39,6 +41,8 @@ export function huellaCreacionProduccion(entrada: Entrada, fecha: Date): string 
     botellonesLlenados: entrada.botellonesLlenados,
     // null conserva diferencia entre no haber contado y contar expresamente.
     stockFinBotellones: entrada.stockFinBotellones ?? null,
+    // Solo si se envió: así la huella de un envío anterior a F4A (sin este campo) no cambia.
+    ...(entrada.conteoFinalAlcance !== undefined ? { conteoFinalAlcance: entrada.conteoFinalAlcance } : {}),
     items,
   })
   return createHash('sha256').update(contenido).digest('hex')
@@ -53,6 +57,7 @@ export function coincideProduccionPersistida(
   if (original.fecha.getTime() !== fecha.getTime()) return false
   if (original.trabajadorId !== entrada.trabajadorId || original.turno !== entrada.turno) return false
   if ((original.obs ?? '') !== (entrada.obs?.trim() ?? '')) return false
+  if ((original.conteoFinalAlcance ?? null) !== (entrada.conteoFinalAlcance ?? null)) return false
 
   for (const nuevo of entrada.items) {
     const viejo = original.items.find(i => i.producto === nuevo.producto)
@@ -60,7 +65,7 @@ export function coincideProduccionPersistida(
     if (
       viejo.conteoA !== nuevo.conteoA ||
       viejo.conteoB !== nuevo.conteoB ||
-      viejo.stockFinFisico !== nuevo.stockFinFisico ||
+      (viejo.stockFinFisico ?? null) !== (nuevo.stockFinFisico ?? null) ||
       viejo.filtradas !== nuevo.filtradas ||
       viejo.rotas !== nuevo.rotas ||
       viejo.consumoInterno !== nuevo.consumoInterno

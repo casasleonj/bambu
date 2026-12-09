@@ -43,7 +43,7 @@ describe('ProduccionDelCierre (#645)', () => {
     expect(screen.getByText(/Vendidos ese día: 3/)).toBeInTheDocument()
   })
 
-  it('guardar manda la fecha del cierre, una cifra por producto como conteo A = B, pérdidas y botellones llenados', async () => {
+  it('guardar manda la fecha del cierre, una cifra por producto (producido), pérdidas y botellones llenados', async () => {
     const p = montar({ fecha: '2026-11-09', esperadoPrevio: { agua: 15, hielo: 3, botellon: 20 } })
     await screen.findByRole('option', { name: 'Carlos Pérez' })
     fireEvent.change(screen.getByLabelText(/Sellador/), { target: { value: 's1' } })
@@ -59,8 +59,11 @@ describe('ProduccionDelCierre (#645)', () => {
     const cuerpo = JSON.parse(init.body)
     expect(cuerpo).toMatchObject({ trabajadorId: 's1', turno: 'JORNADA', fecha: '2026-11-09', botellonesLlenados: 8, stockFinBotellones: 28 })
     expect(cuerpo.offlineId).toMatch(/^[0-9a-f-]{36}$/)
-    expect(cuerpo.items[0]).toMatchObject({ producto: 'PACA_AGUA', conteoA: 60, conteoB: 60, stockFinFisico: 73, rotas: 2, filtradas: 0, consumoInterno: 0 })
-    expect(cuerpo.items[1]).toMatchObject({ producto: 'PACA_HIELO', conteoA: 30, conteoB: 30, stockFinFisico: 33 })
+    expect(cuerpo.items[0]).toMatchObject({ producto: 'PACA_AGUA', producido: 60, stockFinFisico: 73, rotas: 2, filtradas: 0, consumoInterno: 0 })
+    expect(cuerpo.items[1]).toMatchObject({ producto: 'PACA_HIELO', producido: 30, stockFinFisico: 33 })
+    expect(cuerpo.items[0]).not.toHaveProperty('conteoA')
+    // #630 F4A: en Cierre el conteo final es el del día.
+    expect(cuerpo.conteoFinalAlcance).toBe('DIA')
   })
 
   it('una diferencia obliga a explicar la causa antes de guardar', async () => {

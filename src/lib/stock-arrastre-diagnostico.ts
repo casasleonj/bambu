@@ -15,7 +15,7 @@ export interface ObservacionProduccion extends ProduccionPrevia {
   id: string
   fecha: Date
   registradaEn: Date
-  items: (ProduccionPrevia['items'][number] & { stockFinFisico: number })[]
+  items: (ProduccionPrevia['items'][number] & { stockFinFisico: number | null })[]
 }
 
 export interface DatosArrastre {
