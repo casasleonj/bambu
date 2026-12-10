@@ -11,6 +11,8 @@
  * verbatim sin protección de framework — la allowlist es obligatoria.
  */
 
+import { isShortMapsUrl } from './parse-google-maps-link'
+
 const MAX_REDIRECTS = 5
 const FETCH_TIMEOUT_MS = 8000
 
@@ -26,7 +28,9 @@ export const ALLOWED_SHORT_HOSTS = new Set([
 export function isAllowedMapsHost(url: string): boolean {
   try {
     const u = new URL(url)
-    return ALLOWED_SHORT_HOSTS.has(u.hostname.toLowerCase())
+    return (u.protocol === 'https:' || u.protocol === 'http:')
+      && !u.username && !u.password && !u.port
+      && ALLOWED_SHORT_HOSTS.has(u.hostname.toLowerCase())
   } catch {
     return false
   }
@@ -40,55 +44,56 @@ interface FetchRedirectResult {
 async function fetchRedirect(
   url: string,
   method: 'HEAD' | 'GET',
+  signal: AbortSignal,
 ): Promise<FetchRedirectResult | null> {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
-
   try {
     const res = await fetch(url, {
       method,
       redirect: 'manual',
-      signal: controller.signal,
+      signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; BambuBot/1.0)',
       },
     })
-    return { status: res.status, location: res.headers.get('location') }
+    const result = { status: res.status, location: res.headers.get('location') }
+    void res.body?.cancel().catch(() => {})
+    return result
   } catch {
     return null
-  } finally {
-    clearTimeout(timeout)
+
   }
 }
 
-async function expandUrl(url: string, redirectsLeft = MAX_REDIRECTS): Promise<string | null> {
-  if (redirectsLeft <= 0) return null
-
-  // HEAD primero para no descargar el body; si no devuelve redirect,
-  // probamos GET (algunos servidores no soportan HEAD bien).
-  let result = await fetchRedirect(url, 'HEAD')
-  if (!result) {
-    result = await fetchRedirect(url, 'GET')
-  }
-  if (!result) return null
-
-  if (result.status >= 300 && result.status < 400) {
-    const location = result.location
-    if (!location) return null
-    const nextUrl = new URL(location, url).toString()
-    if (!isAllowedMapsHost(nextUrl)) return null
-    return expandUrl(nextUrl, redirectsLeft - 1)
-  }
-
-  return url
+function redirectLocation(result: FetchRedirectResult | null): string | null {
+  return result && result.status >= 300 && result.status < 400 ? result.location : null
 }
 
-/**
- * Resuelve una short URL de Google Maps a su URL final (larga).
- * Devuelve `null` si no se puede expandir (red excede tope, host no
- * permitido, timeout, error de red).
- */
-export async function expandShortMapsUrl(url: string): Promise<string | null> {
+/** Resuelve sólo redirecciones HTTP de hosts de Maps permitidos. */
+export async function expandShortMapsUrl(input: string): Promise<string | null> {
+  let url = input.trim()
   if (!isAllowedMapsHost(url)) return null
-  return expandUrl(url)
+
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)
+  for (let hops = 0; hops <= MAX_REDIRECTS && !signal.aborted; hops++) {
+    let result = await fetchRedirect(url, 'HEAD', signal)
+    let location = redirectLocation(result)
+    // Algunos enlaces cortos devuelven 200/405 a HEAD y sólo redirigen con GET.
+    // Una respuesta sin Location no demuestra que ya llegamos al destino.
+    if (!location && (isShortMapsUrl(url) || !result || result.status === 405 || result.status === 501)) {
+      result = await fetchRedirect(url, 'GET', signal)
+      location = redirectLocation(result)
+    }
+    if (!location) {
+      return result && result.status >= 200 && result.status < 300 && !isShortMapsUrl(url) ? url : null
+    }
+    if (hops === MAX_REDIRECTS) return null
+    try {
+      const nextUrl = new URL(location, url).toString()
+      if (!isAllowedMapsHost(nextUrl)) return null
+      url = nextUrl
+    } catch {
+      return null
+    }
+  }
+  return null
 }

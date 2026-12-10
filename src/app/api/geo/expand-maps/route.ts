@@ -6,7 +6,7 @@ import { isAllowedMapsHost, expandShortMapsUrl } from '@/lib/geo/expand-short-ma
 import { z } from 'zod'
 
 const BodySchema = z.object({
-  url: z.string().url(),
+  url: z.string().trim().url(),
 })
 
 export async function POST(request: NextRequest) {
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     const expanded = await expandShortMapsUrl(url)
     if (!expanded) {
       return apiError('No se pudo expandir el link', 422, {
-        formErrors: ['No se pudo resolver el link acortado. Probá con el link largo de Google Maps.'],
+        formErrors: ['No se pudo comprobar este enlace de Google Maps. Intenta pegar de nuevo el pin que te enviaron.'],
       })
     }
 

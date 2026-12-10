@@ -60,10 +60,27 @@ describe('CoordsPreview', () => {
 
     const { getByTestId } = render(<CoordsPreview url="https://maps.app.goo.gl/short" />)
 
+    expect(getByTestId('coords-preview-short-loading')).toHaveTextContent('Comprobando')
     expect(fetch).not.toHaveBeenCalled()
     await act(async () => { vi.advanceTimersByTime(500) })
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(getByTestId('coords-preview-short-ok')).toHaveTextContent('1.000000'))
+  })
+
+  it('olvida el pin anterior al pegar otro enlace corto', async () => {
+    isShortMapsUrl.mockReturnValue(true)
+    fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, coords: { lat: 1, lng: 2 } }),
+    })
+    const { getByTestId, queryByTestId, rerender } = render(<CoordsPreview url="https://maps.app.goo.gl/one" />)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(getByTestId('coords-preview-short-ok')).toBeInTheDocument()
+    rerender(<CoordsPreview url="  https://maps.app.goo.gl/two  " />)
+    expect(getByTestId('coords-preview-short-loading')).toBeInTheDocument()
+    expect(queryByTestId('coords-preview-short-ok')).not.toBeInTheDocument()
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ url: 'https://maps.app.goo.gl/two' })
   })
 
   it('resetea cuando el link cambia a no-corto', () => {
