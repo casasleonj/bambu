@@ -85,7 +85,7 @@ describe('CoordsPreview', () => {
 
   it('resetea cuando el link cambia a no-corto', () => {
     isShortMapsUrl.mockReturnValueOnce(true).mockReturnValue(false)
-    parseGoogleMapsLink.mockReturnValueOnce(null).mockReturnValue({ lat: 4.65, lng: -74.05, source: 'query' })
+    parseGoogleMapsLink.mockReturnValue({ lat: 4.65, lng: -74.05, source: 'query' })
     const { rerender, queryByTestId } = render(<CoordsPreview url="https://maps.app.goo.gl/short" />)
     rerender(<CoordsPreview url="https://maps.google.com/?q=4.65,-74.05" />)
     expect(queryByTestId('coords-preview-short')).not.toBeInTheDocument()
