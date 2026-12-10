@@ -13,7 +13,7 @@ Base: `main` @ `0ed4e39`. Investigación R1+R2 ×3 hecha por Claude (sin Codex, 
 1. Dejar igual: descartada, mantiene la contradicción.
 2. Sacar de «Por cobrar» las facturas con exigible $0: descartada. Oculta justo la señal que permitió detectar el incidente; el conteo de pestaña viene de `groupBy` por estado guardado y filtrarlo rompería lista/pestaña/PDF a la vez.
 3. **Recomendada:** mantenerlas visibles; rótulo factual «Sin entrega registrada» (gris, no «Sin pagar»/verde), aviso con cantidades pedidas/entregadas; hero y suma cuentan «con deuda» (exigible>0) y muestran aparte «sin entrega registrada: N». Una sola función pura en `src/lib/resumen-facturas.ts` (REUSE/XMOD) que consumen pantalla, PDF y WhatsApp.
-- Criterio de clasificación: factura EMITIDA/PARCIAL, no anulada, `debe==0` y `saldo contractual>0`. El rótulo dice «registrada», no «no entregada»: no afirma un hecho físico.
+- Criterio de clasificación (corregido tras revisión del PO): factura EMITIDA/PARCIAL, no anulada, `debe==0`, `saldo contractual>0` **y ninguna entrega registrada** (Σ `cantEntrega`=0, pedido no ENTREGADO, sin `entregasExigibles`). Si existe cualquier entrega registrada (obsequio, anticipo que cubre lo entregado) el rótulo NO aparece: sería falso. Prueba negativa obligatoria. El rótulo dice «registrada», no «no entregada»: no afirma un hecho físico.
 
 ## Refutación / adversariales
 - Entrega parcial: exigible>0 → cuenta como deuda; pendientes siguen en el detalle. Anticipo sin entrega (PARCIAL con exigible 0): cae en «sin entrega registrada», correcto.
