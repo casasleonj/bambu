@@ -131,6 +131,11 @@ export interface CierreData {
 
   // Gastos
   totalGastos: number
+  gastosCajaCalculados?: number
+  gastosEfectivo?: number
+  gastosDigitales?: number
+  gastosSinMedio?: number
+  gastosSinMedioOperativos?: number
   gastosPorCategoria: GastoCategoria[]
 
   // Embarques
