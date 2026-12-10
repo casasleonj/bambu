@@ -24,6 +24,17 @@ import type { FiadoStatus } from '@/modules/pedidos/domain/types'
 import type { Cliente, Tier } from './types'
 import { fetchClienteDetailFresh } from '@/lib/cliente-detail-cache'
 import { tramosDelCanal } from '@/lib/precios-rangos'
+import {
+  encontrarViolacionesPrecioMinimo,
+  type ItemParaMinimo,
+  type OrigenPrecio,
+  type VioladorPrecioMinimo,
+} from '@/modules/pedidos/domain/services/precio-minimo.service'
+
+/** #1180: el origen llega como `string` desde el resolver; solo los valores conocidos entran a la regla de mínimo. */
+function esOrigenPrecio(valor: string | undefined): valor is OrigenPrecio {
+  return valor === 'manual' || valor === 'cliente' || valor === 'volumen' || valor === 'base'
+}
 
 // ==================== TYPES ====================
 
@@ -74,6 +85,7 @@ export interface PedidoFormUnifiedProps {
   puedeAutorizarRegalos?: boolean
   /** #1057: ¿puede poner precios a mano? (se lee de la base; el servidor lo vuelve a exigir). */
   puedeModificarPrecios?: boolean
+  puedeAutorizarPrecioBajoMinimo?: boolean
   contexto: 'PUNTO' | 'DOMICILIO'
   clientes: Cliente[]
   onSubmit: (data: PedidoUnifiedData) => void | Promise<boolean>
@@ -169,7 +181,7 @@ function mapLegacyCodigoToProdId(legacyCodigo: string): string | undefined {
 
 // ==================== COMPONENTE ====================
 
-export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
+export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
   const [canal, setCanal] = useState<'PUNTO' | 'DOMICILIO'>(contexto)
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [regalos, setRegalos] = useState<Record<string, number>>({})
@@ -863,12 +875,48 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
     setSubmitting(false)
   }
 
+  // #1180: precio bajo el mínimo del tramo, misma regla que el Nuevo Pedido V2. El mínimo solo
+  // llega a quien puede ver productos; sin tabla cargada o sin precio no se evalúa (el servidor valida igual).
+  const violacionesMinimo: VioladorPrecioMinimo[] = (() => {
+    if (Object.keys(tablaPrecios).length === 0) return []
+    const lineas: ItemParaMinimo[] = []
+    for (const prodId of productosActuales) {
+      const codigo = PRODUCTO_INFO[prodId].codigo
+      const cantidad = cantidades[prodId] || 0
+      const precio = getPrecio(codigo)
+      const origen = preciosOrigen[codigo]
+      if (cantidad <= 0 || precio <= 0 || !esOrigenPrecio(origen)) continue
+      lineas.push({ codigo, cantidad, precio, origen })
+    }
+    return encontrarViolacionesPrecioMinimo(lineas, canal, tablaPrecios, puedeAutorizarPrecioBajoMinimo && puedeModificarPrecios)
+  })()
+  const alertasPrecioMinimo: Record<string, string> = {}
+  for (const v of violacionesMinimo) {
+    const prodId = productosActuales.find(p => PRODUCTO_INFO[p].codigo === v.codigo)
+    if (!prodId) continue
+    alertasPrecioMinimo[prodId] = `Mínimo para ${v.canal === 'DOMICILIO' ? 'domicilio' : 'punto'}: $${v.minimo.toLocaleString('es-CO')} por unidad. Sube el precio para guardar.`
+  }
+  const primeraViolacion = violacionesMinimo[0]
+  const nombrePrimeraViolacion = primeraViolacion
+    ? (Object.values(PRODUCTO_INFO).find(p => p.codigo === primeraViolacion.codigo)?.nombre ?? primeraViolacion.codigo)
+    : null
+
   // ==================== RENDER ====================
 
   return (
     <form onSubmit={handleSubmit} className="lg:grid lg:grid-cols-[1fr_360px] lg:gap-6 h-full">
       {/* COLUMNA IZQUIERDA */}
       <div className="space-y-4 overflow-y-auto lg:max-h-[calc(90vh-2rem)] pr-1">
+        {/* #1180: aviso arriba del formulario, para que no se pierda al final ni desaparezca solo */}
+        {violacionesMinimo.length > 0 && (
+          <div role="alert" data-testid="aviso-precio-minimo" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 flex gap-2">
+            <span aria-hidden="true">⚠️</span>
+            <span>
+              <strong>No se puede guardar:</strong>{' '}
+              {violacionesMinimo.length === 1 ? '1 precio está' : `${violacionesMinimo.length} precios están`} por debajo del mínimo. Corrige el precio para guardar el pedido.
+            </span>
+          </div>
+        )}
         {/* Edición: el canal comercial es histórico e inmutable (ADR-PEDIDO-ORIGEN-CANAL-001).
             Ofrecer el toggle aquí prometía un cambio que el servidor no guarda. */}
         {pedidoInicial?.id && (
@@ -986,6 +1034,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           onCantidadChange={handleCantidadChange}
           onPrecioManualChange={setPrecioManual}
           onConfirmarPrecioBajo={(codigo) => setPrecioBajoConfirmado(prev => ({ ...prev, [codigo]: true }))}
+          alertasPrecioMinimo={alertasPrecioMinimo}
         />
 
         {/* #836 F2b: programar entrega (cerrado por defecto) */}
@@ -1128,12 +1177,19 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           </div>
         )}
 
+        {/* #1180: motivo del bloqueo junto al botón, en lugar de solo un aviso que desaparece */}
+        {nombrePrimeraViolacion && (
+          <p data-testid="motivo-bloqueo-precio-minimo" className="text-center text-sm font-medium text-red-700">
+            Corrige el precio de {nombrePrimeraViolacion} para guardar.
+          </p>
+        )}
+
         {/* Botón Submit */}
         <button
           type="button"
           onClick={() => handleSubmit()}
           data-testid="submit-pedido"
-          disabled={submitting || preciosLoading || !Number.isFinite(total) || total <= 0 || (fiadosStatus?.nivel === 'limite' && saldoPendiente > 0)}
+          disabled={submitting || preciosLoading || !Number.isFinite(total) || total <= 0 || (fiadosStatus?.nivel === 'limite' && saldoPendiente > 0) || violacionesMinimo.length > 0}
           className={`w-full py-3 rounded-xl text-white font-bold text-lg shadow-lg transition ${
             canal === 'PUNTO'
               ? 'bg-green-600 hover:bg-green-700'

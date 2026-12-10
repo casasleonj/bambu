@@ -11,7 +11,7 @@
  * server-side /api/geo/expand-maps para resolverlos de forma segura.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   parseGoogleMapsLink,
   isShortMapsUrl,
@@ -23,113 +23,84 @@ interface CoordsPreviewProps {
 }
 
 type ExpandedState =
-  | { coords: ParsedCoords | null; loading: boolean; error?: string }
-  | null
+  | { status: 'loading' }
+  | { status: 'done'; coords: ParsedCoords | null; error?: string }
 
 const DEBOUNCE_MS = 500
 
-export function CoordsPreview({ url }: CoordsPreviewProps) {
-  const [expanded, setExpanded] = useState<ExpandedState>(null)
-  const [expandedUrl, setExpandedUrl] = useState<string | null>(null)
-  const [fetchUrl, setFetchUrl] = useState<string | null>(null)
+function ShortCoordsPreview({ url }: { url: string }) {
+  const [expanded, setExpanded] = useState<ExpandedState>({ status: 'loading' })
 
-  // Render-time synchronization: reset cuando el link deja de ser corto
-  // o desaparece. Este es el patrón documentado de React para ajustar estado
-  // derivado de props sin necesitar un effect.
-  const [prevUrl, setPrevUrl] = useState(url)
-  if (url !== prevUrl) {
-    setPrevUrl(url)
-    if (!url || !url.trim() || !isShortMapsUrl(url)) {
-      setExpanded(null)
-      setExpandedUrl(null)
-      setFetchUrl(null)
-    }
-  }
-
-  // Render-time loading: cuando el URL debounced cambia a un link corto
-  // válido, mostramos el estado de carga sin necesitar setState en el body
-  // del effect.
-  if (fetchUrl && fetchUrl !== expandedUrl) {
-    setExpandedUrl(fetchUrl)
-    setExpanded({ coords: null, loading: true })
-  }
-
-  const immediateResult = useMemo(() => {
-    if (!url || !url.trim()) return null
-    return parseGoogleMapsLink(url)
-  }, [url])
-
-  // Debounce: solo resolvemos links cortos después de que el usuario deje de
-  // escribir. En 2G/3G rural esto evita una tormenta de requests por tecla.
   useEffect(() => {
-    if (!url || !url.trim() || !isShortMapsUrl(url)) return
+    const controller = new AbortController()
     const timeout = setTimeout(() => {
-      setFetchUrl(url)
+      fetch('/api/geo/expand-maps', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+        signal: controller.signal,
+      })
+        .then(async response => {
+          const data = await response.json().catch(() => ({}))
+          if (controller.signal.aborted) return
+          if (!response.ok) {
+            setExpanded({
+              status: 'done',
+              coords: null,
+              error: response.status === 401
+                ? 'Tu sesión expiró. Vuelve a iniciar sesión para comprobar el enlace.'
+                : data.error?.formErrors?.[0] || 'No se pudo comprobar el enlace por ahora.',
+            })
+            return
+          }
+          setExpanded({ status: 'done', coords: data.coords || null })
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setExpanded({ status: 'done', coords: null, error: 'No se pudo comprobar el enlace. Revisa tu conexión.' })
+          }
+        })
     }, DEBOUNCE_MS)
-    return () => clearTimeout(timeout)
+    return () => {
+      clearTimeout(timeout)
+      controller.abort()
+    }
   }, [url])
 
-  // Fetch de la expansión server-side.
-  useEffect(() => {
-    if (!fetchUrl || !isShortMapsUrl(fetchUrl)) return
-    let cancelled = false
-    fetch('/api/geo/expand-maps', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: fetchUrl }),
-    })
-      .then(async r => {
-        const data = await r.json().catch(() => ({}))
-        if (cancelled) return
-        if (!r.ok) {
-          setExpanded({
-            coords: null,
-            loading: false,
-            error: data.error?.formErrors?.[0] || data.error?.message || 'No se pudo expandir el link',
-          })
-          return
-        }
-        setExpanded({ coords: data.coords || null, loading: false })
-      })
-      .catch(() => {
-        if (!cancelled) setExpanded({ coords: null, loading: false, error: 'Error de red' })
-      })
-
-    return () => { cancelled = true }
-  }, [fetchUrl])
-
-  if (!url || !url.trim()) return null
-
-  // Short URLs — resolver via API.
-  if (isShortMapsUrl(url)) {
-    if (expanded?.loading) {
-      return (
-        <div className="mt-1.5 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-1.5 flex items-center gap-2" data-testid="coords-preview-short-loading">
-          <span className="inline-block w-3 h-3 border-2 border-blue-300 border-t-blue-600 rounded-full animate-spin" />
-          Resolviendo link acortado…
-        </div>
-      )
-    }
-
-    if (expanded?.coords) {
-      return (
-        <div className="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1.5 flex items-center gap-1.5" data-testid="coords-preview-short-ok">
-          <span>📍</span>
-          <span>
-            <span className="font-medium">Detectado:</span>{' '}
-            {expanded.coords.lat.toFixed(6)}, {expanded.coords.lng.toFixed(6)}
-          </span>
-        </div>
-      )
-    }
-
+  if (expanded.status === 'loading') {
     return (
-      <div className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5" data-testid="coords-preview-short">
-        <span className="font-medium">⚠️ Link acortado.</span>{' '}
-        {expanded?.error || 'No se pudo resolver. Abrí Google Maps → toca Compartir → Copiar enlace y pegá ese link largo.'}
+      <div className="mt-1.5 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-1.5 flex items-center gap-2" data-testid="coords-preview-short-loading" role="status">
+        <span className="inline-block w-3 h-3 border-2 border-blue-300 border-t-blue-600 rounded-full animate-spin" />
+        Comprobando enlace de Google Maps…
       </div>
     )
   }
+
+  if (expanded.coords) {
+    return (
+      <div className="mt-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-1.5 flex items-center gap-1.5" data-testid="coords-preview-short-ok">
+        <span>📍</span>
+        <span>
+          <span className="font-medium">Detectado:</span>{' '}
+          {expanded.coords.lat.toFixed(6)}, {expanded.coords.lng.toFixed(6)}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5" data-testid="coords-preview-short">
+      <span className="font-medium">⚠️ Link acortado.</span>{' '}
+      {expanded.error || 'El enlace no devolvió un pin verificable. Pide que te envíen el pin exacto por WhatsApp.'}
+    </div>
+  )
+}
+
+export function CoordsPreview({ url }: CoordsPreviewProps) {
+  const trimmed = url?.trim()
+  if (!trimmed) return null
+  if (isShortMapsUrl(trimmed)) return <ShortCoordsPreview key={trimmed} url={trimmed} />
+  const immediateResult = parseGoogleMapsLink(trimmed)
 
   // Link reconocido con coords.
   if (immediateResult) {

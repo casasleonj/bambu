@@ -100,6 +100,41 @@ describe('#1057 · permiso para modificar precios (rutas reales)', () => {
     })
   })
 
+  it('exige ADMIN con permiso vigente para cruzar el mínimo en alta y edición', async () => {
+    const agua = await db.producto.findUniqueOrThrow({ where: { codigo: 'PACA_AGUA' } })
+    const tramos = await db.precioVolumen.findMany({
+      where: { productoId: agua.id, activo: true },
+      select: { id: true, precioMinimo: true },
+    })
+    expect(tramos.length).toBeGreaterThan(0)
+    await db.precioVolumen.updateMany({ where: { id: { in: tramos.map(t => t.id) } }, data: { precioMinimo: 2500 } })
+    const linea = (precioManual: number) => ({ producto: 'PACA_AGUA', cantidad: 5, precioManual })
+    try {
+      const alta = await pedidoDe(admin, [linea(2300)])
+      expect(alta.status).toBe(201)
+      const { pedido } = await alta.json() as { pedido: { id: string } }
+      const cambio = await editar(req(`pedidos/${pedido.id}`, { items: [linea(2250)] }, 'PUT'), ctx(pedido.id))
+      expect(cambio.status).toBe(200)
+      const fila = await db.pedidoItem.findFirstOrThrow({ where: { pedidoId: pedido.id } })
+      expect({ precio: Number(fila.precio), autorizado: fila.autorizadoPorAdmin, por: fila.autorizadoPorId })
+        .toEqual({ precio: 2250, autorizado: true, por: admin.id })
+
+      // Con permiso ordinario se puede escribir, pero no cruzar el umbral sin rol ADMIN.
+      await db.user.update({ where: { id: asistente.id }, data: { puedeModificarPrecios: true } })
+      const sinRol = await pedidoDe(asistente, [linea(2300)])
+      expect(sinRol.status).toBe(422)
+      expect(JSON.stringify(await sinRol.json())).toContain('PRECIO_BAJO_MINIMO')
+
+      await db.user.update({ where: { id: admin.id }, data: { puedeModificarPrecios: false } })
+      const revocado = await pedidoDe(admin, [linea(2300)])
+      expect(revocado.status).toBe(403)
+    } finally {
+      await db.user.update({ where: { id: admin.id }, data: { puedeModificarPrecios: true } })
+      await db.user.update({ where: { id: asistente.id }, data: { puedeModificarPrecios: false } })
+      await Promise.all(tramos.map(t => db.precioVolumen.update({ where: { id: t.id }, data: { precioMinimo: t.precioMinimo } })))
+    }
+  })
+
   describe('corregir el precio de una línea', () => {
     it('exige el rol ADMIN Y el permiso, y revocarlo surte efecto en la siguiente petición', async () => {
       const creado = await pedidoDe(admin, [{ producto: 'PACA_AGUA', cantidad: 4 }])

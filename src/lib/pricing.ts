@@ -284,6 +284,7 @@ export async function validarPreciosMinimos(
   resueltos: PrecioResuelto[],
   canal: Canal,
   db?: PrismaClient | Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>,
+  permiteManualValido = false,
 ): Promise<VioladorPrecioMinimo[]> {
   const codigos = resueltos.filter(r => r.cantidad > 0 && r.origen !== 'cliente').map(r => r.codigo)
   if (codigos.length === 0) return []
@@ -292,5 +293,6 @@ export async function validarPreciosMinimos(
     resueltos.map(r => ({ codigo: r.codigo, cantidad: r.cantidad, precio: r.precio, origen: r.origen })),
     canal,
     tiersByCode,
+    permiteManualValido,
   )
 }

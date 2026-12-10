@@ -45,7 +45,7 @@ describe('encontrarViolacionesPrecioMinimo', () => {
     expect(encontrarViolacionesPrecioMinimo([item({ cantidad: 2, precio: 2300 })], 'DOMICILIO', tiers)).toEqual([])
   })
 
-  it('bloquea un precio manual por debajo del mínimo, aunque lo haya puesto quien tiene permiso', () => {
+  it('bloquea un precio manual por debajo del mínimo sin excepción de administrador', () => {
     const v = encontrarViolacionesPrecioMinimo(
       [item({ cantidad: 2, precio: 2000, origen: 'manual' })],
       'PUNTO',
@@ -53,6 +53,17 @@ describe('encontrarViolacionesPrecioMinimo', () => {
     )
     expect(v).toHaveLength(1)
     expect(v[0]?.minimo).toBe(2100)
+  })
+
+  it('exime solo el precio manual válido cuando el administrador está autorizado', () => {
+    const lineas = [
+      item({ cantidad: 2, precio: 2000, origen: 'manual' }),
+      item({ cantidad: 2, precio: 2000, origen: 'volumen' }),
+      item({ cantidad: 2, precio: 0, origen: 'manual' }),
+    ]
+    const resultado = encontrarViolacionesPrecioMinimo(lineas, 'PUNTO', tiers, true)
+    expect(resultado.map(v => v.precio)).toEqual([2000, 0])
+    expect(encontrarViolacionesPrecioMinimo([lineas[0]], 'DOMICILIO', tiers, true)).toEqual([])
   })
 
   it('no bloquea un precio especial de cliente (negociado)', () => {

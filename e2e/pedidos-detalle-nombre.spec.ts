@@ -43,5 +43,51 @@ test.describe('Pedidos - detalle muestra nombre', () => {
     // Wait a bit for the lazy detail fetch to complete and ensure name does not disappear
     await page.waitForTimeout(800)
     await expect(heading).toBeVisible({ timeout: 5000 })
+    const ficha = heading.getByRole('link', { name: `Detalle Nombre ${unique}` })
+    await expect(ficha).toHaveAttribute('href', `/clientes?openCliente=${clienteId}`)
+    await ficha.click()
+    await expect(page).toHaveURL(/\/clientes\?openCliente=/)
+    await expect(page.getByRole('heading', { name: `Detalle Nombre ${unique}` })).toBeVisible({ timeout: 15000 })
   })
+
+  test('el nombre de la tienda abre ese negocio, no solo su titular', async ({ page }) => {
+    await loginAs(page, 'admin')
+    const unique = Date.now()
+    const nombre = 'Tienda Detalle ' + unique
+    const ubicacion = 'https://maps.app.goo.gl/example'
+    const cliente = await createCliente(page, { nombre: 'Titular ' + unique })
+    const clienteId = cliente.cliente?.id || cliente.data?.id
+    expect(clienteId).toBeTruthy()
+    const negocioRes = await apiPost(page, '/api/negocios', { clienteId, nombre, direccion: 'Calle 10 #10-10', linkUbicacion: ubicacion })
+    expect(negocioRes.ok()).toBeTruthy()
+    const negocio = (await negocioRes.json()).negocio
+    expect(negocio.id).toBeTruthy()
+    const pedidoRes = await apiPost(page, '/api/pedidos', {
+      clienteId,
+      negocioId: negocio.id,
+      canal: 'DOMICILIO',
+      origen: 'PEDIDO',
+      items: [{ producto: 'PACA_AGUA', cantidad: 2 }],
+    })
+    expect(pedidoRes.ok()).toBeTruthy()
+    const body = await pedidoRes.json()
+    const pedidoId = (body.pedido ?? body.data?.pedido ?? body.data)?.id
+    expect(pedidoId).toBeTruthy()
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (value: string) => sessionStorage.setItem('e2e-ubicacion-copiada', value) },
+      })
+    })
+    await goto(page, '/pedidos/' + pedidoId)
+    const copiar = page.getByTestId('pedido-copiar-ubicacion')
+    await expect(copiar).toHaveAccessibleName('Copiar enlace de ubicación')
+    await copiar.click()
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('e2e-ubicacion-copiada'))).toBe(ubicacion)
+    const ficha = page.getByTestId('pedido-detalle').getByRole('link', { name: nombre })
+    await expect(ficha).toHaveAttribute('href', '/clientes?openCliente=' + clienteId + '&openNegocio=' + negocio.id, { timeout: 15000 })
+    await ficha.click()
+    await expect(page.getByRole('heading', { name: nombre, exact: true })).toBeVisible({ timeout: 15000 })
+  })
+
 })

@@ -5,7 +5,7 @@ import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedi
 import { Prisma } from '@prisma/client'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
-import { hayPrecioManual, hayCambioDePrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
+import { hayPrecioManual, hayCambioDePrecioManual, leerPermisoPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { PedidoUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
 import { ROLES } from '@/lib/constants'
@@ -20,6 +20,7 @@ import { PedidoId } from '@/modules/pedidos/domain/value-objects/PedidoId'
 import { PedidoDTOMapper } from '@/modules/pedidos/application/dto/PedidoDTOMapper'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { mapsLinkParaCompartirPedido } from '@/lib/geo/pedido-coords'
 import { clasificarCamposPut } from '@/lib/pedido-put-contrato'
 import { resolverTramoVolumen, type TramoConfig } from '@/lib/tramo-volumen'
 import {
@@ -250,9 +251,20 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       overrideDireccion: dto.direccionEntrega,
       overrideBarrio: dto.barrioEntrega,
     })
+    const destinoGuardado = pickDireccionTexto({ cliente, negocio })
+    const normalizar = (value: string | null | undefined) => (value ?? '').trim().toLowerCase()
+    const ubicacionEntregaUrl = mapsLinkParaCompartirPedido({
+      pedido: { lat: dto.entregaLat, lng: dto.entregaLng },
+      cliente,
+      negocio,
+      destinoDistintoSinPin:
+        normalizar(direccionEfectiva.direccion) !== normalizar(destinoGuardado.direccion)
+        || normalizar(direccionEfectiva.barrio) !== normalizar(destinoGuardado.barrio),
+    })
     return apiSuccess({
       pedido: {
         ...dto,
+        ubicacionEntregaUrl,
         exigible,
         items: itemsConAutorizacion,
         nombreCli: dto.clienteId === 'CONSUMIDOR_FINAL' ? 'Consumidor Final' : (cliente?.nombre || 'Desconocido'),
@@ -339,6 +351,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     // #1057: poner o cambiar un precio a mano exige el permiso; reenviar el que el pedido ya tiene no.
     let productosAutorizar: string[] = []
+    let puedeAutorizarPrecioBajoMinimo = false
     if (hayPrecioManual(parsed.data.items)) {
       const { prisma } = await import('@/lib/prisma')
       const actuales = await prisma.pedidoItem.findMany({ where: { pedidoId: id }, select: { producto: true, precio: true, precioOrigen: true } })
@@ -346,7 +359,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         parsed.data.items,
         actuales.map((a) => ({ producto: a.producto, precio: Number(a.precio), precioOrigen: a.precioOrigen })),
       )
-      if (hayCambio && !(await usuarioPuedeModificarPrecios(getUserFromSession(authResult).id))) return respuestaSinPermisoPrecio()
+      const actor = getUserFromSession(authResult)
+      const permisoPrecio = (hayCambio || actor.role === ROLES.ADMIN) ? await leerPermisoPrecios(actor.id) : null
+      puedeAutorizarPrecioBajoMinimo = permisoPrecio?.excepcionMinimo === true
+      if (hayCambio && !permisoPrecio?.manual) return respuestaSinPermisoPrecio()
       // quien tiene el permiso fija el precio: esa línea queda marcada como autorizada
       if (hayCambio) productosAutorizar = (parsed.data.items ?? []).filter((i) => typeof i.precioManual === 'number' && i.precioManual > 0).map((i) => i.producto)
     }
@@ -373,6 +389,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       entregaLng: parsed.data.entregaLng,
       usuarioId: getUserFromSession(authResult).id,
       usuarioRol: getUserFromSession(authResult).role,
+      puedeAutorizarPrecioBajoMinimo,
       // La auditoría (incluido casoId) la hace el use case DENTRO de la
       // transacción del lock — una sola fila, todas las ramas, rollback
       // atómico. Ya no se audita post-commit acá (F3, review PR #147).

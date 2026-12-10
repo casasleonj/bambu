@@ -38,6 +38,8 @@ export interface PedidoItemEditorProps {
   onCantidadRegaloChange?: (prodId: string, value: string) => void
   /** prefijo de los `data-testid` de cada control (`<prefix>-inc-<codigo>`, etc.). */
   testIdPrefix?: string
+  /** #1180: aviso de precio bajo el mínimo del tramo, por `prodId`. Solo se muestra cuando existe. */
+  alertasPrecioMinimo?: Record<string, string>
 }
 
 /**
@@ -79,6 +81,7 @@ export function PedidoItemEditor({
   canal,
   onCantidadRegaloChange,
   testIdPrefix = 'item',
+  alertasPrecioMinimo = {},
 }: PedidoItemEditorProps) {
   return (
     <div className="bg-white border rounded-xl p-4">
@@ -87,9 +90,10 @@ export function PedidoItemEditor({
         {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioManual, precioOrigen, tiers, precioBajoConfirmado }) => {
           const info = PRODUCTO_INFO[prodId]
           const Icon = getProductoIconConfig(info.codigo).Icon
+          const alertaMinimo = alertasPrecioMinimo[prodId]
 
           return (
-            <div key={prodId} className="border rounded-lg p-3 bg-gray-50">
+            <div key={prodId} className={`border rounded-lg p-3 bg-gray-50 ${alertaMinimo ? 'border-red-400 ring-2 ring-red-100' : ''}`}>
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
                   <Icon size={24} />
@@ -171,6 +175,11 @@ export function PedidoItemEditor({
                     Confirmar
                   </button>
                 </div>
+              )}
+              {alertaMinimo && (
+                <p role="alert" data-testid={`${testIdPrefix}-alerta-minimo-${info.codigo}`} className="mt-1.5 text-[11px] font-medium text-red-700">
+                  {alertaMinimo}
+                </p>
               )}
               {(cant > 0 || cantidadRegalo > 0) && puedeAutorizarRegalos && onCantidadRegaloChange && (
                 <details className="mt-2 text-xs">

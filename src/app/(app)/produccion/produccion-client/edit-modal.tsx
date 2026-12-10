@@ -1,5 +1,6 @@
 'use client'
 
+import { DIAS_MAX_PRODUCCION_ATRASADA } from '@/lib/produccion-fecha'
 import { useState, useMemo } from 'react'
 import { Modal } from '@/components/modal'
 import { toast } from 'sonner'
@@ -222,7 +223,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
     <Modal open={open} onClose={onClose} title={`Editar producción — ${registro?.trabajador.nombre} (${registro ? (TURNO_LABEL[registro.turno] ?? registro.turno) : ''})`}>
       <div className="space-y-6 max-h-[80vh] overflow-y-auto p-1">
         <p className="text-sm text-gray-500">
-          Se puede corregir la producción de hoy y de los 7 días anteriores mientras el día no esté cerrado. El sistema recalculará automáticamente las diferencias y comisiones.
+          Se puede corregir la producción de hoy y de los {DIAS_MAX_PRODUCCION_ATRASADA} días anteriores mientras el día no esté cerrado. El sistema recalculará automáticamente las diferencias y comisiones.
         </p>
 
         {avisoInicial && (
