@@ -331,7 +331,7 @@ export async function POST(request: NextRequest) {
         // (sin Nequi, transferencias ni demás pagos digitales), no con el neto total.
         const efectivoEsperado = calcularEfectivoEsperado({
           baseDia: parsed.data.baseDia, efectivoPagos: efectivo, cobroCarteraEfectivo: resumen.cobroCarteraEfectivo, abonosDeudaEfectivo: resumen.abonosDeudaEfectivo,
-          totalGastos: gastosTotal, comisiones: comisiones.total, salariosEfectivo,
+          totalGastos: gastosTotal, gastosCajaCalculados: resumen.gastosCajaCalculados, comisiones: comisiones.total, salariosEfectivo,
         })
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
         // #1183: lo que el Reporte Jefes necesita y el resumen no guarda: los conteos confirmados y las ventas
