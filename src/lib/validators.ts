@@ -665,10 +665,14 @@ export const MetodoPagoGastoSchema = z.enum(MEDIOS_GASTO, { message: 'Selecciona
 
 export const GastoCreateSchema = z.object({
   metodoPago: MetodoPagoGastoSchema,
+  altaId: z.string().uuid().optional(),
   // #973: clave canónica de categorías operativas; NÓMINA conserva rechazo 422 en la API.
   categoria: z.string().refine(categoriaGastoValida, 'Categoría inválida').transform(normalizarCategoriaGasto),
   descripcion: z.string().min(1).max(200),
-  monto: z.coerce.number().positive(),
+  monto: z.coerce.number().positive().max(99_999_999.99).refine(
+    value => Math.abs(value * 100 - Math.round(value * 100)) < 0.000001,
+    'El monto acepta máximo dos decimales.',
+  ),
   responsable: z.string().max(100).optional(),
   notas: z.string().max(500).optional(),
   fecha: z.string().refine(fechaGastoValida, 'Fecha inválida: use YYYY-MM-DD o ISO con zona horaria').optional(),
@@ -844,6 +848,8 @@ export const CierreCreateSchema = z.object({
     .optional(),
   // Client only sends data the server CANNOT calculate:
   baseDia: z.coerce.number().min(0),
+  // #755: expectativa del arqueo confirmado; el servidor sigue calculando el valor real.
+  efectivoEsperadoConfirmado: z.number().finite().optional(),
   // #740: el inicial del día que la pantalla cree vigente. El servidor lo contrasta con el que
   // recalcula dentro de la transacción y, si difiere, pide revisión (409) en vez de guardarlo.
   // Opcional a propósito: un cliente anterior no lo envía y conserva el comportamiento previo.
