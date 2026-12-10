@@ -54,10 +54,11 @@ test.describe('Pedidos - detalle muestra nombre', () => {
     await loginAs(page, 'admin')
     const unique = Date.now()
     const nombre = 'Tienda Detalle ' + unique
+    const ubicacion = 'https://maps.app.goo.gl/example'
     const cliente = await createCliente(page, { nombre: 'Titular ' + unique })
     const clienteId = cliente.cliente?.id || cliente.data?.id
     expect(clienteId).toBeTruthy()
-    const negocioRes = await apiPost(page, '/api/negocios', { clienteId, nombre, direccion: 'Calle 10 #10-10' })
+    const negocioRes = await apiPost(page, '/api/negocios', { clienteId, nombre, direccion: 'Calle 10 #10-10', linkUbicacion: ubicacion })
     expect(negocioRes.ok()).toBeTruthy()
     const negocio = (await negocioRes.json()).negocio
     expect(negocio.id).toBeTruthy()
@@ -72,7 +73,17 @@ test.describe('Pedidos - detalle muestra nombre', () => {
     const body = await pedidoRes.json()
     const pedidoId = (body.pedido ?? body.data?.pedido ?? body.data)?.id
     expect(pedidoId).toBeTruthy()
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (value: string) => sessionStorage.setItem('e2e-ubicacion-copiada', value) },
+      })
+    })
     await goto(page, '/pedidos/' + pedidoId)
+    const copiar = page.getByTestId('pedido-copiar-ubicacion')
+    await expect(copiar).toHaveAccessibleName('Copiar enlace de ubicación')
+    await copiar.click()
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('e2e-ubicacion-copiada'))).toBe(ubicacion)
     const ficha = page.getByTestId('pedido-detalle').getByRole('link', { name: nombre })
     await expect(ficha).toHaveAttribute('href', '/clientes?openCliente=' + clienteId + '&openNegocio=' + negocio.id, { timeout: 15000 })
     await ficha.click()

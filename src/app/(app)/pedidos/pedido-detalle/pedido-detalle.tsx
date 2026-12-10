@@ -9,6 +9,7 @@ import { cierreV2Enabled } from '@/lib/flags'
 import { canReadFacturas, isRouteAllowed } from '@/lib/permissions'
 import type { Role } from '@/lib/constants'
 import Link from 'next/link'
+import { toast } from 'sonner'
 import { useState } from 'react'
 import { formatCurrency } from '@/lib/utils'
 import { importesEntregaPedido } from '@/lib/valor-entregado-pedido'
@@ -114,6 +115,16 @@ export function PedidoDetalle({
     && diaBogota(pedido.entregadoAt ?? pedido.fecha) === diaBogota(new Date().toISOString())
   const pct = porcentajePagado(total, pagado)
   const links = linksContacto(pedido)
+  const mapaPedido = pedido.ubicacionEntregaUrl || links.mapa
+  async function copiarUbicacion() {
+    if (!pedido.ubicacionEntregaUrl) return
+    try {
+      await navigator.clipboard.writeText(pedido.ubicacionEntregaUrl)
+      toast.success('Enlace de ubicación copiado')
+    } catch {
+      toast.error('No se pudo copiar el enlace. Prueba desde el navegador.')
+    }
+  }
   const acciones = accionesDetalle(pedido.estadoEntrega, pedido.embarqueResumen?.estado, { gestionAdmin })
   const busy = updatingId === pedido.id
   const pasos = lineaDeTiempo(pedido)
@@ -173,11 +184,22 @@ export function PedidoDetalle({
           {pedido.telefonoCli && <p className="text-sm text-gray-500">{pedido.telefonoCli}</p>}
           {direccion && <p className="text-sm text-gray-500">{direccion}</p>}
           {pedido.horaPreferida && <p className="text-xs text-gray-400">Hora preferida: {pedido.horaPreferida}</p>}
-          {(links.llamar || links.whatsapp || links.mapa) && (
+          {(links.llamar || links.whatsapp || mapaPedido) && (
             <div className="mt-2 flex gap-2 flex-wrap" data-testid="detalle-contacto">
               {links.llamar && <a href={links.llamar} className="min-h-[36px] inline-flex items-center px-3 rounded-full border border-gray-300 text-xs font-medium text-gray-700">📞 Llamar</a>}
               {links.whatsapp && <a href={links.whatsapp} target="_blank" rel="noopener noreferrer" className="min-h-[36px] inline-flex items-center px-3 rounded-full border border-gray-300 text-xs font-medium text-gray-700">💬 WhatsApp</a>}
-              {links.mapa && <a href={links.mapa} target="_blank" rel="noopener noreferrer" className="min-h-[36px] inline-flex items-center px-3 rounded-full border border-gray-300 text-xs font-medium text-gray-700">📍 Cómo llegar</a>}
+              {mapaPedido && <a href={mapaPedido} target="_blank" rel="noopener noreferrer" className="min-h-[36px] inline-flex items-center px-3 rounded-full border border-gray-300 text-xs font-medium text-gray-700">📍 Cómo llegar</a>}
+              {pedido.ubicacionEntregaUrl && (
+                <button type="button" onClick={copiarUbicacion}
+                  aria-label="Copiar enlace de ubicación" title="Copiar enlace de ubicación"
+                  data-testid="pedido-copiar-ubicacion"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-gray-300 text-blue-700 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-500">
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="8" y="8" width="12" height="12" rx="2" />
+                    <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+                  </svg>
+                </button>
+              )}
             </div>
           )}
         </div>

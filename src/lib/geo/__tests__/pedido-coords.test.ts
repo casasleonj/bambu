@@ -3,7 +3,7 @@
 // Resolución: negocio con coords válidas → negocio; si no → cliente.
 
 import { describe, it, expect } from 'vitest'
-import { mapsLinkDeCoords, pickCoords } from '../pedido-coords'
+import { mapsLinkDeCoords, mapsLinkParaCompartirPedido, pickCoords } from '../pedido-coords'
 
 describe('pickCoords', () => {
   it('negocio gana cuando tiene coords válidas', () => {
@@ -85,5 +85,27 @@ describe('mapsLinkDeCoords', () => {
     expect(mapsLinkDeCoords(null, -74)).toBeNull()
     expect(mapsLinkDeCoords(NaN, 1)).toBeNull()
     expect(mapsLinkDeCoords(undefined, undefined)).toBeNull()
+  })
+})
+
+
+describe('mapsLinkParaCompartirPedido', () => {
+  const sinPin = { lat: null, lng: null }
+  const tienda = { ...sinPin, linkUbicacion: 'https://maps.app.goo.gl/example' }
+  it('prioriza el pin del pedido incluso si la tienda ya tiene enlace', () => {
+    expect(mapsLinkParaCompartirPedido({ pedido: { lat: 10.03, lng: -73.24 }, negocio: tienda }))
+      .toBe('https://www.google.com/maps/search/?api=1&query=10.030000,-73.240000')
+  })
+  it('copia el enlace corto de la tienda cuando no hay pin propio', () => {
+    expect(mapsLinkParaCompartirPedido({ pedido: sinPin, negocio: tienda })).toBe(tienda.linkUbicacion)
+  })
+  it('no copia el pin del titular para una tienda sin ubicación', () => {
+    expect(mapsLinkParaCompartirPedido({ pedido: sinPin, negocio: sinPin, cliente: tienda })).toBeNull()
+  })
+  it('no copia un pin ajeno a un destino distinto indicado por texto', () => {
+    expect(mapsLinkParaCompartirPedido({ pedido: sinPin, cliente: tienda, destinoDistintoSinPin: true })).toBeNull()
+  })
+  it('no acepta enlaces ajenos a Maps', () => {
+    expect(mapsLinkParaCompartirPedido({ pedido: sinPin, cliente: { ...sinPin, linkUbicacion: 'https://example.com/maps' } })).toBeNull()
   })
 })

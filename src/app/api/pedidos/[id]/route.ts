@@ -20,6 +20,7 @@ import { PedidoId } from '@/modules/pedidos/domain/value-objects/PedidoId'
 import { PedidoDTOMapper } from '@/modules/pedidos/application/dto/PedidoDTOMapper'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { mapsLinkParaCompartirPedido } from '@/lib/geo/pedido-coords'
 import { clasificarCamposPut } from '@/lib/pedido-put-contrato'
 import { resolverTramoVolumen, type TramoConfig } from '@/lib/tramo-volumen'
 import {
@@ -250,9 +251,20 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       overrideDireccion: dto.direccionEntrega,
       overrideBarrio: dto.barrioEntrega,
     })
+    const destinoGuardado = pickDireccionTexto({ cliente, negocio })
+    const normalizar = (value: string | null | undefined) => (value ?? '').trim().toLowerCase()
+    const ubicacionEntregaUrl = mapsLinkParaCompartirPedido({
+      pedido: { lat: dto.entregaLat, lng: dto.entregaLng },
+      cliente,
+      negocio,
+      destinoDistintoSinPin:
+        normalizar(direccionEfectiva.direccion) !== normalizar(destinoGuardado.direccion)
+        || normalizar(direccionEfectiva.barrio) !== normalizar(destinoGuardado.barrio),
+    })
     return apiSuccess({
       pedido: {
         ...dto,
+        ubicacionEntregaUrl,
         exigible,
         items: itemsConAutorizacion,
         nombreCli: dto.clienteId === 'CONSUMIDOR_FINAL' ? 'Consumidor Final' : (cliente?.nombre || 'Desconocido'),
