@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maqueta #1185 · Sin entrega registrada (datos sintéticos)</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#f3f4f6;color:#111}
+h2{font-size:15px;margin:24px 0 8px}.nota{font-size:12px;color:#555;margin:0 0 8px}
+.wrap{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+.marco{background:#fff;border:1px solid #d1d5db;border-radius:12px;padding:16px}
+.desk{width:760px}.mov{width:390px}
+.hero{border:1px solid #e5e7eb;border-radius:16px;padding:16px;margin-bottom:12px}
+.hero small{font-size:11px;font-weight:700;color:#4b5563;text-transform:uppercase}
+.hero .m{font-size:40px;font-weight:800;color:#b91c1c}
+.dl{display:flex;gap:24px;flex-wrap:wrap;margin-top:8px}.dl b{display:block;font-size:22px}
+.tabs{display:flex;gap:8px;margin:8px 0}.tab{padding:6px 12px;border-radius:999px;background:#e5e7eb;font-size:13px}.tab.on{background:#1d4ed8;color:#fff}
+.card{border:1px solid #e5e7eb;border-left:6px solid #2563eb;border-radius:10px;padding:10px 14px;margin:8px 0;display:grid;grid-template-columns:1fr auto auto;gap:8px 16px;align-items:center}
+.card.sin{border-left-color:#6b7280;background:#f9fafb}
+.badge{padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600}.b1{background:#dbeafe;color:#1e3a8a}.b2{background:#e5e7eb;color:#374151}
+.debe{color:#b91c1c;font-weight:800}.cero{color:#4b5563;font-weight:800}
+.aviso{grid-column:1/-1;background:#fef3c7;color:#78350f;border-radius:8px;padding:6px 10px;font-size:12px}
+.mov .card{grid-template-columns:1fr auto}
+.sk{background:linear-gradient(90deg,#e5e7eb,#f3f4f6,#e5e7eb);border-radius:8px;height:56px;margin:8px 0}
+.err{background:#fee2e2;color:#7f1d1d;border-radius:8px;padding:12px;font-size:13px}
+.suma{border-top:2px solid #1f2937;padding-top:8px;margin-top:8px;display:flex;justify-content:space-between;font-size:14px}
+.ant{opacity:.55;text-decoration:line-through}
+</style></head><body>
+<h1 style="font-size:18px">#1185 · «Sin entrega registrada» en Facturas → Por cobrar <span style="font-weight:400;color:#6b7280">(PROPUESTA, pendiente de aprobación del PO · datos sintéticos)</span></h1>
+<p class="nota">Cambia solo rótulo, tono y conteos. No cambia la regla de deuda exigible (#840), no cambia pagos, inventario ni caja. Pantalla de solo lectura: no hay botón que confirme; se muestran carga y error.</p>
+
+<h2>A · Estado normal · escritorio y móvil</h2>
+<div class="wrap">
+<div class="marco desk"><b>Escritorio</b>
+ <div class="hero"><small>Saldo que se debe</small><div class="m">$184.000</div>
+  <div class="dl"><div><small>Facturas con deuda</small><b>3</b></div><div><small>Sin entrega registrada</small><b>1</b></div><div><small>La más antigua</small><b>02 nov 2026</b></div></div></div>
+ <div class="tabs"><span class="tab on">Por cobrar (4)</span><span class="tab">Pagadas</span><span class="tab">Anuladas</span><span class="tab">Todas</span></div>
+ <div class="card"><div><b>F-0101</b> <small>02 nov</small></div><span class="badge b1">Sin pagar</span><div>Debe<br><span class="debe">$92.000</span></div></div>
+ <div class="card"><div><b>F-0102</b> <small>09 nov</small></div><span class="badge b1">Sin pagar</span><div>Debe<br><span class="debe">$46.000</span></div></div>
+ <div class="card"><div><b>F-0103</b> <small>16 nov</small></div><span class="badge b1">Sin pagar</span><div>Debe<br><span class="debe">$46.000</span></div></div>
+ <div class="card sin"><div><b>F-0104</b> <small>23 nov</small></div><span class="badge b2">Sin entrega registrada</span><div>Debe<br><span class="cero">$0</span></div>
+  <div class="aviso">⚠ 20 pacas pedidas, 0 entregadas en el sistema. Si ya se entregaron, regístralo desde el pedido: entonces se sumarán $46.000.</div></div>
+ <div class="suma"><span>Suma de las 3 con deuda <small>(+1 sin entrega registrada)</small></span><strong style="color:#b91c1c">$184.000</strong></div>
+</div>
+<div class="marco mov"><b>Móvil 390×844</b>
+ <div class="hero"><small>Saldo que se debe</small><div class="m" style="font-size:34px">$184.000</div>
+  <div class="dl"><div><small>Con deuda</small><b>3</b></div><div><small>Sin entrega reg.</small><b>1</b></div></div></div>
+ <div class="tabs"><span class="tab on">Por cobrar (4)</span><span class="tab">Pagadas</span></div>
+ <div class="card"><div><b>F-0103</b> <small>16 nov</small><br><span class="badge b1">Sin pagar</span></div><div>Debe<br><span class="debe">$46.000</span></div></div>
+ <div class="card sin"><div><b>F-0104</b> <small>23 nov</small><br><span class="badge b2">Sin entrega registrada</span></div><div>Debe<br><span class="cero">$0</span></div>
+  <div class="aviso">⚠ 20 pacas pedidas, 0 entregadas en el sistema.</div></div>
+</div></div>
+
+<h2>B · Antes (hoy) vs después, misma factura</h2>
+<div class="wrap"><div class="marco" style="width:380px"><b>Antes</b><div class="card"><div><b>F-0104</b></div><span class="badge b1">Sin pagar</span><div>Debe<br><span class="cero" style="color:#15803d">$0</span></div></div><p class="nota">Parece «sin pagar» y a la vez «al día» (verde). Se cuenta como «por cobrar» en el contador y la suma.</p></div>
+<div class="marco" style="width:380px"><b>Después</b><div class="card sin"><div><b>F-0104</b></div><span class="badge b2">Sin entrega registrada</span><div>Debe<br><span class="cero">$0</span></div></div><p class="nota">Gris neutro, rótulo factual y aviso. Sigue visible en la lista.</p></div></div>
+
+<h2>C · Carga y error</h2>
+<div class="wrap"><div class="marco" style="width:380px"><b>Cargando</b><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
+<div class="marco" style="width:380px"><b>Error</b><div class="err">No se pudo cargar el resumen. <u>Reintentar</u></div></div></div>
+<p class="nota">Confirmación: no aplica (la pantalla no ejecuta acciones). El PDF y el mensaje de WhatsApp usan los mismos conteos y el mismo rótulo.</p>
+</body></html>

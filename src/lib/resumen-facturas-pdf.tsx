@@ -12,6 +12,8 @@ export interface ResumenPdfFactura {
   montoPagado: number
   /** Lo que se debe ahora (exigible: lo entregado menos lo pagado). */
   debe: number
+  /** #1185: el sistema no tiene ninguna entrega registrada; no suma deuda hasta que se registre. */
+  sinEntrega?: boolean
   items: ItemFacturaResumen[]
   pendientes: PendienteEntregaResumen[]
   pendienteMonto: number
@@ -89,7 +91,7 @@ function FacturaBloque({ f }: { f: ResumenPdfFactura }) {
           {'Total '}
           <Text style={{ fontFamily: 'Helvetica-Bold' }}>{dinero(f.total)}</Text>
           {'  ·  Debe '}
-          <Text style={{ fontFamily: 'Helvetica-Bold', color: f.debe > 0 ? c.rojo : c.verde }}>{dinero(f.debe)}</Text>
+          <Text style={{ fontFamily: 'Helvetica-Bold', color: f.debe > 0 ? c.rojo : f.sinEntrega ? c.gris : c.verde }}>{dinero(f.debe)}</Text>
         </Text>
       </View>
       <View style={{ marginTop: 4 }}>
@@ -110,7 +112,12 @@ function FacturaBloque({ f }: { f: ResumenPdfFactura }) {
           </View>
         )}
       </View>
-      {f.pendientes.length > 0 && (
+      {f.sinEntrega && (
+        <Text style={{ fontSize: 8.5, color: '#92400e', marginTop: 3 }}>
+          {`Pedido: ${f.pendientes.map((p) => `${p.cantidad} × ${p.etiqueta}`).join(', ')}; 0 entregadas en el sistema. Si ya se entregaron, se sumarán ${dinero(f.pendienteMonto)} al registrar la entrega.`}
+        </Text>
+      )}
+      {f.pendientes.length > 0 && !f.sinEntrega && (
         <Text style={{ fontSize: 8.5, color: '#92400e', marginTop: 3 }}>
           {`Falta entregar: ${f.pendientes.map((p) => `${p.cantidad} × ${p.etiqueta}`).join(', ')}. Su valor (${dinero(f.pendienteMonto)}) aún no se cobra: solo se debe lo entregado.`}
         </Text>
