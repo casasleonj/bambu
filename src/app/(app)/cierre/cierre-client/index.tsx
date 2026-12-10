@@ -202,7 +202,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #601: el conteo de billetes y monedas se compara con el efectivo que debe haber, no con el neto total.
   const calcularEfectivoEsperado = useCallback(() => efectivoEsperadoDelCierre({
     baseDia, efectivoPagos: data?.efectivo ?? 0, cobroCarteraEfectivo: data?.cobroCarteraEfectivo, abonosDeudaEfectivo: data?.abonosDeudaEfectivo,
-    totalGastos: data?.totalGastos ?? 0, comisiones, salarios,
+    totalGastos: data?.totalGastos ?? 0, gastosCajaCalculados: data?.gastosCajaCalculados, comisiones, salarios,
   }), [data, baseDia, comisiones, salarios])
 
   const efectivoEsperado = calcularEfectivoEsperado()
@@ -660,7 +660,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #688: con la base ingresada, la ficha dice de dónde viene (y avisa si cambió); sin base, se exige ingresarla.
   const debeHaberCon = (b: number) => efectivoEsperadoDelCierre({
     baseDia: b, efectivoPagos: data?.efectivo ?? 0, cobroCarteraEfectivo: data?.cobroCarteraEfectivo, abonosDeudaEfectivo: data?.abonosDeudaEfectivo,
-    totalGastos: data?.totalGastos ?? 0, comisiones, salarios,
+    totalGastos: data?.totalGastos ?? 0, gastosCajaCalculados: data?.gastosCajaCalculados, comisiones, salarios,
   })
   const pieBase = base.estado === 'ingresada' ? (
     <>
@@ -743,7 +743,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         <div className="mb-4">
           <CierreEfectivoEsperado
             baseDia={baseDia} sinBase={sinBase} pie={pieBase} efectivoPagos={data.efectivo ?? 0} cobroCarteraEfectivo={data.cobroCarteraEfectivo ?? 0} abonosDeudaEfectivo={data.abonosDeudaEfectivo ?? 0}
-            totalGastos={data.totalGastos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
+            totalGastos={data.totalGastos} gastosCajaCalculados={data.gastosCajaCalculados} gastosSinMedioOperativos={data.gastosSinMedioOperativos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
             pagosDigitalesSinConfirmar={data.cobroPorConfirmarHoy}
             efectivoEnReparto={data.efectivoEnReparto}
           />
