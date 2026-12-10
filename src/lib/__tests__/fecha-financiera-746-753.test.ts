@@ -41,11 +41,11 @@ describe('#753 parseo de fechas efectivas de gastos sin ambigüedad UTC', () => 
   it.each(['', '2026-02-30', '2026-13-01', '2026-11-09T23:00:00', '2026/11/09', '2026-11-09T25:00:00-05:00', '2026-11-09T23:00:00+14:30'])(
     'rechaza una fecha ambigua o imposible: %s', (fecha) => {
       expect(parseFechaGasto(fecha)).toBeNull()
-      expect(GastoCreateSchema.safeParse({ categoria: 'OTRO', descripcion: 'Ensayo', monto: 100, fecha }).success).toBe(false)
+      expect(GastoCreateSchema.safeParse({ categoria: 'OTRO', descripcion: 'Ensayo', monto: 100, metodoPago: 'EFECTIVO', fecha }).success).toBe(false)
     },
   )
 
   it('preserva compatibilidad: fecha opcional sigue aceptada', () => {
-    expect(GastoCreateSchema.safeParse({ categoria: 'OTRO', descripcion: 'Ensayo', monto: 100 }).success).toBe(true)
+    expect(GastoCreateSchema.safeParse({ categoria: 'OTRO', descripcion: 'Ensayo', monto: 100, metodoPago: 'EFECTIVO' }).success).toBe(true)
   })
 })
