@@ -29,3 +29,11 @@ Unit de la función pura (exigible 0 / 20 entregadas sin pago = $46.000 / parcia
 
 ## Aprobaciones pendientes
 Maqueta `docs/agentes/maquetas/1185-sin-entrega-registrada/` (escritorio + móvil, carga y error; confirmación no aplica por ser solo lectura), rótulo exacto y opción 3.
+
+## Adenda · verificación de solo lectura en BD (10-12-2026, sin identificadores)
+- HECHO: de los 4 pedidos del caso, 3 están ENTREGADOS con exigible registrado (suma $184.000). El 4.º (20 pedidas, 0 entregadas) está PENDIENTE, **programado para entrega el 10-12 ~12:00 (Bogotá)**, sin repartidor ni embarque, sin ningún cambio desde que se creó.
+- HECHO: el pedido que el PO citó como «el del caso» **sí tiene entrega registrada** (20/20, registrada en ~0,5 s tras el toque, 1 `EntregaExigible`). No es el pedido pendiente: el pendiente es otro, creado ~4 h antes de abrir el issue.
+- HECHO: en 35 días, mediana de latencia entre el toque de entrega y el registro = 0,1 s; solo 3 de ~1.100 exigibles se registraron con >10 min de retraso. La sincronización lenta NO es sistémica.
+- HECHO: 11 pedidos ENTREGADOS en 35 días no tienen fila `EntregaExigible`; `calcularExigibleVigente` (`entregas-exigibles.ts:109`) usa el saldo cuando `estadoEntrega=ENTREGADO`, por lo que su deuda sí se cuenta. No hay deuda perdida por esa vía.
+- No existen tablas de auditoría/sync en BD; no hay forma de reconstruir si hubo un intento de entrega fallido para el pedido pendiente.
+- CONCLUSIÓN: no se halló un defecto profundo. Explicación más simple y compatible: la entrega física se hizo antes de lo programado (o por fuera de la app) y aún no se registró. Pendiente confirmar con el PO qué pedido/factura vio.
