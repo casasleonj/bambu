@@ -3,6 +3,7 @@ import { categoriaGastoValida, normalizarCategoriaGasto } from '@/lib/gastos-cat
 import { UnitPrice, MAX_UNIT_PRICE } from '@/shared/domain/unit-price'
 import { cantidadesRegaloValidas } from '@/shared/domain/cantidades-regalo'
 import { z } from "zod";
+import { MEDIOS_GASTO } from '@/lib/gastos-medios'
 import { fechaGastoValida } from '@/lib/fecha-gasto'
 import { validarPlanPago } from '@/lib/sueldos-fijos'
 import { importeFiadoSchema, metodoFiadoSchema, sumarCobroFiado } from './fiados-cobro'
@@ -660,7 +661,10 @@ export const AbonoCreateSchema = z.object({
   offlineId: z.string().optional(),
 });
 
+export const MetodoPagoGastoSchema = z.enum(MEDIOS_GASTO, { message: 'Selecciona el método de pago del gasto' })
+
 export const GastoCreateSchema = z.object({
+  metodoPago: MetodoPagoGastoSchema,
   // #973: clave canónica de categorías operativas; NÓMINA conserva rechazo 422 en la API.
   categoria: z.string().refine(categoriaGastoValida, 'Categoría inválida').transform(normalizarCategoriaGasto),
   descripcion: z.string().min(1).max(200),
