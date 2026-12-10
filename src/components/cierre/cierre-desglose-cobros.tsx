@@ -7,6 +7,7 @@
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { Desplegable, ListaLimitada } from '@/components/ui/desplegable'
 import { formatCurrency } from '@/lib/utils'
+import { etiquetaMetodoGasto } from '@/lib/gastos-medios'
 import type { PagoPorConfirmarDetalle } from '@/lib/cierre-desglose-cobros'
 import type { CierreData } from '@/app/(app)/cierre/cierre-client/types'
 
@@ -254,6 +255,7 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
                 }>{g.descripcion}</Enlace>}
                 detalle={<>
                   {g.categoria} · {soloHora(g.fecha)}
+                  {g.metodoPago != null || g.origen === 'GASTOS' ? ` · ${etiquetaMetodoGasto(g.metodoPago)}` : ''}
                   {g.responsable ? ` · responsable: ${g.responsable}` : ''}
                   {g.registro ? g.registroConfiable
                     ? ` · registró: ${g.registro}`
