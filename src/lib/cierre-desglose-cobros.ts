@@ -218,6 +218,7 @@ export function detallarPorConfirmar(rows: readonly PagoPorConfirmarRaw[]): Pago
 }
 
 export interface GastoParaLista {
+  metodoPago?: string | null
   id: string
   categoria: string
   descripcion: string
@@ -231,6 +232,7 @@ export interface GastoParaLista {
 }
 
 export interface GastoDelDia {
+  metodoPago?: string | null
   id: string
   categoria: string
   descripcion: string
@@ -252,6 +254,7 @@ export function listarGastosDelDia(gastos: readonly GastoParaLista[]): GastoDelD
     categoria: g.categoria,
     descripcion: g.descripcion,
     monto: Number(g.monto),
+    ...(g.metodoPago !== undefined ? { metodoPago: g.metodoPago } : {}),
     fecha: g.fecha.toISOString(),
     registro: g.createdBy ? (g.createdBy.nombre.trim() || g.createdBy.username) : null,
     responsable: g.responsable?.trim() || null,
