@@ -8,6 +8,7 @@ import {
   abonosNetosFactura,
   detalleItemsFactura,
   encabezadoResumen,
+  esSinEntregaRegistrada,
   estadosDeResumen,
   fechaMasAntigua,
   totalizarResumen,
@@ -25,6 +26,9 @@ const ESTADO_PDF: Record<'EMITIDA' | 'PARCIAL' | 'PAGADA', { texto: string; colo
   PARCIAL: { texto: 'Pago parcial', color: '#d97706' },
   PAGADA: { texto: 'Pagada', color: '#15803d' },
 }
+
+/** #1185: gris neutro; no es «Sin pagar» ni «al día». */
+const ESTADO_PDF_SIN_ENTREGA = { texto: 'Sin entrega registrada', color: '#6b7280' } as const
 
 const CONTEXTO_TXT = { POR_COBRAR: 'Por cobrar', PAGADA: 'Pagadas', TODAS: 'Vigentes' } as const
 
@@ -96,7 +100,11 @@ export async function GET(
         orderBy: [{ fecha: 'asc' }, { numero: 'asc' }],
         include: {
           pedido: {
-            select: { id: true, items: { select: { producto: true, cantPedido: true, cantEntrega: true, precio: true, subtotal: true } } },
+            select: {
+              id: true, estadoEntrega: true,
+              _count: { select: { entregasExigibles: true } },
+              items: { select: { producto: true, cantPedido: true, cantEntrega: true, precio: true, subtotal: true } },
+            },
           },
           abonos: {
             select: { fecha: true, monto: true, correcciones: { select: { montoRevertido: true } } },
@@ -124,6 +132,16 @@ export async function GET(
     const exigibles = pedidoIds.length > 0 ? await leerExigibles(prisma, { id: { in: pedidoIds } }) : new Map<string, number>()
     const debeDe = (f: (typeof facturas)[number]): number =>
       f.estado === 'ANULADA' ? 0 : f.pedido ? exigibles.get(f.pedido.id) ?? 0 : Number(f.saldo)
+    // #1185: sin ninguna entrega registrada → rótulo informativo; no cambia ningún importe.
+    const sinEntregaDe = (f: (typeof facturas)[number]): boolean =>
+      esSinEntregaRegistrada({
+        estado: f.estado,
+        debe: debeDe(f),
+        saldoFactura: Number(f.saldo),
+        pedido: f.pedido
+          ? { estadoEntrega: f.pedido.estadoEntrega, items: f.pedido.items, entregasRegistradas: f.pedido._count.entregasExigibles }
+          : null,
+      })
 
     const filas: ResumenPdfFactura[] = facturas.map((f) => {
       const total = Number(f.total)
@@ -146,12 +164,14 @@ export async function GET(
         })),
         montoPagado,
       )
-      const ui = ESTADO_PDF[f.estado as keyof typeof ESTADO_PDF] ?? ESTADO_PDF.EMITIDA
+      const sinEntrega = sinEntregaDe(f)
+      const ui = sinEntrega ? ESTADO_PDF_SIN_ENTREGA : ESTADO_PDF[f.estado as keyof typeof ESTADO_PDF] ?? ESTADO_PDF.EMITIDA
       return {
         numero: f.numero,
         fechaTxt: fmtFecha(f.fecha),
         estadoTxt: ui.texto,
         color: ui.color,
+        sinEntrega,
         total,
         montoPagado,
         debe: debeDe(f),
@@ -169,6 +189,7 @@ export async function GET(
         total: Number(f.total),
         montoPagado: Number(f.montoPagado || 0),
         saldo: debeDe(f),
+        sinEntregaRegistrada: sinEntregaDe(f),
       })),
     )
     const anuladas = { count: anuladasAgg._count._all, totalHistorico: Number(anuladasAgg._sum.total ?? 0) }
@@ -201,7 +222,7 @@ export async function GET(
       datosTxt: encabezado.datos.map((d) => ({ etiqueta: d.etiqueta, valor: datoTexto(d, fechaLarga) })),
       contextoTxt: `${CONTEXTO_TXT[porCobrar ? 'POR_COBRAR' : estadoPedido === 'PAGADA' ? 'PAGADA' : 'TODAS']} (${totales.count}) · ${periodoTxt(desde, hasta)} · de la más antigua a la más reciente`,
       facturas: filas,
-      pie: porCobrar ? { etiqueta: `Suma de las ${totales.count} por cobrar`, monto: totales.saldo } : null,
+      pie: porCobrar ? { etiqueta: `Suma de las ${totales.conDeuda} con deuda${totales.sinEntrega > 0 ? ` (+${totales.sinEntrega} sin entrega registrada)` : ''}`, monto: totales.saldo } : null,
       anuladasTxt: estadoPedido === 'TODAS' && anuladas.count > 0
         ? `Anuladas aparte: ${anuladas.count} (${dinero(anuladas.totalHistorico)}). No son venta ni deuda y no suman.`
         : null,

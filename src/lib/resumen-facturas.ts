@@ -14,13 +14,50 @@ export interface FacturaParaResumen {
    * contractual de la factura (total − pagado) puede ser mayor si falta entregar.
    */
   saldo: number
+  /** #1185: el sistema no tiene NINGUNA entrega registrada del pedido (ver `esSinEntregaRegistrada`). */
+  sinEntregaRegistrada?: boolean
 }
 
 export interface TotalesResumen {
   total: number
   totalPagado: number
   saldo: number
+  /** Facturas vigentes de la lista (todas, con o sin deuda). */
   count: number
+  /** #1185: facturas vigentes con deuda exigible (> 0). */
+  conDeuda: number
+  /** #1185: facturas vigentes sin ninguna entrega registrada: no suman deuda hasta que se registre. */
+  sinEntrega: number
+}
+
+/** Lo mínimo del pedido para saber si el sistema conoce alguna entrega. */
+export interface PedidoParaEntrega {
+  estadoEntrega: string
+  items: readonly { cantEntrega: number }[]
+  /** Cantidad de filas `EntregaExigible` del pedido. */
+  entregasRegistradas: number
+}
+
+/**
+ * #1185: «Sin entrega registrada» = la factura está por cobrar en el papel (EMITIDA o
+ * PARCIAL, saldo contractual > 0) pero no genera deuda exigible (#840) PORQUE el sistema
+ * no conoce ninguna entrega: ninguna unidad entregada, pedido no ENTREGADO y sin entregas
+ * exigibles. Si existe cualquier entrega (obsequio, anticipo que cubre lo entregado,
+ * entrega parcial) NO aplica: el rótulo sería falso. Dice «registrada», no «no entregada»:
+ * no afirma un hecho físico. Solo lectura: no cambia ningún importe.
+ */
+export function esSinEntregaRegistrada(f: {
+  estado: string
+  debe: number
+  saldoFactura: number
+  pedido: PedidoParaEntrega | null
+}): boolean {
+  if (f.estado !== 'EMITIDA' && f.estado !== 'PARCIAL') return false
+  if (f.debe > 0 || f.saldoFactura <= 0 || !f.pedido) return false
+  const p = f.pedido
+  if (p.estadoEntrega === 'ENTREGADO') return false
+  if (p.entregasRegistradas > 0) return false
+  return p.items.every((i) => i.cantEntrega <= 0)
 }
 
 export interface AnuladasResumen {
@@ -41,7 +78,7 @@ export function totalizarResumen(facturas: readonly FacturaParaResumen[]): {
   totales: TotalesResumen
   anuladas: AnuladasResumen
 } {
-  const totales: TotalesResumen = { total: 0, totalPagado: 0, saldo: 0, count: 0 }
+  const totales: TotalesResumen = { total: 0, totalPagado: 0, saldo: 0, count: 0, conDeuda: 0, sinEntrega: 0 }
   const anuladas: AnuladasResumen = { count: 0, totalHistorico: 0 }
   for (const f of facturas) {
     if (f.estado === 'ANULADA') {
@@ -53,6 +90,8 @@ export function totalizarResumen(facturas: readonly FacturaParaResumen[]): {
     totales.totalPagado += f.montoPagado
     totales.saldo += f.saldo
     totales.count += 1
+    if (f.saldo > 0) totales.conDeuda += 1
+    if (f.sinEntregaRegistrada) totales.sinEntrega += 1
   }
   return { totales, anuladas }
 }
@@ -262,7 +301,9 @@ export function encabezadoResumen(
     }
   }
   if (estado === 'POR_COBRAR' || estado === 'EMITIDA' || estado === 'PARCIAL') {
-    const datos: DatoDestacado[] = [{ etiqueta: 'Facturas por cobrar', valor: totales.count, formato: 'numero' }]
+    // #1185: «con deuda» = exigible > 0; las que aún no tienen entrega registrada se cuentan aparte.
+    const datos: DatoDestacado[] = [{ etiqueta: 'Facturas con deuda', valor: totales.conDeuda, formato: 'numero' }]
+    if (totales.sinEntrega > 0) datos.push({ etiqueta: 'Sin entrega registrada', valor: totales.sinEntrega, formato: 'numero' })
     if (masAntigua) datos.push({ etiqueta: 'La más antigua', valor: masAntigua, formato: 'fecha' })
     return {
       etiqueta: 'Saldo que se debe',

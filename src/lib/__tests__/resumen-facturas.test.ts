@@ -5,6 +5,7 @@ import {
   conteosPorEstado,
   detalleItemsFactura,
   encabezadoResumen,
+  esSinEntregaRegistrada,
   estadosDeResumen,
   fechaMasAntigua,
   totalizarResumen,
@@ -26,13 +27,13 @@ describe('totalizarResumen', () => {
       f('EMITIDA', 60_000, 0),
       f('ANULADA', 50_000, 20_000),
     ])
-    expect(totales).toEqual({ total: 265_000, totalPagado: 160_000, saldo: 105_000, count: 3 })
+    expect(totales).toEqual({ total: 265_000, totalPagado: 160_000, saldo: 105_000, count: 3, conDeuda: 2, sinEntrega: 0 })
     expect(anuladas).toEqual({ count: 1, totalHistorico: 50_000 })
   })
 
   it('con solo anuladas los totales vigentes quedan en cero', () => {
     const { totales, anuladas } = totalizarResumen([f('ANULADA', 50_000, 0), f('ANULADA', 10_000, 10_000)])
-    expect(totales).toEqual({ total: 0, totalPagado: 0, saldo: 0, count: 0 })
+    expect(totales).toEqual({ total: 0, totalPagado: 0, saldo: 0, count: 0, conDeuda: 0, sinEntrega: 0 })
     expect(anuladas).toEqual({ count: 2, totalHistorico: 60_000 })
   })
 
@@ -125,23 +126,23 @@ describe('estadosDeResumen / encabezadoResumen (#977)', () => {
     expect(estadosDeResumen('ANULADA')).toEqual(['ANULADA'])
   })
 
-  const totales = { total: 700_000, totalPagado: 280_000, saldo: 420_000, count: 20 }
+  const totales = { total: 700_000, totalPagado: 280_000, saldo: 420_000, count: 20, conDeuda: 20, sinEntrega: 0 }
   const anuladas = { count: 4, totalHistorico: 140_000 }
 
   it('«Por cobrar» no mezcla pagado ni facturado: solo saldo, cantidad y la más antigua', () => {
-    const e = encabezadoResumen('POR_COBRAR', { ...totales, count: 15 }, anuladas, '2026-04-04')
+    const e = encabezadoResumen('POR_COBRAR', { ...totales, count: 15, conDeuda: 15 }, anuladas, '2026-04-04')
     expect(e).toMatchObject({ etiqueta: 'Saldo que se debe', monto: 420_000, tono: 'debe' })
-    expect(e.datos.map((d) => d.etiqueta)).toEqual(['Facturas por cobrar', 'La más antigua'])
+    expect(e.datos.map((d) => d.etiqueta)).toEqual(['Facturas con deuda', 'La más antigua'])
     expect(JSON.stringify(e)).not.toMatch(/Pagado|Facturado/)
   })
 
   it('«Pagadas» muestra solo el total pagado en esas facturas, sin deuda', () => {
-    const e = encabezadoResumen('PAGADA', { total: 200_000, totalPagado: 200_000, saldo: 0, count: 5 }, anuladas, null)
+    const e = encabezadoResumen('PAGADA', { total: 200_000, totalPagado: 200_000, saldo: 0, count: 5, conDeuda: 5, sinEntrega: 0 }, anuladas, null)
     expect(e).toMatchObject({ etiqueta: 'Total pagado en estas facturas', monto: 200_000, tono: 'alDia' })
   })
 
   it('«Anuladas» muestra el importe histórico como neutro', () => {
-    const e = encabezadoResumen('ANULADA', { total: 0, totalPagado: 0, saldo: 0, count: 0 }, anuladas, null)
+    const e = encabezadoResumen('ANULADA', { total: 0, totalPagado: 0, saldo: 0, count: 0, conDeuda: 0, sinEntrega: 0 }, anuladas, null)
     expect(e).toMatchObject({ monto: 140_000, tono: 'neutro' })
   })
 
@@ -151,7 +152,7 @@ describe('estadosDeResumen / encabezadoResumen (#977)', () => {
   })
 
   it('«Por cobrar» sin saldo dice que está al día', () => {
-    const e = encabezadoResumen('POR_COBRAR', { total: 0, totalPagado: 0, saldo: 0, count: 0 }, anuladas, null)
+    const e = encabezadoResumen('POR_COBRAR', { total: 0, totalPagado: 0, saldo: 0, count: 0, conDeuda: 0, sinEntrega: 0 }, anuladas, null)
     expect(e.tono).toBe('alDia')
     expect(e.nota).toBe('Todo al día. No hay saldo pendiente.')
   })
@@ -197,5 +198,47 @@ describe('abonosNetosFactura (#845)', () => {
 
   it('sin abonos y sin pagado devuelve lista vacía', () => {
     expect(abonosNetosFactura([], 0)).toEqual([])
+  })
+})
+
+describe('esSinEntregaRegistrada / totales (#1185)', () => {
+  const sinEntrega = { estadoEntrega: 'PENDIENTE', items: [{ cantEntrega: 0 }], entregasRegistradas: 0 }
+  const base = { estado: 'EMITIDA', debe: 0, saldoFactura: 46_000, pedido: sinEntrega }
+
+  it('20 pedidas, 0 entregadas, sin entregas exigibles: aplica', () => {
+    expect(esSinEntregaRegistrada(base)).toBe(true)
+    expect(esSinEntregaRegistrada({ ...base, estado: 'PARCIAL' })).toBe(true)
+  })
+
+  it('NO aplica si hay cualquier entrega registrada (obsequio, anticipo que cubre lo entregado, parcial)', () => {
+    expect(esSinEntregaRegistrada({ ...base, pedido: { ...sinEntrega, entregasRegistradas: 1 } })).toBe(false)
+    expect(esSinEntregaRegistrada({ ...base, pedido: { ...sinEntrega, items: [{ cantEntrega: 0 }, { cantEntrega: 3 }] } })).toBe(false)
+    expect(esSinEntregaRegistrada({ ...base, pedido: { ...sinEntrega, estadoEntrega: 'ENTREGADO' } })).toBe(false)
+  })
+
+  it('NO aplica con deuda exigible, saldo cero, pagada, anulada o sin pedido enlazado', () => {
+    expect(esSinEntregaRegistrada({ ...base, debe: 46_000 })).toBe(false)
+    expect(esSinEntregaRegistrada({ ...base, saldoFactura: 0 })).toBe(false)
+    expect(esSinEntregaRegistrada({ ...base, estado: 'PAGADA' })).toBe(false)
+    expect(esSinEntregaRegistrada({ ...base, estado: 'ANULADA' })).toBe(false)
+    expect(esSinEntregaRegistrada({ ...base, pedido: null })).toBe(false)
+  })
+
+  it('caso del PO: 92.000 + 46.000 + 46.000 con deuda y una sin entrega; al registrarla la suma pasa a 230.000', () => {
+    const f = (saldo: number, sin = false) => ({ estado: 'EMITIDA' as const, total: 46_000, montoPagado: 0, saldo, sinEntregaRegistrada: sin })
+    const antes = totalizarResumen([f(92_000), f(46_000), f(46_000), f(0, true)]).totales
+    expect(antes).toMatchObject({ saldo: 184_000, count: 4, conDeuda: 3, sinEntrega: 1 })
+    const despues = totalizarResumen([f(92_000), f(46_000), f(46_000), f(46_000)]).totales
+    expect(despues).toMatchObject({ saldo: 230_000, count: 4, conDeuda: 4, sinEntrega: 0 })
+  })
+
+  it('el encabezado de «Por cobrar» informa aparte las sin entrega registrada y no inventa deuda', () => {
+    const t = { total: 184_000, totalPagado: 0, saldo: 184_000, count: 4, conDeuda: 3, sinEntrega: 1 }
+    const e = encabezadoResumen('POR_COBRAR', t, { count: 0, totalHistorico: 0 }, '2026-11-02')
+    expect(e.monto).toBe(184_000)
+    expect(e.datos.slice(0, 2)).toEqual([
+      { etiqueta: 'Facturas con deuda', valor: 3, formato: 'numero' },
+      { etiqueta: 'Sin entrega registrada', valor: 1, formato: 'numero' },
+    ])
   })
 })

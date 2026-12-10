@@ -101,3 +101,41 @@ describe('ResumenHero', () => {
     expect(screen.getByText('Todo al día. No hay saldo pendiente.')).toBeTruthy()
   })
 })
+
+describe('FacturaCard · sin entrega registrada (#1185)', () => {
+  const sin: FacturaVisual = {
+    ...base,
+    id: 'f2',
+    numero: 'FAC-00200',
+    total: 46_000,
+    montoPagado: 0,
+    debe: 0,
+    estado: 'EMITIDA',
+    items: [],
+    pendientes: [{ producto: 'PACA_AGUA', etiqueta: 'Paca Agua', cantidad: 20 }],
+    pendienteMonto: 46_000,
+    abonos: null,
+    sinEntregaRegistrada: true,
+  }
+
+  it('rotula «Sin entrega registrada» (no «Sin pagar»), debe en gris y avisa cuánto se sumaría', () => {
+    render(<FacturaCard factura={sin} />)
+    const fila = screen.getByTestId('resumen-fila-FAC-00200')
+    expect(fila.textContent).toContain('Sin entrega registrada')
+    expect(fila.textContent).not.toContain('Sin pagar')
+    const aviso = screen.getByTestId('resumen-sin-entrega-FAC-00200')
+    expect(plano(aviso.textContent)).toContain('20 × Paca Agua')
+    expect(plano(aviso.textContent)).toContain('0 entregadas en el sistema')
+    expect(plano(aviso.textContent)).toContain('$ 46.000')
+    expect(screen.queryByTestId('resumen-pendiente-FAC-00200')).toBeNull()
+    expect(fila.querySelector('.text-green-700')).toBeNull()
+  })
+
+  it('con entrega registrada se ve como siempre: «Sin pagar», debe en rojo y sin aviso', () => {
+    render(<FacturaCard factura={{ ...sin, sinEntregaRegistrada: false, debe: 46_000, pendientes: [], pendienteMonto: 0 }} />)
+    const fila = screen.getByTestId('resumen-fila-FAC-00200')
+    expect(fila.textContent).toContain('Sin pagar')
+    expect(fila.textContent).not.toContain('Sin entrega registrada')
+    expect(screen.queryByTestId('resumen-sin-entrega-FAC-00200')).toBeNull()
+  })
+})
