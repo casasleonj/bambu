@@ -2424,6 +2424,9 @@ model Gasto {
   trabajadorId String?
   trabajador   Trabajador? @relation(fields: [trabajadorId], references: [id], onDelete: SetNull)
 
+  // #755: medio declarado del gasto; NULL conserva los registros sin declaración.
+  metodoPago MetodoPago?
+
   // #755: solo anulaciones de registros operativos de día ABIERTO.
   // El importe original permanece disponible para el historial; monto=0
   // mantiene coherentes los agregados monetarios antiguos sin doble resta.
