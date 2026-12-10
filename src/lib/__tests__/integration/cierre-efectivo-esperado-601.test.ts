@@ -69,7 +69,12 @@ describe('#601 — efectivo esperado en el cierre de caja', () => {
   it('contar solo el efectivo cuadra aunque haya pagos digitales; antes figuraba como faltante', async () => {
     const dia = '2026-03-21'
     await pedidoPagado(dia, 200000, [{ metodo: 'EFECTIVO', monto: 150000 }, { metodo: 'NEQUI', monto: 50000 }])
-    await testPrisma.gasto.create({ data: { categoria: 'OTRO', descripcion: 'Prueba', monto: 20000, fecha: mediodia(dia) } })
+    await testPrisma.gasto.create({ data: { categoria: 'OTRO', descripcion: 'Prueba', monto: 20000, metodoPago: 'EFECTIVO', fecha: mediodia(dia) } })
+    await testPrisma.gasto.create({ data: { categoria: 'SERVICIOS', descripcion: 'Servicio Nequi', monto: 100000, metodoPago: 'NEQUI', fecha: mediodia(dia) } })
+    const previo = await leer(dia)
+    expect(previo.totalGastos).toBe(120000)
+    expect(previo.gastosCajaCalculados).toBe(20000)
+    expect(previo.gastosDigitales).toBe(100000)
     // Debe haber: 50.000 (base) + 150.000 (efectivo) − 20.000 (gasto) = 180.000. Contado: 180.000.
     await registrarBaseDia(dia, 50000) // #688
     const res = await cerrar(request(payload(dia, conteo({ 100000: 1, 50000: 1, 20000: 1, 10000: 1 }))))
@@ -80,7 +85,20 @@ describe('#601 — efectivo esperado en el cierre de caja', () => {
     expect(reporte.totalContado).toBe(180000)
     expect(reporte.diferenciaArqueo).toBe(0)
     // El neto total sigue incluyendo los 50.000 digitales (dato informativo, distinto del efectivo).
-    expect(Number(guardado.netoCaja)).toBe(230000)
+    expect(Number(guardado.netoCaja)).toBe(130000)
+    expect(reporte.gastosDigitales).toBe(100000)
+    expect(Number(guardado.gastos)).toBe(120000)
+  })
+
+  it('rechaza cierre si se modificó el medio después de confirmar el efectivo', async () => {
+    const dia = '2026-03-21'
+    const gasto = await testPrisma.gasto.findFirstOrThrow({ where: { descripcion: 'Servicio Nequi', fecha: mediodia(dia) } })
+    await testPrisma.gasto.update({ where: { id: gasto.id }, data: { metodoPago: 'EFECTIVO' } })
+    const res = await cerrar(request(payload(dia, conteo({100000: 1, 50000: 1, 20000: 1, 10000: 1}), { efectivoEsperadoConfirmado: 180000 })))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('EFECTIVO_ESPERADO_CAMBIO')
+    expect(await testPrisma.cierreDia.findUnique({ where: { fecha: startOfDayInBogota(dia) } })).toBeNull()
+    await testPrisma.gasto.update({ where: { id: gasto.id }, data: { metodoPago: 'NEQUI' } })
   })
 
   it('un faltante real de efectivo se sigue detectando', async () => {
