@@ -1,5 +1,6 @@
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
+import { createHash } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { GastoCreateSchema } from '@/lib/validators'
@@ -113,7 +114,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return apiError(formatZodError(parsed.error), 400)
     }
-    const { categoria, descripcion, monto, responsable, notas, fecha, metodoPago } = parsed.data
+    const { categoria, descripcion, monto, responsable, notas, fecha, metodoPago, altaId } = parsed.data
 
     // #641: los pagos al personal se registran con «Pagar» en Nómina (con su medio de pago). Como gasto
     // manual se contarían dos veces en el cierre de caja.
@@ -132,12 +133,21 @@ export async function POST(request: NextRequest) {
 
     // Mismo lock que POST /api/cierre: ninguna creación de gasto puede cruzarse
     // con el snapshot de un día ya cerrado. No reescribir cierres históricos.
-    const gasto = await prisma.$transaction(async (tx) => {
+    const altaHuella = altaId ? createHash('sha256').update(JSON.stringify({ categoria, descripcion, monto, responsable, notas, fecha, metodoPago })).digest('hex') : null
+    const resultado = await prisma.$transaction(async (tx) => {
+      if (altaId) {
+        await acquireAdvisoryLockTx(tx, 'GASTO_ALTA', altaId)
+        const existente = await tx.gasto.findUnique({ where: { altaId } })
+        if (existente) {
+          if (existente.createdById !== actorId || existente.altaHuella !== altaHuella) return { estado: 'CONFLICTO' } as const
+          return { estado: 'REPETIDO', gasto: existente } as const
+        }
+      }
       await acquireAdvisoryLockTx(tx, 'CIERRE', diaContable.toISOString())
       const cerrado = await tx.cierreDia.findUnique({ where: { fecha: diaContable }, select: { id: true } })
-      if (cerrado) return null
+      if (cerrado) return { estado: 'CERRADO' } as const
       const creado = await tx.gasto.create({
-        data: { categoria, descripcion, monto, responsable, notas, metodoPago, fecha: fechaEfectiva, createdById: actorId },
+        data: { categoria, descripcion, monto, responsable, notas, metodoPago, altaId, altaHuella, fecha: fechaEfectiva, createdById: actorId },
       })
       // #755: un gasto no queda registrado si falla su evidencia de autoría.
       // Misma transacción del cierre y del alta: sin auditorías fantasma.
@@ -148,14 +158,17 @@ export async function POST(request: NextRequest) {
         datos: { categoria, descripcion, monto, metodoPago, fecha: fechaEfectiva.toISOString() },
         usuarioId: actorId,
       }, tx)
-      return creado
-    })
-    if (!gasto) {
+      return { estado: 'CREADO', gasto: creado } as const
+    }, { isolationLevel: 'ReadCommitted' })
+    if (resultado.estado === 'CONFLICTO') return apiError('Esta solicitud ya se registró con otros datos. Comprueba el listado antes de crear otro gasto.', 409, { code: 'GASTO_ALTA_CONFLICTO' })
+    if (resultado.estado === 'REPETIDO') return apiSuccess({ gasto: resultado.gasto, deduped: true }, 200)
+    if (resultado.estado === 'CERRADO') {
       return apiError('Este día ya tiene cierre. Se requiere un ajuste contable autorizado.', 409, {
         code: 'GASTO_DIA_CERRADO',
       })
     }
 
+    const gasto = resultado.gasto
     publishRealtimeEvent('gasto.created', gasto.id).catch(() => {})
 
     void notifyEvent(NotificationEventType.GASTO_CREADO, {
