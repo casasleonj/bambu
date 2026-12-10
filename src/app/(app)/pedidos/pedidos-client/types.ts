@@ -65,6 +65,7 @@ export interface Pedido {
   /** #836 F2: horario semanal del negocio (solo si está configurado), para avisar «cierra ese día». */
   negocioHorarios?: Array<{ diaSemana: number; desde: string; hasta: string }>
   /** Ubicación propia del pedido (destino de la entrega); `lat`/`lng` son las efectivas. */
+  ubicacionEntregaUrl?: string | null
   entregaLat?: number | null
   entregaLng?: number | null
   tipo: string

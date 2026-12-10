@@ -65,3 +65,40 @@ export function mapsLinkDeCoords(lat: unknown, lng: unknown): string | null {
   if (!Number.isFinite(la) || !Number.isFinite(ln)) return null
   return `https://www.google.com/maps/search/?api=1&query=${la.toFixed(6)},${ln.toFixed(6)}`
 }
+
+type MapsDestination = CoordSource & {
+  linkUbicacion?: string | null
+}
+
+function mapsLinkGuardado(source?: MapsDestination | null): string | null {
+  const link = source?.linkUbicacion?.trim()
+  if (link) {
+    try {
+      const url = new URL(link)
+      const host = url.hostname.toLowerCase()
+      const isMaps = host === 'maps.app.goo.gl'
+        || (host === 'goo.gl' && url.pathname.startsWith('/maps/'))
+        || host === 'maps.google.com'
+        || ((host === 'www.google.com' || host === 'google.com')
+          && (url.pathname === '/maps' || url.pathname.startsWith('/maps/')))
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.port && isMaps) return link
+    } catch {
+      // Un enlace mal formado no impide compartir un pin guardado.
+    }
+  }
+  return mapsLinkDeCoords(source?.lat, source?.lng)
+}
+
+/** No comparte el pin del cliente si este pedido cambió de destino por texto. */
+export function mapsLinkParaCompartirPedido(input: {
+  pedido: CoordSource
+  cliente?: MapsDestination | null
+  negocio?: MapsDestination | null
+  destinoDistintoSinPin?: boolean
+}): string | null {
+  const propio = mapsLinkDeCoords(input.pedido.lat, input.pedido.lng)
+  if (propio) return propio
+  if (input.destinoDistintoSinPin) return null
+  // Si el pedido identifica una tienda, no confundirla con la dirección del dueño.
+  return mapsLinkGuardado(input.negocio ?? input.cliente)
+}

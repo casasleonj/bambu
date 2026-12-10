@@ -240,6 +240,7 @@ export default function ClientesClient({
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  const openNegocioId = searchParams?.get('openNegocio')
   const [clientes, setClientes] = useState<Cliente[]>(initialClientes)
   const [total, setTotal] = useState<number>(initialTotal)
   const [totalPages, setTotalPages] = useState<number>(initialTotalPages)
@@ -461,6 +462,8 @@ export default function ClientesClient({
 
   // Guard contra respuestas stale de viewCliente (clicks rápidos A→B).
   const viewSeqRef = useRef(0)
+  const openedClientLinkRef = useRef<string | null>(null)
+  const openedBusinessLinkRef = useRef<string | null>(null)
   // Guard contra respuestas stale de fetchClientes en paginación (clics rápidos).
   const pageSeqRef = useRef(0)
   const [negocioFormOpen, setNegocioFormOpen] = useState(false)
@@ -550,6 +553,8 @@ export default function ClientesClient({
     if (entry?.data && isFresh(entry) && !entry.promise) {
       if (seq === viewSeqRef.current) {
         setSelectedCliente(mergeDetailWithRow(entry.data, row))
+        setShowDetail(true)
+        setActiveTab('info')
         setDetailLoading(false)
         setDetailError(null)
       }
@@ -590,19 +595,39 @@ export default function ClientesClient({
     }
   }, [findClienteById])
 
-  // Deep-link ?openCliente=ID: carga detalle completo (igual que click en fila)
-  // para garantizar la shape completa incluyendo negocios.
+  // El enlace apunta por ID, aunque la ficha no esté en esta página de la lista.
   useEffect(() => {
-    if (!openClienteId || clientes.length === 0) return
-    const cliente = findClienteById(openClienteId)
-    if (!cliente) return
-    // Si el cliente ya está cargado con el mismo id, no re-fetch; si no, cargar.
-    if (selectedCliente?.id === cliente.id && showDetail) return
-    // viewCliente dispara un fetch real (detalle completo) — side effect
-    // de red, no derivable durante el render.
+    if (!openClienteId) {
+      openedClientLinkRef.current = null
+      return
+    }
+    const key = JSON.stringify([openClienteId, openNegocioId])
+    if (openedClientLinkRef.current === key) return
+    openedClientLinkRef.current = key
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void viewCliente(cliente.id)
-  }, [openClienteId, clientes, selectedCliente, showDetail, findClienteById, viewCliente])
+    void viewCliente(openClienteId)
+  }, [openClienteId, openNegocioId, viewCliente])
+
+  // Las fichas de negocio se abren desde los negocios del cliente verificado,
+  // no por nombre ni con datos de otro cliente.
+  useEffect(() => {
+    if (!openClienteId || !openNegocioId) {
+      openedBusinessLinkRef.current = null
+      return
+    }
+    if (!selectedCliente || selectedCliente.id !== openClienteId || detailLoading || detailError) return
+    const key = JSON.stringify([openClienteId, openNegocioId])
+    if (openedBusinessLinkRef.current === key) return
+    openedBusinessLinkRef.current = key
+    const negocio = (selectedCliente.negocios as NegocioDetail[] | undefined)?.find(n => n.id === openNegocioId)
+    if (!negocio) {
+      toast.error('No se encontró ese negocio en la ficha del cliente.')
+      return
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setViewNegocioData(negocio)
+    setShowNegocioDetail(true)
+  }, [openClienteId, openNegocioId, selectedCliente, detailLoading, detailError])
 
   // Los negocios del panel vienen directamente del detalle del cliente,
   // eliminando el fetch secuencial y la ventana stale del cliente anterior.
