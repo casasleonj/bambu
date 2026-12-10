@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { getPedidoClienteDisplay, type PedidoClienteInput } from '@/lib/pedido-display'
 
 export type PedidoClienteDisplayVariant = 'row' | 'card' | 'heading' | 'chip'
@@ -6,20 +7,31 @@ interface PedidoClienteDisplayProps extends PedidoClienteInput {
   variant?: PedidoClienteDisplayVariant
   showBadge?: boolean
   className?: string
+  linkToClient?: boolean
 }
 
 export function PedidoClienteDisplay({
   variant = 'row',
   showBadge = false,
   className,
+  linkToClient = false,
   ...pedido
 }: PedidoClienteDisplayProps) {
   const display = getPedidoClienteDisplay(pedido)
 
   if (variant === 'heading') {
+    const params = new URLSearchParams({ openCliente: pedido.clienteId })
+    if (display.esNegocio && pedido.negocioId) params.set('openNegocio', pedido.negocioId)
+    const href = linkToClient && pedido.clienteId && !pedido.clienteId.startsWith('offline-') && !display.anonymousVariant
+      ? `/clientes?${params.toString()}`
+      : null
     return (
       <h2 className={`text-lg font-bold text-gray-800 ${className || ''}`}>
-        {display.nombrePrincipal}
+        {href ? (
+          <Link href={href} prefetch={false} className="text-blue-700 underline underline-offset-2 hover:text-blue-900" data-testid="pedido-ficha-cliente">
+            {display.nombrePrincipal}
+          </Link>
+        ) : display.nombrePrincipal}
         {display.subtextoPersona && (
           <span className="text-sm font-normal text-gray-500 ml-2">
             {display.subtextoPersona}

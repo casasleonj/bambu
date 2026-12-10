@@ -6,7 +6,8 @@ import { cobroAnteriorAlPedido, puedeCorregirFechaPago } from '@/lib/pago-fecha-
 import { ReduccionComercialPanel } from '@/components/reduccion-comercial/reduccion-comercial-panel'
 import { SaldoFavorHistorial } from '@/components/saldo-favor/saldo-favor-historial'
 import { cierreV2Enabled } from '@/lib/flags'
-import { canReadFacturas } from '@/lib/permissions'
+import { canReadFacturas, isRouteAllowed } from '@/lib/permissions'
+import type { Role } from '@/lib/constants'
 import Link from 'next/link'
 import { useState } from 'react'
 import { formatCurrency } from '@/lib/utils'
@@ -166,6 +167,7 @@ export function PedidoDetalle({
             negocioId={pedido.negocioId}
             nombreNegocioCli={pedido.nombreNegocioCli}
             variant="heading"
+            linkToClient={isRouteAllowed('/clientes', (userRole ?? undefined) as Role | undefined)}
             showBadge
           />
           {pedido.telefonoCli && <p className="text-sm text-gray-500">{pedido.telefonoCli}</p>}
