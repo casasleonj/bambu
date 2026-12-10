@@ -2338,6 +2338,10 @@ model Produccion {
 
   obs String?
 
+  // #630 F4A: alcance del conteo final físico de este registro: 'TURNO' | 'DIA'. NULL = sin dato o registro anterior a F4A
+  // (nunca se asume). Validado en la API; sin CHECK para que la migración siga siendo trivialmente aditiva.
+  conteoFinalAlcance String?
+
   // Offline-first dedup: si la request llega con un offlineId ya existente,
   // el server devuelve la Produccion existente en lugar de duplicar.
   offlineId String? @unique
@@ -2375,8 +2379,10 @@ model ProduccionItem {
 
   // Resultado
   stockFinEsperado Int @default(0)
-  stockFinFisico   Int @default(0)
-  diferencia       Int @default(0) // stockFinEsperado - stockFinFisico - perdidasTotales
+  // #630 F4A: NULL = «sin dato» (no se contó el stock final físico). No es 0: 0 es un conteo real.
+  // Con NULL no hay diferencia calculable y `diferencia` queda en 0 (no afirma que cuadre).
+  stockFinFisico   Int?
+  diferencia       Int @default(0) // stockFinEsperado - stockFinFisico - perdidasTotales (0 si stockFinFisico es NULL)
 
   // Pérdidas
   filtradas      Int @default(0)

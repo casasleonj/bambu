@@ -1,3 +1,5 @@
+import { diferenciaFisica } from '@/lib/produccion-conteo'
+import { construirFiltroProduccion } from '@/lib/produccion-filtros'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -10,10 +12,10 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
-import { getTodayRange, getDateRange } from '@/lib/dates'
+import { getDateRange } from '@/lib/dates'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
-import { startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
+import { dayInBogota, startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
 import { captureApiError, addApiBreadcrumb } from '@/lib/sentry-helpers'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
@@ -30,24 +32,18 @@ export async function GET(request: NextRequest) {
   if (roleCheck instanceof Response) return roleCheck
   try {
     const { searchParams } = new URL(request.url)
-    const fecha = searchParams.get('fecha')
-
-    const where = fecha
-      ? (() => {
-          const { startDate, endDate } = getDateRange(fecha, fecha)
-          return { fecha: { gte: startDate, lt: endDate } }
-        })()
-      : (() => {
-          const { startOfDay, endOfDay } = getTodayRange()
-          return { fecha: { gte: startOfDay, lt: endOfDay } }
-        })()
+    // #630 F4A: `fecha` (un día, como siempre) o `desde`/`hasta`, más `trabajadorId` y `turno`. Sin parámetros: hoy.
+    const filtro = construirFiltroProduccion(searchParams, todayInBogota())
+    if (!filtro.ok) return apiError(filtro.error, 400)
 
     const registros = await prisma.produccion.findMany({
-      where,
-      orderBy: { turno: 'asc' },
+      where: filtro.where,
+      orderBy: [{ fecha: 'asc' }, { turno: 'asc' }],
       include: { trabajador: true, items: true },
     })
-    return apiSuccess({ produccion: registros })
+    // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
+    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lte: filtro.where.fecha.lte } }, select: { fecha: true } })
+    return apiSuccess({ produccion: registros, diasCerrados: cierres.map((c) => dayInBogota(c.fecha)) })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error fetching produccion:')
     return apiError('Error', 500)
@@ -130,8 +126,8 @@ export async function POST(request: NextRequest) {
     const stockIniBotellon = base.stockIniBotellon + netoPrevioDelDia(prev, 'BOTELLON')
     const stockFinEsperadoAgua = stockIniAgua + prodAgua - ventas.aguaVendida
     const stockFinEsperadoHielo = stockIniHielo + prodHielo - ventas.hieloVendido
-    const diferenciaAgua = stockFinEsperadoAgua - itemAgua.stockFinFisico - perdidasAgua
-    const diferenciaHielo = stockFinEsperadoHielo - itemHielo.stockFinFisico - perdidasHielo
+    const diferenciaAgua = diferenciaFisica(stockFinEsperadoAgua, itemAgua.stockFinFisico, perdidasAgua)
+    const diferenciaHielo = diferenciaFisica(stockFinEsperadoHielo, itemHielo.stockFinFisico, perdidasHielo)
     // #618: inventario de botellones llenos. Sin conteo se asume que cuadra (clientes anteriores).
     const stockFinEsperadoBotellon = stockIniBotellon + parsed.data.botellonesLlenados - ventas.botellonVendido
     const stockFinFisicoBotellon = parsed.data.stockFinBotellones ?? stockFinEsperadoBotellon
@@ -304,6 +300,7 @@ export async function POST(request: NextRequest) {
               comSellTotal: comSell.total,
               comRepartTotal: comRepartTotal,
               obs: obsTrim || null,
+              conteoFinalAlcance: parsed.data.conteoFinalAlcance ?? null,
               offlineId: parsed.data.offlineId ?? null, // Bloque 5
               // Bloque 2: crear 2 ProduccionItem (PACA_AGUA, PACA_HIELO)
               items: {
