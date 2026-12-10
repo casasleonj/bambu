@@ -40,6 +40,8 @@ interface TotalesResumen {
   totalPagado: number
   saldo: number
   count: number
+  conDeuda: number
+  sinEntrega: number
 }
 
 type EstadoTab = 'POR_COBRAR' | 'PAGADA' | 'ANULADA' | 'TODAS'
@@ -435,7 +437,10 @@ export default function ResumenFacturasPage() {
               {/* Suma de verificación: coincide con la cifra principal */}
               {(estado === 'POR_COBRAR') && (
                 <div className="mt-3 flex items-center justify-between border-t-2 border-gray-800 pt-3 text-sm" data-testid="resumen-suma">
-                  <span className="text-gray-700">Suma de las {totales.count} por cobrar</span>
+                  <span className="text-gray-700">
+                    Suma de las {totales.conDeuda} con deuda
+                    {totales.sinEntrega > 0 && <small className="ml-1 text-gray-600">(+{totales.sinEntrega} sin entrega registrada)</small>}
+                  </span>
                   <strong className="text-base text-red-700">{money(totales.saldo)}</strong>
                 </div>
               )}

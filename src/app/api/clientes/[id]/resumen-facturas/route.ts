@@ -8,6 +8,7 @@ import {
   conteosPorEstado,
   detalleItemsFactura,
   encabezadoResumen,
+  esSinEntregaRegistrada,
   estadosDeResumen,
   fechaMasAntigua,
   totalizarResumen,
@@ -69,7 +70,8 @@ export async function GET(
         include: {
           pedido: {
             select: {
-              id: true, numero: true, fecha: true, saldo: true, totalPagado: true,
+              id: true, numero: true, fecha: true, saldo: true, totalPagado: true, estadoEntrega: true,
+              _count: { select: { entregasExigibles: true } },
               items: { select: { producto: true, cantPedido: true, cantEntrega: true, precio: true, subtotal: true } },
             },
           },
@@ -118,12 +120,23 @@ export async function GET(
     const exigibles = pedidoIds.length > 0 ? await leerExigibles(prisma, { id: { in: pedidoIds } }) : new Map<string, number>()
     const debeDe = (f: (typeof facturas)[number]): number =>
       f.estado === 'ANULADA' ? 0 : f.pedido ? exigibles.get(f.pedido.id) ?? 0 : Number(f.saldo)
+    // #1185: sin ninguna entrega registrada → rótulo informativo; no cambia ningún importe.
+    const sinEntregaDe = (f: (typeof facturas)[number]): boolean =>
+      esSinEntregaRegistrada({
+        estado: f.estado,
+        debe: debeDe(f),
+        saldoFactura: Number(f.saldo),
+        pedido: f.pedido
+          ? { estadoEntrega: f.pedido.estadoEntrega, items: f.pedido.items, entregasRegistradas: f.pedido._count.entregasExigibles }
+          : null,
+      })
 
     const filas = facturas.map((f) => ({
       estado: f.estado,
       total: Number(f.total),
       montoPagado: Number(f.montoPagado || 0),
       saldo: debeDe(f),
+      sinEntregaRegistrada: sinEntregaDe(f),
     }))
     const { totales } = totalizarResumen(filas)
     const anuladas = { count: anuladasAgg._count._all, totalHistorico: Number(anuladasAgg._sum.total ?? 0) }
@@ -165,6 +178,7 @@ export async function GET(
             montoPagado,
             saldo,
             debe: debeDe(f),
+            sinEntregaRegistrada: sinEntregaDe(f),
             // Estado guardado: el mismo que usa la lista y el filtro (#758).
             estado: f.estado,
             ...detalleItemsFactura(

@@ -36,7 +36,7 @@ const factura = (over: Record<string, unknown>) => ({
   montoPagado: 120_000,
   saldo: 0,
   estado: 'PAGADA',
-  pedido: { id: 'p', items: [{ producto: 'PACA_AGUA', cantPedido: 20, cantEntrega: 20, precio: 6_000, subtotal: 120_000 }] },
+  pedido: { id: 'p', estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [{ producto: 'PACA_AGUA', cantPedido: 20, cantEntrega: 20, precio: 6_000, subtotal: 120_000 }] },
   abonos: [{ fecha: new Date('2026-11-03T15:00:00Z'), monto: 120_000, correcciones: [] }],
   ...over,
 })
@@ -49,7 +49,7 @@ describe('GET /api/clientes/[id]/resumen-facturas/pdf', () => {
     facturaFindMany.mockResolvedValue([
       factura({}),
       factura({ id: 'g', numero: 'FAC-2', total: 85_000, montoPagado: 40_000, saldo: 45_000, estado: 'PARCIAL',
-        pedido: { id: 'q', items: [{ producto: 'BOTELLON', cantPedido: 5, cantEntrega: 5, precio: 17_000, subtotal: 85_000 }] },
+        pedido: { id: 'q', estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [{ producto: 'BOTELLON', cantPedido: 5, cantEntrega: 5, precio: 17_000, subtotal: 85_000 }] },
         abonos: [{ fecha: new Date('2026-11-08T15:00:00Z'), monto: 40_000, correcciones: [] }] }),
     ])
     configFindMany.mockResolvedValue([])
