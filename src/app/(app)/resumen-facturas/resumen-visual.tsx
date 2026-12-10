@@ -27,6 +27,8 @@ export interface FacturaVisual {
   montoPagado: number
   /** Lo que se debe ahora (exigible: lo entregado menos lo pagado). */
   debe: number
+  /** #1185: el sistema no tiene ninguna entrega registrada de este pedido. */
+  sinEntregaRegistrada?: boolean
   estado: string
   items: ItemResumen[]
   pendientes: PendienteResumen[]
@@ -46,6 +48,9 @@ const ESTADO_UI: Record<string, { texto: string; borde: string; badge: string }>
   EMITIDA: { texto: 'Sin pagar', borde: 'border-l-blue-600', badge: 'bg-blue-100 text-blue-900' },
   ANULADA: { texto: 'Anulada · no suma', borde: 'border-l-gray-400', badge: 'bg-gray-200 text-gray-700' },
 }
+
+/** #1185: gris neutro; no es «Sin pagar» ni «al día». */
+const SIN_ENTREGA_UI = { texto: 'Sin entrega registrada', borde: 'border-l-gray-500', badge: 'bg-gray-200 text-gray-800' }
 
 export interface HeroDato {
   etiqueta: string
@@ -105,9 +110,10 @@ export function ResumenHero({ etiqueta, monto, tono, nota, datos }: HeroProps) {
  */
 export function FacturaCard({ factura }: { factura: FacturaVisual }) {
   const anulada = factura.estado === 'ANULADA'
-  const ui = ESTADO_UI[factura.estado] ?? ESTADO_UI.EMITIDA
+  const sinEntrega = Boolean(factura.sinEntregaRegistrada) && !anulada
+  const ui = sinEntrega ? SIN_ENTREGA_UI : ESTADO_UI[factura.estado] ?? ESTADO_UI.EMITIDA
   const pct = anulada || factura.total <= 0 ? 0 : Math.min(100, Math.round((factura.montoPagado / factura.total) * 100))
-  const estadoTxt = factura.estado === 'PARCIAL' ? `${ui.texto} · ${pct}%` : ui.texto
+  const estadoTxt = factura.estado === 'PARCIAL' && !sinEntrega ? `${ui.texto} · ${pct}%` : ui.texto
 
   return (
     <div
@@ -130,7 +136,7 @@ export function FacturaCard({ factura }: { factura: FacturaVisual }) {
         <div className="text-xs text-gray-600 text-right sm:min-w-28">
           {anulada ? 'Saldo' : 'Debe'}
           <br />
-          <strong className={`text-base ${anulada ? 'text-gray-500' : factura.debe > 0 ? 'text-red-700' : 'text-green-700'}`}>
+          <strong className={`text-base ${anulada || sinEntrega ? 'text-gray-600' : factura.debe > 0 ? 'text-red-700' : 'text-green-700'}`}>
             {anulada ? '—' : money(factura.debe)}
           </strong>
         </div>
@@ -163,7 +169,12 @@ export function FacturaCard({ factura }: { factura: FacturaVisual }) {
             )}
           </ul>
         )}
-        {factura.pendientes.length > 0 && (
+        {sinEntrega && (
+          <p className="mt-2 rounded-md bg-amber-100 px-2.5 py-1.5 text-xs text-amber-900" data-testid={`resumen-sin-entrega-${factura.numero}`}>
+            ⚠ Pedido: {factura.pendientes.map((p) => `${p.cantidad} × ${p.etiqueta}`).join(', ')}; 0 entregadas en el sistema. Si ya se entregaron, regístralo desde el pedido: entonces se sumarán {money(factura.pendienteMonto)}.
+          </p>
+        )}
+        {factura.pendientes.length > 0 && !sinEntrega && (
           <p className="mt-2 text-xs text-amber-900" data-testid={`resumen-pendiente-${factura.numero}`}>
             Falta entregar: {factura.pendientes.map((p) => `${p.cantidad} × ${p.etiqueta}`).join(', ')}. Su valor ({money(factura.pendienteMonto)}) aún no se cobra: solo se debe lo entregado.
           </p>

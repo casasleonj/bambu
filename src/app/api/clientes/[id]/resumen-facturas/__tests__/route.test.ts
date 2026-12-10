@@ -113,7 +113,7 @@ describe('GET /api/clientes/[id]/resumen-facturas', () => {
         {
           id: 'a', numero: 'FAC-1', fecha: new Date('2026-11-02T15:00:00Z'), total: 65_000, montoPagado: 0, saldo: 65_000, estado: 'EMITIDA',
           pedido: {
-            id: 'p1', numero: 7, fecha: new Date(), saldo: 65_000, totalPagado: 0,
+            id: 'p1', numero: 7, fecha: new Date(), saldo: 65_000, totalPagado: 0, estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, 
             items: [{ producto: 'PACA_AGUA', cantPedido: 10, cantEntrega: 6, precio: 6_000, subtotal: 60_000 }],
           },
           abonos: [],
@@ -135,9 +135,9 @@ describe('GET /api/clientes/[id]/resumen-facturas', () => {
       const base = { fecha: new Date('2026-11-02T15:00:00Z'), abonos: [] }
       facturaFindMany.mockResolvedValue([
         { ...base, id: 'a', numero: 'FAC-1', total: 12_000, montoPagado: 0, saldo: 12_000, estado: 'EMITIDA',
-          pedido: { id: 'p1', numero: 1, fecha: new Date(), saldo: 12_000, totalPagado: 0, items: [] } },
+          pedido: { id: 'p1', numero: 1, fecha: new Date(), saldo: 12_000, totalPagado: 0, estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [] } },
         { ...base, id: 'b', numero: 'FAC-2', total: 10_000, montoPagado: 0, saldo: 10_000, estado: 'EMITIDA',
-          pedido: { id: 'p2', numero: 2, fecha: new Date(), saldo: 10_000, totalPagado: 0, items: [] } },
+          pedido: { id: 'p2', numero: 2, fecha: new Date(), saldo: 10_000, totalPagado: 0, estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [] } },
       ])
       // p1: se entregó 2/3 (cobra $8.000); p2: nada entregado todavía (no se debe nada aún).
       leerExigibles.mockResolvedValue(new Map([['p1', 8_000], ['p2', 0]]))
@@ -156,7 +156,7 @@ describe('GET /api/clientes/[id]/resumen-facturas', () => {
       ])
       facturaAggregate.mockResolvedValue({ _count: { _all: 1 }, _sum: { total: 50_000 } })
       const body = await (await get('')).json()
-      expect(body.totales).toEqual({ total: 205_000, totalPagado: 160_000, saldo: 45_000, count: 2 })
+      expect(body.totales).toEqual({ total: 205_000, totalPagado: 160_000, saldo: 45_000, count: 2, conDeuda: 1, sinEntrega: 0 })
       expect(body.anuladas).toEqual({ count: 1, totalHistorico: 50_000 })
       expect(body.facturas.map((x: { estado: string }) => x.estado)).toEqual(['PAGADA', 'PARCIAL'])
       expect(facturaAggregate.mock.calls[0][0].where.estado).toBe('ANULADA')
