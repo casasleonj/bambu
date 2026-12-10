@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
+import { MetodoPagoGastoSchema } from '@/lib/validators'
 import { prisma } from '@/lib/prisma'
 import { requireRole } from '@/lib/auth-check'
 import { apiError, apiSuccess } from '@/lib/api-response'
@@ -22,6 +23,8 @@ const EditarSchema = z.object({
   accion: z.literal('EDITAR'),
   ...Concurrency,
   categoria: CategoriaOperativa,
+  // Los clientes anteriores pueden omitirlo: nunca se borra una declaración existente.
+  metodoPago: MetodoPagoGastoSchema.optional(),
   descripcion: z.string().trim().min(1).max(200),
   monto: z.coerce.number().positive().max(99_999_999.99).refine(
     value => Math.abs(value * 100 - Math.round(value * 100)) < 0.000001,
@@ -140,6 +143,7 @@ export async function PATCH(
             categoria: input.categoria,
             descripcion: input.descripcion,
             monto: input.monto,
+            ...(input.metodoPago === undefined ? {} : { metodoPago: input.metodoPago }),
             responsable: input.responsable || null,
             notas: input.notas || null,
             version: { increment: 1 },
@@ -168,12 +172,14 @@ export async function PATCH(
             categoria: gasto.categoria, descripcion: gasto.descripcion,
             monto: Number(gasto.monto), responsable: gasto.responsable,
             notas: gasto.notas, fecha: gasto.fecha.toISOString(),
+            metodoPago: gasto.metodoPago,
             version: gasto.version,
           },
           despues: {
             categoria: actualizado.categoria, descripcion: actualizado.descripcion,
             monto: Number(actualizado.monto), responsable: actualizado.responsable,
             notas: actualizado.notas, fecha: actualizado.fecha.toISOString(),
+            metodoPago: actualizado.metodoPago,
             version: actualizado.version, anuladoAt: actualizado.anuladoAt?.toISOString() ?? null,
           },
         },

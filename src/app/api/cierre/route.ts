@@ -303,8 +303,12 @@ export async function POST(request: NextRequest) {
         // (sin Nequi, transferencias ni demás pagos digitales), no con el neto total.
         const efectivoEsperado = calcularEfectivoEsperado({
           baseDia: parsed.data.baseDia, efectivoPagos: efectivo, cobroCarteraEfectivo: resumen.cobroCarteraEfectivo, abonosDeudaEfectivo: resumen.abonosDeudaEfectivo,
-          totalGastos: gastosTotal, comisiones: comisiones.total, salariosEfectivo,
+          totalGastos: gastosTotal, gastosCajaCalculados: resumen.gastosCajaCalculados, comisiones: comisiones.total, salariosEfectivo,
         })
+        if (parsed.data.efectivoEsperadoConfirmado !== undefined &&
+          Math.round(parsed.data.efectivoEsperadoConfirmado * 100) !== Math.round(efectivoEsperado * 100)) {
+          throw new Error('EFECTIVO_ESPERADO_CAMBIO')
+        }
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
         const reporteData = {
           ...resumen, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
@@ -421,6 +425,9 @@ export async function POST(request: NextRequest) {
           409,
           { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
         )
+      }
+      if (lastError.message === 'EFECTIVO_ESPERADO_CAMBIO') {
+        return apiError('Cambió el efectivo esperado mientras revisabas. Revisa el nuevo importe y confirma de nuevo.', 409, { code: 'EFECTIVO_ESPERADO_CAMBIO' })
       }
       if (lastError.message === 'CIERRE_YA_EXISTE') {
         return apiError('Ya existe un cierre para esta fecha', 409)

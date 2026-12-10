@@ -7,6 +7,7 @@
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { Desplegable, ListaLimitada } from '@/components/ui/desplegable'
 import { formatCurrency } from '@/lib/utils'
+import { etiquetaMetodoGasto } from '@/lib/gastos-medios'
 import type { PagoPorConfirmarDetalle } from '@/lib/cierre-desglose-cobros'
 import type { CierreData } from '@/app/(app)/cierre/cierre-client/types'
 
@@ -241,7 +242,7 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
 
       {totalGastos > 0 && (
         <Desplegable id="cierre-gastos" testid="cierre-gastos-del-dia" tono="rojo" icono="💸" titulo="Gastos del día"
-          ayuda="Todo lo que se pagó del dinero del día, incluidas la nómina y las compras pequeñas. Cada gasto resta del efectivo que debe haber en la caja."
+          ayuda="Todo lo que se pagó del dinero del día, incluidas la nómina y las compras pequeñas. Los gastos digitales declarados no se descuentan del efectivo físico."
           resumen={`${gastos ? `${gastos.length} gasto${gastos.length === 1 ? '' : 's'}` : `${porCategoria.reduce((t, g) => t + g.cantidad, 0)} gastos`} · ${formatCurrency(totalGastos)}`}>
           {gastos ? (
             <ListaLimitada items={gastos} render={(g) => (
@@ -254,6 +255,7 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
                 }>{g.descripcion}</Enlace>}
                 detalle={<>
                   {g.categoria} · {soloHora(g.fecha)}
+                  {g.metodoPago != null || g.origen === 'GASTOS' ? ` · ${etiquetaMetodoGasto(g.metodoPago)}` : ''}
                   {g.responsable ? ` · responsable: ${g.responsable}` : ''}
                   {g.registro ? g.registroConfiable
                     ? ` · registró: ${g.registro}`

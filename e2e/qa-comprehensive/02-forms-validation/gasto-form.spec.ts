@@ -10,7 +10,7 @@ test.describe('Form Validation - Gasto', () => {
   })
 
   test('TC-GS-01: Create gasto with valid data', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'ARRIENDO',
       descripcion: 'Arriendo del local',
       monto: 1500000,
@@ -21,7 +21,7 @@ test.describe('Form Validation - Gasto', () => {
   test('TC-GS-02: Gasto with all categories', async ({ page }) => {
     const cats = ['ARRIENDO', 'SERVICIOS', 'INSUMOS', 'MANTENIMIENTO', 'TRANSPORTE', 'OTRO']
     for (const categoria of cats) {
-      const res = await apiPost(page, '/api/gastos', {
+      const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
         categoria,
         descripcion: `Gasto de ${categoria}`,
         monto: 5000,
@@ -31,12 +31,12 @@ test.describe('Form Validation - Gasto', () => {
   })
 
   test('TC-GS-02b (#641): un gasto manual de NOMINA se rechaza', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', { categoria: 'NOMINA', descripcion: 'Pago a Carlos', monto: 5000 })
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO', categoria: 'NOMINA', descripcion: 'Pago a Carlos', monto: 5000 })
     await expectStatus(res, [422])
   })
 
   test('TC-GS-03: Gasto with invalid categoria is rejected', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'CATEGORIA_INVALIDA',
       descripcion: 'Test',
       monto: 1000,
@@ -45,7 +45,7 @@ test.describe('Form Validation - Gasto', () => {
   })
 
   test('TC-GS-04: Gasto with empty descripcion is rejected', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO',
       descripcion: '',
       monto: 1000,
@@ -54,7 +54,7 @@ test.describe('Form Validation - Gasto', () => {
   })
 
   test('TC-GS-05: Gasto with negative monto is rejected', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO',
       descripcion: 'Test',
       monto: -100,

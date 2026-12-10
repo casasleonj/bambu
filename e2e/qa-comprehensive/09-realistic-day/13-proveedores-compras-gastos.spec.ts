@@ -289,6 +289,8 @@ test.describe('13: Proveedores + compras + gastos (UI)', () => {
     if ((await montoInput.count()) > 0) {
       await montoInput.fill('150000')
     }
+    const medioInput = page.locator('#gasto-metodoPago')
+    if (await medioInput.count() > 0) await medioInput.selectOption('NEQUI')
 
     // Responsable (opcional)
     const respInput = page.locator('input#gasto-responsable')
@@ -334,7 +336,7 @@ test.describe('13: Proveedores + compras + gastos (UI)', () => {
 
   test('18: Validación: gasto con monto negativo es rechazado', async ({ page }) => {
     await fullLoginRealistic(page, 'admin', 100_000)
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO',
       descripcion: 'Test',
       monto: -100,
@@ -344,7 +346,7 @@ test.describe('13: Proveedores + compras + gastos (UI)', () => {
 
   test('19: Validación: gasto con categoría inválida es rechazado', async ({ page }) => {
     await fullLoginRealistic(page, 'admin', 100_000)
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'CATEGORIA_INVALIDA',
       descripcion: 'Test',
       monto: 1000,

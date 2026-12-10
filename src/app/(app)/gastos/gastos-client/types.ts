@@ -3,6 +3,7 @@ export interface Gasto {
   categoria: string
   descripcion: string
   monto: number
+  metodoPago?: string | null
   responsable: string | null
   fecha: string
   notas?: string | null

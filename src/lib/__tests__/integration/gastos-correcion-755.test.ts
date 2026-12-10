@@ -66,6 +66,16 @@ describe('#755 corrección y anulación de gastos operativos (PG real)', () => {
     expect(cambios.despues.monto).toBe(120.50)
   })
 
+  it('declara medio en corrección y lo conserva cuando un cliente anterior lo omite', async () => {
+    const gasto = await crearGasto({})
+    const primera = await solicitud(gasto.id, { ...editar(0, 100), metodoPago: 'NEQUI' })
+    expect(primera.status).toBe(200)
+    expect((await testPrisma.gasto.findUniqueOrThrow({ where: { id: gasto.id } })).metodoPago).toBe('NEQUI')
+    expect((await solicitud(gasto.id, editar(1, 200))).status).toBe(200)
+    expect((await testPrisma.gasto.findUniqueOrThrow({ where: { id: gasto.id } })).metodoPago).toBe('NEQUI')
+    expect((await solicitud(gasto.id, { ...editar(2, 200), metodoPago: 'BONO' })).status).toBe(400)
+  })
+
   it('dos editores con la misma versión no se pisan ni repiten corrección', async () => {
     const previo = await crearGasto()
     const primera = await solicitud(previo.id, editar(0, 105))
