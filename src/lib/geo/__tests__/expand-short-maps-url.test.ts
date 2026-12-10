@@ -45,14 +45,20 @@ describe('expandShortMapsUrl', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('devuelve la URL si la respuesta no es redirect (200)', async () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }))
-    const r = await expandShortMapsUrl('https://goo.gl/maps/x')
-    expect(r).toBe('https://goo.gl/maps/x')
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('goo.gl'),
-      expect.objectContaining({ method: 'HEAD', redirect: 'manual' }),
-    )
+  it.each([200, 405])('reintenta con GET si HEAD responde %s sin redirección', async (status) => {
+    const pin = 'https://maps.google.com/?q=4.65,-74.05'
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(redirectResponse(pin))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    await expect(expandShortMapsUrl('https://maps.app.goo.gl/short')).resolves.toBe(pin)
+    expect(fetchMock.mock.calls.map((call) => call[1].method)).toEqual(['HEAD', 'GET', 'HEAD'])
+  })
+
+  it('no devuelve el mismo enlace corto cuando no se expandió', async () => {
+    fetchMock.mockImplementation(async () => new Response(null, { status: 200 }))
+    await expect(expandShortMapsUrl('https://goo.gl/maps/x')).resolves.toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('sigue la cadena de redirects hasta la URL final', async () => {
@@ -67,12 +73,13 @@ describe('expandShortMapsUrl', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
-  it('cae a GET si HEAD falla (red) y devuelve la URL', async () => {
+  it('cae a GET si HEAD falla (red)', async () => {
     fetchMock
       .mockRejectedValueOnce(new TypeError('network down')) // HEAD
-      .mockResolvedValueOnce(new Response(null, { status: 200 })) // GET
+      .mockResolvedValueOnce(redirectResponse('https://maps.google.com/?q=4.65,-74.05')) // GET
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
     const r = await expandShortMapsUrl('https://goo.gl/maps/x')
-    expect(r).toBe('https://goo.gl/maps/x')
+    expect(r).toBe('https://maps.google.com/?q=4.65,-74.05')
     expect(fetchMock.mock.calls[1][1]).toEqual(
       expect.objectContaining({ method: 'GET' }),
     )
