@@ -91,7 +91,7 @@ test.describe('Domain Flow - Gastos', () => {
   })
 
   test('TC-DGS-02: Create gasto with responsable', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'MANTENIMIENTO',
       descripcion: 'Reparacion moto',
       monto: 50000,
@@ -106,7 +106,7 @@ test.describe('Domain Flow - Gastos', () => {
   })
 
   test('TC-DGS-04: Gasto with very long descripcion (200 chars)', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO',
       descripcion: 'A'.repeat(200),
       monto: 100,
@@ -115,7 +115,7 @@ test.describe('Domain Flow - Gastos', () => {
   })
 
   test('TC-DGS-05: Gasto with descripcion > 200 chars rejected', async ({ page }) => {
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO',
       descripcion: 'A'.repeat(201),
       monto: 100,
