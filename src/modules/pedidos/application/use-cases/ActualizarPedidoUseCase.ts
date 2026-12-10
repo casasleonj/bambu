@@ -215,12 +215,13 @@ export class ActualizarPedidoUseCase {
                 pedido.canal.get(),
                 pricingDataEdicion,
               )
-          // D5 (#1060): ninguna línea reeditada puede quedar por debajo del mínimo de su tramo.
+          // D5 (#1060): la excepción manual es exclusiva del administrador autorizado.
           if (pricingDataEdicion !== null) {
             const violaciones = encontrarViolacionesPrecioMinimo(
               resueltos.map((r) => ({ codigo: r.producto, cantidad: r.cantidad, precio: r.precio, origen: r.origen })),
               pedido.canal.get(),
               pricingDataEdicion.tiersByCode,
+              input.usuarioRol === 'ADMIN' && input.puedeAutorizarPrecioBajoMinimo === true,
             )
             if (violaciones.length > 0) throw new PrecioBajoMinimoError(violaciones)
           }

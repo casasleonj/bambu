@@ -2396,6 +2396,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
             <PedidosWorkspace
               key={`ws-nd-${nuevaDemanda.pedidoOrigenId}-${modalKey}`}
               puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
+              puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
               clientes={clientes}
               modo="nueva-demanda"
               pedidoOrigenNumero={nuevaDemanda.numeroOrigen}
@@ -2411,6 +2412,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
             <PedidosWorkspace
               key={`ws-${modalKey}`}
               puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
+              puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
               clientes={clientes}
               intent={showVentaRapida ? 'venta-rapida' : 'pedido'}
               ventaEnRuta={showVentaRapida && ventaEnRutaActiva ? { repartidores: gestionAdmin.repartidores } : undefined}
@@ -2424,6 +2426,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
             <PedidoFormUnified
               key={`${pedidoInicial?.id || 'new'}-${modalKey}`}
               puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
+              puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
               contexto={showVentaRapida ? 'PUNTO' : 'DOMICILIO'}
               clientes={clientes}
               onSubmit={handlePedidoSubmit}
@@ -2775,6 +2778,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
                 <PedidosWorkspace
                   key={`edit-ws-${pedidoEditando.id}`}
                   puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
+                  puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
                   clientes={clientes}
                   onSubmit={handlePedidoSubmit}
                   onCancel={() => setPedidoEditando(null)}
@@ -2801,6 +2805,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
                 <PedidoFormUnified
                   key={`edit-${pedidoEditando.id}`}
                   puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
+                  puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
                   contexto={pedidoEditando.canal as 'PUNTO' | 'DOMICILIO'}
                   clientes={clientes}
                   onSubmit={handlePedidoSubmit}

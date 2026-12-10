@@ -85,6 +85,7 @@ export interface PedidoFormUnifiedProps {
   puedeAutorizarRegalos?: boolean
   /** #1057: ¿puede poner precios a mano? (se lee de la base; el servidor lo vuelve a exigir). */
   puedeModificarPrecios?: boolean
+  puedeAutorizarPrecioBajoMinimo?: boolean
   contexto: 'PUNTO' | 'DOMICILIO'
   clientes: Cliente[]
   onSubmit: (data: PedidoUnifiedData) => void | Promise<boolean>
@@ -180,7 +181,7 @@ function mapLegacyCodigoToProdId(legacyCodigo: string): string | undefined {
 
 // ==================== COMPONENTE ====================
 
-export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
+export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
   const [canal, setCanal] = useState<'PUNTO' | 'DOMICILIO'>(contexto)
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [regalos, setRegalos] = useState<Record<string, number>>({})
@@ -887,7 +888,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
       if (cantidad <= 0 || precio <= 0 || !esOrigenPrecio(origen)) continue
       lineas.push({ codigo, cantidad, precio, origen })
     }
-    return encontrarViolacionesPrecioMinimo(lineas, canal, tablaPrecios)
+    return encontrarViolacionesPrecioMinimo(lineas, canal, tablaPrecios, puedeAutorizarPrecioBajoMinimo && puedeModificarPrecios)
   })()
   const alertasPrecioMinimo: Record<string, string> = {}
   for (const v of violacionesMinimo) {

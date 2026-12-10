@@ -264,12 +264,12 @@ export class CrearPedidoUseCase {
         pricingData,
       )
 
-      // D5 (#1060): ningún precio por debajo del mínimo de su tramo, ni a mano ni de tabla.
-      // El precio especial del cliente queda exento (origen 'cliente').
+      // D5 (#1060): el servidor permite la excepción manual solo al administrador autorizado.
       const violaciones = encontrarViolacionesPrecioMinimo(
         preciosResueltos.map(pr => ({ codigo: pr.producto, cantidad: pr.cantidad, precio: pr.precio, origen: pr.origen })),
         input.canal,
         pricingData.tiersByCode,
+        input.createdByRole === 'ADMIN' && input.puedeAutorizarPrecioBajoMinimo === true,
       )
       if (violaciones.length > 0) {
         throw new PrecioBajoMinimoError(violaciones)

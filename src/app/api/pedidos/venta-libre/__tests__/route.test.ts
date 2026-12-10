@@ -72,7 +72,14 @@ vi.mock('@/lib/config', () => ({
 // #1057: el permiso por usuario se lee de la base; aquí se controla por prueba.
 vi.mock('@/lib/permiso-precios', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/permiso-precios')>()
-  return { ...real, usuarioPuedeModificarPrecios: (...a: unknown[]) => mockPuedePrecios(...a), marcarPreciosManualesAutorizados: (...a: unknown[]) => mockMarcarAutorizados(...a) }
+  return {
+    ...real,
+    leerPermisoPrecios: async (...args: unknown[]) => {
+      const manual = await mockPuedePrecios(...args)
+      return { manual, excepcionMinimo: manual && args[0] === 'u-admin' }
+    },
+    marcarPreciosManualesAutorizados: (...a: unknown[]) => mockMarcarAutorizados(...a),
+  }
 })
 vi.mock('@/lib/storage', () => ({
   uploadBase64Foto: (...args: unknown[]) => mockUploadBase64Foto(...args),

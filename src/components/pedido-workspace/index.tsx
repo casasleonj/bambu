@@ -123,6 +123,7 @@ export interface PedidosWorkspaceProps {
   puedeAutorizarRegalos?: boolean
   /** #1057: ¿puede poner precios a mano? (se lee de la base; el servidor lo vuelve a exigir). */
   puedeModificarPrecios?: boolean
+  puedeAutorizarPrecioBajoMinimo?: boolean
   clientes: Cliente[]
   /** intención inicial — determina el origen del draft. */
   intent?: 'pedido' | 'venta-rapida'
@@ -173,7 +174,7 @@ export interface PedidosWorkspaceProps {
  * "aplicada" del patrón) vive como `useState` local — igual que en el
  * monolito, no es parte del "draft" que se envía.
  */
-export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
+export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
   const modoEdicion = Boolean(pedidoInicial)
   const esNuevaDemanda = modo === 'nueva-demanda'
   // Clave de idempotencia del borrador (plan de integridad v1.2 §5.B): nace al
@@ -440,8 +441,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         if (origen === undefined || precio === undefined) return []
         return [{ codigo: i.producto, cantidad: i.cantidad, precio, origen }]
       })
-    return encontrarViolacionesPrecioMinimo(lineas, state.draft.canal, tabla)
-  }, [state.draft.items, state.draft.canal, calc, preciosLocales, tabla])
+    return encontrarViolacionesPrecioMinimo(lineas, state.draft.canal, tabla, puedeAutorizarPrecioBajoMinimo && puedeModificarPrecios)
+  }, [state.draft.items, state.draft.canal, calc, preciosLocales, tabla, puedeAutorizarPrecioBajoMinimo, puedeModificarPrecios])
   const textoPrecioBajoMinimo = (() => {
     const v = violacionesMinimo[0]
     if (!v) return null
