@@ -43,6 +43,7 @@ export const LOCK_NAMESPACES = [
   'AUTORIZADOR_CREDITO',
   // #569: serializa descuentos de deuda (pago de comisión, nómina) y abonos de un mismo trabajador.
   'DEUDA_TRABAJADOR',
+  'GASTO_ALTA', // #755: serializa el mismo comando de alta incluso si cruza medianoche.
 ] as const
 
 export type LockNamespace = (typeof LOCK_NAMESPACES)[number]
