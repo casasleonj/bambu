@@ -11,6 +11,7 @@ import type { Gasto } from './types'
 import { categorias } from './types'
 import { Modal } from '@/components/modal'
 import { CamposGasto, type DatosFormularioGasto } from './campos-gasto'
+import { etiquetaMetodoGasto } from '@/lib/gastos-medios'
 import { ConfirmarDescarte } from './confirmar-descarte'
 import { categoriasGastoDisponibles, etiquetaCategoriaGasto } from '@/lib/gastos-categorias'
 import { AlertTriangle, Eye, Pencil, Plus, ReceiptText, Tag, Wallet, X } from 'lucide-react'
@@ -27,6 +28,7 @@ export default function GastosPage() {
   const [notas, setNotas] = useState('')
   const [descripcion, setDescripcion] = useState('')
   const [monto, setMonto] = useState('')
+  const [metodoPago, setMetodoPago] = useState('')
   const [responsable, setResponsable] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [pagina, setPagina] = useState(1)
@@ -46,6 +48,7 @@ export default function GastosPage() {
   const [editCategoria, setEditCategoria] = useState('OTRO')
   const [editDescripcion, setEditDescripcion] = useState('')
   const [editMonto, setEditMonto] = useState('')
+  const [editMetodoPago, setEditMetodoPago] = useState('')
   const [editResponsable, setEditResponsable] = useState('')
   const [editNotas, setEditNotas] = useState('')
   const [motivo, setMotivo] = useState('')
@@ -138,6 +141,7 @@ export default function GastosPage() {
       setEditCategoria(gasto.categoria)
       setEditDescripcion(gasto.descripcion)
       setEditMonto(String(gasto.monto))
+      setEditMetodoPago(gasto.metodoPago ?? '')
       setEditResponsable(gasto.responsable ?? '')
       setEditNotas(gasto.notas ?? '')
       setMotivo('')
@@ -193,6 +197,7 @@ export default function GastosPage() {
     if (clave === 'categoria') setCategoria(valor)
     else if (clave === 'descripcion') setDescripcion(valor)
     else if (clave === 'monto') setMonto(valor)
+    else if (clave === 'metodoPago') setMetodoPago(valor)
     else if (clave === 'responsable') setResponsable(valor)
     else if (clave === 'notas') setNotas(valor)
   }
@@ -201,6 +206,7 @@ export default function GastosPage() {
     if (clave === 'categoria') setEditCategoria(valor)
     else if (clave === 'descripcion') setEditDescripcion(valor)
     else if (clave === 'monto') setEditMonto(valor)
+    else if (clave === 'metodoPago') setEditMetodoPago(valor)
     else if (clave === 'responsable') setEditResponsable(valor)
     else if (clave === 'notas') setEditNotas(valor)
   }
@@ -209,13 +215,14 @@ export default function GastosPage() {
     setCategoria('')
     setDescripcion('')
     setMonto('')
+    setMetodoPago('')
     setResponsable('')
     setNotas('')
   }
 
   function cerrarCrear() {
     if (submitting) return
-    if (categoria || descripcion || monto || responsable || notas) {
+    if (categoria || descripcion || monto || metodoPago || responsable || notas) {
       setDescartePendiente('CREAR')
       return
     }
@@ -224,7 +231,7 @@ export default function GastosPage() {
 
   const detalleModificado = detalle && modoDetalle === 'EDITAR' && (
     editCategoria !== detalle.categoria || editDescripcion !== detalle.descripcion ||
-    editMonto !== String(detalle.monto) || editResponsable !== (detalle.responsable ?? '') ||
+    editMonto !== String(detalle.monto) || editMetodoPago !== (detalle.metodoPago ?? '') || editResponsable !== (detalle.responsable ?? '') ||
     editNotas !== (detalle.notas ?? '') || motivo.trim().length > 0
   )
 
@@ -233,6 +240,7 @@ export default function GastosPage() {
       setEditCategoria(detalle.categoria)
       setEditDescripcion(detalle.descripcion)
       setEditMonto(String(detalle.monto))
+      setEditMetodoPago(detalle.metodoPago ?? '')
       setEditResponsable(detalle.responsable ?? '')
       setEditNotas(detalle.notas ?? '')
     }
@@ -309,7 +317,7 @@ export default function GastosPage() {
         ? {
             accion: 'EDITAR', version: detalle.version, motivo: motivo.trim(),
             categoria: editCategoria, descripcion: editDescripcion.trim(),
-            monto: Number(editMonto), responsable: editResponsable.trim(),
+            monto: Number(editMonto), ...(editMetodoPago ? { metodoPago: editMetodoPago } : {}), responsable: editResponsable.trim(),
             notas: editNotas.trim(),
           }
         : {
@@ -337,8 +345,8 @@ export default function GastosPage() {
 
   const crearGasto = async (e?: React.FormEvent) => {
     e?.preventDefault()
-    if (!categoria || !descripcion.trim() || !monto) {
-      toast.error('Selecciona categoría, concepto y valor del gasto')
+    if (!categoria || !descripcion.trim() || !monto || !metodoPago) {
+      toast.error('Selecciona categoría, concepto, valor y método de pago del gasto')
       return
     }
     const montoNum = parseFloat(monto)
@@ -351,13 +359,14 @@ export default function GastosPage() {
       const res = await fetch('/api/gastos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ categoria, descripcion: descripcion.trim(), monto: montoNum, responsable: responsable.trim(), notas: notas.trim() }),
+        body: JSON.stringify({ categoria, descripcion: descripcion.trim(), monto: montoNum, metodoPago, responsable: responsable.trim(), notas: notas.trim() }),
       })
       if (res.ok) {
         setShowCrear(false)
         setCategoria('')
         setDescripcion('')
         setMonto('')
+        setMetodoPago('')
         setResponsable('')
         setNotas('')
         setCategoriasRemotas(actual => categoriasGastoDisponibles([...actual, categoria]))
@@ -415,12 +424,12 @@ export default function GastosPage() {
         </div>
         <form onSubmit={crearGasto}>
           <div className="px-4 py-4 sm:px-6">
-            <CamposGasto prefijo="gasto" datos={{ categoria, descripcion, monto, responsable, notas }}
+            <CamposGasto prefijo="gasto" datos={{ categoria, descripcion, monto, metodoPago, responsable, notas }}
               cambiar={cambiarNuevo} categorias={opcionesCategoria} bloqueado={submitting} />
           </div>
           <div className="sticky bottom-0 flex gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
             <Button type="button" variant="outline" className="flex-1" onClick={cerrarCrear}>Cancelar</Button>
-            <Button type="submit" className="flex-1" disabled={submitting || !categoria || !descripcion.trim() || !monto}>
+            <Button type="submit" className="flex-1" disabled={submitting || !categoria || !descripcion.trim() || !monto || !metodoPago}>
               {submitting ? 'Guardando…' : 'Guardar gasto'}
             </Button>
           </div>
@@ -467,6 +476,7 @@ export default function GastosPage() {
                     {detalle.anuladoAt ? 'Anulado' : formatCurrency(Number(detalle.monto))}
                   </p>
                 </div>
+                <p className="text-sm text-slate-700"><strong>Método de pago:</strong> {etiquetaMetodoGasto(detalle.metodoPago)}</p>
                 {detalle.responsable && <p className="text-sm text-slate-700">
                   <strong>Persona asociada (dato registrado):</strong> {detalle.responsable}
                 </p>}
@@ -490,8 +500,8 @@ export default function GastosPage() {
               <form onSubmit={guardarCorreccion}>
                 <div className="space-y-4 px-4 py-4 sm:px-6">
                   {modoDetalle === 'EDITAR' ? (
-                    <CamposGasto prefijo="editar" legado
-                      datos={{ categoria: editCategoria, descripcion: editDescripcion, monto: editMonto,
+                    <CamposGasto prefijo="editar" legado medioRequerido={Boolean(detalle.metodoPago)}
+                      datos={{ categoria: editCategoria, descripcion: editDescripcion, monto: editMonto, metodoPago: editMetodoPago,
                         responsable: editResponsable, notas: editNotas }}
                       cambiar={cambiarEdit} categorias={opcionesCategoria} bloqueado={guardandoDetalle} />
                   ) : (
@@ -609,6 +619,7 @@ export default function GastosPage() {
                       Anulado
                     </span>
                   )}
+                  <p className="text-sm text-slate-600">{etiquetaMetodoGasto(gasto.metodoPago)}</p>
                   {gasto.responsable && (
                     <p className="mt-2 break-words text-xs text-slate-600 [overflow-wrap:anywhere]">
                       Persona asociada (dato registrado): {gasto.responsable}
