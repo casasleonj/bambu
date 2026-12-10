@@ -11,6 +11,14 @@ import { apiError } from '@/lib/api-response'
 export const MENSAJE_SIN_PERMISO_PRECIO =
   'Solo las personas autorizadas pueden modificar precios. Usa el precio de la tabla o pide a quien tiene el permiso que lo corrija.'
 
+/** Leer permiso y rol vigentes juntos para autorizar excepciones de precio. */
+export async function leerPermisoPrecios(userId: string | null | undefined): Promise<{ manual: boolean; excepcionMinimo: boolean }> {
+  if (!userId) return { manual: false, excepcionMinimo: false }
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { activo: true, puedeModificarPrecios: true, rol: true } })
+  const manual = !!u && u.activo && u.puedeModificarPrecios
+  return { manual, excepcionMinimo: manual && u?.rol === 'ADMIN' }
+}
+
 /** El usuario existe, está activo y tiene el permiso. */
 export async function usuarioPuedeModificarPrecios(userId: string | null | undefined): Promise<boolean> {
   if (!userId) return false

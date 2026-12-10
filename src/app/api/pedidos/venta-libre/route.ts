@@ -20,7 +20,7 @@ import { ROLES, CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { ensureConsumidorFinalCanonical, isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { logger } from '@/lib/logger'
-import { hayPrecioManual, usuarioPuedeModificarPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
+import { hayPrecioManual, leerPermisoPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { uploadBase64Foto, isBase64Image } from '@/lib/storage'
 import { getConfigBool, getConfig } from '@/lib/config'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -123,7 +123,8 @@ export async function POST(request: NextRequest) {
     // conexión ya ocurrió (el cliente ya pagó): no se descarta; se guarda sin la marca de autorización
     // (`autorizadoPorAdmin=false`), las alertas la señalan y un titular la revisa o la corrige.
     const hayManual = hayPrecioManual(items)
-    const actorPuedePrecios = hayManual && (await usuarioPuedeModificarPrecios(authResult.user?.id))
+    const permisoPrecio = hayManual ? await leerPermisoPrecios(authResult.user?.id) : null
+    const actorPuedePrecios = permisoPrecio?.manual === true
     if (hayManual && !actorPuedePrecios) {
       const esReenvioOffline = request.headers.get('x-bambu-replay') === 'offline' || clasificacionTemporal !== 'NORMAL'
       if (!esReenvioOffline) return respuestaSinPermisoPrecio()
@@ -206,8 +207,10 @@ export async function POST(request: NextRequest) {
         }))
 
       const preciosResueltos = await resolverPreciosPedido(itemsParaPrecios, canal, clienteId, null, tx)
-      // D5 (#1060): ningún precio por debajo del mínimo de su tramo, ni a mano ni de tabla.
-      const violaciones = await validarPreciosMinimos(preciosResueltos, canal, tx)
+      // La excepción no corresponde a repartidores ni a reenvíos sin permiso.
+      const violaciones = await validarPreciosMinimos(
+        preciosResueltos, canal, tx, authResult.user?.role === 'ADMIN' && permisoPrecio?.excepcionMinimo === true,
+      )
       if (violaciones.length > 0) {
         throw new PrecioBajoMinimoError(violaciones)
       }

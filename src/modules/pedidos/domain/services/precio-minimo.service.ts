@@ -1,9 +1,9 @@
 /**
  * Precio mínimo de venta (D5 de #1060, aprobado por el PO).
  *
- * Función pura, sin Prisma. Un precio por debajo del `precioMinimo` de su tramo se bloquea,
- * también si lo puso quien tiene `puedeModificarPrecios`. Excepción: el precio especial
- * del cliente (`origen === 'cliente'`) es un precio negociado y no se bloquea por el mínimo.
+ * El mínimo bloquea precios de tabla y ajustes manuales sin excepción.
+ * Se respetan los precios especiales del cliente y los ajustes manuales
+ * autorizados por un ADMIN con permiso vigente de modificar precios.
  */
 
 import type { Canal, PrecioTier } from '../types'
@@ -43,11 +43,13 @@ export function encontrarViolacionesPrecioMinimo(
   items: ReadonlyArray<ItemParaMinimo>,
   canal: Canal,
   tiersByCode: Readonly<Record<string, PrecioTier[]>>,
+  permiteManualValido = false,
 ): VioladorPrecioMinimo[] {
   const violaciones: VioladorPrecioMinimo[] = []
   for (const item of items) {
     if (item.cantidad <= 0) continue
     if (item.origen === 'cliente') continue
+    if (permiteManualValido && item.origen === 'manual' && Number.isFinite(item.precio) && item.precio > 0) continue
     const tiers = tiersByCode[item.codigo] ?? []
     const minimo = minimoDelTramo(tiers, item.cantidad, canal)
     if (minimo === null) continue

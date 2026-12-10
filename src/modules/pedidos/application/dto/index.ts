@@ -75,6 +75,8 @@ export interface CrearPedidoInput {
   promesaPagoFecha?: Date
   createdById?: string
   createdByRole?: string
+  /** Permiso vigente consultado en servidor; nunca proviene del cliente HTTP. */
+  puedeAutorizarPrecioBajoMinimo?: boolean
   // Offline-first: id generado por el cliente para dedup al reenviar
   offlineId?: string
   /**
@@ -105,6 +107,8 @@ export interface ActualizarPedidoInput {
   usuarioId?: string
   /** Rol de sesión, nunca del cuerpo de la petición. */
   usuarioRol?: string
+  /** Permiso vigente consultado en servidor; nunca proviene del cliente HTTP. */
+  puedeAutorizarPrecioBajoMinimo?: boolean
   offlineId?: string
   /** Metadata forense: vincula la actualización a un Caso de antifraude. */
   casoId?: string
