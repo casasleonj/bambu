@@ -113,7 +113,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return apiError(formatZodError(parsed.error), 400)
     }
-    const { categoria, descripcion, monto, responsable, notas, fecha } = parsed.data
+    const { categoria, descripcion, monto, responsable, notas, fecha, metodoPago } = parsed.data
 
     // #641: los pagos al personal se registran con «Pagar» en Nómina (con su medio de pago). Como gasto
     // manual se contarían dos veces en el cierre de caja.
@@ -137,7 +137,7 @@ export async function POST(request: NextRequest) {
       const cerrado = await tx.cierreDia.findUnique({ where: { fecha: diaContable }, select: { id: true } })
       if (cerrado) return null
       const creado = await tx.gasto.create({
-        data: { categoria, descripcion, monto, responsable, notas, fecha: fechaEfectiva, createdById: actorId },
+        data: { categoria, descripcion, monto, responsable, notas, metodoPago, fecha: fechaEfectiva, createdById: actorId },
       })
       // #755: un gasto no queda registrado si falla su evidencia de autoría.
       // Misma transacción del cierre y del alta: sin auditorías fantasma.
@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
         entidad: 'Gasto',
         registroId: creado.id,
         accion: 'CREATE',
-        datos: { categoria, descripcion, monto, fecha: fechaEfectiva.toISOString() },
+        datos: { categoria, descripcion, monto, metodoPago, fecha: fechaEfectiva.toISOString() },
         usuarioId: actorId,
       }, tx)
       return creado
