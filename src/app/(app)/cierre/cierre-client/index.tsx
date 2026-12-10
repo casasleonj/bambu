@@ -343,6 +343,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       const cierreData = {
         fecha,
         baseDia,
+        efectivoEsperadoConfirmado: debeHaber,
         salarios,
         stockIniAgua, prodAgua, stockFinAgua,
         stockIniHielo, prodHielo, stockFinHielo,
