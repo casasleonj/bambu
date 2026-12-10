@@ -31,6 +31,7 @@ export default function GastosPage() {
   const [metodoPago, setMetodoPago] = useState('')
   const [responsable, setResponsable] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const altaIdRef = useRef<string | null>(null)
   const [pagina, setPagina] = useState(1)
   const [totalPaginas, setTotalPaginas] = useState(1)
   const [totalRegistros, setTotalRegistros] = useState(0)
@@ -212,6 +213,7 @@ export default function GastosPage() {
   }
 
   function limpiarNuevoGasto() {
+    altaIdRef.current = null
     setCategoria('')
     setDescripcion('')
     setMonto('')
@@ -345,6 +347,7 @@ export default function GastosPage() {
 
   const crearGasto = async (e?: React.FormEvent) => {
     e?.preventDefault()
+    if (submitting) return
     if (!categoria || !descripcion.trim() || !monto || !metodoPago) {
       toast.error('Selecciona categoría, concepto, valor y método de pago del gasto')
       return
@@ -356,12 +359,14 @@ export default function GastosPage() {
     }
     setSubmitting(true)
     try {
+      altaIdRef.current ??= crypto.randomUUID()
       const res = await fetch('/api/gastos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ categoria, descripcion: descripcion.trim(), monto: montoNum, metodoPago, responsable: responsable.trim(), notas: notas.trim() }),
+        body: JSON.stringify({ categoria, descripcion: descripcion.trim(), monto: montoNum, metodoPago, altaId: altaIdRef.current, responsable: responsable.trim(), notas: notas.trim() }),
       })
       if (res.ok) {
+        altaIdRef.current = null
         setShowCrear(false)
         setCategoria('')
         setDescripcion('')
