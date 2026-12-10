@@ -241,7 +241,7 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
 
       {totalGastos > 0 && (
         <Desplegable id="cierre-gastos" testid="cierre-gastos-del-dia" tono="rojo" icono="💸" titulo="Gastos del día"
-          ayuda="Todo lo que se pagó del dinero del día, incluidas la nómina y las compras pequeñas. Cada gasto resta del efectivo que debe haber en la caja."
+          ayuda="Todo lo que se pagó del dinero del día, incluidas la nómina y las compras pequeñas. Los gastos digitales declarados no se descuentan del efectivo físico."
           resumen={`${gastos ? `${gastos.length} gasto${gastos.length === 1 ? '' : 's'}` : `${porCategoria.reduce((t, g) => t + g.cantidad, 0)} gastos`} · ${formatCurrency(totalGastos)}`}>
           {gastos ? (
             <ListaLimitada items={gastos} render={(g) => (
