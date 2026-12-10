@@ -2,6 +2,7 @@
 // PostgreSQL real; todos los registros son sintéticos.
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { randomUUID } from 'node:crypto'
 import { resetAndSeed, disconnect, testPrisma, getAdminUser } from './setup'
 import { startOfDayInBogota } from '@/lib/date-helpers'
 
@@ -15,13 +16,13 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn(async ()
 // Deliberadamente NO se burla logAudit: debe persistir en la misma transacción.
 import { POST } from '@/app/api/gastos/route'
 
-function request(fecha: string) {
+function request(fecha: string, extra: Record<string, unknown> = {}) {
   return new NextRequest('http://localhost/api/gastos', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       categoria: 'TRANSPORTE', descripcion: 'Combustible verificado #755',
-      monto: 12345.67, responsable: 'Conductor', fecha,
+      monto: 12345.67, responsable: 'Conductor', fecha, metodoPago: 'NEQUI', ...extra,
     }),
   })
 }
@@ -42,6 +43,7 @@ describe('#755: creador y trazabilidad real de gastos', () => {
     })
     expect(gasto.createdById).toBe(actor.id)
     expect(gasto.responsable).toBe('Conductor')
+    expect(gasto.metodoPago).toBe('NEQUI')
     expect(gasto.fecha.toISOString()).toBe('2031-04-20T05:00:00.000Z')
     const events = await testPrisma.historial.findMany({
       where: { entidad: 'Gasto', registroId: gasto.id, accion: 'CREATE' },
@@ -49,6 +51,27 @@ describe('#755: creador y trazabilidad real de gastos', () => {
     expect(events).toHaveLength(1)
     expect(events[0].usuarioId).toBe(actor.id)
     expect(JSON.parse(events[0].datos).monto).toBe(12345.67)
+    expect(JSON.parse(events[0].datos).metodoPago).toBe('NEQUI')
+  })
+
+  it('rechaza medio ausente o BONO sin registrar gasto', async () => {
+    for (const metodoPago of [undefined, 'BONO']) {
+      expect((await POST(request('2031-04-21', { metodoPago }))).status).toBe(400)
+    }
+    expect(await testPrisma.gasto.count({ where: { fecha: startOfDayInBogota('2031-04-21') } })).toBe(0)
+  })
+
+  it('reintenta el mismo comando concurrentemente sin duplicarlo y rechaza otro importe', async () => {
+    const altaId = randomUUID()
+    const fecha = '2031-04-22'
+    const respuestas = await Promise.all([POST(request(fecha, { altaId })), POST(request(fecha, { altaId }))])
+    expect(respuestas.map(r => r.status).sort()).toEqual([200, 201])
+    const guardado = await testPrisma.gasto.findUniqueOrThrow({ where: { altaId } })
+    expect(guardado.metodoPago).toBe('NEQUI')
+    expect(await testPrisma.historial.count({ where: { entidad: 'Gasto', registroId: guardado.id, accion: 'CREATE' } })).toBe(1)
+    expect((await POST(request(fecha, { altaId, monto: 50000 }))).status).toBe(409)
+    await testPrisma.cierreDia.create({ data: { fecha: startOfDayInBogota(fecha), cerradoPor: actor.id } })
+    expect((await POST(request(fecha, { altaId }))).status).toBe(200)
   })
 
   it('no crea ni audita gastos si la jornada ya está cerrada', async () => {
