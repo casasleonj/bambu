@@ -15,14 +15,20 @@ describe('CierreStockBlock (#645)', () => {
   it('marca «No cuadra» con la diferencia', () => {
     render(<CierreStockBlock {...base} fin={70} hayProduccion />)
     expect(screen.getByText('No cuadra')).toBeInTheDocument()
-    expect(screen.getByText(/Diferencia: -3/)).toBeInTheDocument()
+    // #1029: signo menos tipográfico (−), como en la maqueta aprobada.
+    expect(screen.getByText(/Diferencia: −3/)).toBeInTheDocument()
   })
-  it('con producción registrada el conteo final es de solo lectura y no hay campos manuales de inicial ni producción', () => {
-    render(<CierreStockBlock {...base} hayProduccion />)
-    expect(screen.queryByRole('spinbutton')).toBeNull()
+  // #1029 HU-03: el campo ya no es de solo lectura: muestra el conteo oficial y permite una consulta que no se guarda.
+  it('con producción registrada el campo muestra el conteo oficial (consulta, no se guarda) y no hay campos manuales de inicial ni producción', () => {
+    const onFin = vi.fn()
+    render(<CierreStockBlock {...base} hayProduccion onFinChange={onFin} />)
+    expect(screen.getByRole('spinbutton')).toHaveValue(73)
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '80' } })
+    expect(onFin).not.toHaveBeenCalled()
     expect(screen.queryByText('Stock Inicial')).toBeNull()
     expect(screen.queryByText('Producción hoy')).toBeNull()
   })
+  // #1029: la pantalla solo pasa onFinChange donde el campo es oficial (aquí, un día fuera de la ventana de 30 días).
   it('sin producción avisa que falta y deja digitar el conteo final', () => {
     const onFin = vi.fn()
     render(<CierreStockBlock {...base} prod={0} perdidas={0} fin={0} hayProduccion={false} onFinChange={onFin} />)
