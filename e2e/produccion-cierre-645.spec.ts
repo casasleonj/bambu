@@ -91,14 +91,14 @@ test.describe('Producción dentro del cierre (#645)', () => {
     await expect(page.getByTestId('stock-falta-produccion')).toHaveCount(0)
   })
 
-  test('un cierre atrasado más de 7 días no deja registrar producción', async ({ browser }) => {
+  test('un cierre atrasado más de 30 días no deja registrar producción', async ({ browser }) => {
     const page = await sharedLoginAs(browser, 'admin')
-    const vieja = new Date(Date.now() - 12 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
+    const vieja = new Date(Date.now() - 40 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
     await goto(page, `/cierre?fecha=${vieja}`)
     // Puede que el cierre pida cerrar un día anterior primero; en ese caso la regla no aplica a esta pantalla.
     const aviso = page.getByTestId('produccion-fecha-invalida')
     if (await aviso.isVisible({ timeout: 15000 }).catch(() => false)) {
-      await expect(aviso).toContainText('7 días anteriores')
+      await expect(aviso).toContainText('30 días anteriores')
       await expect(page.getByTestId('form-produccion-cierre')).toHaveCount(0)
     }
   })
