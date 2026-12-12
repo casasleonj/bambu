@@ -40,9 +40,10 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
     const abono = { facturaId: factura.id, pedidoId: pedido.id, clienteId: cliente.id, monto: 5000, metodoPago: 'EFECTIVO', fecha: instante, createdAt: instante }
     await prisma.abono.create({ data: { ...abono, numero: 'AB-INDEPENDIENTE', origenCobro: legado ? null : 'INDEPENDIENTE' } })
     await prisma.abono.create({ data: { ...abono, numero: 'AB-ESPEJO', origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id } })
+    // Un anulado queda con total, saldo y pagado en 0 (#512); la base lo exige con chk_pedido_saldo_calc (#715).
     const anulado = await prisma.pedido.create({ data: {
       clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: instante,
-      estado: 'ANULADO', estadoEntrega: 'ANULADO', estadoPago: 'ANULADO', total: 5000, saldo: 0,
+      estado: 'ANULADO', estadoEntrega: 'ANULADO', estadoPago: 'ANULADO', total: 0, saldo: 0,
     } })
     await prisma.notaCredito.create({ data: { numero: `NC-${randomUUID()}`, pedidoId: anulado.id, monto: 5000, motivo: 'Prueba sintética', fecha: instante } })
   }
