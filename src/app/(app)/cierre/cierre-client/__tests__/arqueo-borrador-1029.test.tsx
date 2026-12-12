@@ -37,7 +37,10 @@ beforeEach(() => {
         efectivo: 10000, transferencia: 0, nequi: 0, daviplata: 0, bono: 0,
         totalGastos: 0, ventasPorOrigen: [], facturasEmitidas: 0, facturas: [], embarques: [],
         descuentosRepartidorCount: 0, clientesNuevos: 0,
-        comisionesAuto: { total: 0, repartidores: [] }, producciones: [],
+        comisionesAuto: { total: 0, repartidores: [] },
+        // #1029 HU-03: sin producción reportada (y sin «no se produjo») el cierre se bloquea. Estas pruebas son del
+        // arqueo: el día tiene una producción para que la fecha fija no dependa de la ventana de 30 días.
+        producciones: [{ id: 'p1', turno: 'MANANA', trabajadorId: 't1', trabajador: 'Sellador', prodAgua: 0, prodHielo: 0, botellonesLlenados: 0 }],
       } },
   })))
 })

@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { CheckCircle2, XCircle, AlertTriangle } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
@@ -15,8 +16,13 @@ interface CierreStockBlockProps {
   vend: number
   /** Pérdidas del día: filtradas + merma (rotas) + consumo interno (#645). */
   perdidas: number
-  fin: number
-  /** Si el día no tiene producción registrada, el conteo final se digita aquí; con producción viene de ella. */
+  /** Conteo final oficial. `null`: no hay conteo oficial (el campo se ve vacío, no en 0). */
+  fin: number | null
+  /**
+   * Con esto, y sin producción reportada, el campo es el conteo oficial (#645): «Ese día no se produjo» o un día fuera de
+   * la ventana de producción atrasada. Sin esto el campo es una consulta (#1029) que no sale del bloque.
+   * Con producción reportada nunca se llama: el oficial es el de la producción.
+   */
   onFinChange?: (v: number) => void
   /** ¿Hay producción registrada ese día? Sin ella el bloque avisa que falta (o que se marcó «no se produjo»). */
   hayProduccion: boolean
@@ -27,53 +33,136 @@ interface CierreStockBlockProps {
   esBotellon?: boolean
 }
 
+const conSigno = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`
+
+/** #1029: diferencia con su signo; rojo si faltan, naranja si sobran. Las palabras quedan para el lector de pantalla. */
+function Diferencia({ valor }: { valor: number }) {
+  const palabra = valor < 0 ? 'Faltan' : 'Sobran'
+  return (
+    <span
+      data-testid="stock-diferencia"
+      title={`${palabra} ${Math.abs(valor)}`}
+      aria-label={`Diferencia: ${palabra.toLowerCase()} ${Math.abs(valor)}`}
+      className={cn('text-xs font-semibold', valor < 0 ? 'text-red-700' : 'text-orange-700')}
+    >
+      Diferencia: {conSigno(valor)}
+    </span>
+  )
+}
+
+/** #1029: insignia gris con el valor reportado; al pasar el cursor, enfocar o tocar explica qué es. */
+function InsigniaReportada({ valor, explicacion }: { valor: number; explicacion: string }) {
+  return (
+    <span
+      role="note"
+      tabIndex={0}
+      aria-label={`${explicacion}: ${valor}`}
+      className="group relative mt-0.5 inline-flex cursor-help whitespace-nowrap rounded-full border border-gray-300 bg-gray-200 px-2 text-xs font-bold text-gray-700 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-indigo-500"
+    >
+      {valor}
+      <span role="tooltip" className="pointer-events-none absolute left-1/2 top-[calc(100%+6px)] z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-gray-900 px-2 py-1 text-xs font-medium text-white shadow-lg group-hover:block group-focus:block">
+        {explicacion}
+      </span>
+    </span>
+  )
+}
+
+function Insignia({ tono, children, testId }: { tono: 'ok' | 'mal' | 'aviso'; children: React.ReactNode; testId?: string }) {
+  const Icono = tono === 'ok' ? CheckCircle2 : tono === 'mal' ? XCircle : AlertTriangle
+  return (
+    <span
+      data-testid={testId}
+      className={cn('ml-auto inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full',
+        tono === 'ok' ? 'text-green-600 bg-green-100' : tono === 'mal' ? 'text-red-600 bg-red-100' : 'text-amber-700 bg-amber-100')}
+    >
+      <Icono className="w-3 h-3" /> {children}
+    </span>
+  )
+}
+
 export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon }: CierreStockBlockProps) {
   const esperado = ini + prod - vend - perdidas
-  const cuadra = esperado === fin
   const falta = !hayProduccion && !sinProduccion
+  // Sin producción reportada no hay conteo oficial que mostrar: el campo arranca vacío.
+  const finOficial = falta ? null : fin
+  const editaOficial = !!onFinChange && !hayProduccion
+  // #1029: texto de la consulta. `null` = el campo muestra el conteo oficial. Estado local: nunca sale del bloque.
+  const [texto, setTexto] = useState<string | null>(null)
+  const numero = texto !== null && /^\d+$/.test(texto.trim()) ? Number(texto) : null
+  const consulta = !editaOficial && numero !== null && numero !== finOficial
+
+  const cuadra = finOficial !== null && finOficial === esperado
+  const pre = consulta ? 'Oficial: ' : ''
+  const comparado = consulta ? numero : finOficial
+  const diferencia = !falta && comparado !== null ? comparado - esperado : 0
+
+  // Sin producción: lo producido se estima del conteo de prueba (lo que hay − lo que había + lo que salió).
+  const estimado = falta && consulta && numero !== null ? numero - (ini - vend - perdidas) : null
+  const producidoConsulta = consulta && numero !== null ? prod + (numero - esperado) : null
+
+  const valorCampo = editaOficial ? fin ?? '' : texto ?? (finOficial ?? '')
+
   return (
     <div className="bg-gray-50 rounded-lg p-4">
       <div className="flex items-center gap-2 mb-3">
         <span className="text-lg">{icon}</span>
         <h4 className="text-sm font-semibold">{label}</h4>
         {falta ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full" data-testid="stock-falta-produccion"><AlertTriangle className="w-3 h-3" /> Falta producción</span>
+          <Insignia tono="aviso" testId="stock-falta-produccion">{consulta ? 'Oficial: falta producción' : 'Falta producción'}</Insignia>
+        ) : finOficial === null ? (
+          <Insignia tono="aviso">{consulta ? 'Oficial: sin conteo final' : 'Sin conteo final'}</Insignia>
         ) : cuadra ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-green-600 bg-green-100 px-2 py-0.5 rounded-full"><CheckCircle2 className="w-3 h-3" /> Cuadrado</span>
+          <Insignia tono="ok">{pre}{consulta ? 'cuadrado' : 'Cuadrado'}</Insignia>
         ) : (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-red-600 bg-red-100 px-2 py-0.5 rounded-full"><XCircle className="w-3 h-3" /> No cuadra</span>
+          <Insignia tono="mal">{pre}{consulta ? 'no cuadra' : 'No cuadra'}</Insignia>
         )}
       </div>
 
       {/* Fórmula visual: Inicial + Producido − Vendido − Pérdidas = Esperado (botellones: sin pérdidas) */}
-      <div className="flex items-center gap-2 text-sm flex-wrap mb-3">
+      <div className="flex items-start gap-2 text-sm flex-wrap mb-3">
         <div className="flex flex-col items-center">
           <span className="text-xs text-muted-foreground">Había al empezar</span>
           <span className="font-bold text-lg">{ini}</span>
         </div>
-        <span className="text-muted-foreground text-lg font-medium">+</span>
-        <div className="flex flex-col items-center">
+        <span className="text-muted-foreground text-lg font-medium mt-4">+</span>
+        <div className="flex flex-col items-center" data-testid="stock-producido">
           <span className="text-xs text-muted-foreground">{esBotellon ? 'Llenados' : 'Producido'}</span>
-          <span className="font-bold text-lg">{hayProduccion || sinProduccion ? prod : '—'}</span>
+          {falta ? (
+            <span className={cn('font-bold text-lg', estimado !== null && 'text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4')}>{estimado ?? '—'}</span>
+          ) : consulta ? (
+            <>
+              <span className="font-bold text-lg text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4">{producidoConsulta}</span>
+              <InsigniaReportada valor={prod} explicacion="Producción reportada hasta ahora" />
+            </>
+          ) : (
+            <span className="font-bold text-lg">{prod}</span>
+          )}
         </div>
-        <span className="text-muted-foreground text-lg font-medium">−</span>
+        <span className="text-muted-foreground text-lg font-medium mt-4">−</span>
         <div className="flex flex-col items-center">
           <span className="text-xs text-muted-foreground">Vendido</span>
           <span className="font-bold text-lg">{vend}</span>
         </div>
         {!esBotellon && (
           <>
-            <span className="text-muted-foreground text-lg font-medium">−</span>
+            <span className="text-muted-foreground text-lg font-medium mt-4">−</span>
             <div className="flex flex-col items-center">
               <span className="text-xs text-muted-foreground">Pérdidas<AyudaTermino texto="Lo que se filtró, se rompió o se consumió en la fábrica. No es venta ni queda en el stock." /></span>
               <span className="font-bold text-lg">{perdidas}</span>
             </div>
           </>
         )}
-        <span className="text-muted-foreground text-lg font-medium">=</span>
-        <div className="flex flex-col items-center">
+        <span className="text-muted-foreground text-lg font-medium mt-4">=</span>
+        <div className="flex flex-col items-center" data-testid="stock-esperado">
           <span className="text-xs text-muted-foreground">Debería haber<AyudaTermino texto="Lo que había al empezar + lo producido − lo vendido − las pérdidas. Compáralo con tu conteo final." /></span>
-          <span className={cn('font-bold text-lg', falta ? '' : cuadra ? 'text-green-600' : 'text-red-600')}>{falta ? '—' : esperado}</span>
+          {consulta ? (
+            <>
+              <span className="font-bold text-lg text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4">{numero}</span>
+              {!falta && <InsigniaReportada valor={esperado} explicacion="Esperado según lo reportado" />}
+            </>
+          ) : (
+            <span className={cn('font-bold text-lg', falta || finOficial === null ? '' : cuadra ? 'text-green-600' : 'text-red-600')}>{falta ? '—' : esperado}</span>
+          )}
         </div>
       </div>
 
@@ -83,28 +172,29 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
         </p>
       )}
 
-      {onFinChange ? (
-        <div className="flex items-center gap-3">
-          <label className="text-xs text-muted-foreground">Tu conteo final:</label>
-          <Input
-            type="number"
-            min="0"
-            value={fin}
-            onChange={(e) => onFinChange(Number(e.target.value))}
-            className={cn('w-20 h-8 text-sm', !falta && !cuadra && 'border-red-300 bg-red-50')}
-          />
-          {!falta && !cuadra && (
-            <span className="text-xs text-red-600 font-medium">
-              Diferencia: {fin - esperado > 0 ? '+' : ''}{fin - esperado}
-            </span>
-          )}
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          Conteo final: <b>{fin}</b> (el que se registró con la producción)
-          {!cuadra && <span className="ml-2 text-red-600 font-medium">Diferencia: {fin - esperado > 0 ? '+' : ''}{fin - esperado}</span>}
-        </p>
-      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="text-xs text-muted-foreground" htmlFor={`conteo-${label}`}>Tu conteo final:</label>
+        <Input
+          id={`conteo-${label}`}
+          type="number"
+          min="0"
+          inputMode="numeric"
+          placeholder="—"
+          value={valorCampo}
+          onChange={(e) => {
+            if (editaOficial) onFinChange?.(Number(e.target.value))
+            else setTexto(e.target.value)
+          }}
+          onBlur={() => {
+            // Borrar el campo (o volver al valor oficial) y salir de él deja de nuevo el conteo oficial.
+            if (!editaOficial && (texto === null || texto.trim() === '' || numero === finOficial)) setTexto(null)
+          }}
+          className={cn('w-20 h-8 text-sm',
+            consulta ? 'border-indigo-300 bg-white' : !falta && finOficial !== null && !cuadra && 'border-red-300 bg-red-50')}
+        />
+        {consulta && <span className="inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800">Consulta</span>}
+        {diferencia !== 0 && <Diferencia valor={diferencia} />}
+      </div>
     </div>
   )
 }
