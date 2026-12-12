@@ -845,6 +845,9 @@ model Trabajador {
 
   embarques    Embarque[]
   producciones Produccion[]
+  participacionesProduccion ProduccionParticipante[]  @relation("ProduccionParticipanteTrabajador")
+  equipoProduccion          EquipoProduccion?         @relation("EquipoProduccionSellador")
+  equiposProduccionMiembro  EquipoProduccionMiembro[] @relation("EquipoProduccionMiembroTrabajador")
   nominas      Nomina[]
   gastos       Gasto[]
   gpsTracks    GpsTrack[]
@@ -2342,6 +2345,10 @@ model Produccion {
   // (nunca se asume). Validado en la API; sin CHECK para que la migración siga siendo trivialmente aditiva.
   conteoFinalAlcance String?
 
+  // #630 F4B-2: cómo se paga la comisión de este turno cuando hubo ayudantes: 'SELLADOR' (todo al sellador, él reparte) u
+  // 'OFICINA' (la oficina paga a cada uno su parte y al sellador lo que queda). NULL = registro anterior = SELLADOR.
+  formaPago String?
+
   // Offline-first dedup: si la request llega con un offlineId ya existente,
   // el server devuelve la Produccion existente en lugar de duplicar.
   offlineId String? @unique
@@ -2349,13 +2356,65 @@ model Produccion {
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
 
-  items ProduccionItem[]
+  items         ProduccionItem[]
+  participantes ProduccionParticipante[]
 
   @@unique([trabajadorId, fecha, turno])
   @@index([createdById])
   @@index([fecha])
   @@index([trabajadorId, fecha])
   @@index([turno, fecha])
+}
+
+/// #630 F4B-2: quién acompañó al sellador en un turno y cuánto le paga la oficina. Los montos los decide el sellador en cada
+/// turno (no hay tarifa fija por rol). La suma de las partes nunca supera la comisión de pacas del sellador (validado en la API).
+/// En forma de pago SELLADOR los montos son 0: el sellador cobra todo y reparte.
+model ProduccionParticipante {
+  id             String     @id @default(cuid())
+  produccionId   String
+  produccion     Produccion @relation(fields: [produccionId], references: [id], onDelete: Cascade)
+  trabajadorId   String
+  trabajador     Trabajador @relation("ProduccionParticipanteTrabajador", fields: [trabajadorId], references: [id], onDelete: Restrict)
+  empaco         Boolean    @default(false)
+  entubo         Boolean    @default(false)
+  // Por paca. Agua y hielo van aparte para poder diferenciarlos sin migrar; hoy la pantalla envía el mismo valor.
+  montoPacaAgua  Decimal    @default(0) @db.Decimal(10, 2)
+  montoPacaHielo Decimal    @default(0) @db.Decimal(10, 2)
+  // Extra por paca cuando hizo las dos tareas (empacó y entubó).
+  extraPacaAgua  Decimal    @default(0) @db.Decimal(10, 2)
+  extraPacaHielo Decimal    @default(0) @db.Decimal(10, 2)
+  // Lo que la oficina le paga por este turno (calculado al guardar; se recalcula si cambian las pacas).
+  comision       Decimal    @default(0) @db.Decimal(10, 2)
+  createdAt      DateTime   @default(now()) @db.Timestamptz()
+  updatedAt      DateTime   @updatedAt @db.Timestamptz()
+
+  @@unique([produccionId, trabajadorId])
+  @@index([trabajadorId])
+}
+
+/// #630 F4B-2: equipo habitual de un sellador. Solo propone quién lo acompaña y cómo se paga; los montos se deciden en cada turno.
+model EquipoProduccion {
+  id         String                    @id @default(cuid())
+  selladorId String                    @unique
+  sellador   Trabajador                @relation("EquipoProduccionSellador", fields: [selladorId], references: [id], onDelete: Restrict)
+  formaPago  String                    @default("SELLADOR")
+  createdAt  DateTime                  @default(now()) @db.Timestamptz()
+  updatedAt  DateTime                  @updatedAt @db.Timestamptz()
+  miembros   EquipoProduccionMiembro[]
+}
+
+model EquipoProduccionMiembro {
+  id           String           @id @default(cuid())
+  equipoId     String
+  equipo       EquipoProduccion @relation(fields: [equipoId], references: [id], onDelete: Cascade)
+  trabajadorId String
+  trabajador   Trabajador       @relation("EquipoProduccionMiembroTrabajador", fields: [trabajadorId], references: [id], onDelete: Restrict)
+  empaco       Boolean          @default(true)
+  entubo       Boolean          @default(false)
+  createdAt    DateTime         @default(now()) @db.Timestamptz()
+
+  @@unique([equipoId, trabajadorId])
+  @@index([trabajadorId])
 }
 
 model ProduccionItem {

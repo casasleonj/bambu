@@ -6,6 +6,16 @@ import { Modal } from '@/components/modal'
 import { toast } from 'sonner'
 import type { ProduccionRegistro } from './types'
 import { TURNO_LABEL } from './types'
+import { AcompanantesProduccion, EQUIPO_VACIO, equipoParaEnviar, erroresEquipo, repartoEnPantalla, type EquipoTurno } from '@/components/produccion/acompanantes-produccion'
+
+/** #630 F4B-2: el equipo guardado del turno, para corregirlo. */
+function equipoInicial(registro: ProduccionRegistro | null): EquipoTurno {
+  const filas = (registro?.participantes ?? []).map((p, i) => ({
+    clave: `g${i}`, trabajadorId: p.trabajadorId, empaco: p.empaco, entubo: p.entubo, monto: Number(p.montoPacaAgua), extra: Number(p.extraPacaAgua),
+  }))
+  return filas.length ? { formaPago: registro?.formaPago === 'OFICINA' ? 'OFICINA' : 'SELLADOR', filas } : EQUIPO_VACIO
+}
+const diaBogota = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
 
 const diaCorto = (iso: string) => new Date(iso).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', timeZone: 'America/Bogota' }).replace('.', '')
 import { diferenciaFisica } from '@/lib/produccion-conteo'
@@ -75,6 +85,9 @@ function buildInitialForm(registro: ProduccionRegistro | null): EditFormData {
 
 export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecargar }: ProduccionEditModalProps) {
   const [formData, setFormData] = useState<EditFormData>(() => buildInitialForm(registro))
+  const [equipo, setEquipo] = useState<EquipoTurno>(() => equipoInicial(registro))
+  const [errorEquipo, setErrorEquipo] = useState<string | null>(null)
+  const [tarifaEquipo, setTarifaEquipo] = useState<{ comPacaAgua: number; comPacaHielo: number } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   // #740: inicial que el servidor dijo que es el vigente tras un 409. Se envía al confirmar y se usa para recalcular
   // la diferencia en pantalla; sin esto el modal reenviaba siempre el inicial viejo y la persona no podía confirmar.
@@ -114,8 +127,14 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
   const diferenciaBotellon = (botellon?.stockIni ?? 0) + formData.botellonesLlenados - (botellon?.ventas ?? 0) - formData.stockFinBotellones
   const hayDiferencia = diferenciaAgua !== 0 || diferenciaHielo !== 0 || (botellon !== undefined && diferenciaBotellon !== 0)
 
+  // #630 F4B-2: el equipo solo se envía si cambió; así una corrección de conteo no toca lo ya repartido.
+  const equipoCambio = JSON.stringify(equipoParaEnviar(equipo)) !== JSON.stringify(equipoParaEnviar(equipoInicial(registro)))
+  const erroresAcomp = Object.keys(erroresEquipo(equipo, registro?.trabajadorId ?? '')).length > 0
+  const repartoSePasa = repartoEnPantalla(equipo, { agua: formData.producidoAgua, hielo: formData.producidoHielo }, tarifaEquipo).pasa
+  const bloqueoEquipo = erroresAcomp ? 'Abre «¿Quién te acompañó?» y revisa lo marcado en rojo.' : repartoSePasa ? 'Las partes se pasan del total del equipo.' : null
+
   const handleSubmit = async () => {
-    if (!registro) return
+    if (!registro || bloqueoEquipo) return
     if (hayDiferencia && !formData.obs.trim()) {
       toast.error('Si hay diferencia de stock debés explicar la causa en observaciones')
       return
@@ -123,6 +142,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
 
     setSubmitting(true)
     setErrorTarifa(null)
+    setErrorEquipo(null)
     try {
       const res = await fetch(`/api/produccion/${registro.id}`, {
         method: 'PUT',
@@ -141,6 +161,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
           },
           // Registros anteriores a #618 no tienen ítem de botellones: sin conteo se asume que cuadra.
           ...(botellon ? { stockFinBotellones: formData.stockFinBotellones } : {}),
+          ...(equipoCambio ? { equipo: equipoParaEnviar(equipo) } : {}),
           items: [
             {
               producto: 'PACA_AGUA',
@@ -187,6 +208,9 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
       } else if (res.status === 422 && data.error?.code === 'TARIFA_NO_INTERPRETABLE') {
         // #630 F4B-1: no se guardó nada; la tarifa de esa fecha no se pudo leer. Se queda abierto para reintentar.
         setErrorTarifa(data.error?.message || 'No se pudo calcular la comisión: la tarifa de ese día no se pudo leer. No se guardó nada.')
+      } else if (data.error?.code === 'PAGO_YA_REGISTRADO' || data.error?.code === 'REPARTO_SUPERA_TOTAL' || String(data.error?.code ?? '').startsWith('EQUIPO_')) {
+        // #630 F4B-2: no se guardó nada. Queda escrito junto al botón (un aviso que se va se pierde).
+        setErrorEquipo(data.error?.message || 'No se pudo cambiar el equipo de este turno.')
       } else {
         toast.error(data.error?.message || 'Error al actualizar')
       }
@@ -337,6 +361,12 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
           </div>
         )}
 
+        {registro && (
+          <AcompanantesProduccion selladorId={registro.trabajadorId} selladorNombre={registro.trabajador.nombre} fecha={diaBogota(registro.fecha)}
+            pacas={{ agua: formData.producidoAgua, hielo: formData.producidoHielo }} equipo={equipo} onChange={setEquipo} onTarifa={setTarifaEquipo}
+            disabled={submitting} cargarEquipoDelSellador={false} />
+        )}
+
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
             {hayDiferencia ? 'Explicar diferencia *' : 'Observaciones'}
@@ -359,12 +389,15 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
           </button>
           <button
             onClick={handleSubmit}
-            disabled={submitting}
+            disabled={submitting || !!bloqueoEquipo}
+            data-testid="produccion-editar-guardar"
             className="flex-1 bg-blue-600 text-white py-3 rounded-xl font-semibold hover:bg-blue-700 transition-colors disabled:opacity-50"
           >
             {submitting ? 'Guardando...' : errorTarifa ? 'Reintentar' : 'Guardar cambios'}
           </button>
         </div>
+        {errorEquipo && <p className="rounded-lg bg-red-50 p-2 text-sm text-red-800" role="alert" data-testid="produccion-editar-error-equipo">{errorEquipo}</p>}
+        {bloqueoEquipo && <p className="text-center text-xs font-semibold text-red-700" data-testid="produccion-editar-motivo">{bloqueoEquipo}</p>}
       </div>
     </Modal>
   )

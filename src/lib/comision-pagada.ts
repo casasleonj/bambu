@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client'
 import { comisionRepartidoresDelDia, type ComisionRepartidorDia, type TxComision } from '@/lib/comision-repartidor'
 import { startOfDayBogota } from '@/lib/dates'
 import { dayInBogota } from '@/lib/date-helpers'
+import { partesDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 
 /**
  * Pago de la comisión del repartidor desde la caja (#499). La comisión se calcula sola
@@ -225,11 +226,18 @@ export interface ComisionSelladorDia {
   pendiente: number
   /** Desglose por producto: unidades producidas y comisión. */
   detalle: { producto: string; unidades: number; comision: number }[]
+  /**
+   * #630 F4B-2: solo si ese día trabajó en equipo. `papel` dice si cobra como sellador (en forma OFICINA, «lo que queda») o
+   * como ayudante; `oficinaPaga` si la oficina le paga a cada uno. `companeros`: con quién trabajó (sin repetir).
+   */
+  equipo?: { papel: 'SELLADOR' | 'AYUDANTE'; oficinaPaga: boolean; selladorNombre: string; companeros: string[] }
 }
 
 /**
  * #645: comisión de cada sellador con Producción en el día, con lo pagado y lo pendiente. Se paga como la del
  * repartidor (`PagoComisionRepartidor`): solo lo pagado en EFECTIVO baja la caja del cierre y la nómina lo descuenta.
+ * #630 F4B-2: cuando la oficina le paga a cada uno del equipo, cada ayudante aparece con su parte y el sellador con lo
+ * que queda (concepto PRODUCCION para todos). La suma del día no cambia: solo se reparte.
  */
 export async function comisionSelladoresDia(
   tx: Pick<Prisma.TransactionClient, 'produccion' | 'pagoComisionRepartidor'>,
@@ -237,18 +245,34 @@ export async function comisionSelladoresDia(
 ): Promise<ComisionSelladorDia[]> {
   const producciones = await tx.produccion.findMany({
     where: { fecha: { gte: desde, lt: hasta } },
-    select: { trabajadorId: true, comSellTotal: true, trabajador: { select: { nombre: true } }, items: { select: { producto: true, producido: true, comSellador: true } } },
+    orderBy: [{ turno: 'asc' }, { id: 'asc' }],
+    select: SELECT_PRODUCCION_REPARTO,
   })
   if (producciones.length === 0) return []
-  const porTrabajador = new Map<string, ComisionSelladorDia>()
+  type Acumulado = ComisionSelladorDia & { centavos: number; detalleCentavos: Map<string, { unidades: number; centavos: number }> }
+  const porTrabajador = new Map<string, Acumulado>()
   for (const pr of producciones) {
-    const fila = porTrabajador.get(pr.trabajadorId) ?? { trabajadorId: pr.trabajadorId, nombre: pr.trabajador.nombre, total: 0, pagado: 0, pendiente: 0, detalle: [] }
-    fila.total += num(pr.comSellTotal)
-    for (const it of pr.items) {
-      const d = fila.detalle.find((x) => x.producto === it.producto)
-      if (d) { d.unidades += it.producido; d.comision += num(it.comSellador) } else fila.detalle.push({ producto: it.producto, unidades: it.producido, comision: num(it.comSellador) })
+    for (const parte of partesDeProduccion(pr)) {
+      const fila: Acumulado = porTrabajador.get(parte.trabajadorId) ?? { trabajadorId: parte.trabajadorId, nombre: parte.nombre, total: 0, pagado: 0, pendiente: 0, detalle: [], centavos: 0, detalleCentavos: new Map() }
+      fila.centavos += parte.totalCentavos
+      for (const it of parte.items) {
+        const d = fila.detalleCentavos.get(it.producto) ?? { unidades: 0, centavos: 0 }
+        d.unidades += it.unidades
+        d.centavos += it.importeCentavos
+        fila.detalleCentavos.set(it.producto, d)
+      }
+      if (parte.companeros.length > 0) {
+        const previo = fila.equipo
+        fila.equipo = {
+          // Si un día fue sellador en un turno y ayudante en otro, se rotula como sellador (cobra lo suyo y su parte).
+          papel: previo?.papel === 'SELLADOR' || parte.papel === 'SELLADOR' ? 'SELLADOR' : 'AYUDANTE',
+          oficinaPaga: (previo?.oficinaPaga ?? false) || parte.formaPago === 'OFICINA',
+          selladorNombre: previo?.selladorNombre ?? parte.selladorNombre,
+          companeros: [...new Set([...(previo?.companeros ?? []), ...parte.companeros])],
+        }
+      }
+      porTrabajador.set(parte.trabajadorId, fila)
     }
-    porTrabajador.set(pr.trabajadorId, fila)
   }
   const pagos = await tx.pagoComisionRepartidor.groupBy({
     by: ['trabajadorId'],
@@ -256,9 +280,11 @@ export async function comisionSelladoresDia(
     _sum: { monto: true },
   })
   const pagadoPor = new Map(pagos.map((g) => [g.trabajadorId, num(g._sum.monto)]))
-  return [...porTrabajador.values()].map((f) => {
+  return [...porTrabajador.values()].map(({ centavos, detalleCentavos, ...f }) => {
     const pagado = pagadoPor.get(f.trabajadorId) ?? 0
-    return { ...f, pagado, pendiente: Math.max(0, Math.round((f.total - pagado) * 100) / 100) }
+    const total = centavos / 100
+    const detalle = [...detalleCentavos.entries()].map(([producto, d]) => ({ producto, unidades: d.unidades, comision: d.centavos / 100 }))
+    return { ...f, total, detalle, pagado, pendiente: Math.max(0, Math.round((total - pagado) * 100) / 100) }
   })
 }
 

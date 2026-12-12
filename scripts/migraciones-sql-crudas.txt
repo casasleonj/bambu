@@ -66,3 +66,4 @@
 20261202_fiado_traslado_865_guarda_consumidores
 20261208_descuento_deuda_al_pagar_569
 20261209_abono_deuda_metodo_570
+20261213_equipos_produccion_630

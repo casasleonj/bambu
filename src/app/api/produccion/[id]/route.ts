@@ -38,6 +38,8 @@ import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/l
 import { captureApiError, addApiBreadcrumb } from '@/lib/sentry-helpers'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { marcarVersionProduccionCierre } from '@/lib/produccion-cierre-version'
+import { formaPagoEfectiva } from '@/lib/equipo-produccion'
+import { EquipoProduccionError, mismoEquipo, pagoProduccionYaRegistrado, recalcularFilas, validarEquipoTurno } from '@/lib/equipo-produccion-db'
 // #740: inicial vigente del día y su contrato de revisión.
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { netoPrevioDelDia } from '@/lib/produccion-previas'
@@ -103,7 +105,7 @@ export async function PUT(
         // 1. Cargar Produccion existente con items
         const existing = await tx.produccion.findUnique({
           where: { id },
-          include: { items: true },
+          include: { items: true, participantes: true },
         })
         if (!existing) {
           throw new Error('PRODUCCION_NO_ENCONTRADA')
@@ -240,6 +242,37 @@ export async function PUT(
         })
         tarifaResumen = resumenTarifa(tarifaAplicada)
         const comSell = calcComSellador(prodAgua, prodHielo, tarifaAplicada, llenados)
+
+        // #630 F4B-2: equipo del turno. Con equipo nuevo se valida y se reemplaza; sin él, si las pacas cambiaron, se
+        // recalcula lo de cada ayudante con sus mismos montos por paca. En ambos casos la suma no puede pasar del total.
+        const pacas = { agua: prodAgua, hielo: prodHielo }
+        const comPacas = { comAgua: comSell.comAgua, comHielo: comSell.comHielo }
+        const formaActual = formaPagoEfectiva(existing.formaPago)
+        const filasActuales = existing.participantes.map((x) => ({
+          trabajadorId: x.trabajadorId, empaco: x.empaco, entubo: x.entubo,
+          montoPacaAgua: Number(x.montoPacaAgua), montoPacaHielo: Number(x.montoPacaHielo),
+          extraPacaAgua: Number(x.extraPacaAgua), extraPacaHielo: Number(x.extraPacaHielo),
+        }))
+        let equipoNuevo: Awaited<ReturnType<typeof validarEquipoTurno>> | null = null
+        if (parsed.data.equipo) {
+          equipoNuevo = await validarEquipoTurno(tx, existing.trabajadorId, parsed.data.equipo, pacas, comPacas)
+          if (!mismoEquipo({ formaPago: formaActual, filas: filasActuales }, equipoNuevo)) {
+            const yaCobro = await pagoProduccionYaRegistrado(tx, [
+              existing.trabajadorId, ...filasActuales.map((f) => f.trabajadorId), ...equipoNuevo.filas.map((f) => f.trabajadorId),
+            ], existing.fecha)
+            if (yaCobro) {
+              throw new EquipoProduccionError('PAGO_YA_REGISTRADO', `A ${yaCobro} ya se le pagó la comisión de ese día. Primero hay que revisar ese pago en Nómina.`)
+            }
+          } else {
+            equipoNuevo = null
+          }
+        }
+        const recalculo = !equipoNuevo && filasActuales.length > 0 ? recalcularFilas(formaActual, filasActuales, pacas, comPacas) : null
+        if (recalculo && recalculo.excesoCentavos > 0) {
+          throw new EquipoProduccionError('REPARTO_SUPERA_TOTAL', 'Con estas pacas, lo que se les paga a los ayudantes pasa del total del equipo. Ajusta los montos del equipo.', {
+            total: recalculo.topeCentavos / 100, suma: recalculo.sumaCentavos / 100, exceso: recalculo.excesoCentavos / 100,
+          })
+        }
         // Los updates a Prisma.Decimal se hacen via Prisma.Decimal wrapper
         itemAgua.comSellador = new Prisma.Decimal(comSell.comAgua)
         itemHielo.comSellador = new Prisma.Decimal(comSell.comHielo)
@@ -284,13 +317,22 @@ export async function PUT(
             // #630 F4A: omitido = no tocar; null = borrar.
             ...(parsed.data.conteoFinalAlcance !== undefined ? { conteoFinalAlcance: parsed.data.conteoFinalAlcance } : {}),
             comSellTotal: comSell.total,
+            ...(equipoNuevo ? {
+              formaPago: equipoNuevo.formaPago,
+              participantes: { deleteMany: {}, ...(equipoNuevo.filas.length > 0 ? { create: equipoNuevo.filas } : {}) },
+            } : {}),
+            ...(recalculo ? {
+              participantes: { update: recalculo.filas.map((f) => ({
+                where: { produccionId_trabajadorId: { produccionId: id, trabajadorId: f.trabajadorId } }, data: { comision: f.comision },
+              })) },
+            } : {}),
             // Updates anidados de items
             items: {
               update: itemUpdates,
               ...(itemBot ? {} : { create: [itemBotellon(llenados, comSell.comBotellon, ventas.botellonVendido, { stockIni: stockIniBot, stockFinFisico: finBot })] }),
             },
           },
-          include: { items: true, trabajador: true },
+          include: { items: true, trabajador: true, participantes: true },
         })
 
         // Audit log con before/after diff
@@ -298,7 +340,7 @@ export async function PUT(
         const changedFields: string[] = []
         // Detectar campos cambiados a nivel Produccion
         for (const k of Object.keys(after)) {
-          if (k === 'items' || k === 'trabajador' || k === 'createdBy') continue
+          if (k === 'items' || k === 'trabajador' || k === 'createdBy' || k === 'participantes') continue
           if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) {
             changedFields.push(k)
           }
@@ -314,6 +356,12 @@ export async function PUT(
             }
           }
         }
+
+        // #630 F4B-2: el equipo (quién y cuánto) también queda en el diff.
+        const resumenEquipo = (lista: { trabajadorId: string; empaco: boolean; entubo: boolean; montoPacaAgua: unknown; montoPacaHielo: unknown; extraPacaAgua: unknown; extraPacaHielo: unknown; comision: unknown }[]) =>
+          JSON.stringify([...lista].sort((a, b) => a.trabajadorId.localeCompare(b.trabajadorId)).map((x) => [x.trabajadorId, x.empaco, x.entubo,
+            String(x.montoPacaAgua), String(x.montoPacaHielo), String(x.extraPacaAgua), String(x.extraPacaHielo), String(x.comision)]))
+        if (resumenEquipo(before.participantes) !== resumenEquipo(after.participantes)) changedFields.push('participantes')
 
         await logAudit({
           entidad: 'Produccion',
@@ -374,6 +422,9 @@ export async function PUT(
     }
     if (err.message === 'TRABAJADOR_NO_ENCONTRADO') {
       return apiError('Trabajador no encontrado', 400)
+    }
+    if (error instanceof EquipoProduccionError) {
+      return apiError(error.message, error.codigo === 'PAGO_YA_REGISTRADO' ? 409 : 422, { code: error.codigo, ...(error.datos ? { impacto: error.datos } : {}) })
     }
     // #740: el inicial del día cambió con la pantalla abierta. No se guarda: se devuelve
     // antes/ahora por producto para que la persona lo revise y confirme. Mismo patrón que BASE_CAMBIO (#688).
