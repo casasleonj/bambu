@@ -24,7 +24,7 @@ import { exigirBaseVigente, BaseFaltanteError, BaseCambioError } from '@/lib/bas
 // #740: el inicial del día se recalcula en el cierre y se contrasta con el que declara la pantalla.
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
-import { exigirProduccionReportada, ProduccionFaltanteError } from '@/lib/cierre-produccion-requerida'
+import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 
@@ -281,6 +281,9 @@ export async function POST(request: NextRequest) {
         // #1029 HU-03: sin producción reportada ese día y sin «Ese día no se produjo», no se cierra. Se cuenta aquí,
         // dentro del lock: la pantalla pudo ver una producción que alguien borró después.
         await exigirProduccionReportada(tx, { fecha: fechaStr, hoy: getTodayString(), sinProduccion: parsed.data.sinProduccion })
+        // #1207: con producción, la última debe traer el conteo final de agua y de hielo. Si falta, se completa en
+        // Producción; el cierre no guarda 0 en su lugar (pasaría al stock inicial del día siguiente).
+        await exigirConteoFinalReportado(tx, { fecha: fechaStr, hoy: getTodayString() })
 
         // 4. Verify no open embarques
         const embarquesAbiertos = await tx.embarque.count({
@@ -426,6 +429,9 @@ export async function POST(request: NextRequest) {
           409,
           { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
         )
+      }
+      if (error instanceof ConteoFinalFaltanteError) {
+        return apiError('Falta el conteo final de la producción de este día. Agrégalo en Producción y vuelve a cerrar.', 422, { code: 'CONTEO_FINAL_FALTANTE' })
       }
       if (error instanceof ProduccionFaltanteError) {
         return apiError('Falta reportar la producción de este día. Regístrala o marca «Ese día no se produjo».', 422, { code: 'PRODUCCION_FALTANTE' })

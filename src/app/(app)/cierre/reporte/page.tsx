@@ -183,8 +183,8 @@ function ReporteContent() {
       <section className="mb-6">
         <h3 className="text-lg font-bold border-b pb-1 mb-3">Stock</h3>
         <div className="grid grid-cols-2 gap-4 text-sm">
-          <div><p className="font-medium">Agua: {prod?.stockIniAgua || 0} + {prod?.prodAgua || 0} - {data.aguaVendida} = {prod?.stockFinAgua || 0}</p></div>
-          <div><p className="font-medium">Hielo: {prod?.stockIniHielo || 0} + {prod?.prodHielo || 0} - {data.hieloVendido} = {prod?.stockFinHielo || 0}</p></div>
+          <div><p className="font-medium">Agua: {prod?.stockIniAgua || 0} + {prod?.prodAgua || 0} - {data.aguaVendida} = {prod ? prod.stockFinAgua ?? 'sin conteo final' : 0}</p></div>
+          <div><p className="font-medium">Hielo: {prod?.stockIniHielo || 0} + {prod?.prodHielo || 0} - {data.hieloVendido} = {prod ? prod.stockFinHielo ?? 'sin conteo final' : 0}</p></div>
         </div>
       </section>
 
