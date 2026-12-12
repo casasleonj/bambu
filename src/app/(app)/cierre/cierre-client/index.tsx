@@ -8,7 +8,7 @@ import { useConfirmacionCierre } from '@/components/cierre/cierre-confirmacion'
 import { Button } from '@/components/ui/button'
 import { cn, formatCurrency } from '@/lib/utils'
 import { getTodayString, todayStringBogota } from '@/lib/dates'
-import { exigeProduccionAlCerrar } from '@/lib/cierre-produccion-requerida'
+import { exigeConteoFinalAlCerrar, exigeProduccionAlCerrar } from '@/lib/cierre-produccion-requerida'
 import { calcularNetoCierre } from '@/lib/cierre-totales'
 import { CheckCircle2, AlertTriangle, Receipt, Droplets, Snowflake, ArrowRight, Check } from 'lucide-react'
 import ArqueoCaja, { type ArqueoData, DENOMINACIONES } from '@/components/arqueo-caja'
@@ -24,7 +24,7 @@ import CierreValidationList from '@/components/cierre/cierre-validation-list'
 import type { CierreData } from './types'
 import { PagosPersonal, resumenPagosPersonal } from './pagos-personal'
 import { FechasPagosComision } from './fechas-pagos-comision'
-import { ProduccionDelCierre } from './produccion-del-cierre'
+import { ProduccionDelCierre, hrefProduccionDelDia } from './produccion-del-cierre'
 import { useBaseCajaCierre } from './use-base-caja-cierre'
 import { useArqueoBorrador } from './use-arqueo-borrador'
 import { FuenteBaseCaja, AvisoBaseActualizada, BaseCajaFaltante, DialogoBaseCambio } from '@/components/cierre/base-caja-cierre'
@@ -54,8 +54,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const [stockIniHielo, setStockIniHielo] = useState(0)
   const [prodAgua, setProdAgua] = useState(0)
   const [prodHielo, setProdHielo] = useState(0)
-  const [stockFinAgua, setStockFinAgua] = useState(0)
-  const [stockFinHielo, setStockFinHielo] = useState(0)
+  // #1207: `null` = la producción del día no trae conteo final; nunca se convierte en 0.
+  const [stockFinAgua, setStockFinAgua] = useState<number | null>(0)
+  const [stockFinHielo, setStockFinHielo] = useState<number | null>(0)
   // #618: botellones llenos (inicial: último cierre o Config; llenados: de la producción; final: el conteo)
   const [stockIniBotellon, setStockIniBotellon] = useState(0)
   const [prodBotellon, setProdBotellon] = useState(0)
@@ -89,6 +90,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #1029 HU-03: sin producción reportada y sin «Ese día no se produjo» no se cierra (el servidor valida lo mismo).
   // Mientras falte, el conteo final de Inventario es solo consulta: no se guarda.
   const faltaProduccion = exigeProduccionAlCerrar({ fecha, hoy: todayStringBogota(), hayProduccion, sinProduccion })
+  // #1207 (decisión del PO 2026-12-12): con producción, sin conteo final de agua o hielo no se cierra. Se completa en
+  // Producción; el campo del cierre sigue siendo consulta (#1029). El servidor valida lo mismo.
+  const faltaConteoFinal = !yaCerrado && exigeConteoFinalAlCerrar({
+    fecha, hoy: todayStringBogota(), hayProduccion, faltaConteoFinal: stockFinAgua === null || stockFinHielo === null,
+  })
   const esperadoAgua = stockIniAgua + prodAgua - (data?.aguaVendida || 0) - perdidasAgua
   const esperadoHielo = stockIniHielo + prodHielo - (data?.hieloVendido || 0) - perdidasHielo
   // #618: botellones llenos (sin pérdidas): Inicial + Llenados − Vendidos (fábrica + domicilio)
@@ -146,8 +152,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           setProdHielo(json.cierre.produccion.prodHielo || 0)
           setStockIniAgua(json.cierre.produccion.stockIniAgua || 0)
           setStockIniHielo(json.cierre.produccion.stockIniHielo || 0)
-          setStockFinAgua(json.cierre.produccion.stockFinAgua || 0)
-          setStockFinHielo(json.cierre.produccion.stockFinHielo || 0)
+          setStockFinAgua(json.cierre.produccion.stockFinAgua ?? null)
+          setStockFinHielo(json.cierre.produccion.stockFinHielo ?? null)
           setStockIniBotellon(json.cierre.produccion.stockIniBotellon || 0)
           setProdBotellon(json.cierre.produccion.botellonesLlenados || 0)
           setStockFinBotellon(json.cierre.produccion.stockFinBotellon || 0)
@@ -381,6 +387,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         } else {
           toast.error(json.error?.message || 'Cambió el stock inicial de este día.')
         }
+        const ctrl = new AbortController()
+        await fetchCierre(fecha, ctrl.signal)
+      } else if (res.status === 422 && json.error?.code === 'CONTEO_FINAL_FALTANTE') {
+        // #1207: la producción del día no trae conteo final; se recarga el día para mostrar qué falta.
+        toast.error(json.error.message)
         const ctrl = new AbortController()
         await fetchCierre(fecha, ctrl.signal)
       } else if (res.status === 422 && json.error?.code === 'PRODUCCION_FALTANTE') {
@@ -645,6 +656,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       ok: esperadoAgua === stockFinAgua && esperadoHielo === stockFinHielo && esperadoBotellon === stockFinBotellon,
       optional: true,
       detail: (() => {
+        if (stockFinAgua === null || stockFinHielo === null) return 'Falta el conteo final: se completa en Producción'
         const diffAgua = stockFinAgua - esperadoAgua
         const diffHielo = stockFinHielo - esperadoHielo
         const diffBotellon = stockFinBotellon - esperadoBotellon
@@ -795,6 +807,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               onFinChange={hayProduccion || faltaProduccion ? undefined : setStockFinAgua}
               hayProduccion={hayProduccion}
               sinProduccion={sinProduccion}
+              hrefConteoFinal={faltaConteoFinal && stockFinAgua === null ? hrefProduccionDelDia(fecha) : undefined}
             />
             <CierreStockBlock
               label="Stock Hielo"
@@ -808,6 +821,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               onFinChange={hayProduccion || faltaProduccion ? undefined : setStockFinHielo}
               hayProduccion={hayProduccion}
               sinProduccion={sinProduccion}
+              hrefConteoFinal={faltaConteoFinal && stockFinHielo === null ? hrefProduccionDelDia(fecha) : undefined}
             />
             <CierreStockBlock
               label="Stock Botellones"
@@ -824,23 +838,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             />
           </div>
 
-          {/* Producción del día (#645): el mismo registro que la sección Producción */}
-          <div>
-            <p className="mb-2 text-sm font-medium">Producción del día</p>
-            <ProduccionDelCierre
-              fecha={fecha}
-              diaCerrado={diaCerrado}
-              producciones={data?.producciones ?? []}
-              esperadoPrevio={{ agua: esperadoAgua, hielo: esperadoHielo, botellon: esperadoBotellon }}
-              botellonesVendidos={data?.botellonVendido ?? 0}
-              sinProduccion={sinProduccion}
-              onSinProduccionChange={setSinProduccion}
-              onGuardada={() => {
-                const signal = abortControllerRef.current?.signal
-                if (signal) void fetchCierre(fecha, signal)
-              }}
-            />
-          </div>
+          {/* #1207 (decisión del PO): solo totales; la casilla «Ese día no se produjo» queda aquí. Las producciones se
+              registran y corrigen en Producción. */}
+          <ProduccionDelCierre
+            fecha={fecha}
+            diaCerrado={diaCerrado}
+            hayProduccion={hayProduccion}
+            sinProduccion={sinProduccion}
+            onSinProduccionChange={setSinProduccion}
+          />
         </div>
       </CierreSection>
 
@@ -1010,6 +1016,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           {/* Action buttons */}
           {canClose ? (
             <form onSubmit={handleCerrar} className="space-y-2">
+              {faltaConteoFinal && (
+                <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800" data-testid="cierre-falta-conteo-final">
+                  Falta el conteo final de la producción de este día. Agrégalo en Producción con el botón de Inventario y vuelve aquí para cerrar.
+                </p>
+              )}
               {faltaProduccion && (
                 <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="cierre-falta-produccion">
                   Para cerrar, reporta la producción del día o marca «Ese día no se produjo» en Inventario.
@@ -1017,7 +1028,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               )}
               <Button
                 type="submit"
-                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || !arqueoConfirmado || faltaProduccion}
+                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || !arqueoConfirmado || faltaProduccion || faltaConteoFinal}
                 className="w-full py-6 text-lg"
               >
                 {cerrando ? 'Cerrando...' : 'Cerrar Día'}
