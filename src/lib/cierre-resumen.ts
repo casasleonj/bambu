@@ -10,7 +10,8 @@ import { logger } from '@/lib/logger'
 import { unidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { PAGO_DE_PEDIDO_VIGENTE } from '@/lib/pago-confirmacion'
-import { desglosarCobros, detallarPorConfirmar, listarFiadosDelDia, listarGastosDelDia } from '@/lib/cierre-desglose-cobros'
+import { desglosarCobros, detallarPorConfirmar, listarGastosDelDia } from '@/lib/cierre-desglose-cobros'
+import { leerFiadosDeEntregasDelDia } from '@/lib/cierre-fiados-por-entrega'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
 import { valorEntregadoPedidoCentavos, importesEntregaPedido } from '@/lib/valor-entregado-pedido'
@@ -189,7 +190,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const { totalVentas, totalNotasCredito: totalNC } = ventas
     const cobrado = pedidos.reduce((acc, p) => acc + Number(p.totalPagado), 0)
     const exigibles = await leerExigibles(prisma, { id: { in: pedidos.map(p => p.id) } })
-    const fiado = pedidos.reduce((acc, p) => acc + Math.round((exigibles.get(p.id) ?? 0) * 100), 0) / 100
+    const fiadosDelDia = await leerFiadosDeEntregasDelDia(prisma, dateRange)
+    const fiado = fiadosDelDia.reduce((acc, p) => acc + Math.round(p.saldo * 100), 0) / 100
 
     // F-B: métodos de pago = CAJA, por fecha de captura (`pagosCapturadosHoy`),
     // no por `pedido.pagos` (que sería por `pedido.fecha`).
@@ -290,7 +292,6 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       }),
       startOfDay, endOfDay, abonos, cobroVentasHoy + cobroCartera,
     )
-    const fiadosDelDia = listarFiadosDelDia(pedidos.map(p => ({ ...p, exigible: exigibles.get(p.id) ?? 0 })))
     const gastosDelDia = listarGastosDelDia(gastosLista)
 
     const facturasPagadas = facturas.filter(f => f.estado === EstadoFactura.PAGADA)
