@@ -10,6 +10,11 @@ const TONO: Record<TonoReporte, string> = {
   neutro: 'border-gray-400 bg-gray-50 text-gray-800',
 }
 
+/** Celular: la primera celda es el título de la tarjeta. */
+const CELDA_TITULO_MOVIL = 'max-sm:block max-sm:px-0 max-sm:py-0.5 max-sm:font-semibold'
+/** Celular: el resto de celdas van como «Columna ····· valor», con el nombre de la columna desde data-label. */
+const CELDA_TARJETA_MOVIL = 'max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3 max-sm:px-0 max-sm:py-0.5 max-sm:whitespace-normal max-sm:break-words max-sm:before:shrink-0 max-sm:before:content-[attr(data-label)] max-sm:before:text-xs max-sm:before:font-normal max-sm:before:not-italic max-sm:before:text-muted-foreground'
+
 function Bloque({ b }: { b: BloqueReporte }) {
   switch (b.tipo) {
     case 'destacado':
@@ -26,12 +31,16 @@ function Bloque({ b }: { b: BloqueReporte }) {
           {b.texto}{b.nota && <span className="font-normal text-sm text-muted-foreground"> {b.nota}</span>}
         </h4>
       )
-    case 'tabla':
+    case 'tabla': {
+      // #1183 QA móvil: con encabezados, en celular cada fila es una tarjeta (la misma tabla, solo estilos,
+      // patrón #1060 de Productos) para que no se corten columnas. Sin encabezados son pares etiqueta/valor
+      // y caben a lo ancho. En escritorio y en el PDF no cambia nada.
+      const tarjetas = Boolean(b.columnas && b.columnas.length > 2)
       return (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[18rem] text-sm">
+        <div className="overflow-x-auto" data-testid="reporte-tabla" data-tarjetas-movil={tarjetas ? 'si' : 'no'}>
+          <table className={`w-full text-sm sm:min-w-[18rem] ${tarjetas ? 'max-sm:block' : ''}`}>
             {b.columnas && (
-              <thead>
+              <thead className={tarjetas ? 'max-sm:hidden' : ''}>
                 <tr className="bg-gray-50 text-xs text-muted-foreground">
                   {b.columnas.map((col, i) => (
                     <th key={i} scope="col" className={`px-2 py-1.5 font-semibold ${i === 0 ? 'text-left' : 'text-right'}`}>{col}</th>
@@ -39,11 +48,15 @@ function Bloque({ b }: { b: BloqueReporte }) {
                 </tr>
               </thead>
             )}
-            <tbody>
+            <tbody className={tarjetas ? 'max-sm:block' : ''}>
               {b.filas.map((f, j) => (
-                <tr key={j} className={`border-t ${f.estilo === 'total' ? 'border-gray-800 font-bold' : ''} ${f.estilo === 'subtotal' ? 'bg-gray-50 font-semibold' : ''}`}>
+                <tr key={j} className={`border-t ${f.estilo === 'total' ? 'border-gray-800 font-bold' : ''} ${f.estilo === 'subtotal' ? 'bg-gray-50 font-semibold' : ''} ${tarjetas ? 'max-sm:block max-sm:py-2' : ''}`}>
                   {f.celdas.map((celda, i) => (
-                    <td key={i} className={`px-2 py-1.5 ${i === 0 ? 'text-left' : 'text-right tabular-nums whitespace-nowrap'} ${celda === 'Sin registrar' || celda === 'No informadas' ? 'italic text-muted-foreground' : ''} ${celda === 'No cuadra' ? 'font-semibold text-red-700' : ''} ${celda === 'Cuadra' ? 'font-semibold text-green-700' : ''}`}>
+                    <td
+                      key={i}
+                      data-label={tarjetas && i > 0 ? b.columnas?.[i] : undefined}
+                      className={`px-2 py-1.5 ${i === 0 ? 'text-left break-words' : 'text-right tabular-nums whitespace-nowrap'} ${tarjetas ? (i === 0 ? CELDA_TITULO_MOVIL : CELDA_TARJETA_MOVIL) : ''} ${celda === 'Sin registrar' || celda === 'No informadas' ? 'italic text-muted-foreground' : ''} ${celda === 'No cuadra' ? 'font-semibold text-red-700' : ''} ${celda === 'Cuadra' ? 'font-semibold text-green-700' : ''}`}
+                    >
                       {celda}
                     </td>
                   ))}
@@ -53,6 +66,7 @@ function Bloque({ b }: { b: BloqueReporte }) {
           </table>
         </div>
       )
+    }
     case 'aviso':
       return (
         <div className={`rounded-lg border-l-4 p-3 ${TONO[b.tono]}`} role="note">
