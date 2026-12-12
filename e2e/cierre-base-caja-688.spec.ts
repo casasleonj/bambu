@@ -1,7 +1,7 @@
 // @tests #688 — el cierre lee la base de caja de la fecha: se ve de dónde viene, se actualiza si la editan, exige ingresarla
 // si falta y no deja cerrar con una vieja. Cada prueba mira la BASE (no solo la pantalla).
 import { PrismaClient } from '@prisma/client'
-import { test, expect, goto, loginAs, resetTestDatabase } from './fixtures'
+import { test, expect, goto, loginAs, resetTestDatabase, CONTEOS_REPORTE_E2E, llenarConteosReporte } from './fixtures'
 
 const prisma = new PrismaClient()
 const fecha = '2001-03-04'
@@ -48,6 +48,7 @@ test.describe('Cierre #688: la base de caja la ingresa «Caja base» y el cierre
     await page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).click()
     await page.getByRole('button', { name: /Terminar conteo/ }).click()
 
+    await llenarConteosReporte(page) // #1183
     await fijarBase(fecha, 15000) // se edita la base después de cargar la pantalla
     await page.getByRole('button', { name: 'Cerrar Día', exact: true }).click()
     const aviso = page.getByTestId('base-caja-cambio')
@@ -66,7 +67,7 @@ test.describe('Cierre #688: la base de caja la ingresa «Caja base» y el cierre
     const respuesta = page.waitForResponse(r => r.url().endsWith('/api/cierre') && r.request().method() === 'POST')
     await dialog.getByRole('button', { name: 'Confirmar cierre', exact: true }).click()
     expect((await respuesta).status()).toBe(201)
-    await expect(page.getByRole('heading', { name: 'Día cerrado', exact: true })).toBeVisible()
+    await expect(page.getByTestId('reporte-recien-cerrado')).toBeVisible() // #1183: tras cerrar, el Reporte Jefes
     const guardado = await prisma.cierreDia.findFirstOrThrow()
     expect(Number(guardado.baseDia)).toBe(15000) // el cierre quedó con la base vigente, no la vieja
   })
@@ -84,7 +85,7 @@ test.describe('Cierre #688: la base de caja la ingresa «Caja base» y el cierre
     await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeDisabled()
 
     // El servidor tampoco cierra sin base aunque la pantalla lo intente.
-    const res = await page.request.post('/api/cierre', { data: {
+    const res = await page.request.post('/api/cierre', { data: { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: sinBase, baseDia: 100000, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0, stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
       salarios: 0, reporte: JSON.stringify({ arqueo: { 10000: 1 } }),
     } })

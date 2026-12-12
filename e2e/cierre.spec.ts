@@ -1,5 +1,5 @@
 // @tests api/cierre, api/cierre-dia, api/embarque, api/pedido, api/trabajador
-import { test, expect, loginAs, goto, apiPost, apiGet, resetDatabase, registrarBaseDia } from './fixtures'
+import { test, expect, loginAs, goto, apiPost, apiGet, resetDatabase, registrarBaseDia, CONTEOS_REPORTE_E2E, conConteosReporte } from './fixtures'
 
 let _uniqueDateOffset = 0
 function getUniqueFutureDate(): string {
@@ -78,7 +78,7 @@ test.describe('Cierre', () => {
     await loginAs(page, 'admin')
     const fecha = getUniqueFutureDate()
     await registrarBaseDia(page, fecha, 100000) // #688
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha,
       baseDia: 100000,
       comisiones: 8000,
@@ -113,12 +113,12 @@ test.describe('Cierre', () => {
       prodHielo: 0,
       stockFinHielo: 0,
     }
-    const res1 = await apiPost(page, '/api/cierre', data)
+    const res1 = await apiPost(page, '/api/cierre', conConteosReporte(data))
     if (res1.status() === 409) {
-      const res2 = await apiPost(page, '/api/cierre', data)
+      const res2 = await apiPost(page, '/api/cierre', conConteosReporte(data))
       expect(res2.status()).toBe(409)
     } else if (res1.ok()) {
-      const res2 = await apiPost(page, '/api/cierre', data)
+      const res2 = await apiPost(page, '/api/cierre', conConteosReporte(data))
       // Sequential validation returns 400 for same-day before duplicate check runs
       expect([400, 409]).toContain(res2.status())
     } else {
@@ -131,8 +131,9 @@ test.describe('Cierre', () => {
     await goto(page, '/cierre')
     const yaCerrado = page.locator('text=Día ya cerrado')
     if (await yaCerrado.isVisible({ timeout: 2000 }).catch(() => false)) {
-      const irDashboard = page.locator('button:has-text("Volver al Dashboard")')
-      await expect(irDashboard).toBeVisible()
+      // #1183: el día cerrado ofrece el Reporte Jefes y ya no lleva al Dashboard.
+      await expect(page.getByTestId('ver-reporte-jefes')).toBeVisible()
+      await expect(page.locator('button:has-text("Volver al Dashboard")')).toHaveCount(0)
       return
     }
     const reporteBtn = page.locator('button:has-text("Ver Reporte para Imprimir")')
@@ -174,7 +175,7 @@ test.describe('Cierre', () => {
     }
     const today = new Date().toISOString().split('T')[0]
     await registrarBaseDia(page, today, 100000) // #688
-    const cierreRes = await apiPost(page, '/api/cierre', {
+    const cierreRes = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: today,
       baseDia: 100000,
       comisiones: 0,
@@ -196,7 +197,7 @@ test.describe('Cierre', () => {
     const fecha = getUniqueFutureDate()
     await registrarBaseDia(page, fecha, 50000) // #688
     // 1. Cerrar el día
-    const cierreRes = await apiPost(page, '/api/cierre', {
+    const cierreRes = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha,
       baseDia: 50000,
       comisiones: 0,

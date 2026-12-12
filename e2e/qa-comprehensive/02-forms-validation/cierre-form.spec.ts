@@ -2,7 +2,7 @@
  * Tier 2: Forms Validation - Cierre de Caja
  * Tests: 8
  */
-import { test, expect, loginAsAdmin, apiPost, expectStatus, BASE, todayBogota, yesterdayISO, apiGet } from '../00-fixtures'
+import { test, expect, loginAsAdmin, apiPost, expectStatus, BASE, todayBogota, yesterdayISO, apiGet, CONTEOS_REPORTE_E2E, conConteosReporte } from '../00-fixtures'
 
 test.describe('Form Validation - Cierre de Caja', () => {
   test.beforeEach(async ({ page }) => {
@@ -32,20 +32,20 @@ test.describe('Form Validation - Cierre de Caja', () => {
       comisiones: 0,
       salarios: 0,
     }
-    const res = await apiPost(page, '/api/cierre', body)
+    const res = await apiPost(page, '/api/cierre', conConteosReporte(body))
     // 201 if created, 409 if already closed
     expect([200, 201, 409, 400]).toContain(res.status())
   })
 
   test('TC-CC-04: Cierre without fecha is rejected', async ({ page }) => {
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       baseDia: 100,
     })
     await expectStatus(res, 400)
   })
 
   test('TC-CC-05: Cierre with negative baseDia is rejected', async ({ page }) => {
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: todayBogota(),
       baseDia: -100,
     })
@@ -53,7 +53,7 @@ test.describe('Form Validation - Cierre de Caja', () => {
   })
 
   test('TC-CC-06: Cierre with stockIniAgua negative is rejected', async ({ page }) => {
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: todayBogota(),
       baseDia: 0,
       stockIniAgua: -10,
