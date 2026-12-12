@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import type { Trabajador } from './types'
 import { rolLabels, tipoPagoLabels } from './types'
 import { formatearTelefonoParaInput } from '@/lib/telefono'
+import { comisionaProduccion, TAREA_PRODUCCION } from '@/lib/roles-produccion'
 
 export function TrabajadorCard({
   trabajador,
@@ -117,9 +118,9 @@ export function TrabajadorCard({
           <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">
             Configuración de pago
           </p>
-          {trabajador.rol === 'SELLADOR' && (trabajador.tipoPago === 'COMISION' || trabajador.tipoPago === 'MIXTO') && (
+          {comisionaProduccion(trabajador.rol) && (trabajador.tipoPago === 'COMISION' || trabajador.tipoPago === 'MIXTO') && (
             <>
-              <p className="text-[10px] text-zinc-400 mt-1">Sellado</p>
+              <p className="text-[10px] text-zinc-400 mt-1">{TAREA_PRODUCCION[trabajador.rol as keyof typeof TAREA_PRODUCCION]}</p>
               <div className="flex items-center gap-2">
                 <span className="font-medium text-zinc-500 dark:text-zinc-500">Com. paca agua:</span>
                 <span>{formatCurrency(trabajador.comPacaAgua ?? 0)}</span>

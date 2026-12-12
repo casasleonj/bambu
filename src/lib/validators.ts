@@ -1085,7 +1085,7 @@ export const ProveedorUpdateSchema = ProveedorCreateSchema.partial();
 
 const TrabajadorBaseObject = z.object({
   nombre: z.string().min(1).max(100),
-  rol: z.enum(['SELLADOR', 'REPARTIDOR', 'ADMIN', 'CONTADOR']),
+  rol: z.enum(['SELLADOR', 'EMPACADOR', 'ENTUBADOR', 'REPARTIDOR', 'ADMIN', 'CONTADOR']),
   tipoPago: z.enum(['COMISION', 'FIJO', 'MIXTO']).optional(),
   usaMoto: z.boolean().optional(),
   capacidadKg: z.coerce.number().int().min(0).max(5000).optional(),

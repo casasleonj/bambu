@@ -6,6 +6,8 @@ import { Modal } from '@/components/modal'
 import { toast } from 'sonner'
 import type { ProduccionRegistro } from './types'
 import { TURNO_LABEL } from './types'
+
+const diaCorto = (iso: string) => new Date(iso).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', timeZone: 'America/Bogota' }).replace('.', '')
 import { diferenciaFisica } from '@/lib/produccion-conteo'
 // #740: lectura del 409 STOCK_INICIAL_CAMBIO (mismo formato que el aviso del cierre).
 import { leerCambioStockInicial, type CambioStockInicial } from '@/components/cierre/stock-inicial-cambio'
@@ -79,6 +81,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
   const [inicialAjustado, setInicialAjustado] = useState<{ agua?: number; hielo?: number } | null>(null)
   const [avisoInicial, setAvisoInicial] = useState<CambioStockInicial | null>(null)
   // #630 F4A: conflicto de edición simultánea (409 PRODUCCION_CONCURRENTE). `versionBase` = versión que se acepta pisar.
+  const [errorTarifa, setErrorTarifa] = useState<string | null>(null)
   const [conflicto, setConflicto] = useState<{ actualizadoEn: string; agua: number; hielo: number } | null>(null)
   const [versionBase, setVersionBase] = useState<string | null>(null)
 
@@ -119,6 +122,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
     }
 
     setSubmitting(true)
+    setErrorTarifa(null)
     try {
       const res = await fetch(`/api/produccion/${registro.id}`, {
         method: 'PUT',
@@ -180,6 +184,9 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
         } else {
           toast.error(data.error?.message || 'Cambió el stock inicial de este día.')
         }
+      } else if (res.status === 422 && data.error?.code === 'TARIFA_NO_INTERPRETABLE') {
+        // #630 F4B-1: no se guardó nada; la tarifa de esa fecha no se pudo leer. Se queda abierto para reintentar.
+        setErrorTarifa(data.error?.message || 'No se pudo calcular la comisión: la tarifa de ese día no se pudo leer. No se guardó nada.')
       } else {
         toast.error(data.error?.message || 'Error al actualizar')
       }
@@ -225,6 +232,21 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
         <p className="text-sm text-gray-500">
           Se puede corregir la producción de hoy y de los {DIAS_MAX_PRODUCCION_ATRASADA} días anteriores mientras el día no esté cerrado. El sistema recalculará automáticamente las diferencias y comisiones.
         </p>
+
+        {registro?.tarifaComision?.origen === 'VERSION' && (
+          <div data-testid="aviso-tarifa-version" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+            Comisión calculada con la tarifa vigente el <b>{diaCorto(registro.fecha)}</b> (agua {registro.tarifaComision.comPacaAgua} · hielo {registro.tarifaComision.comPacaHielo}).
+            Si cambias la tarifa después, este registro no se recalcula.
+          </div>
+        )}
+        {registro?.tarifaComision?.origen === 'ACTUAL' && (
+          <div data-testid="aviso-tarifa-actual" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            No hay una tarifa registrada para el <b>{diaCorto(registro.fecha)}</b>; se usó la tarifa actual del trabajador. Registra la tarifa vigente en Trabajadores para fijarla.
+          </div>
+        )}
+        {errorTarifa && (
+          <div role="alert" data-testid="error-tarifa" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{errorTarifa}</div>
+        )}
 
         {avisoInicial && (
           <div role="alert" data-testid="aviso-stock-inicial" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -340,7 +362,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
             disabled={submitting}
             className="flex-1 bg-blue-600 text-white py-3 rounded-xl font-semibold hover:bg-blue-700 transition-colors disabled:opacity-50"
           >
-            {submitting ? 'Guardando...' : 'Guardar cambios'}
+            {submitting ? 'Guardando...' : errorTarifa ? 'Reintentar' : 'Guardar cambios'}
           </button>
         </div>
       </div>
