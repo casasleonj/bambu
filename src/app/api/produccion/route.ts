@@ -12,6 +12,7 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
+import { resolverTarifaProduccion, resolverTarifasProduccionLote, resumenTarifa, TarifaNoInterpretableError } from '@/lib/produccion-tarifa'
 import { getDateRange } from '@/lib/dates'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
@@ -43,7 +44,13 @@ export async function GET(request: NextRequest) {
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
     const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lte: filtro.where.fecha.lte } }, select: { fecha: true } })
-    return apiSuccess({ produccion: registros, diasCerrados: cierres.map((c) => dayInBogota(c.fecha)) })
+    // #630 F4B-1: qué tarifa le corresponde a cada registro (la vigente en su fecha). `null` = no se pudo determinar: no se muestra nada.
+    const tarifas = await resolverTarifasProduccionLote(prisma, registros.map((r) => ({ trabajadorId: r.trabajadorId, dia: dayInBogota(r.fecha) })))
+    const produccion = registros.map((r) => {
+      const t = tarifas.get(`${r.trabajadorId}|${dayInBogota(r.fecha)}`)
+      return { ...r, tarifaComision: t ? resumenTarifa(t) : null }
+    })
+    return apiSuccess({ produccion, diasCerrados: cierres.map((c) => dayInBogota(c.fecha)) })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error fetching produccion:')
     return apiError('Error', 500)
@@ -147,7 +154,7 @@ export async function POST(request: NextRequest) {
 
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     try {
-      const { produccion, deduped } = await prisma.$transaction(
+      const { produccion, deduped, tarifaComision } = await prisma.$transaction(
         async (tx) => {
           // FIX 1.1: advisory lock para serializar inserciones concurrentes.
           // Usamos ReadCommitted (default) porque el lock ya serializa.
@@ -193,7 +200,7 @@ export async function POST(request: NextRequest) {
                 ? huellaOriginal === huellaReplay
                 : coincideProduccionPersistida(existente, parsed.data, fechaOriginalParaReplay)
               if (!coincide) throw new Error('OFFLINE_ID_CONFLICTO')
-              return { deduped: true as const, produccion: existente }
+              return { deduped: true as const, produccion: existente, tarifaComision: null }
             }
           }
 
@@ -256,7 +263,11 @@ export async function POST(request: NextRequest) {
           }
 
           // #645: el sellador comisiona por los botellones LLENADOS (los que digita), no por los vendidos.
-          const comSell = calcComSellador(prodAgua, prodHielo, trabajador, parsed.data.botellonesLlenados)
+          // #630 F4B-1: la tarifa es la vigente en la FECHA de la producción (ledger), no la de hoy.
+          const tarifaAplicada = await resolverTarifaProduccion(tx, parsed.data.trabajadorId, dayInBogota(fechaProduccion), {
+            comPacaAgua: Number(trabajador.comPacaAgua), comPacaHielo: Number(trabajador.comPacaHielo), comBotellon: Number(trabajador.comBotellon),
+          })
+          const comSell = calcComSellador(prodAgua, prodHielo, tarifaAplicada, parsed.data.botellonesLlenados)
 
           const embarquesHoy = await tx.embarque.findMany({
             where: {
@@ -373,7 +384,7 @@ export async function POST(request: NextRequest) {
           // Bump version alongside production and Historial; a stale
           // Serializable Cierre must retry rather than seal old numbers.
           await marcarVersionProduccionCierre(tx, fechaProduccion)
-          return { deduped: false as const, produccion }
+          return { deduped: false as const, produccion, tarifaComision: resumenTarifa(tarifaAplicada) }
         },
         {
           // ReadCommitted es suficiente: el advisory lock serializa.
@@ -390,7 +401,7 @@ export async function POST(request: NextRequest) {
 
       publishRealtimeEvent('produccion.created', produccion.id).catch(() => {})
 
-      return apiSuccess({ produccion }, 201)
+      return apiSuccess({ produccion, tarifaComision }, 201)
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
 
@@ -425,6 +436,9 @@ export async function POST(request: NextRequest) {
       }
       if (lastError.message === 'TRABAJADOR_NO_ENCONTRADO') {
         return apiError('Trabajador no encontrado', 400)
+      }
+      if (lastError instanceof TarifaNoInterpretableError) {
+        return apiError('No se pudo calcular la comisión: la tarifa vigente de ese día no se pudo leer. No se guardó nada.', 422, { code: 'TARIFA_NO_INTERPRETABLE' })
       }
       if (lastError.message === 'TRABAJADOR_NO_SELLADOR') {
         return apiError('El trabajador seleccionado no tiene rol de SELLADOR', 400)

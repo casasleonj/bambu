@@ -46,11 +46,13 @@ export interface TrabajadorFormData {
   telefono: string
 }
 
-export const rolOptions = ['SELLADOR', 'REPARTIDOR', 'ADMIN', 'CONTADOR']
+export const rolOptions = ['SELLADOR', 'EMPACADOR', 'ENTUBADOR', 'REPARTIDOR', 'ADMIN', 'CONTADOR']
 export const tipoPagoOptions = ['COMISION', 'FIJO', 'MIXTO']
 
 export const rolLabels: Record<string, string> = {
   SELLADOR: 'Sellador',
+  EMPACADOR: 'Empacador',
+  ENTUBADOR: 'Entubador',
   REPARTIDOR: 'Repartidor',
   ADMIN: 'Administrador',
   CONTADOR: 'Contador',
