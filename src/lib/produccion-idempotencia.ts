@@ -43,6 +43,14 @@ export function huellaCreacionProduccion(entrada: Entrada, fecha: Date): string 
     stockFinBotellones: entrada.stockFinBotellones ?? null,
     // Solo si se envió: así la huella de un envío anterior a F4A (sin este campo) no cambia.
     ...(entrada.conteoFinalAlcance !== undefined ? { conteoFinalAlcance: entrada.conteoFinalAlcance } : {}),
+    // #630 F4B-2: igual, solo si se envió equipo; los ayudantes se ordenan para que el orden en pantalla no cambie la huella.
+    ...(entrada.equipo !== undefined ? { equipo: {
+      formaPago: entrada.equipo.formaPago,
+      participantes: [...entrada.equipo.participantes].sort((a, b) => a.trabajadorId.localeCompare(b.trabajadorId)).map((p) => ({
+        trabajadorId: p.trabajadorId, empaco: p.empaco, entubo: p.entubo, montoPorPaca: p.montoPorPaca, extraPorPaca: p.extraPorPaca,
+        montoPorPacaHielo: p.montoPorPacaHielo ?? null, extraPorPacaHielo: p.extraPorPacaHielo ?? null,
+      })),
+    } } : {}),
     items,
   })
   return createHash('sha256').update(contenido).digest('hex')
@@ -58,6 +66,8 @@ export function coincideProduccionPersistida(
   if (original.trabajadorId !== entrada.trabajadorId || original.turno !== entrada.turno) return false
   if ((original.obs ?? '') !== (entrada.obs?.trim() ?? '')) return false
   if ((original.conteoFinalAlcance ?? null) !== (entrada.conteoFinalAlcance ?? null)) return false
+  // Los registros sin huella son anteriores a F4B-2 y no tienen equipo: un reintento con ayudantes no es el mismo alta.
+  if ((entrada.equipo?.participantes.length ?? 0) > 0) return false
 
   for (const nuevo of entrada.items) {
     const viejo = original.items.find(i => i.producto === nuevo.producto)
