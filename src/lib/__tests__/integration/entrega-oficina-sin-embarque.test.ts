@@ -90,15 +90,17 @@ describe('#472 — entrega de oficina sin embarque (Postgres real)', () => {
   beforeAll(async () => {
     await resetAndSeed()
     adminId = (await getAdminUser()).id
-    clienteId = (await testPrisma.cliente.create({
-      data: { nombre: 'Cliente Oficina', telefono: '3001230001', direccion: 'Calle 1 # 2-3', barrio: 'Centro', limitePedidosFiados: 20, activo: true },
-    })).id
     repartidorId = (await testPrisma.trabajador.create({ data: { nombre: 'Andrés Oficina', rol: 'REPARTIDOR', usaMoto: true } })).id
     otroRepartidorId = (await testPrisma.trabajador.create({ data: { nombre: 'Camilo Oficina', rol: 'REPARTIDOR', usaMoto: true } })).id
     await interruptor('true')
   })
   afterAll(async () => { await disconnect() })
   beforeEach(async () => {
+    // #1203: cliente nuevo por prueba. Con fiados de pruebas anteriores, el cobro de la oficina pagaría primero
+    // esos pedidos (lo cubre cobro-entrega-fifo-1203.test.ts); aquí se fija el cobro de un cliente sin otras deudas.
+    clienteId = (await testPrisma.cliente.create({
+      data: { nombre: 'Cliente Oficina', telefono: '3001230001', direccion: 'Calle 1 # 2-3', barrio: 'Centro', limitePedidosFiados: 20, activo: true },
+    })).id
     mockAuth.mockResolvedValue({ user: { id: adminId, role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' })
     await interruptor('true')
   })

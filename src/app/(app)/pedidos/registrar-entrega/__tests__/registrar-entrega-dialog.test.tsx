@@ -4,6 +4,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { RegistrarEntregaDialog } from '../registrar-entrega-dialog'
 import type { PedidoParaEntrega } from '../logica'
 
+// #1203: estas pruebas fijan el diálogo de un cliente SIN otras deudas (comportamiento de siempre).
+vi.mock('../cargar-deudas-cliente', () => ({ cargarDeudasCliente: vi.fn(async () => ({ anteriores: [], posteriores: [] })) }))
+
 const PEDIDO: PedidoParaEntrega = {
   id: 'ped1', numero: 342, canal: 'DOMICILIO', clienteId: 'c1', nombreCliente: 'Doña Rosa',
   total: 20000, totalPagado: 0, entregadoPorId: null,
@@ -15,7 +18,11 @@ function abrir(over: Partial<PedidoParaEntrega> = {}, onRegistrado = vi.fn(), on
   render(<RegistrarEntregaDialog pedido={{ ...PEDIDO, ...over }} repartidores={REPARTIDORES} onClose={onClose} onRegistrado={onRegistrado} />)
   return { onRegistrado, onClose }
 }
-const revisar = () => fireEvent.click(screen.getByTestId('re-revisar'))
+// #1203: el diálogo consulta las otras deudas del cliente al abrir; «Revisar» espera esa lectura.
+const revisar = async () => {
+  await waitFor(() => expect(screen.queryByTestId('re-deudas-cargando')).toBeNull())
+  fireEvent.click(screen.getByTestId('re-revisar'))
+}
 
 beforeEach(() => { vi.restoreAllMocks() })
 
@@ -34,19 +41,19 @@ describe('RegistrarEntregaDialog', () => {
     render(<RegistrarEntregaDialog pedido={parcial} repartidores={REPARTIDORES} fiadoParcialActivo onClose={vi.fn()} onRegistrado={onRegistrado} />)
     elegirParcial()
     expect(screen.getByText(/Quedan debiendo \$8\.000/)).toBeInTheDocument()
-    revisar()
+    await revisar()
     expect(screen.queryByTestId('re-resumen')).toBeNull()
     expect(screen.getByText('Si queda debiendo, necesitamos hasta cuándo promete pagar.')).toBeInTheDocument()
     const promesa = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
     fireEvent.change(screen.getByLabelText(/Hasta cuándo promete pagar/), { target: { value: promesa } })
-    revisar()
+    await revisar()
     expect(screen.getByTestId('re-resumen')).toHaveTextContent('Quedan debiendo $8.000 de lo entregado')
     fireEvent.click(screen.getByTestId('re-guardar'))
     await waitFor(() => expect(onRegistrado).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ promesaPagoFecha: promesa, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 4 }] })
   })
 
-  it('#848 la cantidad es lo entregado ahora, arranca en el total y muestra cuánto quedará pendiente', () => {
+  it('#848 la cantidad es lo entregado ahora, arranca en el total y muestra cuánto quedará pendiente', async () => {
     render(<RegistrarEntregaDialog pedido={{ ...parcial, items: [{ producto: 'PACA_AGUA', cantPedido: 5, cantEntrega: 0, precio: 2000 }] }} repartidores={REPARTIDORES} onClose={vi.fn()} onRegistrado={vi.fn()} />)
     fireEvent.click(screen.getByTestId('alcance-menos'))
     expect(screen.queryByText(/\(faltan/)).toBeNull()
@@ -59,18 +66,18 @@ describe('RegistrarEntregaDialog', () => {
     expect(screen.getByTestId('quedaran-PACA_AGUA')).toHaveTextContent('Quedarán 3 por entregar')
   })
 
-  it('#848 con entregas previas, la línea muestra pedidas y ya entregadas', () => {
+  it('#848 con entregas previas, la línea muestra pedidas y ya entregadas', async () => {
     render(<RegistrarEntregaDialog pedido={{ ...parcial, items: [{ producto: 'PACA_AGUA', cantPedido: 5, cantEntrega: 2, precio: 2000 }] }} repartidores={REPARTIDORES} onClose={vi.fn()} onRegistrado={vi.fn()} />)
     fireEvent.click(screen.getByTestId('alcance-menos'))
     expect(screen.getByText('Pedidas 5 · ya entregadas 2')).toBeInTheDocument()
     expect(screen.getByLabelText('Cantidad entregada de Paca Agua')).toHaveValue(3)
   })
 
-  it('#656 no pide promesa cuando el anticipo cubre toda la entrega parcial', () => {
+  it('#656 no pide promesa cuando el anticipo cubre toda la entrega parcial', async () => {
     render(<RegistrarEntregaDialog pedido={{ ...parcial, totalPagado: 8000 }} repartidores={REPARTIDORES} fiadoParcialActivo onClose={vi.fn()} onRegistrado={vi.fn()} />)
     elegirParcial()
     expect(screen.queryByLabelText(/Hasta cuándo promete pagar/)).toBeNull()
-    revisar()
+    await revisar()
     expect(screen.getByTestId('re-resumen')).toHaveTextContent('Lo entregado está cubierto por los pagos.')
   })
 
@@ -79,7 +86,7 @@ describe('RegistrarEntregaDialog', () => {
     render(<RegistrarEntregaDialog pedido={parcial} repartidores={REPARTIDORES} onClose={vi.fn()} onRegistrado={vi.fn()} />)
     elegirParcial()
     expect(screen.queryByLabelText(/Hasta cuándo promete pagar/)).toBeNull()
-    revisar()
+    await revisar()
     fireEvent.click(screen.getByTestId('re-guardar'))
     await waitFor(() => expect(screen.getByLabelText(/Hasta cuándo promete pagar/)).toBeInTheDocument())
     expect(screen.getByLabelText('Cantidad entregada de Paca Agua')).toHaveValue(4)
@@ -87,35 +94,35 @@ describe('RegistrarEntregaDialog', () => {
     expect(screen.getByText('Si queda debiendo, necesitamos hasta cuándo promete pagar.')).toBeInTheDocument()
   })
 
-  it('no deja pasar a «revisar» sin elegir alcance y repartidor, y lo dice en palabras sencillas', () => {
+  it('no deja pasar a «revisar» sin elegir alcance y repartidor, y lo dice en palabras sencillas', async () => {
     abrir()
-    revisar()
+    await revisar()
     expect(screen.getByText('Indica si se entregó todo o menos.')).toBeInTheDocument()
     expect(screen.getByText('Elige quién entregó el pedido.')).toBeInTheDocument()
     expect(screen.queryByTestId('re-resumen')).toBeNull()
   })
 
-  it('«quién recibió el dinero» NO viene marcado y es obligatorio si hay cobro', () => {
+  it('«quién recibió el dinero» NO viene marcado y es obligatorio si hay cobro', async () => {
     abrir()
     fireEvent.click(screen.getByTestId('alcance-todo'))
     fireEvent.change(screen.getByLabelText(/¿Quién lo entregó/), { target: { value: 'r1' } })
     fireEvent.change(screen.getByLabelText('Monto recibido'), { target: { value: '20000' } })
     expect((screen.getByTestId('recibio-repartidor') as HTMLInputElement).checked).toBe(false)
     expect((screen.getByTestId('recibio-oficina') as HTMLInputElement).checked).toBe(false)
-    revisar()
+    await revisar()
     expect(screen.getByText('Indica quién recibió el dinero.')).toBeInTheDocument()
   })
 
-  it('si queda debiendo pide la promesa de pago; con ella pasa a revisar y muestra el resumen', () => {
+  it('si queda debiendo pide la promesa de pago; con ella pasa a revisar y muestra el resumen', async () => {
     abrir()
     fireEvent.click(screen.getByTestId('alcance-todo'))
     fireEvent.change(screen.getByLabelText(/¿Quién lo entregó/), { target: { value: 'r1' } })
     expect(screen.getByText(/Quedan debiendo \$20\.000/)).toBeInTheDocument()
-    revisar()
+    await revisar()
     expect(screen.getByText('Si queda debiendo, necesitamos hasta cuándo promete pagar.')).toBeInTheDocument()
     const manana = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)
     fireEvent.change(screen.getByLabelText(/Hasta cuándo promete pagar/), { target: { value: manana } })
-    revisar()
+    await revisar()
     const resumen = screen.getByTestId('re-resumen')
     expect(resumen).toHaveTextContent('ENTREGADO')
     expect(resumen).toHaveTextContent('Andrés')
@@ -131,7 +138,7 @@ describe('RegistrarEntregaDialog', () => {
     fireEvent.change(screen.getByLabelText(/¿Quién lo entregó/), { target: { value: 'r2' } })
     fireEvent.change(screen.getByLabelText('Monto recibido'), { target: { value: '20000' } })
     fireEvent.click(screen.getByTestId('recibio-oficina'))
-    revisar()
+    await revisar()
     fireEvent.click(screen.getByTestId('re-guardar'))
     await waitFor(() => expect(onRegistrado).toHaveBeenCalledWith({ deduped: false, numero: 342 }))
 
@@ -154,7 +161,7 @@ describe('RegistrarEntregaDialog', () => {
       fireEvent.change(screen.getByLabelText(/¿Quién lo entregó/), { target: { value: 'r1' } })
     }
 
-    it('empieza con una sola línea (Efectivo), sin ✕, y «+ Agregar otro medio» suma una con el primer medio libre', () => {
+    it('empieza con una sola línea (Efectivo), sin ✕, y «+ Agregar otro medio» suma una con el primer medio libre', async () => {
       abrir()
       expect(screen.getAllByTestId(/^re-linea-\d$/)).toHaveLength(1)
       expect((screen.getByLabelText('Medio') as HTMLSelectElement).value).toBe('EFECTIVO')
@@ -176,7 +183,7 @@ describe('RegistrarEntregaDialog', () => {
       fireEvent.change(document.getElementById('re-monto-1')!, { target: { value: '8000' } })
       expect(screen.getByTestId('re-recibido')).toHaveTextContent('$20.000 de $20.000 · pagado completo')
       fireEvent.click(screen.getByTestId('recibio-oficina'))
-      revisar()
+      await revisar()
       expect(screen.getByTestId('re-resumen')).toHaveTextContent('$12.000 en efectivo y $8.000 por transferencia')
       fireEvent.click(screen.getByTestId('re-guardar'))
       await waitFor(() => expect(onRegistrado).toHaveBeenCalled())
@@ -185,7 +192,7 @@ describe('RegistrarEntregaDialog', () => {
       expect(body.recibioDinero).toBe('OFICINA')
     })
 
-    it('el mismo medio dos veces se marca y no deja pasar; si la suma se pasa, también', () => {
+    it('el mismo medio dos veces se marca y no deja pasar; si la suma se pasa, también', async () => {
       abrir()
       llenarBase()
       fireEvent.change(document.getElementById('re-monto-0')!, { target: { value: '15000' } })
@@ -195,11 +202,11 @@ describe('RegistrarEntregaDialog', () => {
       fireEvent.click(screen.getByTestId('recibio-oficina'))
       expect(screen.getByTestId('re-linea-error-1')).toHaveTextContent('Ya hay una línea de Efectivo: suma los montos en una sola.')
       expect(screen.getByTestId('re-recibido')).toHaveTextContent('se pasa por $3.000')
-      revisar()
+      await revisar()
       expect(screen.queryByTestId('re-resumen')).toBeNull()
     })
 
-    it('quitar una línea la saca y deja la otra; con todos los medios usados ya no se ofrece agregar', () => {
+    it('quitar una línea la saca y deja la otra; con todos los medios usados ya no se ofrece agregar', async () => {
       abrir()
       fireEvent.click(screen.getByTestId('re-agregar-medio'))
       fireEvent.click(screen.getByTestId('re-agregar-medio'))
@@ -221,7 +228,7 @@ describe('RegistrarEntregaDialog', () => {
     fireEvent.click(screen.getByTestId('alcance-todo'))
     fireEvent.change(screen.getByLabelText('Monto recibido'), { target: { value: '20000' } })
     fireEvent.click(screen.getByTestId('recibio-oficina'))
-    revisar()
+    await revisar()
     fireEvent.click(screen.getByTestId('re-guardar'))
     expect(await screen.findByTestId('re-error')).toHaveTextContent('nómina de ese repartidor')
     expect(onRegistrado).not.toHaveBeenCalled()
@@ -238,14 +245,14 @@ describe('RegistrarEntregaDialog', () => {
     fireEvent.click(screen.getByTestId('alcance-todo'))
     fireEvent.change(screen.getByLabelText('Monto recibido'), { target: { value: '20000' } })
     fireEvent.click(screen.getByTestId('recibio-oficina'))
-    revisar()
+    await revisar()
     fireEvent.click(screen.getByTestId('re-guardar'))
     expect(await screen.findByTestId('re-error')).toHaveTextContent('solo se puede hacer con internet')
     fireEvent.click(screen.getByText('Volver'))
     expect((screen.getByLabelText('Monto recibido') as HTMLInputElement).value).toBe('20000')
   })
 
-  it('si el pedido ya tiene repartidor, queda fijo y no se puede cambiar', () => {
+  it('si el pedido ya tiene repartidor, queda fijo y no se puede cambiar', async () => {
     abrir({ entregadoPorId: 'r1' })
     expect(screen.getByTestId('repartidor-fijo')).toHaveTextContent('Andrés')
     expect(screen.queryByLabelText(/¿Quién lo entregó/)).toBeNull()

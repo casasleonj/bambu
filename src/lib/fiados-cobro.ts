@@ -53,6 +53,39 @@ export function repartirCobroFiado(pedidos: DeudaFiado[], monto: number) {
   return { aplicaciones, sobrante: resto / 100 }
 }
 
+/**
+ * #1203: deudas del cliente para el cobro de una entrega de la oficina, separadas por su lugar en el orden del
+ * reparto (fecha, número) respecto del pedido que se entrega. Sin otras deudas, el cobro va al pedido como siempre.
+ */
+export interface PreparacionCobroEntrega {
+  clienteId: string
+  pedidoId: string
+  clienteNombre: string
+  /** Falso si la función está apagada: la pantalla y el servidor siguen el camino anterior. */
+  activo: boolean
+  anteriores: DeudaFiado[]
+  posteriores: DeudaFiado[]
+  metodosPorConfirmar: string[]
+}
+
+export interface RepartoCobroEntrega {
+  anteriores: AplicacionFiado[]
+  /** Lo que paga el pedido que se entrega (nunca más que su saldo). */
+  alPedido: number
+  posteriores: AplicacionFiado[]
+  /** Lo que sobra tras pagar todo: saldo a favor del cliente. */
+  sobrante: number
+}
+
+/** Mismo orden que aplica el servidor: deudas anteriores, el pedido que se entrega (hasta su saldo), deudas posteriores. */
+export function repartirCobroEntrega(prep: Pick<PreparacionCobroEntrega, 'anteriores' | 'posteriores'>, saldoPedido: number, monto: number): RepartoCobroEntrega {
+  const antes = repartirCobroFiado(prep.anteriores, monto)
+  const restoCentavos = Math.round(antes.sobrante * 100)
+  const alPedidoCentavos = Math.max(0, Math.min(restoCentavos, Math.round(saldoPedido * 100)))
+  const despues = repartirCobroFiado(prep.posteriores, (restoCentavos - alPedidoCentavos) / 100)
+  return { anteriores: antes.aplicaciones, alPedido: alPedidoCentavos / 100, posteriores: despues.aplicaciones, sobrante: despues.sobrante }
+}
+
 export function sumarCobroFiado(pagos: LineaCobroFiado[]): number {
   return pagos.reduce((sum, pago) => sum + Math.round(pago.monto * 100), 0) / 100
 }

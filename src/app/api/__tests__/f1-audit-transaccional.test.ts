@@ -43,9 +43,11 @@ describe('F1: pagar-fiado audita dentro del lock CARTERA', () => {
   it('CADA auditoría (cobro y procedencia BONO) se espera y escribe dentro de CARTERA', () => {
     // #772 añade evidencia del consumo de BONO; F1 protege la transacción,
     // no el número arbitrario de registros de auditoría.
+    // #1203: el reparto (y su auditoría de BONO) vive en `cobro-fifo-aplicar`, compartido con la entrega de la
+    // oficina. Se verifica en dos pasos: la ruta lo llama con `tx` dentro de CARTERA, y el módulo audita con `tx`.
     const llamadas = [...source.matchAll(/await logAudit\(\{/g)].map((m) => m.index)
     const todas = source.match(/logAudit\(\{/g) ?? []
-    expect(llamadas.length).toBeGreaterThanOrEqual(2)
+    expect(llamadas.length).toBeGreaterThanOrEqual(1)
     expect(todas).toHaveLength(llamadas.length) // ninguna auditoría sin await
     const lockOpen = source.indexOf("withAdvisoryLock('CARTERA'")
     const lockReturn = source.indexOf('return { resultado, culminados }')
@@ -57,6 +59,20 @@ describe('F1: pagar-fiado audita dentro del lock CARTERA', () => {
       expect(fin).toBeGreaterThan(inicio)
       expect(fin).toBeLessThan(lockReturn)
       if (i + 1 < llamadas.length) expect(fin).toBeLessThan(llamadas[i + 1])
+    }
+    for (const helper of ['await aplicarFondosAPedidos(tx,', 'await acreditarSobranteSaldoFavor(tx,']) {
+      const at = source.indexOf(helper)
+      expect(at).toBeGreaterThan(lockOpen)
+      expect(at).toBeLessThan(lockReturn)
+    }
+    const modulo = read('src/lib/cobro-fifo-aplicar.ts')
+    const enModulo = [...modulo.matchAll(/await logAudit\(\{/g)].map((m) => m.index)
+    expect(enModulo.length).toBeGreaterThanOrEqual(2) // procedencia BONO: pedido y factura
+    expect(modulo.match(/logAudit\(\{/g) ?? []).toHaveLength(enModulo.length)
+    for (const inicio of enModulo) {
+      const fin = modulo.indexOf('}, tx)', inicio)
+      expect(fin).toBeGreaterThan(inicio)
+      expect(modulo.slice(inicio, fin)).not.toMatch(/logAudit\(\{[\s\S]*logAudit\(\{/)
     }
   })
 })

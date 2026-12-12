@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { leerMetodosRequierenConfirmacion } from './pago-confirmacion'
-import type { DeudaFiado, PreparacionCobroFiado, ResultadoCobroFiado } from './fiados-cobro'
+import type { DeudaFiado, PreparacionCobroEntrega, PreparacionCobroFiado, ResultadoCobroFiado } from './fiados-cobro'
+import { cobroEntregaFifoActivo } from './cobro-entrega-fifo-flag'
 import { isConsumidorFinalCanonical } from './cliente-canonical'
 import { diaBogota } from './gestion-admin-fecha'
 import { todayStringBogota } from './dates'
@@ -48,6 +49,25 @@ export async function prepararCobroFiado(clienteId: string, db: Lectura = prisma
     version: huellaCobroFiado({ clienteId, raw: base, exigibles: pedidos.map(p => p.exigible), metodosPorConfirmar,
       ...(pedidoId ? { pedidoId, anteriores: anteriores.length } : {}) }),
   }
+}
+
+/**
+ * #1203: misma lectura que «Cobrar fiado», partida alrededor del pedido que la oficina entrega. Se usa en la
+ * revisión (pantalla) y, bajo CARTERA, al registrar: así ambos calculan el mismo reparto. El pedido que se entrega
+ * nunca figura en las listas (su tope es su saldo, no lo exigible). La venta sin cliente no tiene deudas.
+ */
+export async function prepararCobroEntrega(clienteId: string, pedidoId: string, db: Lectura = prisma): Promise<PreparacionCobroEntrega | null> {
+  const pedido = await db.pedido.findUnique({ where: { id: pedidoId }, select: { clienteId: true, fecha: true, numero: true } })
+  if (!pedido || pedido.clienteId !== clienteId) return null
+  const vacia: PreparacionCobroEntrega = { clienteId, pedidoId, clienteNombre: '', activo: false, anteriores: [], posteriores: [], metodosPorConfirmar: [] }
+  if (!cobroEntregaFifoActivo() || isConsumidorFinalCanonical(clienteId)) return vacia
+  const prep = await prepararCobroFiado(clienteId, db)
+  if (!prep) return null
+  const fecha = pedido.fecha.toISOString()
+  const otras = prep.pedidos.filter(p => p.id !== pedidoId)
+  const esAnterior = (p: DeudaFiado) => p.fecha < fecha || (p.fecha === fecha && p.numero < pedido.numero)
+  return { ...vacia, clienteNombre: prep.clienteNombre, activo: true, anteriores: otras.filter(esAnterior), posteriores: otras.filter(p => !esAnterior(p)),
+    metodosPorConfirmar: prep.metodosPorConfirmar }
 }
 
 export interface RegistroCobroFiado {
