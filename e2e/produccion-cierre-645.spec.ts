@@ -21,7 +21,7 @@ test.describe('Producción dentro del cierre (#645)', () => {
     await goto(page, '/produccion')
 
     await expect(page.getByTestId('form-produccion-cierre')).toBeVisible({ timeout: 30000 })
-    await page.getByLabel(/Sellador/).selectOption(sellador.id)
+    await page.getByTestId('form-produccion-cierre').getByLabel(/Sellador/).selectOption(sellador.id)
     await page.getByRole('radio', { name: /Jornada completa/ }).click()
     await page.getByTestId('pc-alcance-DIA').click()
     await page.locator('#pc-prod-agua').fill('20')
@@ -70,7 +70,7 @@ test.describe('Producción dentro del cierre (#645)', () => {
     const page = await sharedLoginAs(browser, 'admin')
     await goto(page, '/produccion')
     await expect(page.getByTestId('form-produccion-cierre')).toBeVisible({ timeout: 30000 })
-    await page.getByLabel(/Sellador/).selectOption(sellador.id)
+    await page.getByTestId('form-produccion-cierre').getByLabel(/Sellador/).selectOption(sellador.id)
     await page.locator('#pc-prod-agua').fill('20')
     // Por omisión en Producción: «Aún no se cuenta».
     await expect(page.getByTestId('produccion-sin-conteo-agua')).toBeVisible()
