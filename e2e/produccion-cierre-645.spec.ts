@@ -86,9 +86,13 @@ test.describe('Producción dentro del cierre (#645)', () => {
     const page = await sharedLoginAs(browser, 'admin')
     await goto(page, '/cierre')
     await expect(page.getByTestId('form-produccion-cierre')).toBeVisible({ timeout: 30000 })
+    // #1029 HU-03: sin producción ni la marca, el día no se cierra y se dice por qué.
+    await expect(page.getByTestId('cierre-falta-produccion')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeDisabled()
     await page.getByTestId('sin-produccion').check()
     await expect(page.getByTestId('form-produccion-cierre')).toHaveCount(0)
     await expect(page.getByTestId('stock-falta-produccion')).toHaveCount(0)
+    await expect(page.getByTestId('cierre-falta-produccion')).toHaveCount(0)
   })
 
   test('un cierre atrasado más de 30 días no deja registrar producción', async ({ browser }) => {
