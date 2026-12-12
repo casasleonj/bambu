@@ -4,6 +4,7 @@ import type { TrabajadorFormData, FrecuenciaPago } from './types'
 import { rolOptions, rolLabels, tipoPagoOptions, tipoPagoLabels, frecuenciaLabels, diasSemanaLabels } from './types'
 import { TelefonoInput } from '@/components/telefono-input'
 import { normalizarTelefono } from '@/lib/telefono'
+import { comisionaProduccion } from '@/lib/roles-produccion'
 
 export function TrabajadorFormModal({
   open,
@@ -252,7 +253,7 @@ export function TrabajadorFormModal({
           </div>
         )}
 
-        {formData.rol === 'SELLADOR' && (formData.tipoPago === 'COMISION' || formData.tipoPago === 'MIXTO') && (
+        {comisionaProduccion(formData.rol) && (formData.tipoPago === 'COMISION' || formData.tipoPago === 'MIXTO') && (
           <div className="border rounded-lg p-3 bg-gray-50 space-y-3">
             <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Comisiones producción</p>
             <div className="grid grid-cols-3 gap-4">

@@ -8,6 +8,7 @@ import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { rolLabels, tipoPagoLabels } from '../trabajadores-client/types'
 import DeudasTab from './deudas-tab'
 import { formatearTelefonoParaInput } from '@/lib/telefono'
+import { comisionaProduccion } from '@/lib/roles-produccion'
 
 interface TrabajadorDetail {
   id: string
@@ -158,7 +159,7 @@ function InfoTab({ trabajador }: { trabajador: TrabajadorDetail }) {
       <div className="bg-white rounded-xl shadow-sm p-6">
         <h2 className="text-lg font-semibold text-gray-800 mb-4">Configuracion de Pago</h2>
         <div className="space-y-3">
-          {trabajador.rol === 'SELLADOR' && (trabajador.tipoPago === 'COMISION' || trabajador.tipoPago === 'MIXTO') && (
+          {comisionaProduccion(trabajador.rol) && (trabajador.tipoPago === 'COMISION' || trabajador.tipoPago === 'MIXTO') && (
             <>
               <div className="flex justify-between">
                 <span className="text-sm text-gray-500">Com. paca agua</span>

@@ -87,6 +87,8 @@ export interface ProduccionRegistro {
   updatedAt: string
   conteoFinalAlcance: 'TURNO' | 'DIA' | null
   comSellTotal?: number | string | null
+  /** #630 F4B-1: tarifa con que se calculó la comisión (la vigente en la fecha). `null` = no se pudo determinar. */
+  tarifaComision?: { origen: 'VERSION'; fechaVigencia: string; comPacaAgua: number; comPacaHielo: number; comBotellon: number } | { origen: 'ACTUAL' } | null
   items: ProduccionItem[]
 }
 
