@@ -166,8 +166,9 @@ export interface CierreData {
     stockIniHielo: number
     prodAgua: number
     prodHielo: number
-    stockFinAgua: number
-    stockFinHielo: number
+    /** #1207: `null` = la última producción del día no trae conteo final («Aún no se cuenta»). */
+    stockFinAgua: number | null
+    stockFinHielo: number | null
     comSelladorAgua: number
     comSelladorHielo: number
     comSelladorBotellon?: number

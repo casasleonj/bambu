@@ -56,7 +56,11 @@ describe('#1029 — el cierre exige producción reportada o «Ese día no se pro
     })
     await testPrisma.produccion.create({ data: {
       fecha: startOfDayInBogota(HOY), turno: 'MANANA', trabajadorId: s.id, comSellTotal: 0,
-      items: { create: [{ producto: 'PACA_AGUA', conteoA: 0, conteoB: 0, producido: 0, comSellador: 0 }] },
+      // #1207: con conteo final de agua y hielo (si falta, el cierre responde CONTEO_FINAL_FALTANTE).
+      items: { create: [
+        { producto: 'PACA_AGUA', conteoA: 0, conteoB: 0, producido: 0, comSellador: 0, stockFinFisico: 0 },
+        { producto: 'PACA_HIELO', conteoA: 0, conteoB: 0, producido: 0, comSellador: 0, stockFinFisico: 0 },
+      ] },
     } })
     const res = await cerrar(request(payload({ sinProduccion: false })))
     expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)

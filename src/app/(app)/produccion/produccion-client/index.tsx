@@ -34,17 +34,28 @@ function textoConteoFinal(r: ProduccionRegistro): string {
   return `Conteo final${alcance ? ` ${alcance}` : ''}: ${partes}.`
 }
 
-export default function ProduccionClient() {
+/** #1207: la fecha que llega en el enlace solo se usa si es un día que se puede registrar (hoy o la ventana atrasada). */
+export function fechaInicialValida(fechaInicial: string | undefined, hoy: string): string {
+  if (!fechaInicial || !/^\d{4}-\d{2}-\d{2}$/.test(fechaInicial)) return hoy
+  return motivoFechaProduccionInvalida(fechaInicial, hoy) === null ? fechaInicial : hoy
+}
+
+export default function ProduccionClient({ fechaInicial }: { fechaInicial?: string } = {}) {
   const router = useRouter()
   const hoy = todayStringBogota()
-  const [fecha, setFecha] = useState(hoy)
+  const [fecha, setFecha] = useState(() => fechaInicialValida(fechaInicial, hoy))
   const [preview, setPreview] = useState<PreviewData | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorPreview, setErrorPreview] = useState(false)
   const [diaCerradoForm, setDiaCerradoForm] = useState(false)
   const [userRole, setUserRole] = useState<string | null>(null)
   const [selladores, setSelladores] = useState<TrabajadorOption[]>([])
-  const [desde, setDesde] = useState(restarDias(hoy, 6))
+  // #1207: si el enlace trae un día anterior a la semana visible, el historial arranca en ese día para mostrar su producción.
+  const [desde, setDesde] = useState(() => {
+    const semana = restarDias(hoy, 6)
+    const dia = fechaInicialValida(fechaInicial, hoy)
+    return dia < semana ? dia : semana
+  })
   const [hasta, setHasta] = useState(hoy)
   const [filtroSellador, setFiltroSellador] = useState('')
   const [filtroTurno, setFiltroTurno] = useState('')
