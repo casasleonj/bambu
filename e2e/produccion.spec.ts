@@ -83,10 +83,13 @@ test.describe('Producción — E2E Exhaustivo', () => {
     await expect(page.getByTestId('guardar-produccion')).toBeEnabled()
   })
 
-  test('mismo formulario en Cierre', async ({ page }) => {
+  // #1207 (decisión del PO 2026-12-12): la producción se registra y corrige en Producción; el cierre muestra solo totales.
+  test('Cierre muestra la producción solo como totales, sin formulario', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, '/cierre')
-    await expect(page.getByTestId('form-produccion-cierre').or(page.getByText('Producciones del día').first())).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('Stock Botellones')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByTestId('form-produccion-cierre')).toHaveCount(0)
+    await expect(page.getByTestId('producciones-del-dia')).toHaveCount(0)
   })
 
   test('GET /api/produccion/preview retorna estructura correcta', async ({ page }) => {
