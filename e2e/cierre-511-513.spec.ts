@@ -2,7 +2,7 @@
 import { PrismaClient } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import type { Page, TestInfo } from '@playwright/test'
-import { test, expect, goto, loginAs, resetTestDatabase } from './fixtures'
+import { test, expect, goto, loginAs, resetTestDatabase, llenarConteosReporte } from './fixtures'
 
 const prisma = new PrismaClient()
 const fecha = '2001-01-07'
@@ -72,6 +72,9 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
     for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Sumar 1 a $1.000', exact: true }).click()
     await expect(page.getByText(/^\$3[.,]000$/)).toBeVisible() // el separador depende del idioma del navegador
     await page.getByRole('button', { name: /Terminar conteo/ }).click()
+    // #1183: sin los tres conteos del Reporte Jefes no se puede cerrar; 0 es un valor válido.
+    await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeDisabled()
+    await llenarConteosReporte(page, { tubularesAgua: '0', tubularesHielo: '2', reempaquesAgua: '5' })
     await page.getByRole('button', { name: 'Cerrar Día', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Confirmar cierre del día' })
     await expect(dialog.getByRole('button', { name: 'Confirmar cierre', exact: true })).toBeDisabled()
@@ -99,6 +102,14 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
     const respuesta = page.waitForResponse(r => r.url().endsWith('/api/cierre') && r.request().method() === 'POST')
     await dialog.getByRole('button', { name: 'Confirmar cierre', exact: true }).click()
     expect((await respuesta).status()).toBe(201)
+    // #1183: tras cerrar se muestra el Reporte Jefes del corte guardado; «Volver a Caja» lleva a la consulta.
+    await expect(page.getByTestId('reporte-recien-cerrado')).toBeVisible()
+    const reporte = page.getByTestId('reporte-jefes')
+    await expect(reporte).toContainText('FALTANTE POR CONCILIAR $7.000')
+    await expect(page.getByTestId('reporte-seccion-03')).toContainText('Reempaques de agua')
+    await expect(page.getByRole('button', { name: /Dashboard/ })).toHaveCount(0)
+    await capturar(page, testInfo, 'reporte-jefes')
+    await page.getByTestId('reporte-volver-caja').click()
     await expect(page.getByRole('heading', { name: 'Día cerrado', exact: true })).toBeVisible()
 
     const guardado = await prisma.cierreDia.findUniqueOrThrow({ where: { fecha: new Date(`${fecha}T00:00:00-05:00`) } })

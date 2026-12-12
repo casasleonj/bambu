@@ -18,10 +18,11 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn(async ()
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn(async () => {}) }))
 
 import { POST as cerrar } from '@/app/api/cierre/route'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const HOY = todayStringBogota()
 const request = (body: unknown) => new NextRequest('http://localhost/api/cierre', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conConteosReporte(body)),
 })
 // La pantalla vieja mandaba 0 donde no había conteo: el servidor no debe aceptarlo.
 const payload = () => ({

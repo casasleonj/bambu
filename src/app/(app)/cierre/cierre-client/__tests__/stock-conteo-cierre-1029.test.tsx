@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CierreClient from '../index'
+import { llenarConteosReporte } from './llenar-conteos-reporte'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { role: 'ADMIN' } } }) }))
@@ -67,6 +68,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clear
 const bloqueAgua = () => screen.getByText('Stock Agua').closest('div.rounded-lg') as HTMLElement
 const postCierre = () => fetchMock.mock.calls.filter(([u, o]) => u === '/api/cierre' && (o as RequestInit | undefined)?.method === 'POST')
 async function cerrarDia() {
+  await llenarConteosReporte()
   fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cerrar Día' }))
   const dialog = await screen.findByRole('dialog', { name: 'Confirmar cierre del día' })

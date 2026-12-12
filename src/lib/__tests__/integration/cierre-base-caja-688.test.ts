@@ -16,9 +16,10 @@ vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn(async () => {}) }))
 
 import { POST as cerrar } from '@/app/api/cierre/route'
 import { leerBaseDelDia, exigirBaseVigente, BaseFaltanteError, BaseCambioError } from '@/lib/base-caja-dia'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const request = (body: unknown) => new NextRequest('http://localhost/api/cierre', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conConteosReporte(body)),
 })
 const payload = (dia: string, baseDia: number) => ({
   fecha: dia, baseDia, salarios: 0, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0,

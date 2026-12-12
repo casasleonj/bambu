@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { login, resetDatabase, skipBaseCaja, apiPost, BASE, registrarBaseDia } from './fixtures'
+import { login, resetDatabase, skipBaseCaja, apiPost, BASE, registrarBaseDia, CONTEOS_REPORTE_E2E } from './fixtures'
 
 test.describe('Admin - Base de caja', () => {
   test.describe.configure({ mode: 'serial' })
@@ -79,7 +79,7 @@ test.describe('Admin - Base de caja', () => {
     const fechaPasada = twoDaysAgo.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
 
     await registrarBaseDia(adminPage, fechaPasada, 100000) // #688: el cierre exige la base de caja de esa fecha
-    const cierreRes = await apiPost(adminPage, '/api/cierre', {
+    const cierreRes = await apiPost(adminPage, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: fechaPasada,
       baseDia: 100000,
       stockIniAgua: 0,

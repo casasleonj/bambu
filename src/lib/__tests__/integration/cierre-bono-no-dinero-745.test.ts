@@ -19,6 +19,7 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn().mockRe
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefined) }))
 
 import { GET as cierreGet, POST as cerrar } from '@/app/api/cierre/route'
+import { CONTEOS_REPORTE_OK } from './conteos-reporte-fixture'
 
 const unico = () => randomUUID().slice(0, 8)
 const hoy = getTodayString()
@@ -139,7 +140,7 @@ describe('#745 — Cierre de caja no vuelve a cobrar crédito BONO', () => {
     const baseDia = await registrarBaseDia(hoy, 50000)
     const respuesta = await cerrar(new NextRequest('http://localhost/api/cierre', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+      body: JSON.stringify({ conteosReporte: CONTEOS_REPORTE_OK,
         fecha: hoy, baseDia, salarios: 0, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0,
         stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
       }),

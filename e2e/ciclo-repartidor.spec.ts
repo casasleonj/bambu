@@ -1,5 +1,5 @@
 // @tests api/cierre, api/embarque, api/pedido
-import { test, expect, BASE, loginAs, goto, apiPost, apiGet, createCliente, createTrabajador, createEmbarque, login } from './fixtures'
+import { test, expect, BASE, loginAs, goto, apiPost, apiGet, createCliente, createTrabajador, createEmbarque, login, CONTEOS_REPORTE_E2E } from './fixtures'
 
 // Obtiene un embarque ABIERTO del trabajador indicado. POST directo; si
 // devuelve 409 (ya tiene uno abierto hoy), lee la lista ABIERTO y filtra por
@@ -145,7 +145,7 @@ test.describe('Ciclo Repartidor', () => {
 
     const today = new Date().toISOString().split('T')[0]
     const cierreRes = await repartidorPage.request.post(`${BASE}/api/cierre`, {
-      data: {
+      data: { conteosReporte: CONTEOS_REPORTE_E2E,
         fecha: today,
         numPedidos: 0,
         totalVentas: 0,

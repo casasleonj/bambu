@@ -613,6 +613,24 @@ export function responsiveContainer(page: Page, mobileTestId: string, desktopTes
 
 // ─── API Helpers ─────────────────────────────────────────────────────────────
 
+/**
+ * #1183 — el cierre exige los tres conteos del Reporte Jefes (tubulares de agua y de hielo, reempaques de agua).
+ * Los E2E que cierran un día por otros motivos los mandan en 0; los que prueban los conteos mandan los suyos.
+ */
+export const CONTEOS_REPORTE_E2E = { tubularesAgua: 0, tubularesHielo: 0, reempaquesAgua: 0 } as const
+
+export function conConteosReporte<T>(body: T): T | (Record<string, unknown> & { conteosReporte: unknown }) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body
+  return { conteosReporte: CONTEOS_REPORTE_E2E, ...(body as Record<string, unknown>) }
+}
+
+/** #1183 — escribe los tres conteos del Reporte Jefes en la pantalla de cierre (como una persona). */
+export async function llenarConteosReporte(page: Page, valores: { tubularesAgua?: string; tubularesHielo?: string; reempaquesAgua?: string } = {}) {
+  await page.getByTestId('conteo-tubularesAgua').fill(valores.tubularesAgua ?? '0')
+  await page.getByTestId('conteo-tubularesHielo').fill(valores.tubularesHielo ?? '0')
+  await page.getByTestId('conteo-reempaquesAgua').fill(valores.reempaquesAgua ?? '0')
+}
+
 export async function apiPost(page: Page, path: string, data: unknown) {
   return page.request.post(`${BASE}${path}`, { data })
 }

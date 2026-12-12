@@ -17,10 +17,11 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn(async ()
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn(async () => {}) }))
 
 import { GET as preview, POST as cerrar } from '@/app/api/cierre/route'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const mediodia = (dia: string) => new Date(`${dia}T12:00:00-05:00`)
 const request = (body: unknown) => new NextRequest('http://localhost/api/cierre', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conConteosReporte(body)),
 })
 async function pedidoPagado(dia: string, total: number, pagos: Array<{ metodo: 'EFECTIVO' | 'NEQUI' | 'TRANSFERENCIA'; monto: number }>) {
   const cliente = await testPrisma.cliente.create({

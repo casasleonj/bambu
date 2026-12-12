@@ -18,8 +18,7 @@ import {
   fullLoginRealistic,
   cleanTestState,
   apiGet,
-  apiPost,
-} from './00-fixtures'
+  apiPost, CONTEOS_REPORTE_E2E} from './00-fixtures'
 
 test.describe('Multi-día: flujo de cierres', () => {
   test.describe.configure({ mode: 'serial' })
@@ -50,7 +49,7 @@ test.describe('Multi-día: flujo de cierres', () => {
 
     // POST a /api/cierre con shape mínima
     const today = new Date().toISOString().split('T')[0]
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: today,
       // El schema exacto puede variar, pero al menos debe intentar
       totalVentas: 100000,

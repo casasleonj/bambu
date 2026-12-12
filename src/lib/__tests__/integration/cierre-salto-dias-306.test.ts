@@ -18,6 +18,7 @@ import { testPrisma, resetAndSeed, disconnect, getAdminUser, registrarBaseDia } 
 import { POST as cerrar } from '@/app/api/cierre/route'
 import { GET as pendientes } from '@/app/api/cierre/pendientes/route'
 import { startOfDayInBogota } from '@/lib/date-helpers'
+import { CONTEOS_REPORTE_OK } from './conteos-reporte-fixture'
 
 let adminId: string
 const sesion = (role: 'ADMIN' | 'ASISTENTE') => mockAuth.mockResolvedValue({ user: { id: adminId, role } })
@@ -41,7 +42,7 @@ async function post(body: Record<string, unknown>) {
   return cerrar(new NextRequest('http://localhost/api/cierre', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ baseDia: 50000, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0, stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0, salarios: 0, ...body }),
+    body: JSON.stringify({ conteosReporte: CONTEOS_REPORTE_OK, baseDia: 50000, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0, stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0, salarios: 0, ...body }),
   }))
 }
 

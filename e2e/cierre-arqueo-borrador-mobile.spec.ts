@@ -1,6 +1,6 @@
 // @tests #1029 HU-02 — borrador por fecha, cero explícito y esperado vigente.
 import { PrismaClient } from '@prisma/client'
-import { test, expect, goto, loginAs, resetTestDatabase } from './fixtures'
+import { test, expect, goto, loginAs, resetTestDatabase, llenarConteosReporte } from './fixtures'
 
 const prisma = new PrismaClient()
 const fechaA = '2001-03-04'
@@ -38,6 +38,7 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
     await page.reload()
     await expect(page.getByText('Tu conteo del efectivo')).toBeVisible()
     await expect(page.getByText('Cuadra — Todo coincide', { exact: true })).toBeVisible()
+    await llenarConteosReporte(page) // #1183: los conteos del Reporte Jefes no se guardan como borrador
     await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeEnabled()
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath('arqueo-restaurado.png'), fullPage: true })
@@ -51,11 +52,12 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
     await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeDisabled()
     await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
     await page.getByRole('button', { name: /Listo.*Terminar conteo/ }).click()
+    await llenarConteosReporte(page) // #1183
     await page.getByRole('button', { name: 'Cerrar Día', exact: true }).click()
     const dialogo = page.getByRole('dialog', { name: 'Confirmar cierre del día' })
     await dialogo.getByRole('checkbox').check()
     await dialogo.getByRole('button', { name: 'Confirmar cierre', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Día cerrado' })).toBeVisible({ timeout: 30000 })
+    await expect(page.getByTestId('reporte-recien-cerrado')).toBeVisible({ timeout: 30000 }) // #1183
     const guardado = await prisma.cierreDia.findUniqueOrThrow({ where: { fecha: new Date(`${fechaA}T05:00:00Z`) } })
     expect(guardado.reporte).toMatchObject({ totalContado: 0, diferenciaArqueo: -10000 })
     await page.reload()
