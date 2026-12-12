@@ -19,6 +19,7 @@ import { GET as previewProduccion } from '@/app/api/produccion/preview/route'
 import { GET as resumenCierre, POST as cerrarDia } from '@/app/api/cierre/route'
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { dayInBogota, startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const HOY = todayInBogota()
 const dia = (atras: number) => dayInBogota(new Date(Date.now() - atras * 86_400_000))
@@ -136,10 +137,10 @@ describe('#618 — inventario de botellones llenos', () => {
     expect(r.botellonVendido).toBe(5)
 
     await registrarBaseDia(HOY, 50000) // #688: el cierre exige la base de caja de esa fecha
-    const cierre = await cerrarDia(post('/api/cierre', {
+    const cierre = await cerrarDia(post('/api/cierre', conConteosReporte({
       fecha: HOY, baseDia: 50000, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0, stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
       stockIniBotellon: 20, prodBotellon: 8, stockFinBotellon: 23, reporte: JSON.stringify({ arqueo: { 50000: 1 } }),
-    }))
+    })))
     expect(cierre.status, JSON.stringify(await cierre.clone().json())).toBe(201)
     const guardado = await testPrisma.cierreDia.findUniqueOrThrow({ where: { fecha: startOfDayInBogota(HOY) } })
     expect(guardado).toMatchObject({ stockIniBotellon: 20, prodBotellon: 8, stockFinBotellon: 23 })

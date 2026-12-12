@@ -17,8 +17,7 @@ import {
   todayISO,
   daysAgoISO,
   apiGet,
-  apiPost,
-} from './00-fixtures'
+  apiPost, CONTEOS_REPORTE_E2E} from './00-fixtures'
 
 test.describe('11: Cierre con diferentes fechas', () => {
   test.beforeEach(() => {
@@ -99,7 +98,7 @@ test.describe('11: Cierre con diferentes fechas', () => {
     await fullLoginRealistic(page, 'asistente', 50_000)
     const today = todayISO()
     // Shape de CierreCreateSchema (validators.ts:363-392)
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: today,
       baseDia: 50000,
       stockIniAgua: 100,
@@ -136,7 +135,7 @@ test.describe('11: Cierre con diferentes fechas', () => {
   test('11: Validación: cierre con fecha futura es rechazado', async ({ page }) => {
     await fullLoginRealistic(page, 'asistente', 50_000)
     const future = new Date(Date.now() + 86400_000).toISOString().split('T')[0]
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: future,
       baseDia: 50000,
       stockIniAgua: 100,
@@ -156,7 +155,7 @@ test.describe('11: Cierre con diferentes fechas', () => {
     await fullLoginRealistic(page, 'asistente', 50_000)
     const today = todayISO()
     // Intentar cerrar con embarques abiertos (probablemente ninguno)
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: today,
       baseDia: 50000,
       stockIniAgua: 100,

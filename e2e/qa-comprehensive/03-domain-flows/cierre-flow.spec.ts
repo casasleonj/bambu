@@ -2,7 +2,7 @@
  * Tier 3: Domain Flows - Cierre (de caja)
  * Tests: 6
  */
-import { test, expect, loginAsAdmin, apiPost, expectStatus, BASE, apiGet, todayBogota, yesterdayISO } from '../00-fixtures'
+import { test, expect, loginAsAdmin, apiPost, expectStatus, BASE, apiGet, todayBogota, yesterdayISO, CONTEOS_REPORTE_E2E, conConteosReporte } from '../00-fixtures'
 
 test.describe('Domain Flow - Cierre', () => {
   test.beforeEach(async ({ page }) => {
@@ -36,10 +36,10 @@ test.describe('Domain Flow - Cierre', () => {
       comisiones: 0,
       salarios: 0,
     }
-    const r1 = await apiPost(page, '/api/cierre', body)
+    const r1 = await apiPost(page, '/api/cierre', conConteosReporte(body))
     // If first succeeds (201), second should 409
     if (r1.status() === 201) {
-      const r2 = await apiPost(page, '/api/cierre', body)
+      const r2 = await apiPost(page, '/api/cierre', conConteosReporte(body))
       expect(r2.status()).toBe(409)
     } else {
       expect([200, 201, 400, 409]).toContain(r1.status())
@@ -71,7 +71,7 @@ test.describe('Domain Flow - Cierre', () => {
     if (openEmbarques.length === 0) { test.skip(); return }
 
     // Try to close today
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: todayBogota(),
       baseDia: 100,
     })

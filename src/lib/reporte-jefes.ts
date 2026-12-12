@@ -1,0 +1,593 @@
+// #1183 — Reporte Jefes del cierre de caja.
+//
+// Una sola función arma el reporte a partir del cierre GUARDADO (columnas de `CierreDia` + su JSON `reporte`).
+// La pantalla y el PDF dibujan este mismo modelo, así que tienen el mismo orden, las mismas cifras y la misma fecha.
+// Aquí no se consulta la base ni se recalcula nada del día: solo se presenta lo que quedó guardado al cerrar.
+// Formato: el Reporte Jefes aprobado por el PO (3 páginas: caja, ventas y cartera, operación e inventario).
+
+/** Conteos que se piden antes de cerrar (decisión del PO en #1183). `null` en sueltas = no se informaron. */
+export interface ConteosReporteJefes {
+  tubularesAgua: number
+  tubularesHielo: number
+  reempaquesAgua: number
+  unidadesSueltas: number | null
+}
+
+/** Una fila de ventas valorada por precio (misma forma que el dashboard, #883). */
+export interface VentaPorPrecioGuardada {
+  producto: string
+  canal: 'PUNTO' | 'DOMICILIO'
+  precio: number
+  cantidad: number
+  cantidadRegalo?: number
+  subtotal: number
+}
+
+/** Lo que el cierre guarda para este reporte dentro de `CierreDia.reporte` (sin migración). */
+export interface DatosReporteJefesGuardados {
+  version: 1
+  conteos: ConteosReporteJefes
+  /** `null` si no se pudo valorar lo entregado al cerrar; el reporte lo dice en vez de inventar cifras. */
+  ventasPorPrecio: VentaPorPrecioGuardada[] | null
+  /** Unidades entregadas que no se pudieron valorar con un precio verificable. */
+  ventasSinPrecio: number
+}
+
+export const CAMPOS_CONTEO: ReadonlyArray<{ clave: keyof Omit<ConteosReporteJefes, 'unidadesSueltas'>; etiqueta: string }> = [
+  { clave: 'tubularesAgua', etiqueta: 'Tubulares de agua' },
+  { clave: 'tubularesHielo', etiqueta: 'Tubulares de hielo' },
+  { clave: 'reempaquesAgua', etiqueta: 'Reempaques de agua' },
+]
+
+export type ResultadoConteos =
+  | { ok: true; conteos: ConteosReporteJefes }
+  | { ok: false; mensaje: string; campos: Record<string, string> }
+
+const esEnteroNoNegativo = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+
+/**
+ * #1183: los tres conteos son obligatorios, enteros y desde 0. Vacío nunca equivale a 0.
+ * Las unidades sueltas de reempaque son opcionales (decisión del PO): vacío = «No informadas».
+ * No se convierten textos: el cliente manda números; un texto, `null` o un decimal se rechazan.
+ */
+export function validarConteosReporte(raw: unknown): ResultadoConteos {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+  const campos: Record<string, string> = {}
+  for (const { clave, etiqueta } of CAMPOS_CONTEO) {
+    const v = obj[clave]
+    if (v === undefined || v === null || v === '') campos[clave] = `Falta: ${etiqueta}`
+    else if (!esEnteroNoNegativo(v)) campos[clave] = `${etiqueta}: solo números enteros desde 0`
+  }
+  const sueltas = obj.unidadesSueltas
+  if (sueltas !== undefined && sueltas !== null && sueltas !== '' && !esEnteroNoNegativo(sueltas)) {
+    campos.unidadesSueltas = 'Unidades sueltas de reempaque: solo números enteros desde 0'
+  }
+  const faltan = Object.keys(campos)
+  if (faltan.length > 0) {
+    const nombres = [...CAMPOS_CONTEO.map((c) => c.clave), 'unidadesSueltas' as const]
+      .filter((k) => campos[k])
+      .map((k) => k === 'unidadesSueltas' ? 'unidades sueltas de reempaque' : CAMPOS_CONTEO.find((c) => c.clave === k)!.etiqueta.toLowerCase())
+    return {
+      ok: false,
+      mensaje: `Revisa los conteos del Reporte Jefes antes de cerrar: ${nombres.join(', ')}. Si no hay, escribe 0.`,
+      campos,
+    }
+  }
+  return {
+    ok: true,
+    conteos: {
+      tubularesAgua: obj.tubularesAgua as number,
+      tubularesHielo: obj.tubularesHielo as number,
+      reempaquesAgua: obj.reempaquesAgua as number,
+      unidadesSueltas: esEnteroNoNegativo(sueltas) ? sueltas : null,
+    },
+  }
+}
+
+/** «Pago de comisión» se muestra aproximado a la centena más cercana; la cifra registrada no cambia. */
+export function redondearCentena(valor: number): number {
+  return Math.round(valor / 100) * 100
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Modelo que dibujan la pantalla y el PDF.
+
+export type TonoReporte = 'ok' | 'mal' | 'aviso' | 'info' | 'neutro'
+
+export interface FilaReporte {
+  celdas: string[]
+  estilo?: 'subtotal' | 'total'
+}
+
+export type BloqueReporte =
+  | { tipo: 'destacado'; etiqueta: string; valor: string; detalle?: string }
+  | { tipo: 'subtitulo'; texto: string; nota?: string }
+  | { tipo: 'tabla'; columnas?: string[]; filas: FilaReporte[] }
+  | { tipo: 'aviso'; tono: TonoReporte; texto: string; detalle?: string }
+  | { tipo: 'nota'; texto: string }
+
+export interface SeccionReporte {
+  numero: '01' | '02' | '03'
+  titulo: string
+  subtitulo: string
+  bloques: BloqueReporte[]
+}
+
+export interface ReporteJefes {
+  fecha: string
+  fechaLarga: string
+  horaCierre: string | null
+  /** Nombre del archivo PDF, p. ej. `Reporte-Jefes-2026-12-11.pdf`. */
+  archivo: string
+  /** `false` en cierres guardados antes de #1183: lo que no se registró dice «Sin registrar». */
+  conConteos: boolean
+  secciones: SeccionReporte[]
+}
+
+export const SIN_REGISTRAR = 'Sin registrar'
+export const NO_INFORMADAS = 'No informadas'
+
+/** Cierre guardado: columnas de `CierreDia` y su JSON `reporte` tal como quedó. */
+export interface CierreGuardadoParaReporte {
+  fecha: string
+  horaCierre: Date | null
+  createdAt: Date
+  baseDia: number
+  efectivo: number
+  gastos: number
+  comisiones: number
+  fiado: number
+  stockIniAgua: number
+  prodAgua: number
+  stockFinAgua: number
+  stockIniHielo: number
+  prodHielo: number
+  stockFinHielo: number
+  stockIniBotellon: number | null
+  prodBotellon: number | null
+  stockFinBotellon: number | null
+  aguaVendida: number
+  hieloVendido: number
+  botellonVendido: number
+  reporte: unknown
+}
+
+// Lectura tolerante del JSON guardado: cierres viejos no traen todos los campos.
+type Obj = Record<string, unknown>
+const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {})
+const lista = (v: unknown): Obj[] => (Array.isArray(v) ? v.map(obj) : [])
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+const n0 = (v: unknown): number => num(v) ?? 0
+const txt = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+
+function miles(n: number): string {
+  return String(Math.round(Math.abs(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+}
+/** Pesos colombianos sin decimales y sin depender de `Intl` (mismo texto en servidor, pantalla y PDF). */
+export function pesos(n: number): string {
+  return `${n < 0 ? '−' : ''}$${miles(n)}`
+}
+export function cantidad(n: number): string {
+  return `${n < 0 ? '−' : ''}${miles(n)}`
+}
+
+const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+export function fechaLargaReporte(fecha: string): string {
+  const [a, m, d] = fecha.split('-').map(Number)
+  const dia = new Date(Date.UTC(a, m - 1, d)).getUTCDay()
+  return `${DIAS[dia]} ${d} de ${MESES[m - 1]} de ${a}`
+}
+function horaBogota(d: Date): string {
+  // Hora de Bogotá (UTC−5, sin horario de verano) en formato de 12 horas, sin `Intl`.
+  const b = new Date(d.getTime() - 5 * 3_600_000)
+  const h = b.getUTCHours()
+  const min = String(b.getUTCMinutes()).padStart(2, '0')
+  return `${h % 12 === 0 ? 12 : h % 12}:${min} ${h < 12 ? 'a. m.' : 'p. m.'}`
+}
+
+const PRODUCTO: Record<string, string> = {
+  PACA_AGUA: 'Pacas de agua',
+  PACA_HIELO: 'Pacas de hielo',
+  BOTELLON: 'Botellón',
+  BOLSA_AGUA: 'Bolsa de agua',
+  BOLSA_HIELO: 'Bolsa de hielo',
+}
+const ORDEN_PRODUCTO = ['PACA_AGUA', 'PACA_HIELO', 'BOTELLON', 'BOLSA_AGUA', 'BOLSA_HIELO']
+const METODO: Record<string, string> = {
+  EFECTIVO: 'Efectivo', NEQUI: 'Nequi', TRANSFERENCIA: 'Transferencia', DAVIPLATA: 'Daviplata', BONO: 'Bono',
+}
+const TURNO: Record<string, string> = { MANANA: 'mañana', TARDE: 'tarde', NOCHE: 'noche', JORNADA: 'jornada completa' }
+
+function leerDatosGuardados(reporte: Obj): DatosReporteJefesGuardados | null {
+  const d = obj(reporte.datosReporteJefes)
+  if (d.version !== 1) return null
+  const c = obj(d.conteos)
+  const conteos = validarConteosReporte(c)
+  if (!conteos.ok) return null
+  const ventas = Array.isArray(d.ventasPorPrecio)
+    ? lista(d.ventasPorPrecio).map((v) => ({
+      producto: txt(v.producto),
+      canal: v.canal === 'PUNTO' ? 'PUNTO' as const : 'DOMICILIO' as const,
+      precio: n0(v.precio),
+      cantidad: n0(v.cantidad),
+      ...(num(v.cantidadRegalo) ? { cantidadRegalo: n0(v.cantidadRegalo) } : {}),
+      subtotal: n0(v.subtotal),
+    }))
+    : null
+  return { version: 1, conteos: conteos.conteos, ventasPorPrecio: ventas, ventasSinPrecio: n0(d.ventasSinPrecio) }
+}
+
+const lista2 = (a: string[]): string => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} y ${a[a.length - 1]}`)
+
+function seccionCaja(c: CierreGuardadoParaReporte, r: Obj): SeccionReporte {
+  const base = c.baseDia
+  const contado = num(r.totalContado)
+  const esperado = num(r.efectivoEsperado)
+  const diferencia = num(r.diferenciaArqueo) ?? (contado !== null && esperado !== null ? contado - esperado : null)
+  const ingresosEfectivo = c.efectivo + n0(r.cobroCarteraEfectivo) + n0(r.abonosDeudaEfectivo)
+  const salariosEfectivo = n0(r.salariosEfectivo)
+  const bloques: BloqueReporte[] = []
+  bloques.push(contado === null
+    ? { tipo: 'destacado', etiqueta: 'Efectivo que queda sin la base', valor: SIN_REGISTRAR, detalle: 'Este cierre no tiene el conteo del efectivo.' }
+    : {
+      tipo: 'destacado', etiqueta: 'Efectivo que queda sin la base', valor: pesos(contado - base),
+      detalle: `${pesos(contado)} contados menos ${pesos(base)} de base que se queda en la empresa.`,
+    })
+  const filas: FilaReporte[] = [
+    { celdas: ['Base de caja que se queda en la empresa', pesos(base)] },
+    { celdas: ['Ingresos en efectivo', pesos(ingresosEfectivo)] },
+    { celdas: ['Gastos de caja', `− ${pesos(c.gastos)}`] },
+    { celdas: ['Comisiones pagadas en efectivo', `− ${pesos(c.comisiones)}`] },
+  ]
+  if (salariosEfectivo > 0) filas.push({ celdas: ['Sueldos pagados en efectivo', `− ${pesos(salariosEfectivo)}`] })
+  filas.push(
+    { celdas: ['Efectivo esperado con base', esperado === null ? SIN_REGISTRAR : pesos(esperado)], estilo: 'subtotal' },
+    { celdas: ['Efectivo contado con base', contado === null ? SIN_REGISTRAR : pesos(contado)] },
+    { celdas: ['Efectivo esperado sin base', esperado === null ? SIN_REGISTRAR : pesos(esperado - base)] },
+    { celdas: ['Efectivo contado sin base', contado === null ? SIN_REGISTRAR : pesos(contado - base)] },
+  )
+  bloques.push({ tipo: 'subtitulo', texto: 'Así se concilió la caja' }, { tipo: 'tabla', filas })
+  if (diferencia === null || esperado === null) {
+    bloques.push({ tipo: 'aviso', tono: 'neutro', texto: 'DIFERENCIA: SIN REGISTRAR', detalle: 'Este cierre se guardó antes de separar el efectivo esperado; no se recalcula.' })
+  } else if (diferencia < 0) {
+    bloques.push({ tipo: 'aviso', tono: 'mal', texto: `FALTANTE POR CONCILIAR ${pesos(-diferencia)}`, detalle: 'Diferencia entre el efectivo contado y el esperado, los dos con la base.' })
+  } else if (diferencia > 0) {
+    bloques.push({ tipo: 'aviso', tono: 'aviso', texto: `SOBRANTE POR CONCILIAR ${pesos(diferencia)}`, detalle: 'Diferencia entre el efectivo contado y el esperado, los dos con la base.' })
+  } else {
+    bloques.push({ tipo: 'aviso', tono: 'ok', texto: 'LA CAJA CUADRA $0' })
+  }
+  const gastos = lista(r.gastosDelDia)
+  bloques.push({ tipo: 'subtitulo', texto: 'Detalle de gastos' })
+  if (gastos.length > 0) {
+    bloques.push({
+      tipo: 'tabla',
+      filas: [
+        ...gastos.map((g) => ({ celdas: [txt(g.descripcion) || txt(g.categoria) || 'Gasto', pesos(n0(g.monto))] })),
+        { celdas: ['Total de gastos', pesos(c.gastos)], estilo: 'total' as const },
+      ],
+    })
+  } else {
+    const porCategoria = lista(r.gastosPorCategoria)
+    bloques.push(porCategoria.length > 0
+      ? {
+        tipo: 'tabla',
+        filas: [
+          ...porCategoria.map((g) => ({ celdas: [txt(g.categoria) || 'Gasto', pesos(n0(g.total))] })),
+          { celdas: ['Total de gastos', pesos(c.gastos)], estilo: 'total' as const },
+        ],
+      }
+      : { tipo: 'nota', texto: c.gastos > 0 ? `Total de gastos ${pesos(c.gastos)}; este cierre no guardó el detalle.` : 'Sin gastos este día.' })
+  }
+  return { numero: '01', titulo: 'Reporte Jefes', subtitulo: '01 · Cierre de caja', bloques }
+}
+
+function seccionVentas(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporteJefesGuardados | null): SeccionReporte {
+  const bloques: BloqueReporte[] = []
+  const d = obj(r.desgloseCobros)
+  bloques.push({ tipo: 'subtitulo', texto: 'Medios de pago al cierre' })
+  if (Object.keys(d).length > 0) {
+    const parte = (p: Obj) => [pesos(n0(p.efectivo)), pesos(n0(p.digital)), pesos(n0(p.total))]
+    const ventasHoy = obj(d.ventasHoy)
+    const anteriores = obj(d.fiadosAnteriores)
+    const abonos = obj(d.abonos)
+    const filas: FilaReporte[] = [
+      { celdas: ['Ventas cobradas del día', ...parte(ventasHoy)] },
+      { celdas: ['Fiados de días anteriores', ...parte(anteriores)] },
+    ]
+    if (n0(abonos.total) !== 0) filas.push({ celdas: ['Abonos de cartera', ...parte(abonos)] })
+    filas.push({ celdas: ['Total cobrado', pesos(n0(d.efectivo)), pesos(n0(d.digital)), pesos(n0(d.total))], estilo: 'total' })
+    bloques.push({ tipo: 'tabla', columnas: ['Concepto', 'Efectivo', 'Digital', 'Total'], filas })
+    const porMetodo = new Map<string, number>()
+    for (const p of [ventasHoy, anteriores, abonos]) {
+      for (const [m, v] of Object.entries(obj(p.porMetodo))) porMetodo.set(m, (porMetodo.get(m) ?? 0) + n0(v))
+    }
+    const digitales = [...porMetodo.entries()].filter(([, v]) => v !== 0).map(([m, v]) => `${METODO[m] ?? m} ${pesos(v)}`)
+    if (digitales.length > 0) bloques.push({ tipo: 'nota', texto: `Digital: ${digitales.join(' · ')}. No hace parte del efectivo contado.` })
+  } else {
+    bloques.push({ tipo: 'nota', texto: 'Este cierre no guardó el desglose por medio de pago.' })
+  }
+  const porConfirmar = obj(r.porConfirmar)
+  if (n0(porConfirmar.total) > 0) {
+    bloques.push({
+      tipo: 'aviso', tono: 'info',
+      texto: `PAGOS DIGITALES POR CONFIRMAR: ${pesos(n0(porConfirmar.total))} EN ${n0(porConfirmar.count)} ${n0(porConfirmar.count) === 1 ? 'MOVIMIENTO' : 'MOVIMIENTOS'}`,
+      detalle: 'No hacen parte del efectivo contado.',
+    })
+  }
+
+  bloques.push({ tipo: 'subtitulo', texto: 'Fiados de entregas del día' })
+  const fiados = lista(r.fiadosDelDia)
+  if (fiados.length > 0) {
+    bloques.push({
+      tipo: 'tabla', columnas: ['N.º', 'Cliente o negocio', 'Saldo'],
+      filas: [
+        ...fiados.map((f) => ({ celdas: [`#${n0(f.numero)}`, [txt(f.cliente), txt(f.clienteDe)].filter(Boolean).join(' · ') || '—', pesos(n0(f.saldo))] })),
+        { celdas: ['', 'Total de fiados', pesos(c.fiado)], estilo: 'total' as const },
+      ],
+    })
+  } else {
+    bloques.push({ tipo: 'nota', texto: c.fiado > 0 ? `Total de fiados ${pesos(c.fiado)}; este cierre no guardó la lista.` : 'No quedaron fiados de las entregas del día.' })
+  }
+
+  bloques.push({ tipo: 'subtitulo', texto: 'Abonos de pedidos anteriores' })
+  const abonos = lista(obj(r.abonosDelDia).abonos)
+  if (abonos.length > 0) {
+    const total = abonos.reduce((s, a) => s + n0(a.monto) - n0(a.corregido), 0)
+    bloques.push({
+      tipo: 'tabla', columnas: ['N.º', 'Cliente o negocio', 'Medio', 'Valor'],
+      filas: [
+        ...abonos.map((a) => ({
+          celdas: [num(a.pedidoNumero) !== null ? `#${n0(a.pedidoNumero)}` : txt(a.numero) || '—', txt(a.cliente) || '—', METODO[txt(a.metodo)] ?? txt(a.metodo), pesos(n0(a.monto) - n0(a.corregido))],
+        })),
+        { celdas: ['', 'Total de abonos', '', pesos(total)], estilo: 'total' as const },
+      ],
+    })
+    bloques.push({ tipo: 'nota', texto: 'Los abonos son cobros de pedidos de otros días: no suman a las ventas del día.' })
+  } else {
+    bloques.push({ tipo: 'nota', texto: 'No hubo abonos de pedidos anteriores.' })
+  }
+
+  bloques.push({ tipo: 'subtitulo', texto: 'Ventas por precio y producto' })
+  const ventas = datos?.ventasPorPrecio ?? null
+  if (!datos || ventas === null) {
+    bloques.push({ tipo: 'nota', texto: `${SIN_REGISTRAR}: este cierre no guardó las ventas por precio.` })
+  } else if (ventas.length === 0) {
+    bloques.push({ tipo: 'nota', texto: 'No hubo unidades vendidas con precio este día.' })
+  } else {
+    const grupos = new Map<string, { producto: string; precio: number; cantidad: number; regalo: number; subtotal: number }>()
+    for (const v of ventas) {
+      const k = `${v.producto}|${v.precio}`
+      const g = grupos.get(k) ?? { producto: v.producto, precio: v.precio, cantidad: 0, regalo: 0, subtotal: 0 }
+      g.cantidad += v.cantidad
+      g.regalo += v.cantidadRegalo ?? 0
+      g.subtotal = (Math.round(g.subtotal * 100) + Math.round(v.subtotal * 100)) / 100
+      grupos.set(k, g)
+    }
+    const orden = (p: string) => (ORDEN_PRODUCTO.indexOf(p) === -1 ? 99 : ORDEN_PRODUCTO.indexOf(p))
+    const filas = [...grupos.values()].sort((a, b) => orden(a.producto) - orden(b.producto) || a.precio - b.precio)
+    let anterior = ''
+    const total = filas.reduce((s, f) => s + Math.round(f.subtotal * 100), 0) / 100
+    bloques.push({
+      tipo: 'tabla', columnas: ['Producto', 'Precio', 'Cant.', 'Valor'],
+      filas: [
+        ...filas.map((f) => {
+          const nombre = f.producto === anterior ? '' : PRODUCTO[f.producto] ?? f.producto
+          anterior = f.producto
+          return { celdas: [nombre, pesos(f.precio), cantidad(f.cantidad), pesos(f.subtotal)] }
+        }),
+        { celdas: ['Valor de lo vendido', '', '', pesos(total)], estilo: 'total' as const },
+      ],
+    })
+    const regalos = filas.filter((f) => f.regalo > 0)
+    const regalosPorProducto = new Map<string, number>()
+    for (const f of regalos) regalosPorProducto.set(f.producto, (regalosPorProducto.get(f.producto) ?? 0) + f.regalo)
+    if (regalosPorProducto.size > 0) {
+      bloques.push({ tipo: 'nota', texto: `Regalos entregados (sin valor): ${lista2([...regalosPorProducto.entries()].map(([p, n]) => `${cantidad(n)} ${(PRODUCTO[p] ?? p).toLowerCase()}`))}.` })
+    }
+    if (datos.ventasSinPrecio > 0) {
+      bloques.push({ tipo: 'nota', texto: `${cantidad(datos.ventasSinPrecio)} unidades entregadas no tienen un precio verificable y no están en esta tabla.` })
+    }
+  }
+
+  bloques.push({ tipo: 'subtitulo', texto: 'Punto y domicilio' })
+  if (!datos || ventas === null) {
+    bloques.push({ tipo: 'nota', texto: `${SIN_REGISTRAR}: este cierre no guardó las ventas por canal.` })
+  } else if (ventas.length === 0) {
+    bloques.push({ tipo: 'nota', texto: 'No hubo unidades vendidas con precio este día.' })
+  } else {
+    const canal = (k: 'PUNTO' | 'DOMICILIO') => {
+      const del = ventas.filter((v) => v.canal === k)
+      const u = (p: string) => del.filter((v) => v.producto === p).reduce((s, v) => s + v.cantidad + (v.cantidadRegalo ?? 0), 0)
+      const bolsas = u('BOLSA_AGUA') + u('BOLSA_HIELO')
+      const valor = del.reduce((s, v) => s + Math.round(v.subtotal * 100), 0) / 100
+      return { agua: u('PACA_AGUA'), hielo: u('PACA_HIELO'), botellon: u('BOTELLON'), bolsas, valor }
+    }
+    const p = canal('PUNTO')
+    const dmc = canal('DOMICILIO')
+    const conBolsas = p.bolsas + dmc.bolsas > 0
+    const fila = (nombre: string, v: ReturnType<typeof canal>, estilo?: 'total') => ({
+      celdas: [nombre, cantidad(v.agua), cantidad(v.hielo), cantidad(v.botellon), ...(conBolsas ? [cantidad(v.bolsas)] : []), pesos(v.valor)],
+      ...(estilo ? { estilo } : {}),
+    })
+    const suma = { agua: p.agua + dmc.agua, hielo: p.hielo + dmc.hielo, botellon: p.botellon + dmc.botellon, bolsas: p.bolsas + dmc.bolsas, valor: (Math.round(p.valor * 100) + Math.round(dmc.valor * 100)) / 100 }
+    bloques.push({
+      tipo: 'tabla', columnas: ['Canal', 'Agua', 'Hielo', 'Botellón', ...(conBolsas ? ['Bolsas'] : []), 'Valor'],
+      filas: [fila('Punto', p), fila('Domicilio', dmc), fila('Total', suma, 'total')],
+    })
+    bloques.push({ tipo: 'nota', texto: 'Unidades entregadas, regalos incluidos; el valor es solo de las unidades con precio.' })
+  }
+  return { numero: '02', titulo: 'Ventas y cartera', subtitulo: '02 · Cómo se cobraron las entregas y los fiados', bloques }
+}
+
+function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporteJefesGuardados | null): SeccionReporte {
+  const bloques: BloqueReporte[] = []
+  const prod = obj(r.produccion)
+  const perdidas = (sufijo: 'Agua' | 'Hielo') => n0(prod[`filtradas${sufijo}`]) + n0(prod[`rotas${sufijo}`]) + n0(prod[`consumoInterno${sufijo}`])
+  type FilaInv = { nombre: string; plural: string; ini: number; prod: number; ent: number; perd: number; fin: number }
+  const filasInv: FilaInv[] = [
+    { nombre: 'Pacas de agua', plural: 'pacas de agua', ini: c.stockIniAgua, prod: c.prodAgua, ent: c.aguaVendida, perd: perdidas('Agua'), fin: c.stockFinAgua },
+    { nombre: 'Pacas de hielo', plural: 'pacas de hielo', ini: c.stockIniHielo, prod: c.prodHielo, ent: c.hieloVendido, perd: perdidas('Hielo'), fin: c.stockFinHielo },
+  ]
+  if (c.stockIniBotellon !== null && c.stockFinBotellon !== null) {
+    filasInv.push({ nombre: 'Botellones', plural: 'botellones', ini: c.stockIniBotellon, prod: c.prodBotellon ?? 0, ent: c.botellonVendido, perd: 0, fin: c.stockFinBotellon })
+  }
+  const conPerdidas = filasInv.some((f) => f.perd > 0)
+  bloques.push({ tipo: 'subtitulo', texto: 'Inventario al cierre' })
+  bloques.push({
+    tipo: 'tabla',
+    columnas: ['Producto', 'Inicio', 'Produjo', 'Entregó', ...(conPerdidas ? ['Pérdidas'] : []), 'Esperado', 'Físico', 'Estado'],
+    filas: filasInv.map((f) => {
+      const esperado = f.ini + f.prod - f.ent - f.perd
+      return {
+        celdas: [f.nombre, cantidad(f.ini), cantidad(f.prod), cantidad(f.ent), ...(conPerdidas ? [cantidad(f.perd)] : []), cantidad(esperado), cantidad(f.fin), f.fin === esperado ? 'Cuadra' : 'No cuadra'],
+      }
+    }),
+  })
+  const faltan: string[] = []
+  const sobran: string[] = []
+  const cuadran: string[] = []
+  for (const f of filasInv) {
+    const dif = f.fin - (f.ini + f.prod - f.ent - f.perd)
+    if (dif < 0) faltan.push(`${cantidad(-dif)} ${f.plural}`)
+    else if (dif > 0) sobran.push(`${cantidad(dif)} ${f.plural} de más`)
+    else cuadran.push(f.plural)
+  }
+  if (faltan.length + sobran.length === 0) {
+    bloques.push({ tipo: 'aviso', tono: 'ok', texto: 'CUADRA: todos los productos' })
+  } else {
+    const partes = [faltan.length ? `faltan ${lista2(faltan)}` : '', sobran.length ? `hay ${lista2(sobran)}` : ''].filter(Boolean)
+    bloques.push({ tipo: 'aviso', tono: 'mal', texto: `NO CUADRA: ${partes.join('; ')}`, ...(cuadran.length ? { detalle: `Cuadra: ${lista2(cuadran)}.` } : {}) })
+  }
+  if (conPerdidas) bloques.push({ tipo: 'nota', texto: 'Pérdidas: filtradas, merma y consumo interno registrados en Producción.' })
+
+  const com = obj(r.comisionesAuto)
+  const personas = [
+    ...lista(com.selladores).map((s) => ({ nombre: txt(s.nombre) || 'Sellador', rol: 'sellador', calculada: n0(s.total), pagada: n0(s.pagado) })),
+    ...lista(com.repartidores).map((s) => ({ nombre: txt(s.nombre) || 'Repartidor', rol: 'repartidor', calculada: n0(s.total), pagada: n0(s.pagado) })),
+  ].filter((p) => p.calculada !== 0 || p.pagada !== 0)
+  bloques.push({ tipo: 'subtitulo', texto: 'Pago de comisión', nota: '(aproximado a la centena más cercana)' })
+  if (personas.length > 0) {
+    const totalPagado = personas.reduce((s, p) => s + Math.round(p.pagada * 100), 0) / 100
+    const totalCalculado = personas.reduce((s, p) => s + Math.round(p.calculada * 100), 0) / 100
+    bloques.push({
+      tipo: 'tabla', columnas: ['Persona', 'Pago de comisión', 'Pagada exacta', 'Calculada'],
+      filas: [
+        ...personas.map((p) => ({ celdas: [`${p.nombre} · ${p.rol}`, pesos(redondearCentena(p.pagada)), pesos(p.pagada), pesos(p.calculada)] })),
+        { celdas: ['Total', pesos(personas.reduce((s, p) => s + redondearCentena(p.pagada), 0)), pesos(totalPagado), pesos(totalCalculado)], estilo: 'total' as const },
+      ],
+    })
+    bloques.push({ tipo: 'nota', texto: `La caja se concilió con el pago exacto registrado: ${pesos(c.comisiones)}. «Pago de comisión» solo redondea a la centena para mostrarlo; no cambia lo registrado.` })
+    const pendiente = (Math.round(totalCalculado * 100) - Math.round(totalPagado * 100)) / 100
+    if (pendiente > 0) bloques.push({ tipo: 'nota', texto: `Quedó comisión calculada sin pagar al cerrar: ${pesos(pendiente)}.` })
+  } else {
+    bloques.push({ tipo: 'nota', texto: 'No hubo comisiones este día.' })
+  }
+
+  bloques.push({ tipo: 'subtitulo', texto: 'Producción por sellador' })
+  const producciones = lista(r.producciones)
+  if (producciones.length > 0) {
+    bloques.push({
+      tipo: 'tabla', columnas: ['Sellador', 'Jornada', 'Agua', 'Hielo', 'Bot.'],
+      filas: producciones.map((p) => ({ celdas: [txt(p.trabajador) || '—', TURNO[txt(p.turno)] ?? (txt(p.turno).toLowerCase() || '—'), cantidad(n0(p.prodAgua)), cantidad(n0(p.prodHielo)), cantidad(n0(p.botellonesLlenados))] })),
+    })
+  } else {
+    bloques.push({ tipo: 'nota', texto: 'Sin producción registrada este día.' })
+  }
+
+  bloques.push({ tipo: 'subtitulo', texto: 'Entregas por repartidor' })
+  const repartidores = lista(com.repartidores).filter((p) => n0(p.entregasAgua) + n0(p.entregasHielo) + n0(p.entregasBotellon) > 0)
+  if (repartidores.length > 0) {
+    bloques.push({
+      tipo: 'tabla', columnas: ['Repartidor', 'Agua', 'Hielo', 'Bot.'],
+      filas: repartidores.map((p) => ({ celdas: [txt(p.nombre) || '—', cantidad(n0(p.entregasAgua)), cantidad(n0(p.entregasHielo)), cantidad(n0(p.entregasBotellon))] })),
+    })
+  } else {
+    bloques.push({ tipo: 'nota', texto: 'Sin entregas de repartidores registradas este día.' })
+  }
+
+  bloques.push({ tipo: 'subtitulo', texto: 'Tubulares y reempaques' })
+  const ct = datos?.conteos
+  bloques.push({
+    tipo: 'tabla',
+    filas: [
+      { celdas: ['Tubulares de agua', ct ? cantidad(ct.tubularesAgua) : SIN_REGISTRAR] },
+      { celdas: ['Tubulares de hielo', ct ? cantidad(ct.tubularesHielo) : SIN_REGISTRAR] },
+      { celdas: ['Reempaques de agua', ct ? cantidad(ct.reempaquesAgua) : SIN_REGISTRAR] },
+      { celdas: ['Unidades sueltas de reempaque', ct ? (ct.unidadesSueltas === null ? NO_INFORMADAS : cantidad(ct.unidadesSueltas)) : SIN_REGISTRAR] },
+    ],
+  })
+  if (!ct) bloques.push({ tipo: 'nota', texto: 'Este cierre es anterior a los conteos obligatorios. No se pide completarlo.' })
+  return { numero: '03', titulo: 'Operación e inventario', subtitulo: '03 · Producción, existencias y comisiones', bloques }
+}
+
+/** Arma el Reporte Jefes del cierre guardado. No consulta nada ni recalcula el día. */
+export function construirReporteJefes(c: CierreGuardadoParaReporte): ReporteJefes {
+  const r = obj(c.reporte)
+  const datos = leerDatosGuardados(r)
+  const hora = c.horaCierre ?? c.createdAt
+  return {
+    fecha: c.fecha,
+    fechaLarga: fechaLargaReporte(c.fecha),
+    horaCierre: hora ? horaBogota(hora) : null,
+    archivo: `Reporte-Jefes-${c.fecha}.pdf`,
+    conConteos: datos !== null,
+    secciones: [seccionCaja(c, r), seccionVentas(c, r, datos), seccionOperacion(c, r, datos)],
+  }
+}
+
+/** Columnas de `CierreDia` que necesita el reporte (Prisma devuelve `Decimal`; aquí se pasan a número). */
+export interface FilaCierreDia {
+  fecha: Date
+  horaCierre: Date | null
+  createdAt: Date
+  baseDia: unknown
+  efectivo: unknown
+  gastos: unknown
+  comisiones: unknown
+  fiado: unknown
+  stockIniAgua: number
+  prodAgua: number
+  stockFinAgua: number
+  stockIniHielo: number
+  prodHielo: number
+  stockFinHielo: number
+  stockIniBotellon: number | null
+  prodBotellon: number | null
+  stockFinBotellon: number | null
+  aguaVendida: number
+  hieloVendido: number
+  botellonVendido: number
+  reporte: unknown
+}
+
+export function cierreGuardadoDesdeFila(fila: FilaCierreDia, fechaStr: string): CierreGuardadoParaReporte {
+  const reporte = typeof fila.reporte === 'string' ? (() => { try { return JSON.parse(fila.reporte) as unknown } catch { return {} } })() : fila.reporte
+  return {
+    fecha: fechaStr,
+    horaCierre: fila.horaCierre,
+    createdAt: fila.createdAt,
+    baseDia: n0(fila.baseDia),
+    efectivo: n0(fila.efectivo),
+    gastos: n0(fila.gastos),
+    comisiones: n0(fila.comisiones),
+    fiado: n0(fila.fiado),
+    stockIniAgua: fila.stockIniAgua,
+    prodAgua: fila.prodAgua,
+    stockFinAgua: fila.stockFinAgua,
+    stockIniHielo: fila.stockIniHielo,
+    prodHielo: fila.prodHielo,
+    stockFinHielo: fila.stockFinHielo,
+    stockIniBotellon: fila.stockIniBotellon,
+    prodBotellon: fila.prodBotellon,
+    stockFinBotellon: fila.stockFinBotellon,
+    aguaVendida: fila.aguaVendida,
+    hieloVendido: fila.hieloVendido,
+    botellonVendido: fila.botellonVendido,
+    reporte,
+  }
+}

@@ -40,6 +40,8 @@ import {
   goto,
   getUniqueFutureDate,
   BASE,
+  CONTEOS_REPORTE_E2E,
+  conConteosReporte,
 } from '../fixtures'
 
 // ─── Unique ID generators ────────────────────────────────────────────────────
@@ -240,6 +242,8 @@ export function clearFindings() {
 export {
   test,
   expect,
+  CONTEOS_REPORTE_E2E,
+  conConteosReporte,
   type Page,
   type APIRequestContext,
   apiGet,

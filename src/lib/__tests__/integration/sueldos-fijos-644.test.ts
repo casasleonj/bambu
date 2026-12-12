@@ -18,6 +18,7 @@ import { POST as crearTrabajador } from '@/app/api/trabajadores/route'
 import { POST as cerrar } from '@/app/api/cierre/route'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
 import { startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 let adminId: string
 const post = (url: string, body: unknown) => new NextRequest(`http://localhost${url}`, {
@@ -108,10 +109,10 @@ describe('#644 — sueldo fijo con frecuencia de pago', () => {
     await testPrisma.cierreDia.deleteMany({})
     const dia = '2026-03-26'
     await registrarBaseDia(dia, 50000) // #688
-    const res = await cerrar(post('/api/cierre', {
+    const res = await cerrar(post('/api/cierre', conConteosReporte({
       fecha: dia, baseDia: 50000, salarios: 90000, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0,
       stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0, reporte: JSON.stringify({ arqueo: { 50000: 1 } }),
-    }))
+    })))
     expect(res.status).toBe(201)
     const guardado = await testPrisma.cierreDia.findUniqueOrThrow({ where: { fecha: startOfDayInBogota(dia) } })
     expect(Number(guardado.salarios)).toBe(0)
