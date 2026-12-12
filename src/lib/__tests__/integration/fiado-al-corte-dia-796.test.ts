@@ -14,7 +14,8 @@ async function pedido(o: { total?: number; estado?: string; entregado?: string }
   const estado = (o.estado ?? 'ENTREGADO') as never
   const total = o.total ?? 23000
   return db.pedido.create({ data: { clienteId: c.id, canal: 'DOMICILIO', origen: 'PEDIDO', estado, estadoEntrega: estado,
-    estadoPago: cerrado ? 'ANULADO' : 'PENDIENTE', total, saldo: cerrado ? 0 : total, totalPagado: 0,
+    // Anulado o cancelado: total, saldo y pagado en 0, como en producción (#512; chk_pedido_saldo_calc, #715).
+    estadoPago: cerrado ? 'ANULADO' : 'PENDIENTE', total: cerrado ? 0 : total, saldo: cerrado ? 0 : total, totalPagado: 0,
     fecha: d('2026-11-04T14:00:00Z'), createdAt: d('2026-11-04T14:00:00Z'), entregadoAt: d(o.entregado ?? '2026-11-04T15:00:00Z') } })
 }
 /** Pago posterior al corte: baja el saldo de hoy pero no el fiado de ese día. */
