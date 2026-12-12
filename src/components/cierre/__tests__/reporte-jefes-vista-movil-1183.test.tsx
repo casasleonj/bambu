@@ -23,14 +23,22 @@ const reporte: ReporteJefes = {
         columnas: ['Producto', 'Inicio', 'Produjo', 'Entregó', 'Esperado', 'Físico', 'Estado'],
         filas: [{ celdas: ['Agua', '10', '400', '380', '30', '28', 'No cuadra'] }],
       },
+      {
+        tipo: 'tabla',
+        columnas: ['N.º', 'Cliente o negocio', 'Medio', 'Valor'],
+        filas: [
+          { celdas: ['1', 'Tienda La 15', 'Nequi', '$12.000'] },
+          { celdas: ['', 'Total de abonos', '', '$12.000'], estilo: 'total' },
+        ],
+      },
     ],
   }],
 }
 
 function tablas() {
   render(<ReporteJefesVista reporte={reporte} />)
-  const [dosColumnas, inventario] = screen.getAllByTestId('reporte-tabla')
-  return { dosColumnas, inventario }
+  const [dosColumnas, inventario, abonos] = screen.getAllByTestId('reporte-tabla')
+  return { dosColumnas, inventario, abonos }
 }
 
 describe('#1183 Reporte Jefes en celular', () => {
@@ -66,5 +74,30 @@ describe('#1183 Reporte Jefes en celular', () => {
     tablas()
     expect(screen.getAllByText('No cuadra')).toHaveLength(1)
     expect(screen.getAllByText('Tubulares de agua')).toHaveLength(1)
+  })
+
+  it('en una fila de total las celdas vacías no se muestran en celular y el título es la primera con texto', () => {
+    const { abonos } = tablas()
+    const total = within(abonos).getAllByRole('row').at(-1)
+    if (!total) throw new Error('falta la fila de total')
+    const [num, nombre, medio, valor] = within(total).getAllByRole('cell')
+    // Siguen las 4 celdas: en escritorio y en el PDF alinean el total bajo «Valor».
+    expect(medio).toHaveTextContent('')
+    expect(num.className).toContain('max-sm:hidden')
+    expect(medio.className).toContain('max-sm:hidden')
+    expect(medio).not.toHaveAttribute('data-label')
+    expect(nombre).toHaveTextContent('Total de abonos')
+    expect(nombre).not.toHaveAttribute('data-label')
+    expect(nombre.className).toContain('max-sm:font-semibold')
+    expect(valor).toHaveAttribute('data-label', 'Valor')
+    expect(valor.className).not.toContain('max-sm:hidden')
+  })
+
+  it('una fila normal sigue mostrando todas sus celdas con su columna', () => {
+    const { abonos } = tablas()
+    const [num, nombre, medio, valor] = within(within(abonos).getAllByRole('row')[1]).getAllByRole('cell')
+    expect(num).not.toHaveAttribute('data-label')
+    expect([nombre, medio, valor].map((c) => c.getAttribute('data-label'))).toEqual(['Cliente o negocio', 'Medio', 'Valor'])
+    for (const c of [num, nombre, medio, valor]) expect(c.className).not.toContain('max-sm:hidden')
   })
 })

@@ -49,19 +49,28 @@ function Bloque({ b }: { b: BloqueReporte }) {
               </thead>
             )}
             <tbody className={tarjetas ? 'max-sm:block' : ''}>
-              {b.filas.map((f, j) => (
-                <tr key={j} className={`border-t ${f.estilo === 'total' ? 'border-gray-800 font-bold' : ''} ${f.estilo === 'subtotal' ? 'bg-gray-50 font-semibold' : ''} ${tarjetas ? 'max-sm:block max-sm:py-2' : ''}`}>
-                  {f.celdas.map((celda, i) => (
-                    <td
-                      key={i}
-                      data-label={tarjetas && i > 0 ? b.columnas?.[i] : undefined}
-                      className={`px-2 py-1.5 ${i === 0 ? 'text-left break-words' : 'text-right tabular-nums whitespace-nowrap'} ${tarjetas ? (i === 0 ? CELDA_TITULO_MOVIL : CELDA_TARJETA_MOVIL) : ''} ${celda === 'Sin registrar' || celda === 'No informadas' ? 'italic text-muted-foreground' : ''} ${celda === 'No cuadra' ? 'font-semibold text-red-700' : ''} ${celda === 'Cuadra' ? 'font-semibold text-green-700' : ''}`}
-                    >
-                      {celda}
-                    </td>
-                  ))}
-                </tr>
-              ))}
+              {b.filas.map((f, j) => {
+                // Celular: el título de la tarjeta es la primera celda con texto (en «Total de abonos» la
+                // primera va vacía) y las celdas vacías no se muestran, para no dejar etiquetas sin valor.
+                const titulo = tarjetas ? Math.max(0, f.celdas.findIndex((c) => c.trim() !== '')) : 0
+                return (
+                  <tr key={j} className={`border-t ${f.estilo === 'total' ? 'border-gray-800 font-bold' : ''} ${f.estilo === 'subtotal' ? 'bg-gray-50 font-semibold' : ''} ${tarjetas ? 'max-sm:block max-sm:py-2' : ''}`}>
+                    {f.celdas.map((celda, i) => {
+                      const vacia = celda.trim() === ''
+                      const movil = !tarjetas ? '' : i === titulo ? CELDA_TITULO_MOVIL : vacia ? 'max-sm:hidden' : CELDA_TARJETA_MOVIL
+                      return (
+                        <td
+                          key={i}
+                          data-label={tarjetas && i !== titulo && !vacia ? b.columnas?.[i] : undefined}
+                          className={`px-2 py-1.5 ${i === 0 ? 'text-left break-words' : 'text-right tabular-nums whitespace-nowrap'} ${tarjetas && i === titulo ? 'max-sm:text-left' : ''} ${movil} ${celda === 'Sin registrar' || celda === 'No informadas' ? 'italic text-muted-foreground' : ''} ${celda === 'No cuadra' ? 'font-semibold text-red-700' : ''} ${celda === 'Cuadra' ? 'font-semibold text-green-700' : ''}`}
+                        >
+                          {celda}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
