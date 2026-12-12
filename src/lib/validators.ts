@@ -851,6 +851,9 @@ export const CierreCreateSchema = z.object({
   // #1029 HU-03: la pantalla declara si marcó «Ese día no se produjo». Sin producción y con `false` no se cierra.
   // Opcional a propósito (como #740): un cliente anterior no lo envía y conserva el comportamiento previo.
   sinProduccion: z.boolean().optional(),
+  // #1183: tubulares de agua, tubulares de hielo y reempaques de agua (obligatorios, 0 explícito válido) y unidades
+  // sueltas de reempaque (opcional). Se validan con `validarConteosReporte`, que nombra cada campo que falta.
+  conteosReporte: z.unknown().optional(),
   stockIniAgua: z.coerce.number().int().min(0),
   prodAgua: z.coerce.number().int().min(0),
   stockFinAgua: z.coerce.number().int().min(0),

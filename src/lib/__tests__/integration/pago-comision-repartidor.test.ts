@@ -25,6 +25,7 @@ import { crearPedidoUseCase } from '@/modules/pedidos'
 import { todayStringBogota } from '@/lib/dates'
 import { verificarIntegridad } from '@/lib/integridad/verificar'
 import { REGLAS } from '@/lib/integridad/reglas'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const TARIFA = 400
 const HOY = todayStringBogota()
@@ -155,10 +156,10 @@ describe('#499 — pago de la comisión del repartidor (Postgres real)', () => {
     expect(pagadoHoy).toBe((5 + 2 + 3 + 1 + 2) * TARIFA) // r1 (5+2), r2 (3), r3 (1) y el de la carrera (2)
 
     await registrarBaseDia(HOY, 1000) // #688
-    const res = await cerrarDia(json('/api/cierre', {
+    const res = await cerrarDia(json('/api/cierre', conConteosReporte({
       fecha: HOY, baseDia: 1000, comisiones: 999_999, salarios: 0,
       stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0, stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
-    }))
+    })))
     expect(res.status).toBe(201)
     const cierre = await testPrisma.cierreDia.findFirstOrThrow()
     expect(Number(cierre.comisiones)).toBe(pagadoHoy)

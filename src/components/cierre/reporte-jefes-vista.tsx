@@ -1,0 +1,89 @@
+import type { BloqueReporte, ReporteJefes, TonoReporte } from '@/lib/reporte-jefes'
+
+// #1183: pantalla del Reporte Jefes. Dibuja el mismo modelo que el PDF (`construirReporteJefes`), en el mismo orden.
+
+const TONO: Record<TonoReporte, string> = {
+  ok: 'border-green-500 bg-green-50 text-green-900',
+  mal: 'border-red-500 bg-red-50 text-red-900',
+  aviso: 'border-amber-500 bg-amber-50 text-amber-900',
+  info: 'border-blue-500 bg-blue-50 text-blue-900',
+  neutro: 'border-gray-400 bg-gray-50 text-gray-800',
+}
+
+function Bloque({ b }: { b: BloqueReporte }) {
+  switch (b.tipo) {
+    case 'destacado':
+      return (
+        <div className="rounded-xl border p-4">
+          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{b.etiqueta}</div>
+          <div className="mt-1 text-3xl font-bold tabular-nums" data-testid="reporte-destacado">{b.valor}</div>
+          {b.detalle && <p className="mt-1 text-sm text-muted-foreground">{b.detalle}</p>}
+        </div>
+      )
+    case 'subtitulo':
+      return (
+        <h4 className="pt-3 text-base font-semibold">
+          {b.texto}{b.nota && <span className="font-normal text-sm text-muted-foreground"> {b.nota}</span>}
+        </h4>
+      )
+    case 'tabla':
+      return (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[18rem] text-sm">
+            {b.columnas && (
+              <thead>
+                <tr className="bg-gray-50 text-xs text-muted-foreground">
+                  {b.columnas.map((col, i) => (
+                    <th key={i} scope="col" className={`px-2 py-1.5 font-semibold ${i === 0 ? 'text-left' : 'text-right'}`}>{col}</th>
+                  ))}
+                </tr>
+              </thead>
+            )}
+            <tbody>
+              {b.filas.map((f, j) => (
+                <tr key={j} className={`border-t ${f.estilo === 'total' ? 'border-gray-800 font-bold' : ''} ${f.estilo === 'subtotal' ? 'bg-gray-50 font-semibold' : ''}`}>
+                  {f.celdas.map((celda, i) => (
+                    <td key={i} className={`px-2 py-1.5 ${i === 0 ? 'text-left' : 'text-right tabular-nums whitespace-nowrap'} ${celda === 'Sin registrar' || celda === 'No informadas' ? 'italic text-muted-foreground' : ''} ${celda === 'No cuadra' ? 'font-semibold text-red-700' : ''} ${celda === 'Cuadra' ? 'font-semibold text-green-700' : ''}`}>
+                      {celda}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )
+    case 'aviso':
+      return (
+        <div className={`rounded-lg border-l-4 p-3 ${TONO[b.tono]}`} role="note">
+          <div className="font-bold">{b.texto}</div>
+          {b.detalle && <div className="mt-0.5 text-sm">{b.detalle}</div>}
+        </div>
+      )
+    case 'nota':
+      return <p className="text-sm text-muted-foreground">{b.texto}</p>
+  }
+}
+
+export function ReporteJefesVista({ reporte }: { reporte: ReporteJefes }) {
+  return (
+    <article className="rounded-xl border bg-white" data-testid="reporte-jefes" aria-label={`Reporte Jefes del ${reporte.fechaLarga}`}>
+      <header className="flex flex-wrap items-center gap-2 border-b-2 border-gray-800 px-4 py-3 text-sm font-bold tracking-wide sm:px-6">
+        <span>AGUA BAMBÚ</span>
+        <span className="text-muted-foreground">/</span>
+        <span data-testid="reporte-jefes-fecha">{reporte.fechaLarga.toUpperCase()}</span>
+        {reporte.horaCierre && <span className="ml-auto text-xs font-normal text-muted-foreground">Cierre registrado a las {reporte.horaCierre}</span>}
+      </header>
+      {reporte.secciones.map((s) => (
+        <section key={s.numero} className="space-y-3 border-b px-4 py-5 last:border-b-0 sm:px-6" data-testid={`reporte-seccion-${s.numero}`}>
+          <div>
+            <h3 className="text-xl font-bold">{s.titulo}</h3>
+            <p className="text-sm text-muted-foreground">{s.subtitulo}</p>
+          </div>
+          {s.bloques.map((b, i) => <Bloque key={i} b={b} />)}
+        </section>
+      ))}
+      <footer className="px-4 py-3 text-xs text-muted-foreground sm:px-6">Agua Bambú · Reporte Jefes · Cifras en pesos colombianos</footer>
+    </article>
+  )
+}

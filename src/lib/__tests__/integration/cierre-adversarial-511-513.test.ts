@@ -21,6 +21,7 @@ import { POST as pagarFiado } from '@/app/api/pedidos/pagar-fiado/route'
 import { POST as abonar } from '@/app/api/abonos/route'
 import { verificarIntegridad } from '@/lib/integridad/verificar'
 import { REGLAS } from '@/lib/integridad/reglas'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const mediodia = (dia: string) => new Date(`${dia}T12:00:00-05:00`)
 const request = (path: string, body: unknown) => new NextRequest(`http://localhost${path}`, {
@@ -108,9 +109,9 @@ describe('auditoría adversarial del cierre #511 / #513', () => {
     const { p } = await pedido(dia, 10000, { pagado: 10000 })
     await testPrisma.pago.create({ data: { pedidoId: p.id, monto: 10000, metodo: 'EFECTIVO', createdAt: mediodia(dia) } })
     await registrarBaseDia(dia, 10000) // #688
-    const res = await cerrar(request('/api/cierre', payload(dia, {
+    const res = await cerrar(request('/api/cierre', conConteosReporte(payload(dia, {
       cobrado: 999999, efectivo: 999999, totalGastos: 999999, numPedidos: 999999,
-    })))
+    }))))
     expect(res.status).toBe(201)
     const guardado = await testPrisma.cierreDia.findUniqueOrThrow({ where: { fecha: startOfDayInBogota(dia) } })
     const c = await leer(dia)
@@ -140,7 +141,7 @@ describe('auditoría adversarial del cierre #511 / #513', () => {
     expect(res.status).toBe(409)
     expect((await res.json()).error.code).toBe('COBROS_PENDIENTES_CONCILIACION')
     await registrarBaseDia(dia, 10000) // #688
-    expect((await cerrar(request('/api/cierre', payload(dia)))).status).toBe(409)
+    expect((await cerrar(request('/api/cierre', conConteosReporte(payload(dia))))).status).toBe(409)
     expect(await testPrisma.cierreDia.count()).toBe(0)
     const r = await verificarIntegridad(testPrisma, { reglas: REGLAS.filter(r => r.id === 'V17') })
     expect(r.reglas[0].hallazgos.map(h => h.ref)).toContain(abono.id)
@@ -164,7 +165,7 @@ describe('auditoría adversarial del cierre #511 / #513', () => {
     const dia = '2026-03-18'
     await pedido(dia, 10000)
     await registrarBaseDia(dia, 10000) // #688
-    expect((await cerrar(request('/api/cierre', payload(dia)))).status).toBe(201)
+    expect((await cerrar(request('/api/cierre', conConteosReporte(payload(dia))))).status).toBe(201)
     const cierre = await testPrisma.cierreDia.findUniqueOrThrow({ where: { fecha: startOfDayInBogota(dia) } })
     const reglas = REGLAS.filter(r => r.id === 'V18')
     expect((await verificarIntegridad(testPrisma, { reglas })).reglas[0].cantidad).toBe(0)

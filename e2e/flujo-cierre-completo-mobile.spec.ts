@@ -5,7 +5,7 @@
 //   2. Intentar cerrar de nuevo el mismo día → 4xx (no 500 silencioso)
 //   3. GET /api/cierre?fecha=X devuelve el reporte guardado
 import { test, expect } from '@playwright/test'
-import { loginAs, apiPost, registrarBaseDia } from './fixtures'
+import { loginAs, apiPost, registrarBaseDia, conConteosReporte } from './fixtures'
 
 test.use({
   viewport: { width: 390, height: 844 },
@@ -35,13 +35,13 @@ test.describe('H3-2: Cierre del día (iPhone 13)', () => {
 
     // 2. Primer intento (#688: el cierre exige la base de caja de hoy)
     await registrarBaseDia(page, new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }), 100000)
-    const r1 = await apiPost(page, '/api/cierre', data)
+    const r1 = await apiPost(page, '/api/cierre', conConteosReporte(data))
     // Aceptamos 201 (éxito) O 400/409 (conflicto de día/cierre previo)
     // Lo importante: NO debe ser 500 (error silencioso del server)
     expect(r1.status()).toBeLessThan(500)
 
     // 3. Segundo intento con misma fecha
-    const r2 = await apiPost(page, '/api/cierre', data)
+    const r2 = await apiPost(page, '/api/cierre', conConteosReporte(data))
     // El segundo debe fallar con 4xx (idempotencia: no se puede cerrar dos veces)
     // No 500 (sería bug grave: error interno sin rollback)
     expect(r2.status()).toBeLessThan(500)
@@ -63,7 +63,7 @@ test.describe('H3-2: Cierre del día (iPhone 13)', () => {
       comisiones: 0,
       salarios: 0,
     }
-    const r = await apiPost(page, '/api/cierre', dataInvalida)
+    const r = await apiPost(page, '/api/cierre', conConteosReporte(dataInvalida))
     expect(r.status()).toBe(400)
   })
 
@@ -82,7 +82,7 @@ test.describe('H3-2: Cierre del día (iPhone 13)', () => {
       comisiones: 0,
       salarios: 0,
     }
-    const r = await apiPost(page, '/api/cierre', data)
+    const r = await apiPost(page, '/api/cierre', conConteosReporte(data))
     expect(r.status()).toBe(400)
   })
 })

@@ -3,7 +3,7 @@
  * This is the CRITICAL tier the user emphasized
  * Tests: ~30 across 6 attack vectors
  */
-import { test, expect, loginAsAdmin, uniqueId, BASE } from '../00-fixtures'
+import { test, expect, loginAsAdmin, uniqueId, BASE, CONTEOS_REPORTE_E2E } from '../00-fixtures'
 
 // ─── ATTACK VECTOR 1: IDOR (Insecure Direct Object Reference) ─────────────────
 test.describe('Security - IDOR Cross-Tenant', () => {
@@ -147,7 +147,7 @@ test.describe('Security - Privilege Escalation', () => {
     await expect(astPage).toHaveURL(/\/dashboard/, { timeout: 10000 })
 
     const res = await astPage.request.post(`${BASE}/api/cierre`, {
-      data: {
+      data: { conteosReporte: CONTEOS_REPORTE_E2E,
         fecha: new Date().toISOString().split('T')[0],
         baseDia: 100,
       },

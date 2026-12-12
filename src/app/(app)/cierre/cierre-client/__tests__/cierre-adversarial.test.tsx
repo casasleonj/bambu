@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CierreClient from '../index'
 import { CierreConfirmacion } from '@/components/cierre/cierre-confirmacion'
+import { llenarConteosReporte } from './llenar-conteos-reporte'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { role: 'ADMIN' } } }) }))
@@ -76,6 +77,7 @@ async function abrirConfirmacion() {
   render(<CierreClient initialFecha="2026-03-14" />)
   await waitFor(() => expect(screen.getByTestId('cierre-efectivo-esperado')).toHaveTextContent(/Empezó con\s*\$\s*10\.000/))
   fireEvent.click(screen.getByRole('button', { name: 'Conteo de prueba' }))
+  await llenarConteosReporte()
   fireEvent.click(screen.getByRole('button', { name: 'Cerrar Día' }))
   return screen.findByRole('dialog', { name: 'Confirmar cierre del día' })
 }
@@ -123,6 +125,10 @@ describe('maqueta aprobada: confirmación y recuperación', () => {
     fireEvent.click(within(dialog).getByRole('checkbox'))
     const button = within(dialog).getByRole('button', { name: 'Confirmar cierre' })
     fireEvent.click(button); fireEvent.click(button)
+    // #1183: tras un cierre exitoso se muestra el Reporte Jefes; «Volver a Caja» lleva a la consulta del día cerrado.
+    expect(await screen.findByTestId('reporte-recien-cerrado')).toHaveTextContent('Día cerrado.')
+    expect(screen.queryByRole('button', { name: /Dashboard/ })).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Volver a Caja' })[0])
     expect(await screen.findByRole('heading', { name: 'Día cerrado' })).toBeInTheDocument()
     expect(envios()).toHaveLength(1)
     expect(screen.getByTestId('cierre-kpi-cobros')).toBeInTheDocument()
@@ -231,6 +237,7 @@ describe('#688 base de caja en el cierre', () => {
     await waitFor(() => expect(screen.getByTestId('cierre-efectivo-esperado')).toHaveTextContent(/Empezó con\s*\$\s*10\.000/))
     fireEvent.click(screen.getByRole('button', { name: 'Conteo de prueba' }))
     valor = '15000' // alguien editó la base en «Caja base»
+    await llenarConteosReporte()
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar Día' }))
     const dialogo = await screen.findByRole('alertdialog')
     expect(dialogo).toHaveTextContent('La base de caja cambió')
@@ -265,5 +272,66 @@ describe('#688 base de caja en el cierre', () => {
     expect(await screen.findByRole('heading', { name: 'Día cerrado' })).toBeInTheDocument()
     expect(screen.queryByTestId('base-caja-faltante')).toBeNull()
     expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+})
+
+describe('#1183 Reporte Jefes en el cierre', () => {
+  it('«Cerrar Día» queda bloqueado hasta escribir los tres conteos, y el envío los lleva como números', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, options?: RequestInit) => options?.method === 'POST'
+      ? { ok: true, status: 201, json: async () => ({ cierre: { netoCaja: 20000 } }) }
+      : original(url, options))
+    render(<CierreClient initialFecha="2026-03-14" />)
+    await waitFor(() => expect(screen.getByTestId('cierre-efectivo-esperado')).toHaveTextContent(/Empezó con\s*\$\s*10\.000/))
+    fireEvent.click(screen.getByRole('button', { name: 'Conteo de prueba' }))
+    expect(screen.getByRole('button', { name: 'Cerrar Día' })).toBeDisabled()
+    expect(screen.getByTestId('cierre-faltan-conteos')).toHaveTextContent('Si no hay, escribe 0.')
+    fireEvent.change(screen.getByTestId('conteo-tubularesAgua'), { target: { value: '0' } })
+    fireEvent.change(screen.getByTestId('conteo-tubularesHielo'), { target: { value: '3' } })
+    expect(screen.getByRole('button', { name: 'Cerrar Día' })).toBeDisabled()
+    fireEvent.change(screen.getByTestId('conteo-reempaquesAgua'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar Día' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Confirmar cierre del día' })
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar cierre' }))
+    await waitFor(() => expect(envios()).toHaveLength(1))
+    const cuerpo = JSON.parse(String((envios()[0][1] as RequestInit).body)) as { conteosReporte: unknown }
+    expect(cuerpo.conteosReporte).toEqual({ tubularesAgua: 0, tubularesHielo: 3, reempaquesAgua: 12, unidadesSueltas: null })
+  })
+
+  it('si el servidor rechaza los conteos, no se cierra y se marcan los que faltan', async () => {
+    const { toast } = await import('sonner')
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, options?: RequestInit) => options?.method === 'POST'
+      ? { ok: false, status: 400, json: async () => ({ error: { message: 'Revisa los conteos del Reporte Jefes antes de cerrar: tubulares de agua. Si no hay, escribe 0.', code: 'CONTEOS_REPORTE_INVALIDOS' } }) }
+      : original(url, options))
+    const dialog = await abrirConfirmacion()
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar cierre' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Revisa los conteos del Reporte Jefes')))
+    expect(screen.queryByTestId('reporte-recien-cerrado')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Cerrar Día' })).toBeInTheDocument()
+  })
+
+  it('un día ya cerrado abre en consulta y «Ver Reporte Jefes» muestra el corte guardado, sin botón al Dashboard', async () => {
+    const reporteJefes = {
+      fecha: '2026-03-14', fechaLarga: 'Sábado 14 de marzo de 2026', horaCierre: '7:42 p. m.', archivo: 'Reporte-Jefes-2026-03-14.pdf', conConteos: false,
+      secciones: [{ numero: '01', titulo: 'Reporte Jefes', subtitulo: '01 · Cierre de caja', bloques: [{ tipo: 'nota', texto: 'Sin gastos este día.' }] }],
+    }
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, options?: RequestInit) => url.startsWith('/api/cierre/reporte-jefes/pdf')
+      ? new Response(new Blob(['%PDF']), { status: 200 })
+      : url.startsWith('/api/cierre?')
+        ? { ok: true, status: 200, json: async () => ({ cierre: { ...cierre, netoCaja: 20000, reporteJefes }, status: 'CERRADO' }) }
+        : original(url, options))
+    render(<CierreClient initialFecha="2026-03-14" />)
+    expect(await screen.findByRole('heading', { name: 'Día cerrado' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Dashboard/ })).toBeNull()
+    fireEvent.click(screen.getByTestId('ver-reporte-jefes'))
+    expect(await screen.findByTestId('reporte-jefes-fecha')).toHaveTextContent('SÁBADO 14 DE MARZO DE 2026')
+    expect(screen.getByTestId('reporte-jefes')).toHaveTextContent('Sin gastos este día.')
+    expect(screen.queryByTestId('reporte-recien-cerrado')).toBeNull()
+    fireEvent.click(screen.getByTestId('reporte-volver-caja'))
+    expect(await screen.findByRole('heading', { name: 'Día cerrado' })).toBeInTheDocument()
   })
 })
