@@ -27,7 +27,7 @@ async function crearPedido(dia: string, nombre: string, total: number, pagado: n
     data: { nombre, telefono: randomUUID(), direccion: 'Prueba', activo: true },
   })
   const pedido = await testPrisma.pedido.create({ data: {
-    clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: mediodia(dia),
+    clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: mediodia(dia), entregadoAt: mediodia(dia),
     estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO',
     estadoPago: pagado >= total ? 'PAGADO' : pagado > 0 ? 'PARCIAL' : 'PENDIENTE',
     total, totalPagado: pagado, saldo: total - pagado, ...extra,
@@ -57,8 +57,8 @@ describe('#631 — desglose de cobros, fiados del día y pagos por confirmar', (
     b = await crearPedido(AYER, 'Cliente B', 80000, 40000)
     await pagar(b.pedido.id, 'EFECTIVO', 10000, AYER)
     await pagar(b.pedido.id, 'TRANSFERENCIA', 30000, DIA)
-    // C: fiado total de hoy con promesa de pago.
-    c = await crearPedido(DIA, 'Cliente C', 60000, 0, { promesaPagoFecha: mediodia('2026-03-30') })
+    // C: pedido creado ayer y entregado hoy sin pago, con promesa de pago.
+    c = await crearPedido(AYER, 'Cliente C', 60000, 0, { entregadoAt: mediodia(DIA), promesaPagoFecha: mediodia('2026-03-30') })
     // D: fiado parcial de hoy (pagó 40.000 en efectivo de 100.000).
     const d = await crearPedido(DIA, 'Cliente D', 100000, 40000)
     await pagar(d.pedido.id, 'EFECTIVO', 40000, DIA)

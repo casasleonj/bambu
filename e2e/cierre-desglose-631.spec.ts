@@ -17,10 +17,10 @@ test.describe('Cierre #631: desglose de cobros y fiados', () => {
   })
   test.afterAll(async () => { await prisma.$disconnect() })
 
-  async function pedido(dia: string, nombre: string, total: number, pagado: number) {
+  async function pedido(dia: string, nombre: string, total: number, pagado: number, diaEntrega = dia) {
     const cliente = await prisma.cliente.create({ data: { nombre, telefono: randomUUID(), direccion: 'Prueba' } })
     const p = await prisma.pedido.create({ data: {
-      clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: instante(dia),
+      clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: instante(dia), entregadoAt: instante(diaEntrega),
       estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO',
       estadoPago: pagado >= total ? 'PAGADO' : pagado > 0 ? 'PARCIAL' : 'PENDIENTE', total, totalPagado: pagado, saldo: total - pagado,
     } })
@@ -86,7 +86,7 @@ test.describe('Cierre #631: desglose de cobros y fiados', () => {
     } })
     const b = await pedido(ayer, 'Cliente Desglose B', 80000, 30000)
     await prisma.pago.create({ data: { pedidoId: b.p.id, metodo: 'TRANSFERENCIA', monto: 30000, createdAt: instante(fecha) } })
-    const c = await pedido(fecha, 'Cliente Desglose C', 60000, 0)
+    const c = await pedido(ayer, 'Cliente Desglose C', 60000, 0, fecha)
     await prisma.gasto.create({ data: { categoria: 'COMBUSTIBLE', descripcion: 'Gasolina camión de reparto', monto: 20000, fecha: instante(fecha), responsable: 'Carlos' } })
 
     await loginAs(page, 'admin')
