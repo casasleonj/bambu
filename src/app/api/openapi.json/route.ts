@@ -217,7 +217,7 @@ const spec = {
       post: {
         tags: ['Finanzas'], summary: 'Ejecutar cierre del día (ADMIN)',
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CierreCreate' } } } },
-        responses: { '201': { description: 'Día cerrado' }, '409': { description: 'Ya existe cierre hoy' } },
+        responses: { '201': { description: 'Día cerrado' }, '409': { description: 'Ya existe cierre hoy' }, '422': { description: 'BASE_FALTANTE | PRODUCCION_FALTANTE (#1029)' } },
       },
     },
     '/api/cierre/last': {
@@ -412,7 +412,7 @@ const spec = {
       PedidoCuadre: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, cPacaAguaEnt: { type: 'integer' }, cPacaHieloEnt: { type: 'integer' }, cBotellonFabEnt: { type: 'integer' }, cBotellonDomEnt: { type: 'integer' }, cBolsaAguaEnt: { type: 'integer' }, cBolsaHieloEnt: { type: 'integer' }, cobro: { type: 'number' }, metodo: { type: 'string' } } },
       VentaLibre: { type: 'object', required: ['descripcion', 'monto'], properties: { descripcion: { type: 'string' }, monto: { type: 'number' }, metodo: { type: 'string' } } },
 
-      CierreCreate: { type: 'object', required: ['baseDia'], properties: { baseDia: { type: 'number' }, comisiones: { type: 'number' }, salarios: { type: 'number' }, stockIniAgua: { type: 'integer' }, prodAgua: { type: 'integer' }, stockFinAgua: { type: 'integer' }, stockIniHielo: { type: 'integer' }, prodHielo: { type: 'integer' }, stockFinHielo: { type: 'integer' } } },
+      CierreCreate: { type: 'object', required: ['baseDia'], properties: { baseDia: { type: 'number' }, comisiones: { type: 'number' }, salarios: { type: 'number' }, stockIniAgua: { type: 'integer' }, prodAgua: { type: 'integer' }, stockFinAgua: { type: 'integer' }, stockIniHielo: { type: 'integer' }, prodHielo: { type: 'integer' }, stockFinHielo: { type: 'integer' }, sinProduccion: { type: 'boolean' } } },
 
       FacturaCreate: { type: 'object', required: ['pedidoId'], properties: { pedidoId: { type: 'string' }, subtotal: { type: 'number' }, total: { type: 'number' }, saldo: { type: 'number' }, obs: { type: 'string' } } },
       AbonoCreate: { type: 'object', required: ['facturaId', 'monto', 'metodo'], properties: { facturaId: { type: 'string' }, monto: { type: 'number', minimum: 1 }, metodo: { type: 'string', enum: ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'] }, obs: { type: 'string' } } },
