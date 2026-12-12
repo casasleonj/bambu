@@ -723,6 +723,28 @@ export const ProduccionItemCreateSchema = z.object({
   return { ...i, producido, conteoA: i.conteoA ?? producido, conteoB: i.conteoB ?? producido }
 });
 
+// #630 F4B-2: quién acompañó al sellador y cuánto le paga la oficina por paca (pesos enteros). El sellador decide los montos
+// en cada turno; el servidor solo exige que la suma no pase del total. Sin `montoPorPacaHielo`/`extraPorPacaHielo` el hielo
+// usa los mismos valores que el agua.
+const pesosPorPaca = z.coerce.number().int('El monto por paca va en pesos enteros').min(0).max(100_000)
+export const EquipoParticipanteSchema = z.object({
+  trabajadorId: z.string().min(1),
+  empaco: z.boolean(),
+  entubo: z.boolean(),
+  montoPorPaca: pesosPorPaca.default(0),
+  extraPorPaca: pesosPorPaca.default(0),
+  montoPorPacaHielo: pesosPorPaca.optional(),
+  extraPorPacaHielo: pesosPorPaca.optional(),
+}).strict().refine((p) => p.empaco || p.entubo, { message: 'Marca qué hizo: empacó, entubó o las dos', path: ['empaco'] })
+
+export const EquipoTurnoSchema = z.object({
+  formaPago: z.enum(['SELLADOR', 'OFICINA']),
+  participantes: z.array(EquipoParticipanteSchema).max(10),
+}).strict().refine(
+  (e) => new Set(e.participantes.map((p) => p.trabajadorId)).size === e.participantes.length,
+  { message: 'Hay un ayudante repetido', path: ['participantes'] },
+)
+
 export const ProduccionCreateSchema = z.object({
   // NOTA: la fecha la determina el servidor (medianoche Bogotá del día actual).
   // No se acepta fecha del cliente para evitar inconsistencias con la TZ.
@@ -743,6 +765,8 @@ export const ProduccionCreateSchema = z.object({
   // Offline-first: si la request se encola offline y se reintenta, el server
   // detecta el duplicado via offlineId y devuelve la Produccion existente.
   offlineId: z.string().min(1).max(64).optional(),
+  // #630 F4B-2: equipo del turno. Omitido = como antes (el sellador solo, cobra todo).
+  equipo: EquipoTurnoSchema.optional(),
 }).strict().refine(
   (data) => {
     const productos = data.items.map(i => i.producto).sort()
@@ -792,9 +816,11 @@ export const ProduccionUpdateSchema = z.object({
   obs: z.string().max(500).optional(),
   // El cliente puede pasar obs='' explícitamente para "borrar" la observación.
   // Si no se envía obs, no se modifica.
+  // #630 F4B-2: reemplaza el equipo del turno (lista vacía = el sellador solo). Omitido = no tocar.
+  equipo: EquipoTurnoSchema.optional(),
 }).strict().refine(
-  (data) => data.items !== undefined || data.obs !== undefined || data.botellonesLlenados !== undefined || data.stockFinBotellones !== undefined || data.conteoFinalAlcance !== undefined,
-  { message: 'Debe enviar al menos un campo (items, obs, botellonesLlenados, stockFinBotellones o conteoFinalAlcance)' },
+  (data) => data.items !== undefined || data.obs !== undefined || data.botellonesLlenados !== undefined || data.stockFinBotellones !== undefined || data.conteoFinalAlcance !== undefined || data.equipo !== undefined,
+  { message: 'Debe enviar al menos un campo (items, obs, botellonesLlenados, stockFinBotellones, conteoFinalAlcance o equipo)' },
 ).refine(
   (data) => {
     if (!data.items) return true

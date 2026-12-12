@@ -11,6 +11,8 @@ import { executeSerializableWithRetry } from '@/lib/serializable'
 import { calcularDeduccionesDeuda } from '@/lib/nomina-deudas'
 import { calcularComisionRepartidor, tarifasRepartidor } from '@/lib/comision-repartidor'
 import { comisionPagadaEnPeriodo } from '@/lib/comision-pagada'
+import { comisionaProduccion } from '@/lib/roles-produccion'
+import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
 import { todayStringBogota } from '@/lib/dates'
 import { fechasDePago } from '@/lib/sueldos-fijos'
@@ -123,7 +125,6 @@ export async function POST(request: NextRequest) {
         }
 
         const isRepartidor = trabajador.rol === 'REPARTIDOR'
-        const isSellador = trabajador.rol === 'SELLADOR'
         const comisionesEnabled = trabajador.tipoPago === 'COMISION' || trabajador.tipoPago === 'MIXTO'
 
         let entregasAgua = 0
@@ -156,16 +157,14 @@ export async function POST(request: NextRequest) {
           totalComisiones = com.total
         }
 
-        if (isSellador && comisionesEnabled) {
+        // #630 F4B-2: cualquiera del equipo de producción (sellador, empacador, entubador) cobra su parte de cada turno:
+        // el sellador todo, o lo que queda si la oficina le paga a cada uno; el ayudante, lo suyo cuando la oficina paga.
+        if (comisionaProduccion(trabajador.rol) && comisionesEnabled) {
           const producciones = await tx.produccion.findMany({
-            where: {
-              trabajadorId,
-              fecha: { gte: ini, lte: fin },
-            },
+            where: { AND: [dondeParticipa(trabajadorId), { fecha: { gte: ini, lte: fin } }] },
+            select: SELECT_PRODUCCION_REPARTO,
           })
-          for (const prod of producciones) {
-            totalComisiones += Number(prod.comSellTotal || 0)
-          }
+          totalComisiones += partesDe(producciones, trabajadorId).reduce((s, p) => s + p.totalCentavos, 0) / 100
         }
 
         // #644: con frecuencia de pago, `salarioFijo` es el monto de CADA pago y se suma una vez por cada fecha de
