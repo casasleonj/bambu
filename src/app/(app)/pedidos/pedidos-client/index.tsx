@@ -68,6 +68,8 @@ import { coincideContactoPedido, coincidePedidoBusqueda } from '@/lib/pedido-bus
 
 const PedidoFormUnified = dynamic(() => import('@/components/pedido-form-unified').then(m => m.PedidoFormUnified), { ssr: false })
 import type { PedidoInicial, PedidoUnifiedData } from '@/components/pedido-form-unified'
+import { leerViolacionesRechazo } from '@/components/pedido-form-unified/precio-minimo-formulario'
+import type { VioladorPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import type { Cliente as WorkspaceCliente } from '@/components/pedido-form-unified/types'
 
 interface PedidosClientProps {
@@ -272,6 +274,13 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   const [showEmbarqueModal, setShowEmbarqueModal] = useState(false)
   const [selectedPedidoForEmbarque, setSelectedPedidoForEmbarque] = useState<string | null>(null)
   const [pedidoEditando, setPedidoEditando] = useState<Pedido | null>(null)
+  // #1205 (E8): rechazo del servidor por precio bajo el mínimo en la edición abierta. El formulario
+  // sigue abierto y lo muestra; se borra al cerrar la edición o al guardar bien.
+  const [rechazoMinimoEdicion, setRechazoMinimoEdicion] = useState<{ pedidoId: string; violaciones: VioladorPrecioMinimo[] } | null>(null)
+  const cerrarEdicion = () => {
+    setPedidoEditando(null)
+    setRechazoMinimoEdicion(null)
+  }
   const [selectedEmbarqueId, setSelectedEmbarqueId] = useState('')
   const tabFromUrl = shallowParams.get('tab')
   const activeTab = tabFromUrl === 'fiados' || tabFromUrl === 'alertas' ? tabFromUrl : 'hoy'
@@ -1166,7 +1175,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           body: JSON.stringify(cuerpo),
         })
         const payload = await res.json().catch(() => null) as
-          | { aplicado?: { campos: string[]; sinCambios: boolean }; error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: string } }
+          | { aplicado?: { campos: string[]; sinCambios: boolean }; error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: string; violaciones?: unknown } }
           | null
         if (res.ok) {
           // Contrato PR-1: el servidor informa qué se aplicó. Sin `aplicado`
@@ -1182,12 +1191,23 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           setPedidoInicial(undefined)
           setPrecargaWorkspace(null)
           setPedidoEditando(null)
+          setRechazoMinimoEdicion(null)
           setShowDetailModal(false)
           refreshPedidos()
           fetchClientes()
           if (aplicado.sinCambios) toast.info('Sin cambios: el pedido ya tenía esos valores')
           else toast.success(`Pedido actualizado (${aplicado.campos.join(', ')})`)
           return true
+        }
+        if (res.status === 422 && payload?.error?.code === 'PRECIO_BAJO_MINIMO') {
+          // #1205 (E8): no se cierra el formulario; el aviso fijo muestra el mínimo vigente que devolvió el servidor.
+          // Solo el formulario clásico lo muestra; el Nuevo Pedido V2 sigue con su aviso propio y el toast.
+          const violaciones = leerViolacionesRechazo(payload.error.violaciones)
+          const edicionEnWorkspace = hubMode && (pedidoEditando?.origen === 'PEDIDO' || pedidoEditando?.origen === 'VENTA_RAPIDA')
+          if (violaciones.length > 0 && !edicionEnWorkspace) {
+            setRechazoMinimoEdicion({ pedidoId: data.pedidoId as string, violaciones })
+            return false
+          }
         }
         const campo = payload?.error?.fieldErrors ? Object.values(payload.error.fieldErrors)[0]?.[0] : undefined
         toast.error(campo || payload?.error?.message || payload?.error?.formErrors?.[0] || 'Error al guardar')
@@ -2758,13 +2778,13 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
             ]
 
         return (
-          <Modal open={!!pedidoEditando} onClose={() => setPedidoEditando(null)} className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[95vh] overflow-hidden flex flex-col">
+          <Modal open={!!pedidoEditando} onClose={cerrarEdicion} className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[95vh] overflow-hidden flex flex-col">
             <div className="p-4 border-b flex justify-between items-center bg-amber-50">
               <h2 className="text-xl font-bold text-amber-800">
                 ✏️ Editar Pedido #{pedidoEditando.numero}
               </h2>
               <button
-                onClick={() => setPedidoEditando(null)}
+                onClick={cerrarEdicion}
                 className="text-gray-500 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100 transition"
                 aria-label="Cerrar"
               >
@@ -2781,7 +2801,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
                   puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
                   clientes={clientes}
                   onSubmit={handlePedidoSubmit}
-                  onCancel={() => setPedidoEditando(null)}
+                  onCancel={cerrarEdicion}
                   pedidoInicial={{
                     id: pedidoEditando.id,
                     numero: pedidoEditando.numero,
@@ -2809,7 +2829,8 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
                   contexto={pedidoEditando.canal as 'PUNTO' | 'DOMICILIO'}
                   clientes={clientes}
                   onSubmit={handlePedidoSubmit}
-                  onClose={() => setPedidoEditando(null)}
+                  onClose={cerrarEdicion}
+                  rechazoServidorMinimo={rechazoMinimoEdicion?.pedidoId === pedidoEditando.id ? rechazoMinimoEdicion.violaciones : undefined}
                   pedidoInicial={{
                     id: pedidoEditando.id,
                     canal: pedidoEditando.canal as 'PUNTO' | 'DOMICILIO',

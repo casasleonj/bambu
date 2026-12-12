@@ -40,6 +40,16 @@ export interface PedidoItemEditorProps {
   testIdPrefix?: string
   /** #1180: aviso de precio bajo el mínimo del tramo, por `prodId`. Solo se muestra cuando existe. */
   alertasPrecioMinimo?: Record<string, string>
+  /**
+   * #1205: nota que no bloquea, por `prodId`. `historica`: línea guardada antes del mínimo que no se
+   * toca (gris). `autorizada`: precio bajo el mínimo que el admin autorizado puede guardar (azul).
+   */
+  notasPrecioMinimo?: Record<string, NotaPrecioMinimo>
+}
+
+export interface NotaPrecioMinimo {
+  tono: 'historica' | 'autorizada'
+  texto: string
 }
 
 /**
@@ -82,6 +92,7 @@ export function PedidoItemEditor({
   onCantidadRegaloChange,
   testIdPrefix = 'item',
   alertasPrecioMinimo = {},
+  notasPrecioMinimo = {},
 }: PedidoItemEditorProps) {
   return (
     <div className="bg-white border rounded-xl p-4">
@@ -91,6 +102,7 @@ export function PedidoItemEditor({
           const info = PRODUCTO_INFO[prodId]
           const Icon = getProductoIconConfig(info.codigo).Icon
           const alertaMinimo = alertasPrecioMinimo[prodId]
+          const notaMinimo = alertaMinimo ? undefined : notasPrecioMinimo[prodId]
 
           return (
             <div key={prodId} className={`border rounded-lg p-3 bg-gray-50 ${alertaMinimo ? 'border-red-400 ring-2 ring-red-100' : ''}`}>
@@ -179,6 +191,14 @@ export function PedidoItemEditor({
               {alertaMinimo && (
                 <p role="alert" data-testid={`${testIdPrefix}-alerta-minimo-${info.codigo}`} className="mt-1.5 text-[11px] font-medium text-red-700">
                   {alertaMinimo}
+                </p>
+              )}
+              {notaMinimo && (
+                <p
+                  data-testid={`${testIdPrefix}-nota-minimo-${info.codigo}`}
+                  className={`mt-1.5 rounded px-2 py-1 text-[11px] ${notaMinimo.tono === 'autorizada' ? 'bg-blue-50 text-blue-800' : 'bg-gray-100 text-gray-700'}`}
+                >
+                  {notaMinimo.texto}
                 </p>
               )}
               {(cant > 0 || cantidadRegalo > 0) && puedeAutorizarRegalos && onCantidadRegaloChange && (

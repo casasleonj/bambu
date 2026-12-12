@@ -1,5 +1,5 @@
 // @tests #1074 — quién puede leer la tabla de precios: quien arma pedidos sí (admin, asistente, contador);
-// el repartidor y el sellador no; y el asistente no recibe el umbral antifraude (`precioMinimo`).
+// el repartidor y el sellador no. #1197 (opción C): quien lee la tabla recibe también el `precioMinimo`.
 // PostgreSQL real y rutas reales. Datos 100% sintéticos.
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
@@ -77,21 +77,16 @@ describe('#1074 · lectura de precios por rol (rutas reales)', () => {
     expect(JSON.stringify(j)).toContain('PACA_AGUA')
   })
 
-  it('el ADMIN y el CONTADOR ven el precioMinimo; el ASISTENTE lo recibe en null en cada fila', async () => {
-    for (const role of ['ADMIN', 'CONTADOR']) {
+  it('#1197 opción C: ADMIN, CONTADOR y ASISTENTE reciben el precioMinimo y la misma tarifa', async () => {
+    const tablas: Record<string, Record<string, FilaTabla[]>> = {}
+    for (const role of ['ADMIN', 'CONTADOR', 'ASISTENTE']) {
       como(role)
       const j = await (await tabla(get())).json() as { tabla: Record<string, FilaTabla[]> }
       expect(j.tabla.PACA_AGUA.some((f) => f.precioMinimo === 2000), role).toBe(true)
+      tablas[role] = j.tabla
     }
-    como('ASISTENTE')
-    const j = await (await tabla(get())).json() as { tabla: Record<string, FilaTabla[]> }
-    const filas = Object.values(j.tabla).flat()
-    expect(filas.length).toBeGreaterThan(0)
-    expect(filas.every((f) => f.precioMinimo === null)).toBe(true)
-    // La tarifa sí llega completa: mismas filas y mismos precios que ve el admin.
-    como('ADMIN')
-    const admin = await (await tabla(get())).json() as { tabla: Record<string, FilaTabla[]> }
-    const precios = (t: Record<string, FilaTabla[]>) => Object.values(t).flat().map((f) => `${f.canal}:${f.cantMin}:${f.precio}`).sort()
-    expect(precios(j.tabla)).toEqual(precios(admin.tabla))
+    const filas = (t: Record<string, FilaTabla[]>) => Object.values(t).flat().map((f) => `${f.canal}:${f.cantMin}:${f.precio}:${f.precioMinimo}`).sort()
+    expect(filas(tablas.ASISTENTE)).toEqual(filas(tablas.ADMIN))
+    expect(filas(tablas.CONTADOR)).toEqual(filas(tablas.ADMIN))
   })
 })
