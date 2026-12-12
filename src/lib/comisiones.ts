@@ -11,10 +11,14 @@ export interface ComisionSelladorResult extends ComisionResult {
   comBotellon: number
 }
 
+/** Tarifas por unidad: Decimal de Prisma (tarifa actual del trabajador) o número (tarifa vigente de una fecha, #630 F4B-1). */
+type Monto = number | { toString(): string }
+export interface TarifaPaca { comPacaAgua: Monto; comPacaHielo: Monto; comBotellon?: Monto }
+
 export function calcComSellador(
   prodAgua: number,
   prodHielo: number,
-  trabajador: Pick<Trabajador, 'comPacaAgua' | 'comPacaHielo'> & Partial<Pick<Trabajador, 'comBotellon'>>,
+  trabajador: TarifaPaca,
   botellonesLlenados = 0,
 ): ComisionSelladorResult {
   const comAgua = prodAgua * Number(trabajador.comPacaAgua)

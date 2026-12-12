@@ -32,6 +32,7 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
+import { resolverTarifaProduccion, resumenTarifa, TarifaNoInterpretableError, type ResumenTarifaProduccion } from '@/lib/produccion-tarifa'
 import { startOfDayInBogota, todayInBogota, dayInBogota } from '@/lib/date-helpers'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { captureApiError, addApiBreadcrumb } from '@/lib/sentry-helpers'
@@ -89,6 +90,7 @@ export async function PUT(
     if (!referenciaFecha) return apiError('Producción no encontrada', 404)
     const fechaLock = startOfDayInBogota(dayInBogota(referenciaFecha.fecha))
 
+    let tarifaResumen: ResumenTarifaProduccion | null = null
     const updated = await prisma.$transaction(
       async (tx) => {
         // Advisory lock para serializar vs POSTs concurrentes.
@@ -232,7 +234,12 @@ export async function PUT(
         if (!trabajador) {
           throw new Error('TRABAJADOR_NO_ENCONTRADO')
         }
-        const comSell = calcComSellador(prodAgua, prodHielo, trabajador, llenados)
+        // #630 F4B-1: tarifa vigente en la fecha del registro (ledger): una corrección no reprecia con la tarifa de hoy.
+        const tarifaAplicada = await resolverTarifaProduccion(tx, existing.trabajadorId, diaProduccion, {
+          comPacaAgua: Number(trabajador.comPacaAgua), comPacaHielo: Number(trabajador.comPacaHielo), comBotellon: Number(trabajador.comBotellon),
+        })
+        tarifaResumen = resumenTarifa(tarifaAplicada)
+        const comSell = calcComSellador(prodAgua, prodHielo, tarifaAplicada, llenados)
         // Los updates a Prisma.Decimal se hacen via Prisma.Decimal wrapper
         itemAgua.comSellador = new Prisma.Decimal(comSell.comAgua)
         itemHielo.comSellador = new Prisma.Decimal(comSell.comHielo)
@@ -333,7 +340,7 @@ export async function PUT(
       },
     )
 
-    return apiSuccess({ produccion: updated })
+    return apiSuccess({ produccion: updated, tarifaComision: tarifaResumen })
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error))
     captureApiError(err, {
@@ -343,6 +350,9 @@ export async function PUT(
       extra: { id, hasItems: !!parsed.data.items },
     })
 
+    if (error instanceof TarifaNoInterpretableError) {
+      return apiError('No se pudo recalcular la comisión: la tarifa vigente de ese día no se pudo leer. No se guardó nada.', 422, { code: 'TARIFA_NO_INTERPRETABLE' })
+    }
     if (err.message === 'PRODUCCION_NO_ENCONTRADA') {
       return apiError('Producción no encontrada', 404)
     }
