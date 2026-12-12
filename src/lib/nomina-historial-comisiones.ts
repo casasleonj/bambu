@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client'
+import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { dayInBogota, dateRangeForDay } from './date-helpers'
 import { endOfDayBogota } from './dates'
 import { whereFechaPagoComision } from './comision-pagada'
@@ -152,29 +153,29 @@ export async function leerDetalleHistorialComision(tx: Tx, grupo: Grupo) {
     } }
   }
   if (grupo.concepto === 'PRODUCCION') {
-    const registros = await tx.produccion.findMany({
-      where: { trabajadorId: grupo.trabajadorId, fecha: rango }, orderBy: [{ turno: 'asc' }, { id: 'asc' }],
-      select: { id: true, turno: true, fecha: true, comSellTotal: true,
-        items: { select: { id: true, producto: true, producido: true, comSellador: true }, orderBy: { producto: 'asc' } } },
-    })
+    // #630 F4B-2: su parte de cada registro (sellador o ayudante), no el registro completo del equipo.
+    const registros = partesDe(await tx.produccion.findMany({
+      where: { AND: [dondeParticipa(grupo.trabajadorId), { fecha: rango }] }, orderBy: [{ turno: 'asc' }, { id: 'asc' }],
+      select: SELECT_PRODUCCION_REPARTO,
+    }), grupo.trabajadorId)
     const totales = new Map<string, { producto: string; unidades: number; importeCentavos: number }>()
     const detalle = registros.map(r => ({
-      id: r.id, turno: r.turno, fecha: dayInBogota(r.fecha), importe: Number(r.comSellTotal),
+      id: r.produccionId, turno: r.turno, fecha: dayInBogota(r.fecha), importe: r.totalCentavos / 100,
+      ...(r.companeros.length > 0 ? { equipo: { papel: r.papel, oficinaPaga: r.formaPago === 'OFICINA', companeros: r.companeros } } : {}),
       items: r.items.map(i => {
-        const importe = Number(i.comSellador)
-        const centavos = Math.round(importe * 100)
+        const centavos = i.importeCentavos
         const fila = totales.get(i.producto) ?? { producto: i.producto, unidades: 0, importeCentavos: 0 }
-        fila.unidades += i.producido
+        fila.unidades += i.unidades
         fila.importeCentavos += centavos
         totales.set(i.producto, fila)
         // Cociente aritmético del registro actual: no prueba tarifa aplicada al pago.
-        return { id: i.id, producto: i.producto, unidades: i.producido, importe,
-          tarifaImplicita: i.producido > 0 && centavos % i.producido === 0 ? centavos / i.producido / 100 : null }
+        return { id: i.id, producto: i.producto, unidades: i.unidades, importe: centavos / 100,
+          tarifaImplicita: i.unidades > 0 && centavos % i.unidades === 0 ? centavos / i.unidades / 100 : null }
       }),
     }))
     return { ...base, trabajo: {
       tipo: 'PRODUCCION' as const, evidencia: 'REGISTRO_OPERATIVO_ACTUAL' as const, hayFuentes: detalle.length > 0,
-      registros: detalle, totalRegistrado: registros.reduce((s, r) => s + Math.round(Number(r.comSellTotal) * 100), 0) / 100,
+      registros: detalle, totalRegistrado: registros.reduce((s, r) => s + r.totalCentavos, 0) / 100,
       porProducto: [...totales.values()].map(p => ({ producto: p.producto, unidades: p.unidades, importe: p.importeCentavos / 100 })),
     } }
   }

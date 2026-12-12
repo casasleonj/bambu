@@ -198,7 +198,7 @@ export interface CierreData {
     pagosSinFechaVerificada?: number
     sellador: number
     /** #645: comisión de cada sellador del día con lo pagado y lo pendiente */
-    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[] }[]
+    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[]; equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }[]
     pagadoRepartidores: number
     total: number
     repartidores: ({ trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number } & Partial<import('@/lib/comision-repartidor-calculo').ComisionRepartidor>)[]

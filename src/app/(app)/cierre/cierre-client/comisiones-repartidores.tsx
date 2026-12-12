@@ -10,7 +10,17 @@ import { todayStringBogota } from '@/lib/dates'
 import { ConfirmarPagoComision, type VistaDescuento } from './confirmar-pago-comision'
 import type { CierreData } from './types'
 
-type Repartidor = NonNullable<CierreData['comisionesAuto']>['repartidores'][number]
+// #630 F4B-2: en la lista de producción una fila puede traer con quién trabajó (equipo del sellador).
+type Repartidor = NonNullable<CierreData['comisionesAuto']>['repartidores'][number] & { equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }
+
+/** Cómo se presenta una fila de producción: sellador solo, sellador de un equipo o acompañante pagado por la oficina. */
+export function etiquetaProduccion(equipo: Repartidor['equipo']): string {
+  if (!equipo) return 'Sellador · comisión por lo producido'
+  const otros = equipo.papel === 'AYUDANTE' ? equipo.companeros.filter((n) => n !== equipo.selladorNombre) : equipo.companeros
+  const con = otros.length ? ` · con ${otros.join(' y ')}` : ''
+  if (equipo.papel === 'AYUDANTE') return `Acompañó a ${equipo.selladorNombre} · le paga la oficina${con}`
+  return equipo.oficinaPaga ? `Sellador · lo que queda del equipo${con}` : `Sellador · reparte él${con}`
+}
 
 /** #305: con qué se paga una comisión. Solo el efectivo se resta de la caja del día. */
 export type MedioComision = 'EFECTIVO' | 'NEQUI' | 'TRANSFERENCIA' | 'DAVIPLATA'
@@ -182,7 +192,7 @@ export function ComisionesRepartidores({
               <div className="min-w-[10rem] flex-1">
                 <p className="font-bold text-slate-800">{r.nombre}</p>
                 <p className="text-xs text-slate-500">
-                  {esSellador ? 'Sellador · comisión por lo producido' : 'Repartidor · comisión por entregas'}
+                  {esSellador ? etiquetaProduccion(r.equipo) : 'Repartidor · comisión por entregas'}
                   {' · '}{porConciliar ? 'subtotal identificado' : 'del día'} {formatCurrency(r.total)}
                 </p>
               </div>

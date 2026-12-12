@@ -8,6 +8,7 @@ import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { Desplegable } from '@/components/ui/desplegable'
 import { cn } from '@/lib/utils'
 import { fetchResilient } from '@/lib/fetch-resilient'
+import { AcompanantesProduccion, EQUIPO_VACIO, equipoParaEnviar, erroresEquipo, repartoEnPantalla, type EquipoTurno } from './acompanantes-produccion'
 
 export const TURNOS_PRODUCCION: { valor: string; etiqueta: string; icono: string }[] = [
   { valor: 'MANANA', etiqueta: 'Mañana', icono: '☀️' },
@@ -51,6 +52,9 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
   const hayProducciones = onCancelar !== undefined
   const [selladores, setSelladores] = useState<Sellador[]>([])
   const [form, setForm] = useState(VACIO)
+  // #630 F4B-2: quién acompañó al sellador en el turno y cómo se paga.
+  const [equipo, setEquipo] = useState<EquipoTurno>(EQUIPO_VACIO)
+  const [tarifaEquipo, setTarifaEquipo] = useState<{ comPacaAgua: number; comPacaHielo: number } | null>(null)
   // #630 F4A: solo en modo producción el conteo final es opcional; «Aún no se cuenta» no es lo mismo que escribir 0.
   // Por omisión NO se cuenta: un conteo sin hacer no debe guardarse como 0 ni obligar a explicar una «diferencia» inexistente.
   const [alcance, setAlcance] = useState<AlcanceConteo>(modo === 'produccion' ? 'NINGUNO' : 'DIA')
@@ -93,9 +97,16 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
   const hayDiferencia = difAgua !== 0 || difHielo !== 0 || difBotellon !== 0
   const falta = !form.trabajadorId
   const faltaObs = hayDiferencia && form.obs.trim() === ''
+  const erroresAcomp = Object.keys(erroresEquipo(equipo, form.trabajadorId)).length > 0
+  const repartoSePasa = repartoEnPantalla(equipo, { agua: form.prodAgua, hielo: form.prodHielo }, tarifaEquipo).pasa
+  const faltaEquipo = !falta && (erroresAcomp || repartoSePasa)
+  const motivo = falta ? 'Falta elegir el sellador.'
+    : erroresAcomp ? 'Abre «¿Quién te acompañó?» y revisa lo marcado en rojo.'
+    : repartoSePasa ? 'Las partes se pasan del total del equipo.'
+    : faltaObs ? 'Falta explicar la diferencia.' : null
 
   const guardar = async () => {
-    if (falta || faltaObs || guardando) return
+    if (falta || faltaObs || faltaEquipo || guardando) return
     setError(null)
     setGuardando(true)
     claveRef.current ??= crypto.randomUUID()
@@ -104,12 +115,14 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
       botellonesLlenados: form.botellones, ...(cuenta ? { stockFinBotellones: form.finBotellones } : {}),
       // Cierre cuenta el día; en Producción la persona declara el alcance. Sin conteo no hay alcance.
       ...(cuenta ? { conteoFinalAlcance: modo === 'cierre' ? 'DIA' : alcance } : {}), obs: form.obs.trim() || undefined,
+      // Sin acompañantes no se envía nada: el registro queda como siempre (todo del sellador).
+      ...(equipo.filas.some((f) => f.trabajadorId) ? { equipo: equipoParaEnviar(equipo) } : {}),
       items: [
         { producto: 'PACA_AGUA', producido: form.prodAgua, ...(cuenta ? { stockFinFisico: form.finAgua } : {}), filtradas: form.filtAgua, rotas: form.mermaAgua, consumoInterno: form.consAgua },
         { producto: 'PACA_HIELO', producido: form.prodHielo, ...(cuenta ? { stockFinFisico: form.finHielo } : {}), filtradas: form.filtHielo, rotas: form.mermaHielo, consumoInterno: form.consHielo },
       ],
     }
-    const terminar = () => { claveRef.current = null; setForm(VACIO); onGuardada() }
+    const terminar = () => { claveRef.current = null; setForm(VACIO); setEquipo(EQUIPO_VACIO); onGuardada() }
     try {
       if (modo === 'produccion') {
         // Producción conserva la cola offline (#630 F0): sin red se encola con el mismo offlineId y se envía al volver.
@@ -215,7 +228,7 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
               {selladores.length === 0 && !errorSelladores ? (
                 <div className="mt-1 h-10 animate-pulse rounded-lg bg-slate-200" aria-label="Cargando selladores" />
               ) : (
-                <select id="pc-sellador" className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-2 text-sm" value={form.trabajadorId} onChange={(e) => set('trabajadorId', e.target.value)} disabled={guardando}>
+                <select id="pc-sellador" className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-2 text-sm" value={form.trabajadorId} onChange={(e) => { set('trabajadorId', e.target.value); setEquipo(EQUIPO_VACIO); setTarifaEquipo(null) }} disabled={guardando}>
                   <option value="">Elige…</option>
                   {selladores.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
                 </select>
@@ -241,6 +254,9 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
               </div>
             </div>
           </div>
+
+          <AcompanantesProduccion selladorId={form.trabajadorId} selladorNombre={selladores.find((x) => x.id === form.trabajadorId)?.nombre ?? 'el sellador'}
+            fecha={fecha} pacas={{ agua: form.prodAgua, hielo: form.prodHielo }} equipo={equipo} onChange={setEquipo} onTarifa={setTarifaEquipo} disabled={guardando} />
 
           {modo === 'produccion' && (
             <div className="mt-3" data-testid="alcance-conteo">
@@ -310,12 +326,12 @@ export function FormularioProduccion({ fecha, esperadoPrevio, botellonesVendidos
           <div className="sticky bottom-[4.5rem] z-10 -mx-4 mt-4 bg-gradient-to-t from-white via-white/95 to-white/0 px-4 pb-1 pt-3 sm:static sm:mx-0 sm:bg-none sm:p-0">
             <div className="flex gap-2">
               {hayProducciones && <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => { setError(null); onCancelar?.() }} disabled={guardando}>Cancelar</Button>}
-              <Button type="button" className="min-h-[44px] flex-1 sm:flex-none" onClick={guardar} disabled={falta || faltaObs || guardando} data-testid="guardar-produccion">
+              <Button type="button" className="min-h-[44px] flex-1 sm:flex-none" onClick={guardar} disabled={falta || faltaObs || faltaEquipo || guardando} data-testid="guardar-produccion">
                 {guardando ? 'Guardando producción…' : 'Guardar producción'}
               </Button>
             </div>
-            {(falta || faltaObs) && !guardando && (
-              <p className="mt-1 text-center text-xs text-slate-500 sm:text-left" data-testid="produccion-motivo">{falta ? 'Falta elegir el sellador.' : 'Falta explicar la diferencia.'}</p>
+            {motivo && !guardando && (
+              <p className={cn('mt-1 text-center text-xs sm:text-left', faltaEquipo ? 'font-semibold text-red-700' : 'text-slate-500')} data-testid="produccion-motivo">{motivo}</p>
             )}
           </div>
         </div>

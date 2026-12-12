@@ -125,6 +125,10 @@ const TABLAS = [
   'NotaCredito',
   'Abono',
   'ProduccionItem',
+  // #630 F4B-2: quién acompañó cada producción y los equipos (CASCADE desde Produccion/Trabajador igual los cubre).
+  'ProduccionParticipante',
+  'EquipoProduccionMiembro',
+  'EquipoProduccion',
   'PrecioVolumen',
   // #1114: el seed-test reinserta 5 filas en cada reset (createMany con
   // skipDuplicates ineficaz: el id es autogenerado, nada choca). Sin esta línea
