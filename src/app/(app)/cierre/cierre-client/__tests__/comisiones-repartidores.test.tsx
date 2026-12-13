@@ -11,9 +11,15 @@ vi.mock('sonner', () => ({ toast: { success: (...a: unknown[]) => toastOk(...a),
 
 const fetchMock = vi.fn()
 // #569: la vista previa del descuento de deudas es otra llamada; aquí no hay deuda que descontar.
-const vistaSinDescuento = { ok: true, status: 200, json: async () => ({ success: true, bruto: 0, descuento: 0, neto: 0, vencidoSinCobrar: 0, autorizacion: null, sinAutorizacionConDeuda: false }) }
+// #1029 HU-06: la misma vista trae el saldo de redondeo; aquí sin saldo y con montos redondos, se entrega lo mismo.
+const vistaSinDescuento = (url: unknown) => {
+  const bruto = Number(new URL(String(url), 'http://x').searchParams.get('bruto'))
+  const metodo = new URL(String(url), 'http://x').searchParams.get('metodo') ?? 'EFECTIVO'
+  return { ok: true, status: 200, json: async () => ({ success: true, bruto, descuento: 0, neto: bruto, vencidoSinCobrar: 0, autorizacion: null, sinAutorizacionConDeuda: false,
+    redondeo: { redondea: metodo === 'EFECTIVO', saldoAnterior: 0, objetivo: bruto, entregado: bruto, ajuste: 0, saldoQueda: 0 } }) }
+}
 const descuentoListo = () => waitFor(() => expect(screen.queryByTestId('descuento-cargando')).toBeNull())
-const recibo = (monto = 6400, metodo = 'EFECTIVO') => ({ success: true, pago: { monto, metodo, fechaPagoReal: todayStringBogota() } })
+const recibo = (monto = 6400, metodo = 'EFECTIVO') => ({ success: true, pago: { monto, entregado: monto, metodo, fechaPagoReal: todayStringBogota() } })
 
 const germain = { trabajadorId: 'g1', nombre: 'Germain León', total: 6400, pagado: 0, pendiente: 6400 }
 const yesid = { trabajadorId: 'y1', nombre: 'Yesid Ramírez', total: 800, pagado: 800, pendiente: 0 }
@@ -27,17 +33,17 @@ function montar(over: Partial<React.ComponentProps<typeof ComisionesRepartidores
 beforeEach(() => {
   vi.clearAllMocks()
   fetchMock.mockReset()
-  vi.stubGlobal('fetch', (url: unknown, init?: unknown) => String(url).includes('/api/nomina/dia/descuento') ? Promise.resolve(vistaSinDescuento) : fetchMock(url, init))
+  vi.stubGlobal('fetch', (url: unknown, init?: unknown) => String(url).includes('/api/nomina/dia/descuento') ? Promise.resolve(vistaSinDescuento(url)) : fetchMock(url, init))
 })
 
 describe('ComisionesRepartidores', () => {
   it('#673 selecciona el día real sin cambiar el día trabajado', async () => {
-    fetchMock.mockResolvedValue({ ok: true, status: 201, json: async () => ({ pago: { monto: 6400, metodo: 'EFECTIVO', fechaPagoReal: '2026-10-27' } }) })
+    fetchMock.mockResolvedValue({ ok: true, status: 201, json: async () => ({ pago: { monto: 6400, entregado: 6400, metodo: 'EFECTIVO', fechaPagoReal: '2026-10-27' } }) })
     montar()
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
     fireEvent.change(screen.getByTestId('comision-fecha-pago'), { target: { value: '2026-10-27' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, ya le pagué' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sí, le (entregué|pagué)/ }))
     await waitFor(() => expect(toastOk).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ fecha: '2026-10-26', fechaPagoReal: '2026-10-27' })
   })
@@ -47,7 +53,7 @@ describe('ComisionesRepartidores', () => {
     const { onPagado } = montar()
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, ya le pagué' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sí, le (entregué|pagué)/ }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('No pudimos comprobar'))
     expect(toastOk).not.toHaveBeenCalled()
     expect(onPagado).not.toHaveBeenCalled()
@@ -61,7 +67,7 @@ describe('ComisionesRepartidores', () => {
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
     vista.rerender(<ComisionesRepartidores {...props} fecha="2026-10-27" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, ya le pagué' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sí, le (entregué|pagué)/ }))
     await waitFor(() => expect(onPagado).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).fecha).toBe('2026-10-26')
   })
@@ -96,7 +102,7 @@ describe('ComisionesRepartidores', () => {
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
     expect(fetchMock).not.toHaveBeenCalled()
-    fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
 
     await waitFor(() => expect(onPagado).toHaveBeenCalled())
     const [url, init] = fetchMock.mock.calls[0]
@@ -112,7 +118,7 @@ describe('ComisionesRepartidores', () => {
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
     fireEvent.click(await screen.findByRole('button', { name: /cancelar/i }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ })).toBeNull())
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -121,7 +127,7 @@ describe('ComisionesRepartidores', () => {
     const { onPagado } = montar()
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
-    fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('cambió'))
     expect(onPagado).toHaveBeenCalled()
   })
@@ -131,7 +137,7 @@ describe('ComisionesRepartidores', () => {
     const { onPagado } = montar()
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, ya le pagué' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sí, le (entregué|pagué)/ }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('requiere conciliación'))
     expect(onPagado).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
@@ -143,7 +149,7 @@ describe('ComisionesRepartidores', () => {
     const { onPagado } = montar()
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
-    fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('no sabemos si se guardó'))
     expect(screen.getByTestId('comision-fecha-pago')).toBeDisabled()
     expect(onPagado).not.toHaveBeenCalled()
@@ -155,7 +161,7 @@ describe('ComisionesRepartidores', () => {
     for (let i = 0; i < 2; i++) {
       fireEvent.click(await screen.findByTestId('pagar-comision-g1'))
       await descuentoListo()
-      fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+      fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
       await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(i + 1))
     }
     const ids = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body).offlineId)
@@ -169,7 +175,7 @@ describe('ComisionesRepartidores', () => {
     fireEvent.click(screen.getByTestId('pagar-comision-s1'))
     await descuentoListo()
     expect(await screen.findByText(/botellones llenados/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(onPagado).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ trabajadorId: 's1', fecha: '2026-10-26', montoEsperado: 10890, concepto: 'PRODUCCION' })
   })
@@ -194,7 +200,7 @@ describe('#305 medio de pago de la comisión', () => {
     expect(screen.getByTestId('comision-aviso-medio-g1')).toHaveTextContent('Confirmarás de qué día salió el efectivo')
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
-    fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).metodo).toBe('EFECTIVO')
   })
@@ -209,7 +215,7 @@ describe('#305 medio de pago de la comisión', () => {
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
     expect(await screen.findByText('No se descuenta del efectivo de la caja')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(toastOk).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ trabajadorId: 'g1', metodo: 'NEQUI', montoEsperado: 6400 })
     expect(toastOk.mock.calls[0][0]).toContain('por Nequi')
@@ -228,7 +234,7 @@ describe('#305 medio de pago de la comisión', () => {
     fireEvent.click(screen.getByTestId('comision-medio-s1-TRANSFERENCIA'))
     fireEvent.click(screen.getByTestId('pagar-comision-s1'))
     await descuentoListo()
-    fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ metodo: 'TRANSFERENCIA', concepto: 'PRODUCCION' })
   })
@@ -238,14 +244,14 @@ describe('#305 medio de pago de la comisión', () => {
     montar()
     fireEvent.click(screen.getByTestId('pagar-comision-g1'))
     await descuentoListo()
-    fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('no sabemos'))
     fireEvent.click(screen.getByRole('button', { name: /^Volver$/ }))
     fireEvent.click(screen.getByTestId('comision-medio-g1-NEQUI'))
     fireEvent.click(await screen.findByTestId('pagar-comision-g1'))
     await descuentoListo()
-    fireEvent.click(await screen.findByRole('button', { name: /Sí, ya le pagué|Comprobar el mismo pago/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)|Comprobar el mismo pago/ }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     const [a, b] = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body))
     expect(a.metodo).toBe('EFECTIVO')
