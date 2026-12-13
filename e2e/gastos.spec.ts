@@ -90,13 +90,18 @@ test.describe('Gastos', () => {
     await loginAs(page, 'admin')
     await goto(page, '/gastos')
     await page.getByRole('button', { name: 'Nuevo gasto', exact: true }).click()
+    // Modal enfoca el primer campo al abrir. Esperar ese estado antes de
+    // escribir en otro evita competir con su autofoco diferido.
+    await expect(page.locator('#gasto-categoria')).toBeFocused()
     await page.locator('#gasto-descripcion').fill('Prueba categoría obligatoria')
+    await expect(page.locator('#gasto-descripcion')).toHaveValue('Prueba categoría obligatoria')
     await page.locator('#gasto-monto').fill('5000')
     await page.locator('#gasto-metodoPago').selectOption('EFECTIVO')
     const guardar = page.getByRole('button', { name: 'Guardar gasto' })
     await expect(page.locator('#gasto-categoria')).toHaveValue('')
     await expect(guardar).toBeDisabled()
     await elegirCategoria(page, 'Otro')
+    await expect(page.locator('#gasto-descripcion')).toHaveValue('Prueba categoría obligatoria')
     await expect(guardar).toBeEnabled()
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/api/gastos') && r.request().method() === 'POST'),
