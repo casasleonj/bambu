@@ -70,7 +70,7 @@ describe('#1225 · la pantalla de pedidos conecta el rechazo al crear', () => {
     const inicio = pantalla.indexOf('onRechazoServidor:')
     expect(inicio).toBeGreaterThan(-1)
     const bloque = pantalla.slice(inicio, pantalla.indexOf('},', pantalla.indexOf('return true', inicio)))
-    expect(bloque).toContain("code === 'PRECIO_BAJO_MINIMO'")
+    expect(bloque).toContain("if (statusCode !== 422 || code !== 'PRECIO_BAJO_MINIMO') return false")
     expect(bloque).toContain('leerViolacionesRechazo(')
     expect(bloque).toContain('setRechazoMinimoCreacion(')
   })
