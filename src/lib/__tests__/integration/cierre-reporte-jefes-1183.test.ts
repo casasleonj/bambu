@@ -47,10 +47,28 @@ describe('#1183 — Reporte Jefes en el cierre (servidor)', () => {
     expect(await testPrisma.cierreDia.count()).toBe(0)
   })
 
-  it('sin el objeto de conteos, con decimales o con negativos tampoco cierra', async () => {
+  it('sin el objeto de conteos (pantalla anterior a #1183) pide recargar y no cierra (#1219)', async () => {
     const dia = '2026-04-02'
     await registrarBaseDia(dia, 50000)
-    for (const cuerpo of [payload(dia), payload(dia, { ...ok, tubularesHielo: 1.5 }), payload(dia, { ...ok, reempaquesAgua: -1 }), payload(dia, { ...ok, tubularesAgua: '3' })]) {
+    const res = await cerrar(post(payload(dia)))
+    expect(res.status).toBe(400)
+    const cuerpo = await res.json()
+    expect(cuerpo.error.code).toBe('PANTALLA_DESACTUALIZADA')
+    expect(cuerpo.error.message).toContain('Recarga la página')
+    expect(cuerpo.error.fieldErrors).toBeUndefined()
+    expect(await testPrisma.cierreDia.count()).toBe(0)
+
+    // `null` no es «campo ausente»: sigue la validación de los conteos de siempre.
+    const conNull = await cerrar(post({ ...payload(dia), conteosReporte: null }))
+    expect(conNull.status).toBe(400)
+    expect((await conNull.json()).error.code).toBe('CONTEOS_REPORTE_INVALIDOS')
+    expect(await testPrisma.cierreDia.count()).toBe(0)
+  })
+
+  it('con decimales, negativos o textos tampoco cierra', async () => {
+    const dia = '2026-04-02'
+    await registrarBaseDia(dia, 50000)
+    for (const cuerpo of [payload(dia, { ...ok, tubularesHielo: 1.5 }), payload(dia, { ...ok, reempaquesAgua: -1 }), payload(dia, { ...ok, tubularesAgua: '3' })]) {
       expect((await cerrar(post(cuerpo))).status).toBe(400)
     }
     expect(await testPrisma.cierreDia.count()).toBe(0)

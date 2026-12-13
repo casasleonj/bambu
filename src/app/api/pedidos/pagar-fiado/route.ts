@@ -3,9 +3,7 @@ import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { NextRequest } from 'next/server'
 import { requireRole } from '@/lib/auth-check'
 import { PagarFiadoSchema } from '@/lib/validators'
-import { calcularEstadoPago, shouldFireCulminado } from '@/lib/pedido-utils'
 import { withAdvisoryLock } from '@/lib/locks'
-import { getNextNumero } from '@/lib/sequence'
 import { logAudit } from '@/lib/audit'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
@@ -13,7 +11,6 @@ import { publishRealtimeEvent } from '@/lib/realtime'
 import { notifyEvent } from '@/lib/notifications/notify-event'
 import { NotificationEventType } from '@/lib/notifications/event-types'
 import { prisma } from '@/lib/prisma'
-import { registrarReceivableEntry } from '@/lib/receivable-entry'
 import { datosConfirmacionInicial } from '@/lib/pago-confirmacion'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { gestionAdminSinEmbarqueActiva } from '@/lib/gestion-admin'
@@ -22,9 +19,10 @@ import { nominaQueCubre } from '@/lib/nomina-cobertura'
 import { todayStringBogota } from '@/lib/dates'
 import { cobroDelDiaSinEspejoActivo } from '@/lib/cobro-dia-sin-espejo-flag'
 import { EntregaOficinaError, ESTADO_HTTP_OFICINA } from '@/modules/pedidos/domain/services/entrega-oficina.errors'
-import { idResultadoFiado, huellaCobroFiado, prepararCobroFiado, leerResultadoFiado, errorCobroPedido } from '@/lib/fiados-cobro-server'
-import { BonoSaldoFavorError, consumirBonoDeSaldoFavor, idConsumoBonoAbono, idConsumoBonoPago, OPERACION_CONSUMO_BONO } from '@/lib/bono-saldo-favor'
-import type { AplicacionFiado, ResultadoCobroFiado } from '@/lib/fiados-cobro'
+import { idResultadoFiado, huellaCobroFiado, prepararCobroFiado, prepararCobroEntrega, leerResultadoFiado, errorCobroPedido } from '@/lib/fiados-cobro-server'
+import { BonoSaldoFavorError, consumirBonoDeSaldoFavor } from '@/lib/bono-saldo-favor'
+import { acreditarSobranteSaldoFavor, aplicarFondosAPedidos, fondosDesdePagos } from '@/lib/cobro-fifo-aplicar'
+import type { ResultadoCobroFiado } from '@/lib/fiados-cobro'
 import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
 
 /** #772: un BONO sin respaldo o no aplicable nunca puede pagar deuda ni generar crédito.
@@ -63,6 +61,12 @@ export async function GET(request: NextRequest) {
         select: { pedidoId: true, pedido: { select: { numero: true } } } })
       return apiSuccess({ estado: previos.length ? 'REGISTRADO_LEGACY' : 'NO_ENCONTRADO',
         pedidos: previos.map(p => ({ id: p.pedidoId, numero: p.pedido.numero })) })
+    }
+    // #1203: deudas del cliente alrededor del pedido que la oficina entrega (pantalla «Registrar entrega»).
+    const entregaPedidoId = q.get('entregaPedidoId')
+    if (entregaPedidoId) {
+      const preparacionEntrega = await prepararCobroEntrega(clienteId, entregaPedidoId, prisma)
+      return preparacionEntrega ? apiSuccess({ preparacionEntrega }) : apiError('Pedido no encontrado', 404)
     }
     const pedidoId = q.get('pedidoId') || undefined
     const preparacion = await prepararCobroFiado(clienteId, prisma, pedidoId)
@@ -153,66 +157,11 @@ export async function POST(request: NextRequest) {
       if (bonoSolicitadoCentavos > 0) {
         await consumirBonoDeSaldoFavor(tx, clienteId, bonoSolicitadoCentavos / 100)
       }
-      const fondos = pagos.map(p => ({ ...p, restante: Math.round(p.monto * 100), aplicado: 0 }))
-      const pagosAplicados: AplicacionFiado[] = []
-      const culminados: Array<{ pedidoId: string; numero: number }> = []
-      for (const pedido of preparacion.pedidos) {
-        let saldo = Math.round(pedido.saldo * 100)
-        let pagado = Math.round(pedido.totalPagado * 100)
-        let exigible = Math.round((pedido.exigible ?? pedido.saldo) * 100)
-        let aplicado = 0
-        for (const fondo of fondos) {
-          const centavos = Math.min(saldo, exigible, fondo.restante)
-          if (centavos <= 0) continue
-          const montoAplicar = centavos / 100
-          const pago = await tx.pago.create({ data: { pedidoId: pedido.id, metodo: fondo.metodo,
-            monto: montoAplicar, offlineId: offlineId ?? null, ...(oficina ? { recibidoPorId, ocurridoAt } : {}),
-            ...datosConfirmacionInicial(fondo.metodo, preparacion.metodosPorConfirmar) } })
-          // Cuando no se genera Abono, el Pago prueba el débito del BONO.
-          // Auditoría y descuento pertenecen a la misma transacción.
-          if (fondo.metodo === 'BONO' && (sinEspejo || !pedido.factura)) {
-            await logAudit({
-              id: idConsumoBonoPago(pago.id),
-              entidad: 'Pago', registroId: pago.id, accion: 'CREATE',
-              usuarioId: auth.user?.id,
-              datos: { operacion: OPERACION_CONSUMO_BONO, clienteId, metodo: 'BONO', monto: montoAplicar },
-            }, tx)
-          }
-          saldo -= centavos; exigible -= centavos; pagado += centavos; aplicado += centavos
-          fondo.restante -= centavos; fondo.aplicado += centavos
-          await tx.pedido.update({ where: { id: pedido.id }, data: { totalPagado: pagado / 100,
-            saldo: saldo / 100, estadoPago: calcularEstadoPago(pedido.total, pagado / 100, pedido.estadoEntrega ?? 'ENTREGADO') } })
-          await registrarReceivableEntry(tx, { pedidoId: pedido.id, facturaId: pedido.factura?.id,
-            clienteId, tipo: 'PAGO', monto: montoAplicar, saldoResultante: saldo / 100,
-            totalPagadoResultante: pagado / 100, offlineId })
-          if (pedido.factura) {
-            const factura = await tx.factura.update({ where: { id: pedido.factura.id },
-              data: { saldo: { decrement: montoAplicar }, montoPagado: { increment: montoAplicar } } })
-            await tx.factura.update({ where: { id: factura.id }, data: {
-              estado: Number(factura.saldo) <= 0 ? 'PAGADA' : Number(factura.montoPagado) > 0 ? 'PARCIAL' : 'EMITIDA' } })
-            if (!sinEspejo) {
-              const numero = await getNextNumero(tx, { model: 'abono', field: 'numero' })
-              const abono = await tx.abono.create({ data: { numero: `ABO-${numero.toString().padStart(5, '0')}`,
-                facturaId: factura.id, clienteId, pedidoId: pedido.id, monto: montoAplicar,
-                metodoPago: fondo.metodo, origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id } })
-              if (fondo.metodo === 'BONO') {
-                await logAudit({
-                  id: idConsumoBonoAbono(abono.id), entidad: 'Abono', registroId: abono.id,
-                  accion: 'CREATE', usuarioId: auth.user?.id,
-                  datos: { operacion: OPERACION_CONSUMO_BONO, clienteId,
-                    monto: montoAplicar, metodo: 'BONO', pagoOrigenId: pago.id },
-                }, tx)
-              }
-            }
-          }
-        }
-        if (aplicado > 0) {
-          pagosAplicados.push({ pedidoId: pedido.id, numero: pedido.numero, montoAplicado: aplicado / 100,
-            saldoRestante: saldo / 100, facturaId: pedido.factura?.id, facturaNumero: pedido.factura?.numero, abonoCreado: !!pedido.factura && !sinEspejo })
-          if (shouldFireCulminado(pedido.estadoEntrega ?? 'ENTREGADO', calcularEstadoPago(pedido.total, pagado / 100, pedido.estadoEntrega ?? 'ENTREGADO'))) culminados.push({ pedidoId: pedido.id, numero: pedido.numero })
-        }
-        if (fondos.every(f => f.restante <= 0)) break
-      }
+      const fondos = fondosDesdePagos(pagos)
+      // #1203: reparto compartido con el cobro de la entrega de oficina (mismas escrituras que antes).
+      const { pagosAplicados, culminados } = await aplicarFondosAPedidos(tx, { clienteId, pedidos: preparacion.pedidos,
+        fondos, offlineId: offlineId ?? null, extrasPago: oficina ? { recibidoPorId, ocurridoAt } : undefined,
+        metodosPorConfirmar: preparacion.metodosPorConfirmar, sinEspejo, usuarioId: auth.user?.id })
       // #772: si parte del BONO quedó sin aplicar (otro medio cubrió primero
       // toda la deuda), no debe transformarse en crédito ni desaparecer.
       // Lanzar, no retornar: revertir TODOS los pagos y el descuento de saldo.
@@ -226,16 +175,8 @@ export async function POST(request: NextRequest) {
       // Id de la auditoría de este cobro: el ingreso del sobrante apunta a ella.
       const auditoriaId = offlineId ? idResultadoFiado(offlineId) : randomUUID()
       const sobrante = fondos.reduce((sum, f) => sum + f.restante, 0) / 100
-      let saldoFavorAcreditado = 0
-      if (sobrante > 0 && !isConsumidorFinalCanonical(clienteId)) {
-        await tx.cliente.update({ where: { id: clienteId }, data: { saldoFavor: { increment: sobrante } } })
-        saldoFavorAcreditado = sobrante
-        for (const f of fondos) {
-          if (f.restante <= 0 || f.metodo === 'BONO') continue
-          await tx.ingresoSaldoFavor.create({ data: { clienteId, metodo: f.metodo, monto: f.restante / 100,
-            origen: 'PAGAR_FIADO', offlineId: offlineId ?? null, auditoriaId, createdById: auth.user?.id ?? null } })
-        }
-      }
+      const saldoFavorAcreditado = await acreditarSobranteSaldoFavor(tx, { clienteId, fondos, offlineId, auditoriaId,
+        usuarioId: auth.user?.id, esConsumidorFinal: isConsumidorFinalCanonical(clienteId) })
       const resultado: ResultadoCobroFiado = { referencia: offlineId ?? null, clienteId,
         clienteNombre: preparacion.clienteNombre, registradoAt: new Date().toISOString(), pagosAplicados, ...(recepcion ? { recepcion } : {}),
         montoRecibido: monto, montoAplicado: (Math.round(monto * 100) - Math.round(sobrante * 100)) / 100, montoSobrante: sobrante, saldoFavorAcreditado,

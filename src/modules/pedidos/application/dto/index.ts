@@ -380,6 +380,15 @@ export interface EntregarPedidoResult {
    * en silencio, la pantalla debe avisar para registrarlo por el flujo de cobro.
    */
   pagosNoAplicados?: boolean
+  /**
+   * #1203: el cobro de la entrega de oficina pagó primero otras deudas del cliente (reparto por antigüedad).
+   * Ausente si todo el cobro fue al pedido que se entrega (camino anterior).
+   */
+  cobroOtrasDeudas?: {
+    pagosAplicados: Array<{ pedidoId: string; numero: number; montoAplicado: number; saldoRestante: number }>
+    culminados: Array<{ pedidoId: string; numero: number }>
+    saldoFavorAcreditado: number
+  }
 }
 
 // ─── Preview (Fase 4, prerequisito del blueprint — BRECHA §9.1) ───────────────

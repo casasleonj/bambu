@@ -4,6 +4,7 @@
 // quien usa la pantalla con mensajes sencillos antes de enviar.
 import { valorEntregadoPedidoCentavos } from '@/lib/valor-entregado-pedido'
 import { importeEntregaCentavos } from '@/shared/domain/unit-price'
+import { repartirCobroEntrega, type PreparacionCobroEntrega, type RepartoCobroEntrega } from '@/lib/fiados-cobro'
 
 export type MetodoCobro = 'EFECTIVO' | 'TRANSFERENCIA' | 'NEQUI' | 'DAVIPLATA'
 
@@ -152,6 +153,31 @@ export function saldoActual(p: PedidoParaEntrega): number {
   return Math.max(0, p.total - p.totalPagado)
 }
 
+/** #1203: otras deudas del cliente, leídas del servidor (mismo cálculo que aplica al guardar). */
+export type DeudasCliente = Pick<PreparacionCobroEntrega, 'anteriores' | 'posteriores'>
+
+export const tieneOtrasDeudas = (deudas?: DeudasCliente | null): deudas is DeudasCliente =>
+  Boolean(deudas && (deudas.anteriores.length > 0 || deudas.posteriores.length > 0))
+
+/** Lo que el cliente ya debía en otros pedidos (sin este). */
+export function deudaOtrosPedidos(deudas?: DeudasCliente | null): number {
+  if (!tieneOtrasDeudas(deudas)) return 0
+  return [...deudas.anteriores, ...deudas.posteriores].reduce((s, x) => s + Math.round((x.exigible ?? x.saldo) * 100), 0) / 100
+}
+
+/** Reparto del dinero recibido, del pedido más antiguo al más nuevo. `null` sin dinero o sin otras deudas. */
+export function repartoCobro(p: PedidoParaEntrega, d: DatosEntrega, deudas?: DeudasCliente | null): RepartoCobroEntrega | null {
+  const monto = montoNumero(d)
+  if (monto <= 0 || !tieneOtrasDeudas(deudas)) return null
+  return repartirCobroEntrega(deudas, saldoActual(p), monto)
+}
+
+/** Parte del dinero que paga ESTE pedido: todo, salvo que el cliente tenga otras deudas (#1203). */
+export function montoAlPedido(p: PedidoParaEntrega, d: DatosEntrega, deudas?: DeudasCliente | null): number {
+  const reparto = repartoCobro(p, d, deudas)
+  return reparto ? reparto.alPedido : montoNumero(d)
+}
+
 /** ¿Esta entrega deja el pedido completo (todo lo pendiente se entrega)? */
 export function completa(p: PedidoParaEntrega, d: DatosEntrega): boolean {
   const aEntregar = itemsAEntregar(p, d)
@@ -177,21 +203,22 @@ export function resumenRegalos(p: PedidoParaEntrega, d: DatosEntrega): { fisicas
 }
 
 /** Previsión de la validación de promesa del servidor; no cambia la deuda ni sustituye su lectura. */
-export function saldoEntregadoTrasEntrega(p: PedidoParaEntrega, d: DatosEntrega, fiadoParcialActivo = false): number | null {
+export function saldoEntregadoTrasEntrega(p: PedidoParaEntrega, d: DatosEntrega, fiadoParcialActivo = false, deudas?: DeudasCliente | null): number | null {
   if (!d.alcance) return 0
-  const saldoCents = Math.max(0, Math.round((p.total - p.totalPagado - montoNumero(d)) * 100))
+  const pagaPedido = montoAlPedido(p, d, deudas)
+  const saldoCents = Math.max(0, Math.round((p.total - p.totalPagado - pagaPedido) * 100))
   if (completa(p, d)) return saldoCents / 100
   if (!fiadoParcialActivo || saldoCents === 0) return 0
   if (p.items.some(i => i.precio === undefined || !Number.isFinite(i.precio) || i.precio < 0)) return null
   const nuevas = new Map(itemsAEntregar(p, d).map(i => [i.producto, i.cantidad]))
   const entregadoCents = valorEntregadoPedidoCentavos({ total: p.total, estadoEntrega: 'PENDIENTE',
     items: p.items.map(i => ({ cantEntrega: i.cantEntrega + (nuevas.get(i.producto) ?? 0), precio: i.precio })) })
-  return Math.max(0, Math.min(saldoCents, entregadoCents - Math.round((p.totalPagado + montoNumero(d)) * 100))) / 100
+  return Math.max(0, Math.min(saldoCents, entregadoCents - Math.round((p.totalPagado + pagaPedido) * 100))) / 100
 }
 
 export type Errores = Partial<Record<'alcance' | 'cantidades' | 'repartidor' | 'fecha' | 'monto' | 'lineas' | 'quienRecibio' | 'promesa', string>>
 
-export function validar(p: PedidoParaEntrega, d: DatosEntrega, ahora: Date = new Date(), fiadoParcialActivo = false): Errores {
+export function validar(p: PedidoParaEntrega, d: DatosEntrega, ahora: Date = new Date(), fiadoParcialActivo = false, deudas?: DeudasCliente | null): Errores {
   const e: Errores = {}
   const hoy = hoyBogota(ahora)
   const esDomicilio = p.canal === 'DOMICILIO'
@@ -217,15 +244,16 @@ export function validar(p: PedidoParaEntrega, d: DatosEntrega, ahora: Date = new
   const monto = montoNumero(d)
   const saldo = saldoActual(p)
   if (erroresLineas(d).some(Boolean)) e.lineas = 'Revisa las líneas de pago.'
-  if (monto > saldo) e.monto = `El dinero recibido es mayor que lo que se debe (${pesos(saldo)}).`
+  // #1203: con otras deudas, lo que pasa del saldo de este pedido paga esas deudas o queda como saldo a favor.
+  if (monto > saldo && !tieneOtrasDeudas(deudas)) e.monto = `El dinero recibido es mayor que lo que se debe (${pesos(saldo)}).`
   if (monto > 0 && !d.quienRecibio) e.quienRecibio = 'Indica quién recibió el dinero.'
   const repartidorElegido = Boolean(p.entregadoPorId || d.repartidorId)
   if (monto > 0 && d.quienRecibio === 'REPARTIDOR' && !repartidorElegido) {
     e.quienRecibio = 'Para decir que lo recibió el repartidor, elige primero quién fue.'
   }
 
-  const saldoDespues = Math.max(0, saldo - monto)
-  const deudaEntregada = saldoEntregadoTrasEntrega(p, d, fiadoParcialActivo)
+  const saldoDespues = Math.max(0, saldo - montoAlPedido(p, d, deudas))
+  const deudaEntregada = saldoEntregadoTrasEntrega(p, d, fiadoParcialActivo, deudas)
   if (saldoDespues > 0 && p.clienteId === CLIENTE_ANONIMO) {
     e.monto = 'No se puede dejar fiado a un cliente sin nombre. Registra el pago completo.'
   } else if (deudaEntregada === null) {
@@ -242,7 +270,7 @@ export function hayErrores(e: Errores): boolean {
 }
 
 /** Frases de la pantalla «Revisa antes de guardar», en palabras sencillas. */
-export function resumen(p: PedidoParaEntrega, d: DatosEntrega, repartidores: Repartidor[], nombreProducto: (c: string) => string, fiadoParcialActivo = false): string[] {
+export function resumen(p: PedidoParaEntrega, d: DatosEntrega, repartidores: Repartidor[], nombreProducto: (c: string) => string, fiadoParcialActivo = false, deudas?: DeudasCliente | null): string[] {
   const frases: string[] = []
   const aEntregar = itemsAEntregar(p, d)
   const total = completa(p, d)
@@ -267,8 +295,19 @@ export function resumen(p: PedidoParaEntrega, d: DatosEntrega, repartidores: Rep
       : `: ${lineas.map((l) => `${pesos(l.monto)} ${l.metodo === 'EFECTIVO' ? 'en' : 'por'} ${METODOS_COBRO.find((m) => m.valor === l.metodo)?.enFrase ?? l.metodo}`).join(' y ')}`
     frases.push(`Se recibieron ${pesos(monto)} ${detalle}. ${quien}.`.replace(' :', ':').replace(' ,', ','))
   }
-  const saldoDespues = Math.max(0, saldoActual(p) - monto)
-  const deudaEntregada = saldoEntregadoTrasEntrega(p, d, fiadoParcialActivo)
+  // #1203: cómo se reparte el dinero entre las deudas, del pedido más antiguo al más nuevo.
+  const reparto = repartoCobro(p, d, deudas)
+  if (reparto) {
+    const partes = [
+      ...reparto.anteriores.map((a) => `${pesos(a.montoAplicado)} al pedido #${a.numero}`),
+      ...(reparto.alPedido > 0 ? [`${pesos(reparto.alPedido)} a este pedido`] : []),
+      ...reparto.posteriores.map((a) => `${pesos(a.montoAplicado)} al pedido #${a.numero}`),
+    ]
+    frases.push(`El dinero paga primero lo más antiguo: ${partes.join(', ')}.`)
+    if (reparto.sobrante > 0) frases.push(`Sobran ${pesos(reparto.sobrante)}: quedan como saldo a favor de ${p.nombreCliente}.`)
+  }
+  const saldoDespues = Math.max(0, saldoActual(p) - montoAlPedido(p, d, deudas))
+  const deudaEntregada = saldoEntregadoTrasEntrega(p, d, fiadoParcialActivo, deudas)
   if (deudaEntregada === null) {
     frases.push('No se pudo comprobar el valor entregado. Actualiza el pedido antes de registrar.')
   } else if (deudaEntregada > 0) {
@@ -280,6 +319,7 @@ export function resumen(p: PedidoParaEntrega, d: DatosEntrega, repartidores: Rep
   } else {
     frases.push('El pedido queda pagado completo.')
   }
+  if (tieneOtrasDeudas(deudas) && monto <= 0) frases.push(`${p.nombreCliente} ya debía ${pesos(deudaOtrosPedidos(deudas))} de otros pedidos; no cambian.`)
   return frases
 }
 
