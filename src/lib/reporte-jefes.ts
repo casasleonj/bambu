@@ -39,6 +39,22 @@ export const CAMPOS_CONTEO: ReadonlyArray<{ clave: keyof Omit<ConteosReporteJefe
   { clave: 'reempaquesAgua', etiqueta: 'Reempaques de agua' },
 ]
 
+/**
+ * #1219: el cierre llegó sin el objeto de conteos. Ninguna versión de la pantalla desde #1183 hace eso (no deja
+ * cerrar sin los tres), así que es una pestaña con la versión anterior a #1183: no tiene los campos y no sabe
+ * pedirlos. Se le dice que recargue en vez de pedirle conteos que no puede escribir. La pantalla vieja muestra
+ * `error.message` tal cual, por eso el mensaje es texto plano y completo.
+ */
+export const CODIGO_PANTALLA_DESACTUALIZADA = 'PANTALLA_DESACTUALIZADA'
+export const MENSAJE_PANTALLA_DESACTUALIZADA =
+  'Esta pantalla tiene una versión anterior de la app y no muestra los conteos del Reporte Jefes. ' +
+  'Recarga la página (en computador, Ctrl+Shift+R) y vuelve a cerrar. El día no se cerró.'
+
+/** `true` solo si el campo `conteosReporte` no vino en la petición. `null` o un objeto incompleto no cuentan. */
+export function faltaObjetoConteos(conteosReporte: unknown): boolean {
+  return conteosReporte === undefined
+}
+
 export type ResultadoConteos =
   | { ok: true; conteos: ConteosReporteJefes }
   | { ok: false; mensaje: string; campos: Record<string, string> }
