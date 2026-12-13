@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import CierreClient from '../index'
+import { llenarConteosReporte } from './llenar-conteos-reporte'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { role: 'ADMIN' } } }) }))
@@ -67,6 +68,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clear
 const bloqueAgua = () => screen.getByText('Stock Agua').closest('div.rounded-lg') as HTMLElement
 const postCierre = () => fetchMock.mock.calls.filter(([u, o]) => u === '/api/cierre' && (o as RequestInit | undefined)?.method === 'POST')
 async function cerrarDia() {
+  await llenarConteosReporte()
   fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cerrar Día' }))
   const dialog = await screen.findByRole('dialog', { name: 'Confirmar cierre del día' })
@@ -162,5 +164,50 @@ describe('#1029 caracterización: sin producción reportada', () => {
     const body = await cerrarDia()
     expect(body.stockFinAgua).toBe(120)
     expect(JSON.parse(String(body.reporte)).sinProduccion).toBe(true)
+  })
+})
+
+// #1207 (decisión del PO 2026-12-12): con producción pero sin conteo final no se cierra; se completa en Producción.
+describe('#1207: producción sin conteo final', () => {
+  const sinConteoFinal = {
+    ...conProduccion,
+    produccion: { ...conProduccion.produccion, stockFinAgua: null, stockFinHielo: 0 },
+  }
+
+  it('en un día reciente avisa «Falta el conteo final», enlaza a Producción con la fecha y no deja cerrar', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(`${FECHA}T15:00:00-05:00`))
+    montarCon(sinConteoFinal)
+    render(<CierreClient initialFecha={FECHA} />)
+    await screen.findByText('Stock Agua')
+    const bloque = bloqueAgua()
+    expect(within(bloque).getByTestId('stock-falta-conteo-final')).toBeInTheDocument()
+    // Nunca 0 en lugar del conteo que falta.
+    expect(within(bloque).getByRole('spinbutton')).toHaveValue(null)
+    expect(within(bloque).getByRole('link', { name: 'Agregar el conteo final en Producción' })).toHaveAttribute('href', `/produccion?fecha=${FECHA}`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
+    expect(screen.getByTestId('cierre-falta-conteo-final')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cerrar Día' })).toBeDisabled()
+    expect(postCierre()).toHaveLength(0)
+  })
+
+  it('el Inventario ya no lista producciones ni ofrece «Ver y corregir» o «+ Agregar otra producción»', async () => {
+    montarCon(conProduccion)
+    render(<CierreClient initialFecha={FECHA} />)
+    await screen.findByText('Stock Agua')
+    expect(screen.queryByTestId('producciones-del-dia')).toBeNull()
+    expect(screen.queryByText('Ver y corregir')).toBeNull()
+    expect(screen.queryByTestId('agregar-produccion')).toBeNull()
+    expect(screen.queryByTestId('form-produccion-cierre')).toBeNull()
+  })
+
+  it('con el conteo final completo se cierra como antes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(`${FECHA}T15:00:00-05:00`))
+    montarCon(conProduccion)
+    render(<CierreClient initialFecha={FECHA} />)
+    const body = await cerrarDia()
+    expect(body.stockFinAgua).toBe(110)
+    expect(screen.queryByTestId('cierre-falta-conteo-final')).toBeNull()
   })
 })

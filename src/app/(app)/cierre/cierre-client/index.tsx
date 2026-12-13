@@ -8,7 +8,7 @@ import { useConfirmacionCierre } from '@/components/cierre/cierre-confirmacion'
 import { Button } from '@/components/ui/button'
 import { cn, formatCurrency } from '@/lib/utils'
 import { getTodayString, todayStringBogota } from '@/lib/dates'
-import { exigeProduccionAlCerrar } from '@/lib/cierre-produccion-requerida'
+import { exigeConteoFinalAlCerrar, exigeProduccionAlCerrar } from '@/lib/cierre-produccion-requerida'
 import { calcularNetoCierre } from '@/lib/cierre-totales'
 import { CheckCircle2, AlertTriangle, Receipt, Droplets, Snowflake, ArrowRight, Check } from 'lucide-react'
 import ArqueoCaja, { type ArqueoData, DENOMINACIONES } from '@/components/arqueo-caja'
@@ -21,10 +21,14 @@ import CierreSection from '@/components/cierre/cierre-section'
 import CierreStockBlock from '@/components/cierre/cierre-stock-block'
 import AvisoUnidadesAproximadas, { unidadesAproximadasDe } from '@/components/cierre/aviso-unidades-aproximadas'
 import CierreValidationList from '@/components/cierre/cierre-validation-list'
+// #1183: conteos del Reporte Jefes y el reporte que aparece al cerrar (pantalla y PDF del mismo corte guardado).
+import { ConteosReporteJefes, CONTEOS_VACIOS, validarConteosTexto, type ConteosTexto } from '@/components/cierre/conteos-reporte-jefes'
+import { ReporteJefesVista } from '@/components/cierre/reporte-jefes-vista'
+import { CompartirReporteJefes } from '@/components/cierre/compartir-reporte-jefes'
 import type { CierreData } from './types'
 import { PagosPersonal, resumenPagosPersonal } from './pagos-personal'
 import { FechasPagosComision } from './fechas-pagos-comision'
-import { ProduccionDelCierre } from './produccion-del-cierre'
+import { ProduccionDelCierre, hrefProduccionDelDia } from './produccion-del-cierre'
 import { useBaseCajaCierre } from './use-base-caja-cierre'
 import { useArqueoBorrador } from './use-arqueo-borrador'
 import { FuenteBaseCaja, AvisoBaseActualizada, BaseCajaFaltante, DialogoBaseCambio } from '@/components/cierre/base-caja-cierre'
@@ -45,6 +49,12 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const fetchError = errorConsulta?.message ?? null
   const [cerrando, setCerrando] = useState(false)
   const [yaCerrado, setYaCerrado] = useState(false)
+  // #1183: un día cerrado se muestra en consulta («Volver a Caja») o con su Reporte Jefes. Al cerrar aquí, el reporte.
+  const [vistaCerrado, setVistaCerrado] = useState<'consulta' | 'reporte'>('consulta')
+  const [recienCerrado, setRecienCerrado] = useState(false)
+  // #1183: tubulares y reempaques; nunca precargados (vacío no es 0).
+  const [conteosTexto, setConteosTexto] = useState<ConteosTexto>(CONTEOS_VACIOS)
+  const [mostrarFaltantesConteos, setMostrarFaltantesConteos] = useState(false)
   const [lastCierreDate, setLastCierreDate] = useState<string | null>(null)
   const [fecha, setFecha] = useState(() => {
     const today = getTodayString()
@@ -54,8 +64,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const [stockIniHielo, setStockIniHielo] = useState(0)
   const [prodAgua, setProdAgua] = useState(0)
   const [prodHielo, setProdHielo] = useState(0)
-  const [stockFinAgua, setStockFinAgua] = useState(0)
-  const [stockFinHielo, setStockFinHielo] = useState(0)
+  // #1207: `null` = la producción del día no trae conteo final; nunca se convierte en 0.
+  const [stockFinAgua, setStockFinAgua] = useState<number | null>(0)
+  const [stockFinHielo, setStockFinHielo] = useState<number | null>(0)
   // #618: botellones llenos (inicial: último cierre o Config; llenados: de la producción; final: el conteo)
   const [stockIniBotellon, setStockIniBotellon] = useState(0)
   const [prodBotellon, setProdBotellon] = useState(0)
@@ -89,6 +100,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #1029 HU-03: sin producción reportada y sin «Ese día no se produjo» no se cierra (el servidor valida lo mismo).
   // Mientras falte, el conteo final de Inventario es solo consulta: no se guarda.
   const faltaProduccion = exigeProduccionAlCerrar({ fecha, hoy: todayStringBogota(), hayProduccion, sinProduccion })
+  // #1207 (decisión del PO 2026-12-12): con producción, sin conteo final de agua o hielo no se cierra. Se completa en
+  // Producción; el campo del cierre sigue siendo consulta (#1029). El servidor valida lo mismo.
+  const faltaConteoFinal = !yaCerrado && exigeConteoFinalAlCerrar({
+    fecha, hoy: todayStringBogota(), hayProduccion, faltaConteoFinal: stockFinAgua === null || stockFinHielo === null,
+  })
   const esperadoAgua = stockIniAgua + prodAgua - (data?.aguaVendida || 0) - perdidasAgua
   const esperadoHielo = stockIniHielo + prodHielo - (data?.hieloVendido || 0) - perdidasHielo
   // #618: botellones llenos (sin pérdidas): Inicial + Llenados − Vendidos (fábrica + domicilio)
@@ -146,8 +162,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           setProdHielo(json.cierre.produccion.prodHielo || 0)
           setStockIniAgua(json.cierre.produccion.stockIniAgua || 0)
           setStockIniHielo(json.cierre.produccion.stockIniHielo || 0)
-          setStockFinAgua(json.cierre.produccion.stockFinAgua || 0)
-          setStockFinHielo(json.cierre.produccion.stockFinHielo || 0)
+          setStockFinAgua(json.cierre.produccion.stockFinAgua ?? null)
+          setStockFinHielo(json.cierre.produccion.stockFinHielo ?? null)
           setStockIniBotellon(json.cierre.produccion.stockIniBotellon || 0)
           setProdBotellon(json.cierre.produccion.botellonesLlenados || 0)
           setStockFinBotellon(json.cierre.produccion.stockFinBotellon || 0)
@@ -185,6 +201,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     setFecha(newFecha)
     setLoading(true)
     setYaCerrado(false)
+    setVistaCerrado('consulta')
+    setRecienCerrado(false)
+    setConteosTexto(CONTEOS_VACIOS)
+    setMostrarFaltantesConteos(false)
     setData(null)
     setErrorConsulta(null)
     setStatusCierre(null)
@@ -294,6 +314,13 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       setCambioBase({ antes: baseDia, ahora: fresca.valor })
       return
     }
+    // #1183: sin los tres conteos no se cierra (el servidor valida lo mismo).
+    const conteosCierre = validarConteosTexto(conteosTexto)
+    if (!conteosCierre.ok) {
+      setMostrarFaltantesConteos(true)
+      toast.error(conteosCierre.mensaje)
+      return
+    }
     // Use ref to avoid race condition with React state batching
     const currentArqueo = obtenerConfirmado()
     if (!currentArqueo) {
@@ -326,6 +353,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         stockInicialEsperado: { stockIniAgua, stockIniHielo, stockIniBotellon },
         // #1029 HU-03: el servidor no cierra sin producción reportada salvo con esta marca.
         sinProduccion,
+        // #1183: conteos confirmados para el Reporte Jefes.
+        conteosReporte: conteosCierre.conteos,
         reporte: JSON.stringify({
           cobroVentasHoy: data?.cobroVentasHoy,
           cobroCartera: data?.cobroCartera,
@@ -359,10 +388,17 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         toast.success(Number(json.cierre.netoCaja) !== neto
           ? 'Cierre registrado con importes actualizados. Revisa el resultado guardado.'
           : 'Día cerrado correctamente')
+        // #1183: al cerrar se muestra allí mismo el Reporte Jefes de la fecha.
+        setVistaCerrado('reporte')
+        setRecienCerrado(true)
         const ctrl = new AbortController()
         abortControllerRef.current = ctrl
         await fetchCierre(fecha, ctrl.signal)
         setPendientesKey((k) => k + 1)
+        window.scrollTo({ top: 0 })
+      } else if (res.status === 400 && json.error?.code === 'CONTEOS_REPORTE_INVALIDOS') {
+        setMostrarFaltantesConteos(true)
+        toast.error(json.error.message)
       } else if (res.status === 409 && json.error?.code === 'BASE_CAMBIO') {
         // El servidor no cierra con una base que ya no es la vigente: se actualiza y se pide revisar.
         const vigente = Number(json.error?.impacto?.baseVigente)
@@ -381,6 +417,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         } else {
           toast.error(json.error?.message || 'Cambió el stock inicial de este día.')
         }
+        const ctrl = new AbortController()
+        await fetchCierre(fecha, ctrl.signal)
+      } else if (res.status === 422 && json.error?.code === 'CONTEO_FINAL_FALTANTE') {
+        // #1207: la producción del día no trae conteo final; se recarga el día para mostrar qué falta.
+        toast.error(json.error.message)
         const ctrl = new AbortController()
         await fetchCierre(fecha, ctrl.signal)
       } else if (res.status === 422 && json.error?.code === 'PRODUCCION_FALTANTE') {
@@ -431,6 +472,35 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         void fetchCierre(fecha, ctrl.signal)
       }}
     />
+  }
+
+  if (yaCerrado && data && vistaCerrado === 'reporte') {
+    const reporte = data.reporteJefes
+    const fechaCorta = fecha.split('-').reverse().join('/')
+    const volverACaja = () => { setVistaCerrado('consulta'); setRecienCerrado(false); window.scrollTo({ top: 0 }) }
+    return (
+      <div className="p-4 max-w-5xl mx-auto space-y-4 pb-32">
+        {modal}
+        {recienCerrado && (
+          <div role="status" data-testid="reporte-recien-cerrado" className="flex items-start gap-3 rounded-xl border border-green-300 bg-green-50 p-4 text-green-900">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-600" />
+            <p className="text-sm"><strong>Día cerrado.</strong> Este es el Reporte Jefes del {fechaCorta}. También lo encuentras al abrir esta fecha en Cierre de Caja.</p>
+          </div>
+        )}
+        {reporte ? (
+          <>
+            <CompartirReporteJefes key={fecha} fecha={fecha} archivo={reporte.archivo} onVolverACaja={volverACaja} />
+            <ReporteJefesVista reporte={reporte} />
+            <Button type="button" variant="outline" onClick={volverACaja} className="min-h-11 w-full sm:w-auto">Volver a Caja</Button>
+          </>
+        ) : (
+          <div className="space-y-3 rounded-xl border p-4">
+            <p className="text-sm">No se pudo cargar el Reporte Jefes de esta fecha. El cierre está guardado; vuelve a intentarlo.</p>
+            <Button type="button" variant="outline" onClick={volverACaja} className="min-h-11">Volver a Caja</Button>
+          </div>
+        )}
+      </div>
+    )
   }
 
   if (yaCerrado && data) {
@@ -606,11 +676,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           </div>
         )}
 
-        <div className="flex gap-3">
-          <Button variant="outline" onClick={() => window.open(`/cierre/reporte?fecha=${fecha}`, '_blank', 'noopener,noreferrer')} className="flex-1">
-            Ver Reporte para Imprimir
+        {/* #1183: el Reporte Jefes del corte guardado reemplaza la vista para imprimir y el botón al Dashboard. */}
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <Button onClick={() => { setVistaCerrado('reporte'); window.scrollTo({ top: 0 }) }} className="min-h-11 flex-1" data-testid="ver-reporte-jefes">
+            Ver Reporte Jefes
           </Button>
-          <Button onClick={() => router.push('/')} className="flex-1">Volver al Dashboard</Button>
         </div>
       </div>
     )
@@ -619,6 +689,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const todayStr = getTodayString()
   const isBackDate = fecha < todayStr && !yaCerrado
 
+  const conteosListos = validarConteosTexto(conteosTexto).ok
   // Validation items
   const validationItems = [
     {
@@ -641,10 +712,16 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         : 'Cuenta el efectivo en la sección 4',
     },
     {
+      label: 'Conteos del Reporte Jefes',
+      ok: conteosListos,
+      detail: conteosListos ? 'Tubulares y reempaques escritos' : 'Escribe tubulares de agua, de hielo y reempaques de agua (sección 5)',
+    },
+    {
       label: 'Stock cuadrado',
       ok: esperadoAgua === stockFinAgua && esperadoHielo === stockFinHielo && esperadoBotellon === stockFinBotellon,
       optional: true,
       detail: (() => {
+        if (stockFinAgua === null || stockFinHielo === null) return 'Falta el conteo final: se completa en Producción'
         const diffAgua = stockFinAgua - esperadoAgua
         const diffHielo = stockFinHielo - esperadoHielo
         const diffBotellon = stockFinBotellon - esperadoBotellon
@@ -663,6 +740,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     if (!baseLista) return { label: 'Ingresa la base de caja del día', section: 1 }
     if (!arqueoConfirmado) return { label: 'Cuenta el efectivo físico', section: 4 }
     if (statusCierre === 'INCOMPLETO') return { label: 'Cierra los embarques pendientes', section: 1 }
+    if (!conteosListos) return { label: 'Escribe los conteos del Reporte Jefes', section: 5 }
     return { label: 'Listo para cerrar el día', section: 5 }
   }
 
@@ -684,7 +762,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   ) : base.estado === 'faltante' ? (
     <BaseCajaFaltante fecha={fecha} hoy={esHoy} puedeIngresar={puedeEditarBase} />
   ) : null
-  const allReady = baseLista && arqueoConfirmado && statusCierre === 'COMPLETO'
+  const allReady = baseLista && arqueoConfirmado && statusCierre === 'COMPLETO' && conteosListos
 
   return (
     <div className="p-4 max-w-5xl mx-auto space-y-6 pb-32">
@@ -795,6 +873,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               onFinChange={hayProduccion || faltaProduccion ? undefined : setStockFinAgua}
               hayProduccion={hayProduccion}
               sinProduccion={sinProduccion}
+              hrefConteoFinal={faltaConteoFinal && stockFinAgua === null ? hrefProduccionDelDia(fecha) : undefined}
             />
             <CierreStockBlock
               label="Stock Hielo"
@@ -808,6 +887,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               onFinChange={hayProduccion || faltaProduccion ? undefined : setStockFinHielo}
               hayProduccion={hayProduccion}
               sinProduccion={sinProduccion}
+              hrefConteoFinal={faltaConteoFinal && stockFinHielo === null ? hrefProduccionDelDia(fecha) : undefined}
             />
             <CierreStockBlock
               label="Stock Botellones"
@@ -824,23 +904,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             />
           </div>
 
-          {/* Producción del día (#645): el mismo registro que la sección Producción */}
-          <div>
-            <p className="mb-2 text-sm font-medium">Producción del día</p>
-            <ProduccionDelCierre
-              fecha={fecha}
-              diaCerrado={diaCerrado}
-              producciones={data?.producciones ?? []}
-              esperadoPrevio={{ agua: esperadoAgua, hielo: esperadoHielo, botellon: esperadoBotellon }}
-              botellonesVendidos={data?.botellonVendido ?? 0}
-              sinProduccion={sinProduccion}
-              onSinProduccionChange={setSinProduccion}
-              onGuardada={() => {
-                const signal = abortControllerRef.current?.signal
-                if (signal) void fetchCierre(fecha, signal)
-              }}
-            />
-          </div>
+          {/* #1207 (decisión del PO): solo totales; la casilla «Ese día no se produjo» queda aquí. Las producciones se
+              registran y corrigen en Producción. */}
+          <ProduccionDelCierre
+            fecha={fecha}
+            diaCerrado={diaCerrado}
+            hayProduccion={hayProduccion}
+            sinProduccion={sinProduccion}
+            onSinProduccionChange={setSinProduccion}
+          />
         </div>
       </CierreSection>
 
@@ -984,6 +1056,14 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         description="Al cerrar, bloqueas el día permanentemente. No podrás editar pedidos ni embarques."
       >
         <div className="space-y-4">
+          {/* #1183: conteos obligatorios del Reporte Jefes */}
+          <ConteosReporteJefes
+            valores={conteosTexto}
+            onChange={(clave, valor) => setConteosTexto((t) => ({ ...t, [clave]: valor }))}
+            mostrarFaltantes={mostrarFaltantesConteos}
+            deshabilitado={cerrando || !canClose}
+          />
+
           {/* Validation checklist */}
           <CierreValidationList items={validationItems} />
 
@@ -1010,6 +1090,16 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           {/* Action buttons */}
           {canClose ? (
             <form onSubmit={handleCerrar} className="space-y-2">
+              {faltaConteoFinal && (
+                <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800" data-testid="cierre-falta-conteo-final">
+                  Falta el conteo final de la producción de este día. Agrégalo en Producción con el botón de Inventario y vuelve aquí para cerrar.
+                </p>
+              )}
+              {!conteosListos && (
+                <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="cierre-faltan-conteos">
+                  Para cerrar, escribe los tres conteos del Reporte Jefes. Si no hay, escribe 0.
+                </p>
+              )}
               {faltaProduccion && (
                 <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="cierre-falta-produccion">
                   Para cerrar, reporta la producción del día o marca «Ese día no se produjo» en Inventario.
@@ -1017,7 +1107,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               )}
               <Button
                 type="submit"
-                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || !arqueoConfirmado || faltaProduccion}
+                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || !arqueoConfirmado || faltaProduccion || faltaConteoFinal || !conteosListos}
                 className="w-full py-6 text-lg"
               >
                 {cerrando ? 'Cerrando...' : 'Cerrar Día'}

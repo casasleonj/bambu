@@ -90,6 +90,9 @@ export interface ProduccionRegistro {
   /** #630 F4B-1: tarifa con que se calculó la comisión (la vigente en la fecha). `null` = no se pudo determinar. */
   tarifaComision?: { origen: 'VERSION'; fechaVigencia: string; comPacaAgua: number; comPacaHielo: number; comBotellon: number } | { origen: 'ACTUAL' } | null
   items: ProduccionItem[]
+  /** #630 F4B-2: forma de pago del turno (null = registro anterior: todo del sellador) y quién lo acompañó. */
+  formaPago?: 'SELLADOR' | 'OFICINA' | string | null
+  participantes?: { trabajadorId: string; empaco: boolean; entubo: boolean; montoPacaAgua: number | string; extraPacaAgua: number | string; comision: number | string; trabajador: { nombre: string } }[]
 }
 
 export const TURNO_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde', NOCHE: 'Noche', JORNADA: 'Jornada completa' }

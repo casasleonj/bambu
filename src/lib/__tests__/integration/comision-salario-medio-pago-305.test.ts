@@ -27,6 +27,7 @@ import { todayStringBogota } from '@/lib/dates'
 import { startOfDayInBogota } from '@/lib/date-helpers'
 import { verificarIntegridad } from '@/lib/integridad/verificar'
 import { REGLAS } from '@/lib/integridad/reglas'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const TARIFA = 400
 const HOY = todayStringBogota()
@@ -108,7 +109,7 @@ describe('#305 — medio de pago de comisiones y salarios (Postgres real)', () =
 
   it('el cierre resta de la caja solo la comisión pagada en efectivo y deja constancia de la otra', async () => {
     await registrarBaseDia(HOY, 1000) // #688
-    const res = await cerrarDia(json('/api/cierre', cierreBody({ fecha: HOY })))
+    const res = await cerrarDia(json('/api/cierre', conConteosReporte(cierreBody({ fecha: HOY }))))
     expect(res.status).toBe(201)
     const cierre = await testPrisma.cierreDia.findFirstOrThrow({ where: { fecha: startOfDayInBogota(HOY) } })
     expect(Number(cierre.comisiones)).toBe(3 * TARIFA)
@@ -142,7 +143,7 @@ describe('#305 — medio de pago de comisiones y salarios (Postgres real)', () =
     it('el cierre ignora lo que un cliente antiguo mande en «Salarios»: ya no se resta de la caja', async () => {
       const dia = '2040-05-01'
       await registrarBaseDia(dia, 1000) // #688
-      const res = await cerrarDia(json('/api/cierre', cierreBody({ fecha: dia, baseDia: 1000, salarios: 100_000, salariosEfectivo: 40_000 })))
+      const res = await cerrarDia(json('/api/cierre', conConteosReporte(cierreBody({ fecha: dia, baseDia: 1000, salarios: 100_000, salariosEfectivo: 40_000 }))))
       expect(res.status).toBe(201)
       const cierre = await testPrisma.cierreDia.findFirstOrThrow({ where: { fecha: startOfDayInBogota(dia) } })
       expect(Number(cierre.salarios)).toBe(0)

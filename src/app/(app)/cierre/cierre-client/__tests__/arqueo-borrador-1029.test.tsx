@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import CierreClient from '../index'
 import { useArqueoBorrador } from '../use-arqueo-borrador'
+import { llenarConteosReporte } from './llenar-conteos-reporte'
 
 const contexto = vi.hoisted(() => ({ usuario: 'operador-a', base: 10000, cerrado: false }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -47,6 +48,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); sessionStorage.clear() })
 
 async function abrir() {
+  await llenarConteosReporte()
   fireEvent.click(await screen.findByRole('button', { name: 'Contar Efectivo Físico' }))
   await screen.findByRole('button', { name: /Listo.*Terminar conteo/ })
 }
@@ -224,7 +226,8 @@ describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
     const dialogo = await screen.findByRole('dialog', { name: 'Confirmar cierre del día' })
     fireEvent.click(within(dialogo).getByRole('checkbox'))
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Confirmar cierre' }))
-    await screen.findByRole('heading', { name: 'Día cerrado' })
+    // #1183: con 201 se muestra el Reporte Jefes; con la respuesta perdida, la consulta del día cerrado.
+    await screen.findAllByText(/Día cerrado/)
     await waitFor(() => expect(sessionStorage.getItem(clave())).toBeNull())
     await act(async () => { await Promise.resolve() })
     expect(sessionStorage.getItem(clave())).toBeNull()

@@ -26,6 +26,7 @@ import { PUT as editarProduccion } from '@/app/api/produccion/[id]/route'
 import { POST as crearCierre } from '@/app/api/cierre/route'
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { dayInBogota, startOfDayInBogota } from '@/lib/date-helpers'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const dia = (atras: number) => dayInBogota(new Date(Date.now() - atras * 86_400_000))
 let adminId: string
@@ -37,7 +38,7 @@ const put = (id: string, body: unknown) => new NextRequest(`http://localhost/api
   method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
 const postCierre = (body: unknown) => new NextRequest('http://localhost/api/cierre', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conConteosReporte(body)),
 })
 
 const sellador = () => testPrisma.trabajador.create({

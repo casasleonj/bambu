@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { CheckCircle2, XCircle, AlertTriangle } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
@@ -31,6 +32,12 @@ interface CierreStockBlockProps {
   aproximadas?: number
   /** #618: botellones llenos: «Llenados» en vez de «Producido» y sin pérdidas. */
   esBotellon?: boolean
+  /**
+   * #1207: con producción pero sin conteo final, enlace a Producción para completarlo. Con esto el bloque dice
+   * «Falta el conteo final» y el cierre no se puede confirmar. Sin esto (día cerrado, fuera de la ventana) queda el aviso
+   * neutro «Sin conteo final».
+   */
+  hrefConteoFinal?: string
 }
 
 const conSigno = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`
@@ -80,7 +87,7 @@ function Insignia({ tono, children, testId }: { tono: 'ok' | 'mal' | 'aviso'; ch
   )
 }
 
-export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon }: CierreStockBlockProps) {
+export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon, hrefConteoFinal }: CierreStockBlockProps) {
   const esperado = ini + prod - vend - perdidas
   const falta = !hayProduccion && !sinProduccion
   // Sin producción reportada no hay conteo oficial que mostrar: el campo arranca vacío.
@@ -101,6 +108,7 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
   const producidoConsulta = consulta && numero !== null ? prod + (numero - esperado) : null
 
   const valorCampo = editaOficial ? fin ?? '' : texto ?? (finOficial ?? '')
+  const faltaConteoFinal = hayProduccion && finOficial === null && !!hrefConteoFinal
 
   return (
     <div className="bg-gray-50 rounded-lg p-4">
@@ -109,6 +117,8 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
         <h4 className="text-sm font-semibold">{label}</h4>
         {falta ? (
           <Insignia tono="aviso" testId="stock-falta-produccion">{consulta ? 'Oficial: falta producción' : 'Falta producción'}</Insignia>
+        ) : faltaConteoFinal ? (
+          <Insignia tono="mal" testId="stock-falta-conteo-final">Falta el conteo final</Insignia>
         ) : finOficial === null ? (
           <Insignia tono="aviso">{consulta ? 'Oficial: sin conteo final' : 'Sin conteo final'}</Insignia>
         ) : cuadra ? (
@@ -195,6 +205,18 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
         {consulta && <span className="inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800">Consulta</span>}
         {diferencia !== 0 && <Diferencia valor={diferencia} />}
       </div>
+
+      {faltaConteoFinal && hrefConteoFinal && (
+        <div className="mt-3 space-y-2" data-testid="stock-conteo-final-en-produccion">
+          <p className="text-xs text-red-800">La producción de este día no trae conteo final. El conteo oficial se guarda en Producción; aquí es solo consulta.</p>
+          <Link
+            href={hrefConteoFinal}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-semibold hover:bg-accent"
+          >
+            Agregar el conteo final en Producción
+          </Link>
+        </div>
+      )}
     </div>
   )
 }
