@@ -78,6 +78,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     })
 
     publishRealtimeEvent('pedido.updated', id).catch(() => {})
+    // #1203: el cobro pagó también deudas más antiguas del cliente: refrescar y avisar como en «Cobrar fiado».
+    if (result.cobroOtrasDeudas) {
+      publishRealtimeEvent('pago.created', result.pedido.clienteId).catch(() => {})
+      for (const p of result.cobroOtrasDeudas.pagosAplicados) publishRealtimeEvent('pedido.updated', p.pedidoId).catch(() => {})
+      for (const p of result.cobroOtrasDeudas.culminados) void notifyEvent(NotificationEventType.PEDIDO_CULMINADO, {
+        title: 'Pedido culminado', body: `Pedido #${p.numero} fue entregado y pagado en su totalidad.`,
+        url: `/pedidos?openPedido=${p.pedidoId}`, tag: `pedido-culminado-${p.pedidoId}` })
+    }
     if (result.embarqueLiberadoId) {
       publishRealtimeEvent('embarque.updated', result.embarqueLiberadoId).catch(() => {})
       void (async () => {
