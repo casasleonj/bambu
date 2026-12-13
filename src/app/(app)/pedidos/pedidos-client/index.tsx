@@ -1200,11 +1200,10 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           return true
         }
         if (res.status === 422 && payload?.error?.code === 'PRECIO_BAJO_MINIMO') {
-          // #1205 (E8): no se cierra el formulario; el aviso fijo muestra el mínimo vigente que devolvió el servidor.
-          // Solo el formulario clásico lo muestra; el Nuevo Pedido V2 sigue con su aviso propio y el toast.
+          // #1205 / #1216 (E8): no se cierra el formulario; el aviso fijo muestra el mínimo vigente que
+          // devolvió el servidor, en el formulario clásico y en la edición de la versión 2.
           const violaciones = leerViolacionesRechazo(payload.error.violaciones)
-          const edicionEnWorkspace = hubMode && (pedidoEditando?.origen === 'PEDIDO' || pedidoEditando?.origen === 'VENTA_RAPIDA')
-          if (violaciones.length > 0 && !edicionEnWorkspace) {
+          if (violaciones.length > 0) {
             setRechazoMinimoEdicion({ pedidoId: data.pedidoId as string, violaciones })
             return false
           }
@@ -2799,6 +2798,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
                   key={`edit-ws-${pedidoEditando.id}`}
                   puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
                   puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
+                  rechazoServidorMinimo={rechazoMinimoEdicion?.pedidoId === pedidoEditando.id ? rechazoMinimoEdicion.violaciones : undefined}
                   clientes={clientes}
                   onSubmit={handlePedidoSubmit}
                   onCancel={cerrarEdicion}
