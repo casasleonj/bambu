@@ -91,4 +91,46 @@ describe('#755: creador y trazabilidad real de gastos', () => {
     } })
     expect(after).toBe(before)
   })
+
+  it('otra persona no puede recuperar un alta ajena reutilizando su clave', async () => {
+    const altaId = randomUUID()
+    const fecha = '2031-04-23'
+    const creadorId = actor.id
+    expect((await POST(request(fecha, { altaId }))).status).toBe(201)
+    const otro = await testPrisma.user.findFirstOrThrow({ where: { id: { not: creadorId } } })
+    try {
+      actor.id = otro.id
+      const respuesta = await POST(request(fecha, { altaId }))
+      expect(respuesta.status).toBe(409)
+      expect(await respuesta.json()).not.toHaveProperty('gasto')
+    } finally {
+      actor.id = creadorId
+    }
+    expect(await testPrisma.gasto.count({ where: { altaId } })).toBe(1)
+  })
+
+  it('un reintento antiguo tras corregir o anular no restaura el gasto original', async () => {
+    const { PATCH } = await import('@/app/api/gastos/[id]/route')
+    const altaId = randomUUID()
+    const fecha = '2031-04-24'
+    const creado = await (await POST(request(fecha, { altaId }))).json()
+    const id: string = creado.gasto.id
+    const cambiar = (body: Record<string, unknown>) => PATCH(new NextRequest(`http://localhost/api/gastos/${id}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }), { params: Promise.resolve({ id }) })
+    const correccion = await cambiar({ accion: 'EDITAR', version: 0, motivo: 'Corregir medio según comprobante', categoria: 'TRANSPORTE', descripcion: 'Combustible verificado #755', monto: 12345.67, metodoPago: 'EFECTIVO' })
+    expect(correccion.status).toBe(200)
+    const repetido = await POST(request(fecha, { altaId }))
+    expect(repetido.status).toBe(200)
+    expect((await repetido.json()).gasto.metodoPago).toBe('EFECTIVO')
+    const anulacion = await cambiar({ accion: 'ANULAR', version: 1, motivo: 'Duplicado del comprobante confirmado', motivoOrigen: 'REGISTRO_DUPLICADO', confirmarOperacionNoReal: true })
+    expect(anulacion.status).toBe(200)
+    expect((await POST(request(fecha, { altaId }))).status).toBe(200)
+    const final = await testPrisma.gasto.findUniqueOrThrow({ where: { id } })
+    expect(final.anuladoAt).not.toBeNull()
+    expect(Number(final.monto)).toBe(0)
+    expect(final.version).toBe(2)
+    expect(await testPrisma.historial.count({ where: { entidad: 'Gasto', registroId: id, accion: 'CREATE' } })).toBe(1)
+    expect(await testPrisma.gasto.count({ where: { altaId } })).toBe(1)
+  })
 })

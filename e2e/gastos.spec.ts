@@ -385,6 +385,52 @@ test.describe('Gastos', () => {
     await expect(page.getByText('Sigue visible al refrescar')).toBeVisible()
   })
 
+  test('#755: perder la respuesta y reintentar no duplica el gasto', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await goto(page, '/gastos')
+    await page.getByRole('button', { name: 'Nuevo gasto', exact: true }).click()
+    await elegirCategoria(page, 'Transporte')
+    const descripcion = 'Respuesta perdida #755'
+    await page.locator('#gasto-descripcion').fill(descripcion)
+    await page.locator('#gasto-monto').fill('12345.67')
+    await page.locator('#gasto-metodoPago').selectOption('DAVIPLATA')
+    const claves: string[] = []
+    await page.route('**/api/gastos', async ruta => {
+      if (ruta.request().method() !== 'POST') return ruta.continue()
+      claves.push(ruta.request().postDataJSON().altaId)
+      if (claves.length === 1) {
+        const guardado = await ruta.fetch()
+        expect(guardado.status()).toBe(201)
+        // El servidor guardó, pero el navegador nunca recibió la respuesta.
+        return ruta.abort('failed')
+      }
+      return ruta.continue()
+    })
+    const guardar = page.getByRole('button', { name: 'Guardar gasto', exact: true })
+    await guardar.click()
+    await expect(page.getByText('Error registrando gasto', { exact: true })).toBeVisible()
+    await expect(page.locator('#gasto-descripcion')).toHaveValue(descripcion)
+    await expect(page.locator('#gasto-metodoPago')).toHaveValue('DAVIPLATA')
+    await expect(guardar).toBeEnabled()
+    // En pantallas estrechas el aviso temporal queda encima del botón. El
+    // cursor de Playwright lo mantiene abierto por hover: salir del aviso y
+    // esperar su desaparición, sin forzar clics ni eliminarlo del DOM.
+    await page.mouse.move(0, 0)
+    await expect(page.getByText('Error registrando gasto', { exact: true })).toBeHidden({ timeout: 10000 })
+    const [respuesta] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/gastos') && r.request().method() === 'POST'),
+      guardar.click(),
+    ])
+    expect(respuesta.status()).toBe(200)
+    expect((await respuesta.json()).deduped).toBe(true)
+    expect(claves).toHaveLength(2)
+    expect(claves[0]).toBeTruthy()
+    expect(claves[1]).toBe(claves[0])
+    await expect(page.getByTestId('gasto-detalle')).toHaveCount(0)
+    const listado = await (await apiGet(page, '/api/gastos?all=true')).json()
+    expect(listado.gastos.filter((g: { descripcion: string }) => g.descripcion === descripcion)).toHaveLength(1)
+  })
+
   test('API crear gasto', async ({ page }) => {
     await loginAs(page, 'admin')
 
