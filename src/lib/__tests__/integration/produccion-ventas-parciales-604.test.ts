@@ -31,7 +31,8 @@ async function pedido(estadoEntrega: 'ENTREGADO' | 'EN_RUTA' | 'PENDIENTE' | 'AN
   return testPrisma.pedido.create({ data: {
     clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: mediodia,
     estado: estadoEntrega, estadoEntrega, estadoPago: anulado ? 'ANULADO' : 'PENDIENTE',
-    total: 10000, saldo: anulado ? 0 : 10000, totalPagado: 0,
+    // Anulado o cancelado: total, saldo y pagado en 0, como en producción (#512; chk_pedido_saldo_calc, #715).
+    total: anulado ? 0 : 10000, saldo: anulado ? 0 : 10000, totalPagado: 0,
     cPacaAguaEnt: ent.agua ?? 0, cPacaHieloEnt: ent.hielo ?? 0, cBotellonFabEnt: ent.botellon ?? 0,
   } })
 }
