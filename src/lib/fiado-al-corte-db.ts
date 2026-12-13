@@ -19,6 +19,15 @@ function fechaDeAnulacion(filas: readonly { fecha: Date; datos: string }[]): Dat
 }
 
 /**
+ * #1214: total de un pedido anulado o cancelado justo antes de la anulación, que lo deja en 0 (#512). La anulación no toca
+ * las líneas, y en un pedido vigente la suma de sus subtotales es su total (rebajas y correcciones de precio incluidas).
+ * Sin líneas no hay de dónde reconstruirlo: `null`.
+ */
+function totalPrevioAnulacion(items: readonly { subtotal: unknown }[]): number | null {
+  return items.length === 0 ? null : items.reduce((s, i) => s + centavos(i.subtotal), 0)
+}
+
+/**
  * Fiado de cada pedido que cumple `where` a la fecha de corte. Solo lecturas.
  * `entregadoAt` de `EntregaExigible` se guarda sin zona (hora UTC): se lee tal cual como UTC.
  */
@@ -30,6 +39,8 @@ export async function leerFiadoAlCorte(db: Db, corte: Date, where: Prisma.Pedido
     reduccionesComerciales: { where: { estado: 'APLICADA' }, select: { resueltoAt: true, totalAntes: true, totalDespues: true } },
     correccionesPrecio: { where: { estado: 'APLICADA' }, select: { resueltoAt: true, totalAntes: true, totalDespues: true } },
     ajustesCantidad: { select: { id: true } },
+    // #1214: las líneas conservan su subtotal al anular; su suma es el total previo a la anulación.
+    items: { select: { subtotal: true } },
     fiadoTraslado: { select: { createdAt: true } },
   } })
   if (pedidos.length === 0) return []
@@ -61,6 +72,7 @@ export async function leerFiadoAlCorte(db: Db, corte: Date, where: Prisma.Pedido
     const entrada: PedidoParaFiadoAlCorte = {
       id: p.id, creadoAt: p.createdAt, totalCentavos: centavos(p.total), estadoEntrega: p.estadoEntrega, entregadoAt: p.entregadoAt,
       anuladoAt: fechaDeAnulacion(historialDe.get(p.id) ?? []), cambiosDeTotal: cambios,
+      totalPrevioAnulacionCentavos: totalPrevioAnulacion(p.items),
       hechosDeEntrega: p.entregasExigibles.map(h => ({ entregadoAt: h.entregadoAt, valorCentavos: centavos(h.valorEntregado) })),
       pagos: p.pagos.map(g => ({ fecha: g.ocurridoAt ?? g.createdAt, centavos: centavos(g.monto) })),
       reversiones: reversionesDe.get(p.id) ?? [],
