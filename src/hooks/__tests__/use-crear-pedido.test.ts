@@ -127,3 +127,43 @@ describe('useCrearPedido', () => {
     })
   })
 })
+
+// @tests #1225 — al crear, el rechazo 422 PRECIO_BAJO_MINIMO llega a la pantalla para marcar la línea,
+// igual que al editar. Si la pantalla lo muestra, no sale además el toast.
+describe('#1225 · rechazo del servidor al crear', () => {
+  const violaciones = [{ codigo: 'PACA_AGUA', cantidad: 2, precio: 2400, minimo: 2500, canal: 'DOMICILIO' }]
+  const rechazo422 = {
+    status: 'error' as const, statusCode: 422, error: 'Hay precios por debajo del mínimo de venta.',
+    code: 'PRECIO_BAJO_MINIMO', violaciones,
+  }
+
+  beforeEach(async () => {
+    fetchResilientMock.mockReset()
+    const { toast } = await import('sonner')
+    vi.mocked(toast.error).mockClear()
+  })
+
+  it('pasa code y violaciones a onRechazoServidor; si lo maneja, no hay toast ni onError', async () => {
+    fetchResilientMock.mockResolvedValueOnce(rechazo422)
+    const onRechazoServidor = vi.fn(() => true)
+    const onError = vi.fn()
+    const { result } = renderHook(() => useCrearPedido({ onRechazoServidor, onError }))
+    let r: unknown
+    await act(async () => { r = await result.current.create(payload) })
+    expect(r).toBeNull()
+    expect(onRechazoServidor).toHaveBeenCalledWith({ statusCode: 422, code: 'PRECIO_BAJO_MINIMO', violaciones, mensaje: rechazo422.error })
+    expect(onError).not.toHaveBeenCalled()
+    const { toast } = await import('sonner')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('si la pantalla no lo maneja (devuelve false), sigue el toast de siempre', async () => {
+    fetchResilientMock.mockResolvedValueOnce(rechazo422)
+    const onError = vi.fn()
+    const { result } = renderHook(() => useCrearPedido({ onRechazoServidor: () => false, onError }))
+    await act(async () => { await result.current.create(payload) })
+    expect(onError).toHaveBeenCalledWith(rechazo422.error)
+    const { toast } = await import('sonner')
+    expect(toast.error).toHaveBeenCalledWith(rechazo422.error)
+  })
+})
