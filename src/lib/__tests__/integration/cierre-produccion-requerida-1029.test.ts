@@ -18,10 +18,11 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn(async ()
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn(async () => {}) }))
 
 import { POST as cerrar } from '@/app/api/cierre/route'
+import { conConteosReporte } from './conteos-reporte-fixture'
 
 const HOY = todayStringBogota()
 const request = (body: unknown) => new NextRequest('http://localhost/api/cierre', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conConteosReporte(body)),
 })
 const payload = (extra: Record<string, unknown> = {}) => ({
   fecha: HOY, baseDia: 50000, salarios: 0, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0,
@@ -56,7 +57,11 @@ describe('#1029 — el cierre exige producción reportada o «Ese día no se pro
     })
     await testPrisma.produccion.create({ data: {
       fecha: startOfDayInBogota(HOY), turno: 'MANANA', trabajadorId: s.id, comSellTotal: 0,
-      items: { create: [{ producto: 'PACA_AGUA', conteoA: 0, conteoB: 0, producido: 0, comSellador: 0 }] },
+      // #1207: con conteo final de agua y hielo (si falta, el cierre responde CONTEO_FINAL_FALTANTE).
+      items: { create: [
+        { producto: 'PACA_AGUA', conteoA: 0, conteoB: 0, producido: 0, comSellador: 0, stockFinFisico: 0 },
+        { producto: 'PACA_HIELO', conteoA: 0, conteoB: 0, producido: 0, comSellador: 0, stockFinFisico: 0 },
+      ] },
     } })
     const res = await cerrar(request(payload({ sinProduccion: false })))
     expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)

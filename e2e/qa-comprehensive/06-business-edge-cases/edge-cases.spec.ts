@@ -2,7 +2,7 @@
  * Tier 6: Business Logic Edge Cases
  * Tests: 20+ (decimal precision, dates, empty, unicode, overpayment, long strings)
  */
-import { test, expect, loginAsAdmin, apiPost, apiGet, expectStatus, uniquePhone, uniqueClientName, todayBogota, yesterdayISO } from '../00-fixtures'
+import { test, expect, loginAsAdmin, apiPost, apiGet, expectStatus, uniquePhone, uniqueClientName, todayBogota, yesterdayISO, CONTEOS_REPORTE_E2E } from '../00-fixtures'
 
 test.describe('Business Edge - Decimal Precision', () => {
   test.beforeEach(async ({ page }) => {
@@ -146,7 +146,7 @@ test.describe('Business Edge - Date & Timezone', () => {
 
   test('EDGE-DATE-03: Cierre with future date rejected', async ({ page }) => {
     const future = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: future,
       baseDia: 100,
     })
@@ -155,7 +155,7 @@ test.describe('Business Edge - Date & Timezone', () => {
   })
 
   test('EDGE-DATE-04: Cierre with very old date', async ({ page }) => {
-    const res = await apiPost(page, '/api/cierre', {
+    const res = await apiPost(page, '/api/cierre', { conteosReporte: CONTEOS_REPORTE_E2E,
       fecha: '2000-01-01',
       baseDia: 100,
     })

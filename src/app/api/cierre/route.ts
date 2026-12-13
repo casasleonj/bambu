@@ -7,6 +7,7 @@ import { CierreCreateSchema } from '@/lib/validators'
 import { EstadoEmbarque, EstadoEntrega, Prisma } from '@prisma/client'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
+import { logger } from '@/lib/logger'
 import { getTodayString } from '@/lib/dates'
 import { startOfDayInBogota, nowInBogota } from '@/lib/date-helpers'
 import { notifyEvent } from '@/lib/notifications/notify-event'
@@ -24,9 +25,11 @@ import { exigirBaseVigente, BaseFaltanteError, BaseCambioError } from '@/lib/bas
 // #740: el inicial del día se recalcula en el cierre y se contrasta con el que declara la pantalla.
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
-import { exigirProduccionReportada, ProduccionFaltanteError } from '@/lib/cierre-produccion-requerida'
+import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
+import { validarConteosReporte, construirReporteJefes, cierreGuardadoDesdeFila, type DatosReporteJefesGuardados } from '@/lib/reporte-jefes'
+import { leerVentasEntregadasDia } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 
 /** #306: hay días anteriores sin cerrar que tuvieron operación (o son demasiados para revisarlos). */
 class HuecoConOperacionError extends Error {
@@ -180,6 +183,8 @@ export async function GET(request: NextRequest) {
           conciliacionComisiones,
           horaCierre: cierreExistente.horaCierre?.toISOString() ?? null,
           netoCaja: Number(cierreExistente.netoCaja || 0),
+          // #1183: el Reporte Jefes sale del mismo corte guardado que el PDF (misma función, sin recalcular).
+          reporteJefes: construirReporteJefes(cierreGuardadoDesdeFila(cierreExistente, fechaStr)),
         },
       })
     }
@@ -223,6 +228,15 @@ export async function POST(request: NextRequest) {
   const parsed = CierreCreateSchema.safeParse(body)
   if (!parsed.success) {
     return apiError(formatZodError(parsed.error), 400)
+  }
+
+  // #1183: sin los tres conteos del Reporte Jefes no se cierra ni se genera el reporte. Vacío nunca es 0.
+  const conteosReporte = validarConteosReporte(parsed.data.conteosReporte)
+  if (!conteosReporte.ok) {
+    return apiError(conteosReporte.mensaje, 400, {
+      code: 'CONTEOS_REPORTE_INVALIDOS',
+      fieldErrors: Object.fromEntries(Object.entries(conteosReporte.campos).map(([k, v]) => [k, [v]])),
+    })
   }
 
   const fechaStr = parsed.data.fecha || getTodayString()
@@ -281,6 +295,9 @@ export async function POST(request: NextRequest) {
         // #1029 HU-03: sin producción reportada ese día y sin «Ese día no se produjo», no se cierra. Se cuenta aquí,
         // dentro del lock: la pantalla pudo ver una producción que alguien borró después.
         await exigirProduccionReportada(tx, { fecha: fechaStr, hoy: getTodayString(), sinProduccion: parsed.data.sinProduccion })
+        // #1207: con producción, la última debe traer el conteo final de agua y de hielo. Si falta, se completa en
+        // Producción; el cierre no guarda 0 en su lugar (pasaría al stock inicial del día siguiente).
+        await exigirConteoFinalReportado(tx, { fecha: fechaStr, hoy: getTodayString() })
 
         // 4. Verify no open embarques
         const embarquesAbiertos = await tx.embarque.count({
@@ -311,10 +328,24 @@ export async function POST(request: NextRequest) {
           totalGastos: gastosTotal, comisiones: comisiones.total, salariosEfectivo,
         })
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
+        // #1183: lo que el Reporte Jefes necesita y el resumen no guarda: los conteos confirmados y las ventas
+        // entregadas del día por precio y canal (misma valoración que el dashboard, #883). Se guarda una vez aquí;
+        // la pantalla y el PDF lo leen después sin recalcular. Un fallo del cálculo deja las ventas «Sin registrar»;
+        // un error de la base aborta la transacción y el cierre falla y se reintenta como cualquier otro.
+        const ventasEntregadas = await leerVentasEntregadasDia(tx, { start: startOfDay, end: nextDay }).catch((err: unknown) => {
+          logger.error({ err, fechaStr }, 'cierre: no se pudieron valorar las ventas para el Reporte Jefes')
+          return null
+        })
+        const datosReporteJefes: DatosReporteJefesGuardados = {
+          version: 1,
+          conteos: conteosReporte.conteos,
+          ventasPorPrecio: ventasEntregadas ? ventasEntregadas.desglose : null,
+          ventasSinPrecio: ventasEntregadas?.sinPrecio ?? 0,
+        }
         const reporteData = {
           ...resumen, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
           baseDia: parsed.data.baseDia, salarios: 0, comisiones: comisiones.total,
-          salariosEfectivo, salariosOtrosMedios: 0,
+          salariosEfectivo, salariosOtrosMedios: 0, datosReporteJefes,
         }
 
         // 8. Create cierre
@@ -426,6 +457,9 @@ export async function POST(request: NextRequest) {
           409,
           { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
         )
+      }
+      if (error instanceof ConteoFinalFaltanteError) {
+        return apiError('Falta el conteo final de la producción de este día. Agrégalo en Producción y vuelve a cerrar.', 422, { code: 'CONTEO_FINAL_FALTANTE' })
       }
       if (error instanceof ProduccionFaltanteError) {
         return apiError('Falta reportar la producción de este día. Regístrala o marca «Ese día no se produjo».', 422, { code: 'PRODUCCION_FALTANTE' })

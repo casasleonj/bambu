@@ -1,6 +1,6 @@
 // @tests F2.2: Concurrent cierre de día — 2 admins intentan cerrar el mismo día
 // Falla si no hay advisory lock, race en getNextNumero para factura, etc.
-import { test, expect, fullLogin, apiPost, apiGet, resetTestDatabase, registrarBaseDia } from '../fixtures'
+import { test, expect, fullLogin, apiPost, apiGet, resetTestDatabase, registrarBaseDia, conConteosReporte } from '../fixtures'
 
 test.describe('Race Condition: Cierre de Día Concurrente', () => {
   test.describe.configure({ mode: 'serial' })
@@ -63,8 +63,8 @@ test.describe('Race Condition: Cierre de Día Concurrente', () => {
 
       // Lanzar dos cierres en paralelo
       const [res1, res2] = await Promise.all([
-        apiPost(page1, '/api/cierre', cierrePayload),
-        apiPost(page2, '/api/cierre', cierrePayload),
+        apiPost(page1, '/api/cierre', conConteosReporte(cierrePayload)),
+        apiPost(page2, '/api/cierre', conConteosReporte(cierrePayload)),
       ])
 
       // Uno debe ser 201, el otro 400 o 409

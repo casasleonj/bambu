@@ -1,6 +1,7 @@
 import type { DesgloseCobros, FiadoDelDia, GastoDelDia, PagoPorConfirmarDetalle } from '@/lib/cierre-desglose-cobros'
 import type { AbonoDelDia, CorreccionDelDia } from '@/lib/cobro-cartera'
 import type { FiadoAlCorteDelDia } from '@/lib/fiado-al-corte-dia'
+import type { ReporteJefes } from '@/lib/reporte-jefes'
 export interface VentaPorOrigen {
   origen: string
   total: number
@@ -166,8 +167,9 @@ export interface CierreData {
     stockIniHielo: number
     prodAgua: number
     prodHielo: number
-    stockFinAgua: number
-    stockFinHielo: number
+    /** #1207: `null` = la última producción del día no trae conteo final («Aún no se cuenta»). */
+    stockFinAgua: number | null
+    stockFinHielo: number | null
     comSelladorAgua: number
     comSelladorHielo: number
     comSelladorBotellon?: number
@@ -233,6 +235,8 @@ export interface CierreData {
 
   // Cierre metadata
   horaCierre?: string | null
+  /** #1183: Reporte Jefes del corte guardado (solo en un día cerrado); mismo modelo que el PDF. */
+  reporteJefes?: ReporteJefes
 
   // Post-cierre transactions
   postCierre?: {

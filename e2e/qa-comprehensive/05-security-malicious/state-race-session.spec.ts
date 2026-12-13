@@ -2,7 +2,7 @@
  * Tier 5: Security - State Machine Attacks & Race Conditions
  * Tests: 12
  */
-import { test, expect, loginAsAdmin, apiPost, apiGet, uniqueId, BASE } from '../00-fixtures'
+import { test, expect, loginAsAdmin, apiPost, apiGet, uniqueId, BASE, conConteosReporte } from '../00-fixtures'
 
 test.describe('Security - State Machine Attacks', () => {
   test.beforeEach(async ({ page }) => {
@@ -118,8 +118,8 @@ test.describe('Security - Race Conditions', () => {
     }
 
     const [r1, r2] = await Promise.all([
-      apiPost(page, '/api/cierre', body),
-      apiPost(page, '/api/cierre', body),
+      apiPost(page, '/api/cierre', conConteosReporte(body)),
+      apiPost(page, '/api/cierre', conConteosReporte(body)),
     ])
 
     // At least one should be 409

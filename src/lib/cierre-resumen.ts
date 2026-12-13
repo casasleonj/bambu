@@ -93,7 +93,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       prisma.produccion.findMany({
         where: { fecha: dateRange },
         include: { items: true, trabajador: { select: { nombre: true } } },
-        orderBy: { createdAt: 'asc' },
+        // #1207: mismo orden que el cierre usa para leer la última producción (desempate por id).
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
       prisma.gasto.aggregate({
         where: { fecha: dateRange },
@@ -328,8 +329,9 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
           stockIniHielo: itemDe(primera, 'PACA_HIELO')?.stockIni ?? 0,
           prodAgua: sumaItems('PACA_AGUA', 'producido'),
           prodHielo: sumaItems('PACA_HIELO', 'producido'),
-          stockFinAgua: itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? 0,
-          stockFinHielo: itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? 0,
+          // #1207: sin conteo final («Aún no se cuenta») queda null, no 0: el cierre pide completarlo en Producción.
+          stockFinAgua: itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? null,
+          stockFinHielo: itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? null,
           // #645: pérdidas del día (filtradas, merma = rotas, consumo interno) por producto
           filtradasAgua: sumaItems('PACA_AGUA', 'filtradas'),
           rotasAgua: sumaItems('PACA_AGUA', 'rotas'),
