@@ -15,6 +15,9 @@ import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-l
  */
 
 import type { CuadrePedido, Pedido, PagoItem, ProductoRetorno, VentaLibre } from './types'
+import type { DeudasRuta } from '@/lib/cobro-entrega'
+import type { RecibidoEnRuta } from '@/lib/cierre-recibido-ruta'
+import { repartirCobroEntrega, type RepartoCobroEntrega } from '@/lib/fiados-cobro'
 
 type EntKey = keyof CuadrePedido['productosEntregados']
 
@@ -155,17 +158,45 @@ export interface ResumenDinero {
   efectivo: number
   /** Cobrado por medios digitales: nace REPORTADO y se verifica después. */
   digitalPorVerificar: number
+  /** #1224: lo que el cliente debía de antes en otros pedidos (0 si no debía o el reparto está apagado). */
+  deudaAntes: number
+  /** #1224: cómo se reparte el cobro nuevo (fiado más antiguo primero). Solo si hay otras deudas y cobro. */
+  reparto: RepartoCobroEntrega | null
+  /** #1224: lo que el repartidor ya recibió en la calle por esta entrega (registrado en su hoja). */
+  recibidoEnRuta: RecibidoEnRuta | null
+  /** #1224: efectivo que debe entregar por este pedido = lo recibido en la calle + lo nuevo del cierre. */
+  efectivoDebeEntregar: number
 }
 
-export function resumenDineroPedido(pedido: Pick<Pedido, 'total' | 'totalPagado'>, pagos: PagoItem[]): ResumenDinero {
+export interface OpcionesDinero {
+  deudas?: DeudasRuta | null
+  recibidoEnRuta?: RecibidoEnRuta | null
+}
+
+const saldoDeuda = (d: { exigible?: number; saldo: number }): number => d.exigible ?? d.saldo
+
+export function resumenDineroPedido(
+  pedido: Pick<Pedido, 'total' | 'totalPagado'>,
+  pagos: PagoItem[],
+  opciones: OpcionesDinero = {},
+): ResumenDinero {
   const valorPedido = Number(pedido.total) || 0
   const yaPagado = Number(pedido.totalPagado) || 0
   const validos = pagos.filter((p) => (p.monto || 0) > 0)
   const cobrarAhora = validos.reduce((s, p) => s + p.monto, 0)
   const efectivo = validos.filter((p) => p.metodo === 'EFECTIVO').reduce((s, p) => s + p.monto, 0)
   const saldoPrevio = Math.max(0, valorPedido - yaPagado)
-  const excede = cobrarAhora > saldoPrevio + 0.01
-  const queda = Math.max(0, saldoPrevio - cobrarAhora)
+  const deudas = opciones.deudas
+  const deudaAntes = deudas
+    ? Math.round([...deudas.anteriores, ...deudas.posteriores].reduce((s, d) => s + saldoDeuda(d) * 100, 0)) / 100
+    : 0
+  // #1224: con otras deudas el servidor reparte el cobro (fiado más antiguo primero) y lo que sobra queda a favor
+  // del cliente: el cobro ya no puede «exceder». A este pedido llega solo su parte.
+  const reparto = deudas && deudaAntes > 0 && cobrarAhora > 0 ? repartirCobroEntrega(deudas, saldoPrevio, cobrarAhora) : null
+  const alPedido = reparto ? reparto.alPedido : cobrarAhora
+  const excede = !reparto && cobrarAhora > saldoPrevio + 0.01
+  const queda = Math.max(0, saldoPrevio - alPedido)
+  const recibidoEnRuta = opciones.recibidoEnRuta && opciones.recibidoEnRuta.total > 0 ? opciones.recibidoEnRuta : null
   return {
     valorPedido,
     yaPagado,
@@ -177,6 +208,10 @@ export function resumenDineroPedido(pedido: Pick<Pedido, 'total' | 'totalPagado'
     excede,
     efectivo,
     digitalPorVerificar: cobrarAhora - efectivo,
+    deudaAntes,
+    reparto,
+    recibidoEnRuta,
+    efectivoDebeEntregar: Math.round((efectivo + (recibidoEnRuta?.efectivo ?? 0)) * 100) / 100,
   }
 }
 

@@ -206,3 +206,41 @@ describe('notaReduccionPendiente (#451: sin cambio de total)', () => {
     expect(notaReduccionPendiente([ped], { p1: cuadre({ decisionPendiente: 'NO_QUIERE_RESTO', productosEntregados: { ...CERO, cPacaAguaEnt: 10 } }) })).toBe('')
   })
 })
+
+describe('resumenDineroPedido con otras deudas y lo recibido en la calle (#1224)', () => {
+  const hoy = mkPedido({ total: 10000, totalPagado: 0 })
+  const deuda = (id: string, numero: number, saldo: number) => ({
+    id, numero, fecha: '2026-12-01T15:00:00.000Z', total: saldo, totalPagado: 0, saldo, factura: null,
+  })
+  const deudas = { anteriores: [deuda('v1', 1001, 10000), deuda('v2', 1002, 6000)], posteriores: [] }
+
+  it('el cobro del cierre paga primero el fiado más antiguo y el pedido de hoy queda fiado (no «excede»)', () => {
+    const r = resumenDineroPedido(hoy, [{ metodo: 'EFECTIVO', monto: 10000 }], { deudas })
+    expect(r.deudaAntes).toBe(16000)
+    expect(r.reparto?.anteriores.map((a) => [a.numero, a.montoAplicado])).toEqual([[1001, 10000]])
+    expect(r.reparto?.alPedido).toBe(0)
+    expect(r).toMatchObject({ queda: 10000, esFiado: true, excede: false, efectivo: 10000 })
+  })
+  it('lo que sobra después de pagar todo queda a favor y no bloquea', () => {
+    const r = resumenDineroPedido(hoy, [{ metodo: 'EFECTIVO', monto: 30000 }], { deudas })
+    expect(r.reparto?.alPedido).toBe(10000)
+    expect(r.reparto?.sobrante).toBe(4000)
+    expect(r).toMatchObject({ queda: 0, pagadoCompleto: true, excede: false })
+  })
+  it('sin cobro nuevo no hay reparto, pero sí se muestra lo que debía de antes', () => {
+    const r = resumenDineroPedido(hoy, [], { deudas })
+    expect(r.reparto).toBeNull()
+    expect(r.deudaAntes).toBe(16000)
+  })
+  it('lo recibido en la calle suma al efectivo que debe entregar el repartidor por este pedido', () => {
+    const recibidoEnRuta = { total: 12000, efectivo: 7000, alPedido: 2000, abonos: [{ pedidoId: 'v1', numero: 1001, monto: 10000 }], saldoFavor: 0 }
+    const r = resumenDineroPedido(hoy, [{ metodo: 'EFECTIVO', monto: 500 }], { recibidoEnRuta })
+    expect(r.recibidoEnRuta).toBe(recibidoEnRuta)
+    expect(r.efectivoDebeEntregar).toBe(7500)
+  })
+  it('si no recibió nada en la calle, no se muestra el aviso', () => {
+    const r = resumenDineroPedido(hoy, [], { recibidoEnRuta: { total: 0, efectivo: 0, alPedido: 0, abonos: [], saldoFavor: 0 } })
+    expect(r.recibidoEnRuta).toBeNull()
+    expect(r.efectivoDebeEntregar).toBe(0)
+  })
+})

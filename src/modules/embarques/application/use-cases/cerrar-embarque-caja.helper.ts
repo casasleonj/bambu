@@ -72,3 +72,6 @@ export function calcularCajaFinal(
     sobranteFaltante: dineroEntregado - cajaCalc.efectivoReal,
   }
 }
+
+/** #1224: ver `cerrar-embarque-cobro.helper`. */
+export { prepararCobroCierre } from './cerrar-embarque-cobro.helper'
