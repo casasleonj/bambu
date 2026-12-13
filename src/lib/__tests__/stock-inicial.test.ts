@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { resolverStockInicial } from '../stock-inicial'
+import { dateRangeForDay, todayInBogota } from '../date-helpers'
 
 type Db = Parameters<typeof resolverStockInicial>[0]
 
@@ -8,7 +9,8 @@ function fakeDb(
   configs: Array<{ clave: string; valor: string }>,
 ): Db {
   return {
-    cierreDia: { findFirst: async () => cierre },
+    // Cierre de hoy: la consulta sin fecha lo toma tal cual (no hay días intermedios sin cierre, #630 F2-C).
+    cierreDia: { findFirst: async () => (cierre ? { fecha: dateRangeForDay(todayInBogota()).gte, ...cierre } : null) },
     config: { findMany: async () => configs },
   } as unknown as Db
 }
