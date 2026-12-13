@@ -4,7 +4,14 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { generateUUID } from '@/lib/uuid'
 import { cantidadesRegaloValidas } from '@/shared/domain/cantidades-regalo'
 import { PRODUCTO_INFO, getProductosForCanal } from '@/lib/prices'
-import { encontrarViolacionesPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
+import type { VioladorPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
+import {
+  evaluarPrecioMinimoFormulario,
+  textoLineaBloqueada,
+  textoLineaHistorica,
+  TEXTO_LINEA_AUTORIZADA,
+  type LineaInicialPrecio,
+} from '@/components/pedido-form-unified/precio-minimo-formulario'
 import { useClienteSearch } from '@/hooks/use-cliente-search'
 import type { NegocioPreseleccionado } from '@/lib/cliente-coincidencia'
 import { PedidoPricingSummary } from '@/components/pedido-form-unified/pedido-pricing-summary'
@@ -30,7 +37,7 @@ import { ProgramarEntrega } from '@/components/pedido-form-unified/programar-ent
 import { resolverProgramacion } from '@/lib/programar-entrega'
 import { estadoEntregaAlCrear } from '@/modules/pedidos/domain/services/entrega-politica.service'
 import { ventaRutaEntregaPosteriorEnabled } from '@/lib/flags'
-import { PedidoItemEditor, type PedidoItemEditorItem } from '@/components/pedido-form-unified/pedido-item-editor'
+import { PedidoItemEditor, type PedidoItemEditorItem, type NotaPrecioMinimo } from '@/components/pedido-form-unified/pedido-item-editor'
 import { PedidoContextPanel, type NuevoClienteForm } from '@/components/pedido-form-unified/pedido-context-panel'
 import { resolveActualizarCliente } from '@/components/pedido-form-unified/resolve-actualizar-cliente'
 import { workspaceReducer, initWorkspace, canCommit, ventaAnonimaConSaldo, EMPTY_DRAFT } from './workspace-reducer'
@@ -124,6 +131,11 @@ export interface PedidosWorkspaceProps {
   /** #1057: ¿puede poner precios a mano? (se lee de la base; el servidor lo vuelve a exigir). */
   puedeModificarPrecios?: boolean
   puedeAutorizarPrecioBajoMinimo?: boolean
+  /**
+   * #1216 (E8): rechazo 422 `PRECIO_BAJO_MINIMO` del último guardado de esta edición. Su mínimo es el
+   * vigente: el aviso queda fijo hasta que el precio llegue a él (igual que el formulario clásico, #1205).
+   */
+  rechazoServidorMinimo?: ReadonlyArray<VioladorPrecioMinimo>
   clientes: Cliente[]
   /** intención inicial — determina el origen del draft. */
   intent?: 'pedido' | 'venta-rapida'
@@ -174,7 +186,7 @@ export interface PedidosWorkspaceProps {
  * "aplicada" del patrón) vive como `useState` local — igual que en el
  * monolito, no es parte del "draft" que se envía.
  */
-export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
+export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, rechazoServidorMinimo, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
   const modoEdicion = Boolean(pedidoInicial)
   const esNuevaDemanda = modo === 'nueva-demanda'
   // Clave de idempotencia del borrador (plan de integridad v1.2 §5.B): nace al
@@ -428,27 +440,64 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     [state.draft.items, state.draft.canal, calc, preciosLocales, tabla],
   )
 
-  // D5 (#1060): precio por debajo del mínimo del tramo. Solo se evalúa cuando el origen del
-  // precio ya es conocido (vista previa o estimación local); el servidor valida igual al guardar.
-  const violacionesMinimo = useMemo(() => {
-    const lineas = state.draft.items
+  // D5 (#1060) / #1216: precio por debajo del mínimo del tramo, con la misma regla que el formulario
+  // clásico (#1205): un precio escrito a mano cuenta como `manual`; al editar solo bloquean las líneas
+  // que cambian (las viejas sin tocar se anotan); el admin autorizado ve una nota y puede guardar; y el
+  // rechazo del servidor (E8) manda. Sin tabla cargada o sin precio no se evalúa (el servidor valida igual).
+  const lineasInicialesMinimo = useMemo<Record<string, LineaInicialPrecio> | undefined>(
+    () => pedidoInicial
+      ? Object.fromEntries(pedidoInicial.items.map((i) => [i.producto, { cantidad: i.cantidad, precioManual: i.precioManual || undefined }]))
+      : undefined,
+    [pedidoInicial],
+  )
+  const evaluacionMinimo = useMemo(() => evaluarPrecioMinimoFormulario({
+    lineas: state.draft.items
       .filter((i) => i.cantidad > 0)
-      .flatMap((i) => {
+      .map((i) => {
         const previewItem = calc?.items.find((c) => c.producto === i.producto)
         const localItem = preciosLocales?.find((c) => c.producto === i.producto)
-        const origen = localItem?.origen ?? previewItem?.precioOrigen
-        const precio = localItem?.precio ?? previewItem?.precioUnitario
-        if (origen === undefined || precio === undefined) return []
-        return [{ codigo: i.producto, cantidad: i.cantidad, precio, origen }]
-      })
-    return encontrarViolacionesPrecioMinimo(lineas, state.draft.canal, tabla, puedeAutorizarPrecioBajoMinimo && puedeModificarPrecios)
-  }, [state.draft.items, state.draft.canal, calc, preciosLocales, tabla, puedeAutorizarPrecioBajoMinimo, puedeModificarPrecios])
-  const textoPrecioBajoMinimo = (() => {
+        return {
+          codigo: i.producto,
+          cantidad: i.cantidad,
+          // El precio escrito manda: es el que se ve en la línea y el que guarda el servidor, aunque la
+          // vista previa todavía no lo haya recalculado.
+          precio: i.precioManual ?? localItem?.precio ?? previewItem?.precioUnitario ?? 0,
+          precioManual: i.precioManual,
+          origenResuelto: localItem?.origen ?? previewItem?.precioOrigen,
+        }
+      }),
+    iniciales: lineasInicialesMinimo,
+    canal: state.draft.canal,
+    tabla,
+    permiteManualValido: puedeAutorizarPrecioBajoMinimo && puedeModificarPrecios,
+    rechazoServidor: rechazoServidorMinimo,
+  }), [state.draft.items, state.draft.canal, calc, preciosLocales, tabla, lineasInicialesMinimo, puedeAutorizarPrecioBajoMinimo, puedeModificarPrecios, rechazoServidorMinimo])
+  const violacionesMinimo = evaluacionMinimo.bloquean
+  const rechazadoPorServidor = violacionesMinimo.some((v) => rechazoServidorMinimo?.some((r) => r.codigo === v.codigo))
+  const { alertasPrecioMinimo, notasPrecioMinimo } = useMemo(() => {
+    const alertas: Record<string, string> = {}
+    const notas: Record<string, NotaPrecioMinimo> = {}
+    const prodIdDe = (codigo: string) => CODIGO_TO_PRODID[codigo]
+    for (const v of evaluacionMinimo.historicas) {
+      const prodId = prodIdDe(v.codigo)
+      if (prodId) notas[prodId] = { tono: 'historica', texto: textoLineaHistorica(v) }
+    }
+    for (const v of evaluacionMinimo.autorizadas) {
+      const prodId = prodIdDe(v.codigo)
+      if (prodId) notas[prodId] = { tono: 'autorizada', texto: TEXTO_LINEA_AUTORIZADA }
+    }
+    for (const v of evaluacionMinimo.bloquean) {
+      const prodId = prodIdDe(v.codigo)
+      if (prodId) alertas[prodId] = textoLineaBloqueada(v)
+    }
+    return { alertasPrecioMinimo: alertas, notasPrecioMinimo: notas }
+  }, [evaluacionMinimo])
+  // Motivo junto al botón (maqueta aprobada 12/12 y 13/12), con el nombre del primer producto.
+  const avisoMinimoBoton = (() => {
     const v = violacionesMinimo[0]
     if (!v) return null
     const nombre = Object.values(PRODUCTO_INFO).find((p) => p.codigo === v.codigo)?.nombre ?? v.codigo
-    const canal = v.canal === 'DOMICILIO' ? 'Domicilio' : 'Punto'
-    return `Precio por debajo del mínimo: ${nombre}. El mínimo para ${canal} es $${v.minimo.toLocaleString('es-CO')} por unidad. Corrige el precio para guardar el pedido.`
+    return `Corrige el precio de ${nombre} para guardar.`
   })()
 
   const handleSelectCliente = (c: Cliente, negocio?: NegocioPreseleccionado | null) => {
@@ -584,8 +633,6 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     && !faltaElegirUbicacion
   const blockedReason = precioDesactualizado
     ? 'Los precios cambiaron. Espera la actualización antes de registrar el pedido.'
-    : textoPrecioBajoMinimo
-    ? textoPrecioBajoMinimo
     : anonimaConSaldoOffline
     ? 'Con saldo pendiente hace falta elegir un cliente. Elige un cliente o cobra el total.'
     : compradorSinResolver
@@ -729,6 +776,23 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
 
   return (
     <div className="space-y-4" data-testid="pedidos-workspace">
+      {/* #1216: aviso arriba del formulario, igual que el formulario clásico (#1180/#1205). */}
+      {violacionesMinimo.length > 0 && (
+        <div role="alert" data-testid="workspace-aviso-precio-minimo" className="flex gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span aria-hidden="true">⚠️</span>
+          {rechazadoPorServidor ? (
+            <span>
+              <strong>No se guardó:</strong>{' '}
+              el servidor rechazó {violacionesMinimo.length === 1 ? '1 precio porque está' : `${violacionesMinimo.length} precios porque están`} por debajo del mínimo vigente. Corrige el precio y vuelve a guardar. Lo que escribiste sigue aquí.
+            </span>
+          ) : (
+            <span>
+              <strong>No se puede guardar:</strong>{' '}
+              {violacionesMinimo.length === 1 ? '1 precio está' : `${violacionesMinimo.length} precios están`} por debajo del mínimo. Corrige el precio para guardar el pedido.
+            </span>
+          )}
+        </div>
+      )}
       {ventaEnRuta && (
         <WorkspaceVentaEnRuta
           repartidores={ventaEnRuta.repartidores}
@@ -914,6 +978,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           puedeAutorizarRegalos={puedeAutorizarRegalos}
           puedeModificarPrecios={puedeModificarPrecios}
           canal={state.draft.canal}
+          alertasPrecioMinimo={alertasPrecioMinimo}
+          notasPrecioMinimo={notasPrecioMinimo}
           onCantidadRegaloChange={(prodId, value) => dispatch({ type: 'SET_ITEM_REGALO',
             producto: PRODUCTO_INFO[prodId].codigo as ProductoCodigo, cantidad: Number(value),
           })}
@@ -949,7 +1015,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         <div className="mt-1 h-4" aria-live="polite">
           {state.previewPending && <p className="text-xs text-gray-400" data-testid="workspace-preview-pending">Calculando…</p>}
         </div>
-        {state.error && (
+        {/* #1216 (E8): el rechazo por precio mínimo ya se explica en el aviso de arriba. */}
+        {state.error && !rechazadoPorServidor && (
           <p className="mt-1 text-xs text-amber-700" data-testid="workspace-error">{state.error.message}</p>
         )}
       </section>
@@ -1065,6 +1132,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         previewPending={state.previewPending}
         canCommit={commitEnabled}
         blockedReason={blockedReason}
+        avisoMinimo={avisoMinimoBoton}
         modoEdicion={modoEdicion}
         sinConexion={sinConexion}
         etiquetaCrear={entregarDespues ? (pagadoCompleto ? 'Registrar venta pagada' : 'Registrar venta') : undefined}

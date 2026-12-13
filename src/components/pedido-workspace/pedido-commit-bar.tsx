@@ -10,6 +10,11 @@ export interface PedidoCommitBarProps {
   canCommit: boolean
   /** si el preview llegó pero el backend no permite crear, el motivo legible. */
   blockedReason: string | null
+  /**
+   * #1216: precio bajo el mínimo. Apaga el botón en cualquier fase (salvo guardando/guardado) y
+   * muestra el motivo en rojo junto al botón, como el formulario clásico.
+   */
+  avisoMinimo?: string | null
   /** modo edición: "Guardar cambios" en vez de "Crear pedido". */
   modoEdicion?: boolean
   /** B-20: sin red el pedido se guarda en este equipo y se envía al reconectar. */
@@ -35,6 +40,7 @@ export function PedidoCommitBar({
   previewPending,
   canCommit,
   blockedReason,
+  avisoMinimo = null,
   modoEdicion = false,
   sinConexion = false,
   etiquetaCrear,
@@ -49,8 +55,13 @@ export function PedidoCommitBar({
   let label: string
   let enabled = false
   let hint: string | null = null
+  let hintMinimo = false
 
-  switch (phase) {
+  if (avisoMinimo && phase !== 'COMMITTING' && phase !== 'COMMITTED') {
+    label = modoEdicion ? 'No se puede guardar' : 'No se puede crear'
+    hint = avisoMinimo
+    hintMinimo = true
+  } else switch (phase) {
     case 'COMMITTING':
       label = modoEdicion || sinConexion ? 'Guardando…' : 'Creando…'
       break
@@ -102,7 +113,15 @@ export function PedidoCommitBar({
           {label}
         </button>
       </div>
-      {hint && <p className="text-right text-xs text-gray-400" data-testid="workspace-commit-hint">{hint}</p>}
+      {hint && (
+        <p
+          role={hintMinimo ? 'alert' : undefined}
+          className={hintMinimo ? 'text-right text-sm font-medium text-red-700' : 'text-right text-xs text-gray-400'}
+          data-testid="workspace-commit-hint"
+        >
+          {hint}
+        </p>
+      )}
     </div>
   )
 }
