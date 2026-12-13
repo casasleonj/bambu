@@ -5,14 +5,16 @@
  *   exigible(pedido, corte) = max(0, entregado(< corte) − (pagos(< corte) − reversiones(< corte)))
  *
  * donde `entregado` se valora al total que tenía el pedido EN el corte (se deshacen las rebajas y correcciones de precio
- * posteriores) y un pedido anulado o cancelado DESPUÉS del corte sí existía en el corte. Un dato que no se puede ubicar en
- * el tiempo no se inventa: el resultado se marca `aproximado` con su motivo.
+ * posteriores) y un pedido anulado o cancelado DESPUÉS del corte sí existía en el corte. Como la anulación deja el total en 0
+ * (#512), ese pedido se valora con el total que tenía justo antes de anularse (#1214). Un dato que no se puede ubicar en
+ * el tiempo o reconstruir no se inventa: el resultado se marca `aproximado` con su motivo.
  */
 
 export type MotivoAproximado =
   | 'SIN_FECHA_DE_ANULACION'
   | 'AJUSTE_DE_CANTIDAD_NO_SOPORTADO'
   | 'ENTREGA_PARCIAL_VALORADA_AL_REGISTRARSE'
+  | 'TOTAL_PREVIO_A_ANULACION_DESCONOCIDO'
 
 export interface CambioDeTotal {
   /** Cuándo se aplicó el cambio (rebaja comercial, corrección de precio). */
@@ -40,6 +42,11 @@ export interface PedidoParaFiadoAlCorte {
   entregadoAt: Date | null
   /** Fecha de anulación o cancelación, si el pedido está anulado o cancelado y se pudo ubicar. */
   anuladoAt: Date | null
+  /**
+   * #1214: total que tenía el pedido justo antes de anularse o cancelarse; la anulación deja `totalCentavos` en 0 (#512).
+   * Solo se usa si el pedido está anulado o cancelado. `null`: no se pudo reconstruir.
+   */
+  totalPrevioAnulacionCentavos?: number | null
   cambiosDeTotal: readonly CambioDeTotal[]
   /** `EntregaExigible`: entregas parciales o por evento (existen desde el 6-nov-2026). */
   hechosDeEntrega: readonly HechoDeEntrega[]
@@ -88,7 +95,13 @@ export function calcularFiadoAlCorte(p: PedidoParaFiadoAlCorte, corte: Date): Fi
   }
   if (p.tieneAjusteDeCantidad) motivos.push('AJUSTE_DE_CANTIDAD_NO_SOPORTADO')
 
-  const total = totalAlCorte(p, corte)
+  // #1214: anulado después del corte. Su total actual es 0 (#512); se parte del total previo a la anulación y desde ahí se
+  // deshacen los cambios posteriores al corte. Sin ese total no se inventa un valor: cuenta 0 y se declara.
+  if (anulado && (p.totalPrevioAnulacionCentavos === undefined || p.totalPrevioAnulacionCentavos === null)) {
+    motivos.push('TOTAL_PREVIO_A_ANULACION_DESCONOCIDO')
+    return vacio(true)
+  }
+  const total = totalAlCorte({ totalCentavos: anulado ? p.totalPrevioAnulacionCentavos ?? 0 : p.totalCentavos, cambiosDeTotal: p.cambiosDeTotal }, corte)
   let entregado = 0
   if (p.hechosDeEntrega.length > 0) {
     entregado = Math.min(total, p.hechosDeEntrega.reduce((s, h) => s + (h.entregadoAt.getTime() < t ? h.valorCentavos : 0), 0))

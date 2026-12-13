@@ -5,13 +5,18 @@ import { testPrisma as db, resetAndSeed, disconnect, getAdminUser } from './setu
 import { leerFiadoAlCorte } from '@/lib/fiado-al-corte-db'
 import { corteFinDelDiaBogota } from '@/lib/fiado-al-corte'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
+import { AnularPedidoUseCase } from '@/modules/pedidos/application/use-cases/AnularPedidoUseCase'
+import { PrismaPedidoRepository } from '@/modules/pedidos/infrastructure/repositories/PrismaPedidoRepository'
+import { PrismaFacturaRepository } from '@/modules/pedidos/infrastructure/repositories/PrismaFacturaRepository'
+import { PrismaNotaCreditoRepository } from '@/modules/pedidos/infrastructure/repositories/PrismaNotaCreditoRepository'
+import { PrismaTransactionManager } from '@/modules/pedidos/infrastructure/transactions/PrismaTransactionManager'
 
 const d = (iso: string): Date => new Date(iso)
 // Corte = fin del 4-nov en Bogotá. Los hechos viven el 4-nov (antes) y del 5 al 10-nov (después).
 const CORTE = corteFinDelDiaBogota('2026-11-04')
 let adminId = ''
 
-async function pedido(o: { total?: number; estado?: string; creado?: string; entregado?: string | null }) {
+async function pedido(o: { total?: number; estado?: string; creado?: string; entregado?: string | null; sinLineas?: boolean }) {
   const c = await db.cliente.create({ data: { nombre: 'Corte 796', telefono: randomUUID() } })
   const total = o.total ?? 23000
   const estado = (o.estado ?? 'ENTREGADO') as never
@@ -20,7 +25,9 @@ async function pedido(o: { total?: number; estado?: string; creado?: string; ent
   const cerrado = ['ANULADO', 'CANCELADO'].includes(o.estado ?? '')
   return db.pedido.create({ data: { clienteId: c.id, canal: 'DOMICILIO', origen: 'PEDIDO', estado, estadoEntrega: estado, estadoPago: cerrado ? 'ANULADO' : 'PENDIENTE',
     total: cerrado ? 0 : total, saldo: cerrado ? 0 : total, totalPagado: 0, fecha: d(o.creado ?? '2026-11-04T14:00:00Z'), createdAt: d(o.creado ?? '2026-11-04T14:00:00Z'),
-    entregadoAt: o.entregado === null ? null : d(o.entregado ?? '2026-11-04T15:00:00Z') } })
+    entregadoAt: o.entregado === null ? null : d(o.entregado ?? '2026-11-04T15:00:00Z'),
+    // Como en producción, el total es la suma de las líneas; la anulación no las toca (#1214).
+    ...(o.sinLineas ? {} : { items: { create: [{ producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: total, subtotal: total }] } }) } })
 }
 const pago = (pedidoId: string, monto: number, cuando: string, ocurrido?: string) =>
   db.pago.create({ data: { pedidoId, metodo: 'EFECTIVO', monto, createdAt: d(cuando), ...(ocurrido ? { ocurridoAt: d(ocurrido) } : {}) } })
@@ -77,13 +84,34 @@ describe('#796 fase 2 · leerFiadoAlCorte con PostgreSQL', () => {
     expect((await fiado(q.id))?.exigibleCentavos).toBe(800_000)
   })
 
-  // #1214: la anulación deja el total en 0 (#512) y totalAlCorte no lo deshace, así que el fiado de un día anterior a la
-  // anulación sale en 0 sin marcarse aproximado. Antes de #715 la prueba pasaba porque el fixture conservaba un total que
-  // producción no permite. Cuando #1214 se corrija esta prueba pasará: quitar `.fails` entonces.
-  it.fails('anulado después del corte existía y era fiado por su total previo a la anulación (#1214)', async () => {
+  // #1214: la anulación deja el total en 0 (#512); el fiado de un día anterior a la anulación se valora con la suma de las
+  // líneas del pedido, que la anulación no toca.
+  it('anulado después del corte existía y era fiado por su total previo a la anulación (#1214)', async () => {
     const despues = await pedido({ estado: 'ANULADO' })
     await db.historial.create({ data: { entidad: 'Pedido', registroId: despues.id, accion: 'UPDATE', datos: JSON.stringify({ estado: 'ANULADO', motivo: 'x', hijosAnulados: 0 }), fecha: d('2026-11-06T15:00:00Z') } })
-    expect(await fiado(despues.id)).toMatchObject({ existia: true, exigibleCentavos: 2_300_000, aproximado: false })
+    expect(await fiado(despues.id)).toMatchObject({ existia: true, totalAlCorteCentavos: 2_300_000, exigibleCentavos: 2_300_000, aproximado: false })
+    // Cancelado después del corte con un abono anterior al corte: lo que faltaba era fiado.
+    const cancelado = await pedido({ estado: 'CANCELADO', total: 28000 })
+    await pago(cancelado.id, 23000, '2026-11-04T16:00:00Z')
+    await db.historial.create({ data: { entidad: 'Pedido', registroId: cancelado.id, accion: 'UPDATE', datos: JSON.stringify({ estado: 'CANCELADO', motivo: 'x' }), fecha: d('2026-11-08T15:00:00Z') } })
+    expect(await fiado(cancelado.id)).toMatchObject({ existia: true, exigibleCentavos: 500_000, aproximado: false })
+  })
+
+  it('anulación real (AnularPedidoUseCase): deja el total en 0 pero el fiado de días anteriores conserva su valor (#1214)', async () => {
+    const p = await pedido({ total: 34500 })
+    await new AnularPedidoUseCase(new PrismaPedidoRepository(), new PrismaFacturaRepository(), new PrismaNotaCreditoRepository(), new PrismaTransactionManager())
+      .execute({ pedidoId: p.id, actorId: adminId })
+    // La ruta de anulación deja esta fila en el historial; la fecha es «ahora», posterior al corte.
+    await db.historial.create({ data: { entidad: 'Pedido', registroId: p.id, accion: 'UPDATE', datos: JSON.stringify({ estado: 'ANULADO' }) } })
+    const anulado = await db.pedido.findUniqueOrThrow({ where: { id: p.id }, select: { total: true, estadoEntrega: true } })
+    expect({ estado: anulado.estadoEntrega, total: Number(anulado.total) }).toEqual({ estado: 'ANULADO', total: 0 })
+    expect(await fiado(p.id)).toMatchObject({ existia: true, exigibleCentavos: 3_450_000, aproximado: false })
+  })
+
+  it('anulado después del corte sin líneas: el total previo no se inventa y se declara aproximado (#1214)', async () => {
+    const p = await pedido({ estado: 'ANULADO', sinLineas: true })
+    await db.historial.create({ data: { entidad: 'Pedido', registroId: p.id, accion: 'UPDATE', datos: JSON.stringify({ estado: 'ANULADO', motivo: 'x' }), fecha: d('2026-11-06T15:00:00Z') } })
+    expect(await fiado(p.id)).toMatchObject({ existia: true, exigibleCentavos: 0, aproximado: true, motivosAproximado: ['TOTAL_PREVIO_A_ANULACION_DESCONOCIDO'] })
   })
 
   it('anulado antes del corte no existía; sin registro de la anulación se declara aproximado', async () => {
