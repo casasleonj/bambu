@@ -266,5 +266,7 @@ export interface CierreData {
     }[]
     /** Anotados tras el cierre, con fecha efectiva anterior. Informativo, nunca efectivo adicional. */
     gastosRetroactivos?: import('@/lib/cierre-gastos-retroactivos').GastoRetroactivoDelCierre[]
+    /** #1222: cobros registrados después del cierre, cada uno una vez (misma regla de la caja). */
+    cobros?: import('@/lib/cobros-post-cierre').CobrosPostCierre
   } | null
 }
