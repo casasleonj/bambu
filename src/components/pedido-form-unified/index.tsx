@@ -14,7 +14,7 @@ import type { NegocioPreseleccionado } from '@/lib/cliente-coincidencia'
 import { resolveActualizarCliente } from './resolve-actualizar-cliente'
 import { PedidoPricingSummary } from './pedido-pricing-summary'
 import { PedidoContextPanel } from './pedido-context-panel'
-import { PedidoItemEditor } from './pedido-item-editor'
+import { PedidoItemEditor, type NotaPrecioMinimo } from './pedido-item-editor'
 import { ProgramarEntrega } from './programar-entrega'
 import { resolverProgramacion } from '@/lib/programar-entrega'
 import { todayStringBogota } from '@/lib/dates'
@@ -24,17 +24,15 @@ import type { FiadoStatus } from '@/modules/pedidos/domain/types'
 import type { Cliente, Tier } from './types'
 import { fetchClienteDetailFresh } from '@/lib/cliente-detail-cache'
 import { tramosDelCanal } from '@/lib/precios-rangos'
+import type { VioladorPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import {
-  encontrarViolacionesPrecioMinimo,
-  type ItemParaMinimo,
-  type OrigenPrecio,
-  type VioladorPrecioMinimo,
-} from '@/modules/pedidos/domain/services/precio-minimo.service'
-
-/** #1180: el origen llega como `string` desde el resolver; solo los valores conocidos entran a la regla de mínimo. */
-function esOrigenPrecio(valor: string | undefined): valor is OrigenPrecio {
-  return valor === 'manual' || valor === 'cliente' || valor === 'volumen' || valor === 'base'
-}
+  evaluarPrecioMinimoFormulario,
+  textoLineaBloqueada,
+  textoLineaHistorica,
+  TEXTO_LINEA_AUTORIZADA,
+  type LineaFormularioPrecio,
+  type LineaInicialPrecio,
+} from './precio-minimo-formulario'
 
 // ==================== TYPES ====================
 
@@ -91,6 +89,11 @@ export interface PedidoFormUnifiedProps {
   onSubmit: (data: PedidoUnifiedData) => void | Promise<boolean>
   onClose?: () => void
   pedidoInicial?: PedidoInicial
+  /**
+   * #1205 (E8): el servidor rechazó el último guardado por precio bajo el mínimo. El formulario
+   * sigue abierto con lo escrito y muestra el mínimo que devolvió el servidor.
+   */
+  rechazoServidorMinimo?: VioladorPrecioMinimo[]
 }
 
 export interface PedidoUnifiedData {
@@ -181,7 +184,7 @@ function mapLegacyCodigoToProdId(legacyCodigo: string): string | undefined {
 
 // ==================== COMPONENTE ====================
 
-export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, onSubmit, pedidoInicial }: PedidoFormUnifiedProps) {
+export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, onSubmit, pedidoInicial, rechazoServidorMinimo }: PedidoFormUnifiedProps) {
   const [canal, setCanal] = useState<'PUNTO' | 'DOMICILIO'>(contexto)
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [regalos, setRegalos] = useState<Record<string, number>>({})
@@ -875,26 +878,45 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
     setSubmitting(false)
   }
 
-  // #1180: precio bajo el mínimo del tramo, misma regla que el Nuevo Pedido V2. El mínimo solo
-  // llega a quien puede ver productos; sin tabla cargada o sin precio no se evalúa (el servidor valida igual).
-  const violacionesMinimo: VioladorPrecioMinimo[] = (() => {
-    if (Object.keys(tablaPrecios).length === 0) return []
-    const lineas: ItemParaMinimo[] = []
-    for (const prodId of productosActuales) {
+  // #1180 / #1205: precio bajo el mínimo del tramo, misma regla que el servidor (ver
+  // `precio-minimo-formulario`). Al editar solo bloquean las líneas que cambian. Sin tabla
+  // cargada o sin precio no se evalúa (el servidor valida igual).
+  const lineasInicialesMinimo: Record<string, LineaInicialPrecio> | undefined = pedidoInicial?.id
+    ? Object.fromEntries(pedidoInicial.items.map((i) => [i.producto, { cantidad: i.cantidad, precioManual: i.precioManual || undefined }]))
+    : undefined
+  const evaluacionMinimo = evaluarPrecioMinimoFormulario({
+    lineas: productosActuales.map((prodId): LineaFormularioPrecio => {
       const codigo = PRODUCTO_INFO[prodId].codigo
-      const cantidad = cantidades[prodId] || 0
-      const precio = getPrecio(codigo)
-      const origen = preciosOrigen[codigo]
-      if (cantidad <= 0 || precio <= 0 || !esOrigenPrecio(origen)) continue
-      lineas.push({ codigo, cantidad, precio, origen })
-    }
-    return encontrarViolacionesPrecioMinimo(lineas, canal, tablaPrecios, puedeAutorizarPrecioBajoMinimo && puedeModificarPrecios)
-  })()
+      return {
+        codigo,
+        cantidad: cantidades[prodId] || 0,
+        precio: getPrecio(codigo),
+        precioManual: preciosManuales[codigo],
+        origenResuelto: preciosOrigen[codigo],
+      }
+    }),
+    iniciales: lineasInicialesMinimo,
+    canal,
+    tabla: tablaPrecios,
+    permiteManualValido: puedeAutorizarPrecioBajoMinimo && puedeModificarPrecios,
+    rechazoServidor: rechazoServidorMinimo,
+  })
+  const violacionesMinimo: VioladorPrecioMinimo[] = evaluacionMinimo.bloquean
+  const rechazadoPorServidor = violacionesMinimo.some((v) => rechazoServidorMinimo?.some((r) => r.codigo === v.codigo))
+  const prodIdDe = (codigo: string) => productosActuales.find(p => PRODUCTO_INFO[p].codigo === codigo)
   const alertasPrecioMinimo: Record<string, string> = {}
   for (const v of violacionesMinimo) {
-    const prodId = productosActuales.find(p => PRODUCTO_INFO[p].codigo === v.codigo)
-    if (!prodId) continue
-    alertasPrecioMinimo[prodId] = `Mínimo para ${v.canal === 'DOMICILIO' ? 'domicilio' : 'punto'}: $${v.minimo.toLocaleString('es-CO')} por unidad. Sube el precio para guardar.`
+    const prodId = prodIdDe(v.codigo)
+    if (prodId) alertasPrecioMinimo[prodId] = textoLineaBloqueada(v)
+  }
+  const notasPrecioMinimo: Record<string, NotaPrecioMinimo> = {}
+  for (const v of evaluacionMinimo.historicas) {
+    const prodId = prodIdDe(v.codigo)
+    if (prodId) notasPrecioMinimo[prodId] = { tono: 'historica', texto: textoLineaHistorica(v) }
+  }
+  for (const v of evaluacionMinimo.autorizadas) {
+    const prodId = prodIdDe(v.codigo)
+    if (prodId) notasPrecioMinimo[prodId] = { tono: 'autorizada', texto: TEXTO_LINEA_AUTORIZADA }
   }
   const primeraViolacion = violacionesMinimo[0]
   const nombrePrimeraViolacion = primeraViolacion
@@ -911,10 +933,17 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
         {violacionesMinimo.length > 0 && (
           <div role="alert" data-testid="aviso-precio-minimo" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 flex gap-2">
             <span aria-hidden="true">⚠️</span>
-            <span>
-              <strong>No se puede guardar:</strong>{' '}
-              {violacionesMinimo.length === 1 ? '1 precio está' : `${violacionesMinimo.length} precios están`} por debajo del mínimo. Corrige el precio para guardar el pedido.
-            </span>
+            {rechazadoPorServidor ? (
+              <span>
+                <strong>No se guardó:</strong>{' '}
+                el servidor rechazó {violacionesMinimo.length === 1 ? '1 precio porque está' : `${violacionesMinimo.length} precios porque están`} por debajo del mínimo vigente. Corrige el precio y vuelve a guardar. Lo que escribiste sigue aquí.
+              </span>
+            ) : (
+              <span>
+                <strong>No se puede guardar:</strong>{' '}
+                {violacionesMinimo.length === 1 ? '1 precio está' : `${violacionesMinimo.length} precios están`} por debajo del mínimo. Corrige el precio para guardar el pedido.
+              </span>
+            )}
           </div>
         )}
         {/* Edición: el canal comercial es histórico e inmutable (ADR-PEDIDO-ORIGEN-CANAL-001).
@@ -1035,6 +1064,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           onPrecioManualChange={setPrecioManual}
           onConfirmarPrecioBajo={(codigo) => setPrecioBajoConfirmado(prev => ({ ...prev, [codigo]: true }))}
           alertasPrecioMinimo={alertasPrecioMinimo}
+          notasPrecioMinimo={notasPrecioMinimo}
         />
 
         {/* #836 F2b: programar entrega (cerrado por defecto) */}

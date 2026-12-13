@@ -34,17 +34,28 @@ function textoConteoFinal(r: ProduccionRegistro): string {
   return `Conteo final${alcance ? ` ${alcance}` : ''}: ${partes}.`
 }
 
-export default function ProduccionClient() {
+/** #1207: la fecha que llega en el enlace solo se usa si es un día que se puede registrar (hoy o la ventana atrasada). */
+export function fechaInicialValida(fechaInicial: string | undefined, hoy: string): string {
+  if (!fechaInicial || !/^\d{4}-\d{2}-\d{2}$/.test(fechaInicial)) return hoy
+  return motivoFechaProduccionInvalida(fechaInicial, hoy) === null ? fechaInicial : hoy
+}
+
+export default function ProduccionClient({ fechaInicial }: { fechaInicial?: string } = {}) {
   const router = useRouter()
   const hoy = todayStringBogota()
-  const [fecha, setFecha] = useState(hoy)
+  const [fecha, setFecha] = useState(() => fechaInicialValida(fechaInicial, hoy))
   const [preview, setPreview] = useState<PreviewData | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorPreview, setErrorPreview] = useState(false)
   const [diaCerradoForm, setDiaCerradoForm] = useState(false)
   const [userRole, setUserRole] = useState<string | null>(null)
   const [selladores, setSelladores] = useState<TrabajadorOption[]>([])
-  const [desde, setDesde] = useState(restarDias(hoy, 6))
+  // #1207: si el enlace trae un día anterior a la semana visible, el historial arranca en ese día para mostrar su producción.
+  const [desde, setDesde] = useState(() => {
+    const semana = restarDias(hoy, 6)
+    const dia = fechaInicialValida(fechaInicial, hoy)
+    return dia < semana ? dia : semana
+  })
   const [hasta, setHasta] = useState(hoy)
   const [filtroSellador, setFiltroSellador] = useState('')
   const [filtroTurno, setFiltroTurno] = useState('')
@@ -265,18 +276,27 @@ export default function ProduccionClient() {
               const formatoAnterior = [agua && agua.conteoA !== agua.conteoB ? `agua A ${agua.conteoA} · B ${agua.conteoB}` : null,
                 hielo && hielo.conteoA !== hielo.conteoB ? `hielo A ${hielo.conteoA} · B ${hielo.conteoB}` : null].filter(Boolean).join(' · ')
               const comision = r.comSellTotal != null ? Number(r.comSellTotal) : null
+              // #630 F4B-2: con quién trabajó y, si la oficina paga a cada uno, cuánto le toca a cada quien.
+              const acomp = r.participantes ?? []
+              const conQuien = acomp.length ? ` · con ${acomp.map((p) => p.trabajador.nombre).join(' y ')}` : ''
+              const oficinaPaga = r.formaPago === 'OFICINA' && acomp.length > 0
+              const partes = acomp.reduce((t, p) => t + Math.round(Number(p.comision) * 100), 0) / 100
               return (
                 <li key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-3" data-testid={`historial-fila-${r.id}`}>
                   <div className="min-w-0 text-sm">
-                    <p className="font-semibold text-gray-800">{diaCorto(r.fecha)} · {TURNO_LABEL[r.turno] ?? r.turno} · {r.trabajador.nombre}</p>
+                    <p className="font-semibold text-gray-800">{diaCorto(r.fecha)} · {TURNO_LABEL[r.turno] ?? r.turno} · {r.trabajador.nombre}<span className="font-normal text-gray-600" data-testid="historial-con">{conQuien}</span></p>
                     <p className="text-gray-700">
                       Agua <b className="text-blue-700">{agua?.producido ?? 0}</b> · Hielo <b className="text-cyan-700">{hielo?.producido ?? 0}</b>
                       {formatoAnterior && <span className="ml-1 text-xs text-gray-500" data-testid="formato-anterior">(formato anterior: {formatoAnterior})</span>}
                     </p>
                     <p className="text-xs text-gray-600">{textoConteoFinal(r)}{r.obs ? ` Observación: ${r.obs}` : ''}</p>
-                    {comision !== null && comision > 0 && (
-                      <p className="text-xs text-purple-700" data-testid="historial-comision">Comisión del sellador: {formatCurrency(comision)}</p>
-                    )}
+                    {comision !== null && comision > 0 && (oficinaPaga ? (
+                      <p className="text-xs text-purple-700" data-testid="historial-comision">
+                        🟣 Oficina paga: {acomp.map((p) => `${p.trabajador.nombre} ${formatCurrency(Number(p.comision))}`).join(' · ')} · {r.trabajador.nombre} {formatCurrency(Math.max(0, comision - partes))}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-purple-700" data-testid="historial-comision">Comisión del sellador: {formatCurrency(comision)}{acomp.length ? ' (él reparte)' : ''}</p>
+                    ))}
                   </div>
                   <div className="text-right text-xs">
                     {cerrado ? (

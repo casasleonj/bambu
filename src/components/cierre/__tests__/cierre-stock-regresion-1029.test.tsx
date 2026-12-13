@@ -1,4 +1,4 @@
-// #1029 F1: pruebas de caracterización (RED esperado hasta F2).
+// #1029 F1: pruebas de caracterización; F2 actualizó a propósito el signo (−) y la consulta sin guardar.
 // No alteran datos, cierres, producción oficial ni UI.
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
@@ -25,7 +25,8 @@ describe('#1029 F1-A: signo y conteo tras producción registrada', () => {
       expect(screen.getByText('Cuadrado')).toBeInTheDocument()
     } else {
       expect(screen.getByText('No cuadra')).toBeInTheDocument()
-      expect(screen.getByText(new RegExp(`Diferencia: ${diferencia > 0 ? '\\+' : ''}${diferencia}`))).toBeInTheDocument()
+      // #1029 F2: signo menos tipográfico (−).
+      expect(screen.getByText(new RegExp(`Diferencia: ${diferencia > 0 ? '\\+' : '−'}${Math.abs(diferencia)}`))).toBeInTheDocument()
     }
   })
 
@@ -33,6 +34,8 @@ describe('#1029 F1-A: signo y conteo tras producción registrada', () => {
     const onFinChange = vi.fn()
     render(<CierreStockBlock {...base} fin={119} onFinChange={onFinChange} />)
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '130' } })
-    expect(onFinChange).toHaveBeenCalledWith(130)
+    // #1029 F2: la consulta no toca el conteo oficial.
+    expect(onFinChange).not.toHaveBeenCalled()
+    expect(screen.getByText('Consulta')).toBeInTheDocument()
   })
 })

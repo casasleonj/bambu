@@ -1,6 +1,7 @@
 import type { DesgloseCobros, FiadoDelDia, GastoDelDia, PagoPorConfirmarDetalle } from '@/lib/cierre-desglose-cobros'
 import type { AbonoDelDia, CorreccionDelDia } from '@/lib/cobro-cartera'
 import type { FiadoAlCorteDelDia } from '@/lib/fiado-al-corte-dia'
+import type { ReporteJefes } from '@/lib/reporte-jefes'
 export interface VentaPorOrigen {
   origen: string
   total: number
@@ -166,8 +167,9 @@ export interface CierreData {
     stockIniHielo: number
     prodAgua: number
     prodHielo: number
-    stockFinAgua: number
-    stockFinHielo: number
+    /** #1207: `null` = la última producción del día no trae conteo final («Aún no se cuenta»). */
+    stockFinAgua: number | null
+    stockFinHielo: number | null
     comSelladorAgua: number
     comSelladorHielo: number
     comSelladorBotellon?: number
@@ -198,7 +200,7 @@ export interface CierreData {
     pagosSinFechaVerificada?: number
     sellador: number
     /** #645: comisión de cada sellador del día con lo pagado y lo pendiente */
-    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[] }[]
+    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[]; equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }[]
     pagadoRepartidores: number
     total: number
     repartidores: ({ trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number } & Partial<import('@/lib/comision-repartidor-calculo').ComisionRepartidor>)[]
@@ -233,6 +235,8 @@ export interface CierreData {
 
   // Cierre metadata
   horaCierre?: string | null
+  /** #1183: Reporte Jefes del corte guardado (solo en un día cerrado); mismo modelo que el PDF. */
+  reporteJefes?: ReporteJefes
 
   // Post-cierre transactions
   postCierre?: {

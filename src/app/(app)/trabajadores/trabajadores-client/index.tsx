@@ -9,6 +9,7 @@ import type { Trabajador, TrabajadorFormData, TrabajadoresClientProps } from './
 import { rolLabels } from './types'
 import { TrabajadorCard } from './trabajador-card'
 import { TrabajadorFormModal } from './trabajador-form-modal'
+import { EquiposProduccion } from './equipos-produccion'
 import { buscarDifuso } from '@/lib/busqueda-fuzzy'
 import { DeudaDetalleDialog } from '@/components/deudas-trabajador/deuda-detalle-dialog'
 import AbonoDeudaDialog from '../[id]/abono-deuda-dialog'
@@ -237,6 +238,9 @@ export default function TrabajadoresClient({ initialTrabajadores, soloLectura = 
           ))
         )}
       </div>
+
+      {/* #630 F4B-2: equipos de producción (solo el administrador los arma). */}
+      {!soloLectura && <EquiposProduccion />}
 
       <TrabajadorFormModal
         open={showModal}

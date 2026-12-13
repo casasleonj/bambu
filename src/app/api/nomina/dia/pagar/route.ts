@@ -12,6 +12,7 @@ import { dayInBogota } from '@/lib/date-helpers'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { nominaQueCubre } from '@/lib/nomina-cobertura'
 import { comisionDiaConEstado, comisionSelladoresDia } from '@/lib/comision-pagada'
+import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
 import { centavosComision, construirEvidenciaComision, evidenciaReparto, evidenciaProduccion } from '@/lib/comision-evidencia'
 
@@ -121,14 +122,16 @@ export async function POST(request: NextRequest) {
       // Para sellado, guardar los items persistidos que originaron la suma de la fila.
       const detalleEvidencia = repartidor
         ? evidenciaReparto(repartidor)
-        : evidenciaProduccion(await tx.produccion.findMany({
-          where: { trabajadorId, fecha: { gte: dia, lt: new Date(dia.getTime() + 86_400_000) } },
+        // #630 F4B-2: la evidencia guarda SU parte de cada registro (sellador: lo que queda; ayudante: lo suyo), con los
+        // mismos ítems guardados como desglose, para que el total del pago cuadre con lo que se le paga a él.
+        : evidenciaProduccion(partesDe(await tx.produccion.findMany({
+          where: { AND: [dondeParticipa(trabajadorId), { fecha: { gte: dia, lt: new Date(dia.getTime() + 86_400_000) } }] },
           orderBy: [{ turno: 'asc' }, { id: 'asc' }],
-          select: { id: true, turno: true, comSellTotal: true, items: {
-            select: { id: true, producto: true, producido: true, comSellador: true },
-            orderBy: { producto: 'asc' },
-          } },
-        }))
+          select: SELECT_PRODUCCION_REPARTO,
+        }), trabajadorId).map((parte) => ({
+          id: parte.produccionId, turno: parte.turno, comSellTotal: parte.totalCentavos / 100,
+          items: parte.items.map((i) => ({ id: i.id, producto: i.producto, producido: i.unidades, comSellador: i.importeCentavos / 100 })),
+        })))
 
       // #569: descuento automático de deudas con plan en días, calculado en el servidor sobre el bruto de ESTE pago.
       await bloquearDeudasTrabajador(tx, trabajadorId)

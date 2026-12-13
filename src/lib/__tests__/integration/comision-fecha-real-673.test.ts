@@ -16,6 +16,7 @@ import { comisionPagadaEnCaja, comisionPagadaOtrosMedios, pagadoComisionDia, lee
 import { PARAMETROS_POR_DEFECTO, REGLAS } from '@/lib/integridad/reglas'
 import { listarDiasPendientes } from '@/lib/cierre-huecos'
 import { startOfDayBogota, todayStringBogota } from '@/lib/dates'
+import { CONTEOS_REPORTE_OK } from './conteos-reporte-fixture'
 
 const hoy = todayStringBogota()
 const dia = (offset: number) => new Date(startOfDayBogota(hoy).getTime() + offset * 86400000)
@@ -173,7 +174,7 @@ describe('#673 — fecha real de desembolso de comisiones', () => {
     const id = await trabajador()
     await registrarBaseDia(fecha(-1), 10000)
     const [pago, cierre] = await Promise.all([pagar(id), cerrar(new NextRequest('http://localhost/api/cierre', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conteosReporte: CONTEOS_REPORTE_OK,
         fecha: fecha(-1), baseDia: 10000, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0,
         stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
       }),
@@ -199,7 +200,7 @@ describe('#673 — fecha real de desembolso de comisiones', () => {
     await db.$executeRawUnsafe('CREATE TRIGGER test_retry_cierre_673 BEFORE INSERT ON "CierreDia" FOR EACH ROW EXECUTE FUNCTION test_retry_cierre_673()')
     try {
       const res = await cerrar(new NextRequest('http://localhost/api/cierre', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conteosReporte: CONTEOS_REPORTE_OK,
           fecha: fecha(-1), baseDia: 10000, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 0,
           stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
         }),

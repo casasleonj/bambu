@@ -38,9 +38,10 @@ describe('#796 · POST /api/pagos/[id]/corregir', () => {
   async function escenario(o: { estadoEntrega?: string; sinFactura?: boolean; conEspejo?: boolean } = {}) {
     const c = await testPrisma.cliente.create({ data: { nombre: 'Cli pago 796', telefono: `3${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, direccion: 'x', activo: true } })
     const estado = (o.estadoEntrega ?? 'ENTREGADO') as never
-    // Un pedido anulado o cancelado tiene totalPagado 0 (su flujo ya emitió la reversión) aunque sus Pago sigan existiendo.
+    // Un pedido anulado o cancelado tiene total, totalPagado y saldo en 0 (#512; su flujo ya emitió la reversión) aunque sus Pago
+    // sigan existiendo. La base lo exige con chk_pedido_saldo_calc (#715).
     const cerrado = ['ANULADO', 'CANCELADO'].includes(o.estadoEntrega ?? '')
-    const pedido = await testPrisma.pedido.create({ data: { clienteId: c.id, canal: 'DOMICILIO', total: 46000, totalPagado: cerrado ? 0 : 35000, saldo: cerrado ? 0 : 11000, estadoEntrega: estado, estado, estadoPago: cerrado ? 'ANULADO' : 'PARCIAL' } })
+    const pedido = await testPrisma.pedido.create({ data: { clienteId: c.id, canal: 'DOMICILIO', total: cerrado ? 0 : 46000, totalPagado: cerrado ? 0 : 35000, saldo: cerrado ? 0 : 11000, estadoEntrega: estado, estado, estadoPago: cerrado ? 'ANULADO' : 'PARCIAL' } })
     const factura = o.sinFactura ? null : await testPrisma.factura.create({ data: { numero: numeroUnico('FAC'), clienteId: c.id, pedidoId: pedido.id, subtotal: 46000, total: 46000, saldo: 11000, montoPagado: 35000, estado: 'PARCIAL' } })
     const efectivo = await testPrisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'EFECTIVO', monto: 20000, confirmacion: 'CONFIRMADO' } })
     const nequi = await testPrisma.pago.create({ data: { pedidoId: pedido.id, metodo: 'NEQUI', monto: 15000, confirmacion: 'REPORTADO' } })

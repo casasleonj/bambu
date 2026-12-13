@@ -223,3 +223,24 @@ describe('PedidoItemEditor · etiqueta del precio de la tabla (#1057)', () => {
     expect(screen.getByTestId('item-precio-tabla-PACA_AGUA')).toHaveTextContent(/^Precio de la tabla$/)
   })
 })
+
+describe('PedidoItemEditor · #1205 notas de precio mínimo', () => {
+  it('muestra la nota gris de una línea vieja y la azul del admin autorizado', () => {
+    const { rerender } = render(<PedidoItemEditor {...baseProps([makeItem({ cantidad: 2 })])}
+      notasPrecioMinimo={{ pacaAgua: { tono: 'historica', texto: 'Precio guardado antes del mínimo ($2.300). Se mantiene mientras no cambies esta línea.' } }} />)
+    const nota = screen.getByTestId('item-nota-minimo-PACA_AGUA')
+    expect(nota).toHaveTextContent('Precio guardado antes del mínimo ($2.300)')
+    expect(nota.className).toContain('bg-gray-100')
+    rerender(<PedidoItemEditor {...baseProps([makeItem({ cantidad: 2 })])}
+      notasPrecioMinimo={{ pacaAgua: { tono: 'autorizada', texto: 'Precio bajo el mínimo autorizado por ti. Queda registrado con tu nombre.' } }} />)
+    expect(screen.getByTestId('item-nota-minimo-PACA_AGUA').className).toContain('bg-blue-50')
+  })
+
+  it('si la línea tiene alerta roja, la nota no se muestra', () => {
+    render(<PedidoItemEditor {...baseProps([makeItem({ cantidad: 2 })])}
+      alertasPrecioMinimo={{ pacaAgua: 'Mínimo para domicilio: $2.300 por unidad. Sube el precio para guardar.' }}
+      notasPrecioMinimo={{ pacaAgua: { tono: 'historica', texto: 'x' } }} />)
+    expect(screen.getByTestId('item-alerta-minimo-PACA_AGUA')).toBeInTheDocument()
+    expect(screen.queryByTestId('item-nota-minimo-PACA_AGUA')).not.toBeInTheDocument()
+  })
+})

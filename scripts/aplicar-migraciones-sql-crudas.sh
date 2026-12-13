@@ -50,7 +50,11 @@ while IFS= read -r linea || [ -n "$linea" ]; do
   nombre="${linea%%#*}"
   nombre="$(echo "$nombre" | tr -d '[:space:]')"
   [ -n "$nombre" ] || continue
-  archivo="$RAIZ/prisma/migrations/$nombre/migration.sql"
+  case "$nombre" in
+    # #715: complemento idempotente bajo scripts/sql-crudas/ (ver el encabezado de cada archivo).
+    scripts/sql-crudas/*.sql) archivo="$RAIZ/$nombre" ;;
+    *) archivo="$RAIZ/prisma/migrations/$nombre/migration.sql" ;;
+  esac
   [ -f "$archivo" ] || { echo "ERROR: falta $archivo" >&2; exit 1; }
   psql_ -f "$archivo" >/dev/null
   total=$((total + 1))

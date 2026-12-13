@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vites
 import type { EstadoEmbarque } from '@prisma/client'
 import { testPrisma, resetAndSeed, disconnect, registrarBaseDia } from './setup'
 import { startOfDayInBogota } from '@/lib/date-helpers'
+import { CONTEOS_REPORTE_OK } from './conteos-reporte-fixture'
 
 const authUser = { id: 'placeholder', role: 'ADMIN' }
 vi.mock('@/lib/auth-check', () => ({
@@ -30,6 +31,7 @@ function postReq(fecha: string) {
     json: async () => {
       await registrarBaseDia(fecha, 50000) // #688: el cierre exige la base de caja de esa fecha
       return {
+      conteosReporte: CONTEOS_REPORTE_OK,
       fecha,
       baseDia: 50000,
       stockIniAgua: 0,

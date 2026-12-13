@@ -3,6 +3,8 @@
 # schema.prisma). UNA sola lista para CI y para desarrollo local (#714).
 #
 # - Un nombre por línea, en el orden en que deben aplicarse. Las líneas con # son comentarios.
+# - Una línea también puede ser un archivo scripts/sql-crudas/*.sql: complemento idempotente para
+#   una migración que no se puede volver a aplicar tal cual o cuyo objeto `db push` impide crear (#715).
 # - Cada migración debe ser idempotente (se puede aplicar dos veces).
 # - Se aplican con scripts/aplicar-migraciones-sql-crudas.sh (CI y local) después de `prisma db push`.
 # - Una migración nueva con CHECK, secuencia, trigger o índice parcial va aquí o en la lista de
@@ -12,6 +14,9 @@
 20260610_add_factura_numero_seq
 20260611_add_abono_embarque_seqs
 20260619_import_fase2_proveedor_compra_seq
+# #715: CHECK de dinero de 20260610_add_check_constraints y 20261101_pedido_saldo_favor_movimiento
+# (Pedido, Pago, Factura, Abono, saldo a favor), igual que producción. Ver el encabezado del archivo.
+scripts/sql-crudas/715-checks-dinero.sql
 # Ledgers del plan maestro: CHECK del ledger físico, secuencias pedido/nota_credito.
 20260817_plan_maestro_ledgers
 # Baja ReceivableEntry_offlineId_key a índice normal (replica el orden de `migrate deploy`).
@@ -34,6 +39,8 @@
 20261111_pago_fecha_correccion
 # #701: search_clientes(text, int); solo la definición final (CREATE OR REPLACE, idempotente).
 20260729210000_fix_search_clientes_phone_negocio
+# #715 (#656): CHECK de EntregaExigible (asignado entre 0 y valorEntregado). Idempotente.
+20261108_entrega_exigible
 # #560: devolución del saldo a favor al cliente (CHECK).
 20261111_devolucion_saldo_favor
 # #673: día real explícito del desembolso de comisión (CHECK de día Bogotá; sin backfill).
@@ -66,3 +73,4 @@
 20261202_fiado_traslado_865_guarda_consumidores
 20261208_descuento_deuda_al_pagar_569
 20261209_abono_deuda_metodo_570
+20261213_equipos_produccion_630

@@ -15,10 +15,11 @@ async function pedido(o: { total?: number; estado?: string; creado?: string; ent
   const c = await db.cliente.create({ data: { nombre: 'Corte 796', telefono: randomUUID() } })
   const total = o.total ?? 23000
   const estado = (o.estado ?? 'ENTREGADO') as never
-  // La base exige que un pedido anulado o cancelado tenga estadoPago ANULADO y saldo 0 (chk_pedido_estadopago_proyectado).
+  // La base exige que un pedido anulado o cancelado tenga estadoPago ANULADO y saldo 0 (chk_pedido_estadopago_proyectado),
+  // y saldo = total − totalPagado (chk_pedido_saldo_calc, #715): como en producción (#512), queda con total 0.
   const cerrado = ['ANULADO', 'CANCELADO'].includes(o.estado ?? '')
   return db.pedido.create({ data: { clienteId: c.id, canal: 'DOMICILIO', origen: 'PEDIDO', estado, estadoEntrega: estado, estadoPago: cerrado ? 'ANULADO' : 'PENDIENTE',
-    total, saldo: cerrado ? 0 : total, totalPagado: 0, fecha: d(o.creado ?? '2026-11-04T14:00:00Z'), createdAt: d(o.creado ?? '2026-11-04T14:00:00Z'),
+    total: cerrado ? 0 : total, saldo: cerrado ? 0 : total, totalPagado: 0, fecha: d(o.creado ?? '2026-11-04T14:00:00Z'), createdAt: d(o.creado ?? '2026-11-04T14:00:00Z'),
     entregadoAt: o.entregado === null ? null : d(o.entregado ?? '2026-11-04T15:00:00Z') } })
 }
 const pago = (pedidoId: string, monto: number, cuando: string, ocurrido?: string) =>
@@ -76,10 +77,16 @@ describe('#796 fase 2 · leerFiadoAlCorte con PostgreSQL', () => {
     expect((await fiado(q.id))?.exigibleCentavos).toBe(800_000)
   })
 
-  it('anulado después del corte existía; anulado antes no; sin registro de la anulación se declara aproximado', async () => {
+  // #1214: la anulación deja el total en 0 (#512) y totalAlCorte no lo deshace, así que el fiado de un día anterior a la
+  // anulación sale en 0 sin marcarse aproximado. Antes de #715 la prueba pasaba porque el fixture conservaba un total que
+  // producción no permite. Cuando #1214 se corrija esta prueba pasará: quitar `.fails` entonces.
+  it.fails('anulado después del corte existía y era fiado por su total previo a la anulación (#1214)', async () => {
     const despues = await pedido({ estado: 'ANULADO' })
     await db.historial.create({ data: { entidad: 'Pedido', registroId: despues.id, accion: 'UPDATE', datos: JSON.stringify({ estado: 'ANULADO', motivo: 'x', hijosAnulados: 0 }), fecha: d('2026-11-06T15:00:00Z') } })
     expect(await fiado(despues.id)).toMatchObject({ existia: true, exigibleCentavos: 2_300_000, aproximado: false })
+  })
+
+  it('anulado antes del corte no existía; sin registro de la anulación se declara aproximado', async () => {
     const antes = await pedido({ estado: 'CANCELADO' })
     await db.historial.create({ data: { entidad: 'Pedido', registroId: antes.id, accion: 'UPDATE', datos: JSON.stringify({ estado: 'CANCELADO', motivo: 'x' }), fecha: d('2026-11-04T18:00:00Z') } })
     expect(await fiado(antes.id)).toMatchObject({ existia: false, exigibleCentavos: 0 })

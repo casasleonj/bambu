@@ -23,6 +23,7 @@ import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { marcarVersionProduccionCierre } from '@/lib/produccion-cierre-version'
 import { coincideProduccionPersistida, huellaCreacionProduccion } from '@/lib/produccion-idempotencia'
+import { EquipoProduccionError, validarEquipoTurno } from '@/lib/equipo-produccion-db'
 
 const MAX_RETRIES = 3
 
@@ -40,7 +41,11 @@ export async function GET(request: NextRequest) {
     const registros = await prisma.produccion.findMany({
       where: filtro.where,
       orderBy: [{ fecha: 'asc' }, { turno: 'asc' }],
-      include: { trabajador: true, items: true },
+      include: {
+        trabajador: true, items: true,
+        // #630 F4B-2: quién acompañó al sellador (para «con Ana y Luis» y para corregir el equipo).
+        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, comision: true, trabajador: { select: { nombre: true } } } },
+      },
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
     const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lte: filtro.where.fecha.lte } }, select: { fecha: true } })
@@ -268,6 +273,11 @@ export async function POST(request: NextRequest) {
             comPacaAgua: Number(trabajador.comPacaAgua), comPacaHielo: Number(trabajador.comPacaHielo), comBotellon: Number(trabajador.comBotellon),
           })
           const comSell = calcComSellador(prodAgua, prodHielo, tarifaAplicada, parsed.data.botellonesLlenados)
+          // #630 F4B-2: equipo del turno. El total de pacas del sellador es el tope; los botellones no se reparten.
+          const equipo = parsed.data.equipo
+            ? await validarEquipoTurno(tx, parsed.data.trabajadorId, parsed.data.equipo, { agua: prodAgua, hielo: prodHielo },
+              { comAgua: comSell.comAgua, comHielo: comSell.comHielo })
+            : null
 
           const embarquesHoy = await tx.embarque.findMany({
             where: {
@@ -312,7 +322,9 @@ export async function POST(request: NextRequest) {
               comRepartTotal: comRepartTotal,
               obs: obsTrim || null,
               conteoFinalAlcance: parsed.data.conteoFinalAlcance ?? null,
+              formaPago: equipo ? equipo.formaPago : null,
               offlineId: parsed.data.offlineId ?? null, // Bloque 5
+              ...(equipo && equipo.filas.length > 0 ? { participantes: { create: equipo.filas } } : {}),
               // Bloque 2: crear 2 ProduccionItem (PACA_AGUA, PACA_HIELO)
               items: {
                 create: [
@@ -351,7 +363,7 @@ export async function POST(request: NextRequest) {
                 ],
               },
             },
-            include: { trabajador: true, items: true },
+            include: { trabajador: true, items: true, participantes: true },
           })
 
           // Auditoría de creación ATÓMICA: si falla Historial, Prisma revierte
@@ -375,6 +387,7 @@ export async function POST(request: NextRequest) {
                 stockFinFisico: i.stockFinFisico,
                 diferencia: i.diferencia,
               })),
+              ...(equipo ? { equipo: { formaPago: equipo.formaPago, participantes: equipo.filas } } : {}),
             },
             usuarioId: userId,
             ip,
@@ -442,6 +455,9 @@ export async function POST(request: NextRequest) {
       }
       if (lastError.message === 'TRABAJADOR_NO_SELLADOR') {
         return apiError('El trabajador seleccionado no tiene rol de SELLADOR', 400)
+      }
+      if (lastError instanceof EquipoProduccionError) {
+        return apiError(lastError.message, 422, { code: lastError.codigo, ...(lastError.datos ? { impacto: lastError.datos } : {}) })
       }
 
       // P2002 = unique constraint
