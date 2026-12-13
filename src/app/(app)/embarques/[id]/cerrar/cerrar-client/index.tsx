@@ -19,7 +19,7 @@ import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cambiosPorProducto, clasificarErrorPreview, conciliar, pedidoEntregable, notaReduccionPendiente, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cambiosPorProducto, clasificarErrorPreview, conciliar, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -514,6 +514,7 @@ export default function CerrarEmbarqueClient() {
       totalDevueltas, totalCambios, totalRotas,
       discrepancias, totalDiscrepancia,
       totalCobrado, totalFiado, totalGastos,
+      totalRecibido: totalRecibidoConRuta(totalCobrado, ruta?.recibido.porMetodo),
       totalEfectivoRecibido, efectivoEsperado, debeEntregar, faltanteSobrante, faltanteEfectivo, generaraDeuda,
       totalEntregadoUnidades,
       pagosPorMetodo,
@@ -1070,7 +1071,7 @@ export default function CerrarEmbarqueClient() {
                 </div>
                 <div className="p-3 bg-blue-50 rounded-lg">
                   <p className="text-xs text-blue-600">Recibido</p>
-                  <p className="text-xl font-bold text-blue-700">{formatCurrency(calculos.totalCobrado)}</p>
+                  <p className="text-xl font-bold text-blue-700" data-testid="ingresos-recibido">{formatCurrency(calculos.totalRecibido)}</p>
                 </div>
                 <div className="p-3 bg-amber-50 rounded-lg">
                   <p className="text-xs text-amber-600">Fiado pendiente</p>
@@ -1359,7 +1360,7 @@ export default function CerrarEmbarqueClient() {
           onClose={() => setShowConfirmModal(false)}
           onConfirm={handleCerrar}
           resumen={{
-            totalCobrado: calculos?.totalCobrado || 0,
+            totalCobrado: calculos?.totalRecibido || 0,
             totalFiado: calculos?.totalFiado || 0,
             totalGastos: calculos?.totalGastos || 0,
             noEntregados: calculos?.noEntregados || 0,

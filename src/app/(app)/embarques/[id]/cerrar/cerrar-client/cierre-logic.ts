@@ -215,6 +215,20 @@ export function resumenDineroPedido(
   }
 }
 
+/**
+ * #1224: el atajo «Cobrar el saldo» solo aparece si no hay otras deudas y la hoja del repartidor no registró
+ * dinero por este pedido: con dinero de la hoja, un clic contaría como nuevo un cobro que ya está en caja.
+ */
+export function puedeCobrarSaldo(dinero: Pick<ResumenDinero, 'deudaAntes' | 'recibidoEnRuta' | 'saldoPrevio' | 'cobrarAhora'>): boolean {
+  return dinero.deudaAntes === 0 && !dinero.recibidoEnRuta && dinero.saldoPrevio - dinero.cobrarAhora > 0.01
+}
+
+/** #1224: lo recibido en el embarque = cobros del cierre + lo que la hoja ya registró (igual que el cuadre de caja). */
+export function totalRecibidoConRuta(totalCobrado: number, porMetodoRuta?: Record<string, number> | null): number {
+  const ruta = Object.values(porMetodoRuta ?? {}).reduce((s, v) => s + Math.round((Number(v) || 0) * 100), 0)
+  return (Math.round(totalCobrado * 100) + ruta) / 100
+}
+
 // ─── Conciliación ────────────────────────────────────────────────────────
 
 export type StockPorProducto = Record<'PACA_AGUA' | 'PACA_HIELO' | 'BOTELLON' | 'BOLSA_AGUA' | 'BOLSA_HIELO', number>

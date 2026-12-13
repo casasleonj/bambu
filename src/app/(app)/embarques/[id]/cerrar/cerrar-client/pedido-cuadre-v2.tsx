@@ -1,6 +1,6 @@
 import type { Pedido, PagoItem, CuadrePedido, EmbarqueAbierto, DecisionPendiente } from './types'
 import { METODOS_PAGO } from './types'
-import { derivarEntrega, entregaCompleta, lineasEntrega, resumenDineroPedido, type LineaEntrega } from './cierre-logic'
+import { derivarEntrega, entregaCompleta, lineasEntrega, puedeCobrarSaldo, resumenDineroPedido, type LineaEntrega } from './cierre-logic'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { formatCurrency } from '@/lib/utils'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
@@ -151,8 +151,8 @@ export function PedidoCuadreV2({
   }
 
   function cobrarSaldo() {
+    if (!puedeCobrarSaldo(dinero)) return
     const restante = dinero.saldoPrevio - dinero.cobrarAhora
-    if (restante <= 0) return
     if (cuadre.pagos.length === 0) {
       onAgregarPago(pedido.id)
       onUpdatePago(pedido.id, 0, 'monto', restante)
@@ -313,7 +313,7 @@ export function PedidoCuadreV2({
               <button type="button" onClick={() => onAgregarPago(pedido.id)} className="min-h-11 text-sm font-medium text-blue-600">
                 + Agregar pago
               </button>
-              {dinero.deudaAntes === 0 && dinero.saldoPrevio - dinero.cobrarAhora > 0.01 && (
+              {puedeCobrarSaldo(dinero) && (
                 <button type="button" onClick={cobrarSaldo} className="min-h-11 text-sm font-medium text-blue-600" data-testid="cobrar-saldo">
                   Cobrar el saldo ({formatCurrency(dinero.saldoPrevio - dinero.cobrarAhora)})
                 </button>

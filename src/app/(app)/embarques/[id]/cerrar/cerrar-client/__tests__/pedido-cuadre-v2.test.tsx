@@ -139,5 +139,16 @@ describe('PedidoCuadreV2', () => {
       expect(screen.getByText('Cobro nuevo en el cierre')).toBeInTheDocument()
       expect(screen.getByText(/Efectivo que debe entregar Juan por este pedido/)).toHaveTextContent('12.000')
     })
+
+    it('sin otras deudas, oculta «Cobrar el saldo» si la hoja ya registró dinero por este pedido (no se cobra dos veces)', () => {
+      const sinDeudas: Extra = { deudas: { anteriores: [], posteriores: [] }, repartidor: 'Juan', embarqueNumero: 45 }
+      const { unmount } = render(<Harness extra={sinDeudas} />)
+      expect(screen.getByTestId('cobrar-saldo')).toBeInTheDocument()
+      unmount()
+      const recibidoEnRuta = { total: 12000, efectivo: 12000, alPedido: 0, abonos: [{ pedidoId: 'v1', numero: 1001, monto: 12000 }], saldoFavor: 0 }
+      render(<Harness extra={{ ...sinDeudas, recibidoEnRuta }} />)
+      expect(screen.getByTestId('cuadre-recibido-ruta')).toBeInTheDocument()
+      expect(screen.queryByTestId('cobrar-saldo')).toBeNull()
+    })
   })
 })

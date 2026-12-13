@@ -10,6 +10,8 @@ import {
   validarVentaLibre,
   totalVentaLibre,
   notaReduccionPendiente,
+  puedeCobrarSaldo,
+  totalRecibidoConRuta,
 } from '../cierre-logic'
 import type { Pedido, CuadrePedido, VentaLibre } from '../types'
 
@@ -242,5 +244,25 @@ describe('resumenDineroPedido con otras deudas y lo recibido en la calle (#1224)
     const r = resumenDineroPedido(hoy, [], { recibidoEnRuta: { total: 0, efectivo: 0, alPedido: 0, abonos: [], saldoFavor: 0 } })
     expect(r.recibidoEnRuta).toBeNull()
     expect(r.efectivoDebeEntregar).toBe(0)
+  })
+})
+
+describe('atajos y totales con lo recibido en la hoja (#1224)', () => {
+  const base = { deudaAntes: 0, recibidoEnRuta: null, saldoPrevio: 8400, cobrarAhora: 0 }
+  const ruta = { total: 8400, efectivo: 8400, alPedido: 0, abonos: [], saldoFavor: 0 }
+
+  it('«Cobrar el saldo» solo sin otras deudas, sin dinero de la hoja y con saldo por cobrar', () => {
+    expect(puedeCobrarSaldo(base)).toBe(true)
+    expect(puedeCobrarSaldo({ ...base, recibidoEnRuta: ruta })).toBe(false)
+    expect(puedeCobrarSaldo({ ...base, deudaAntes: 5600 })).toBe(false)
+    expect(puedeCobrarSaldo({ ...base, cobrarAhora: 8400 })).toBe(false)
+  })
+
+  it('«Recibido» suma lo de la hoja a los cobros del cierre, igual que el cuadre de caja', () => {
+    expect(totalRecibidoConRuta(0, { EFECTIVO: 18400 })).toBe(18400)
+    expect(totalRecibidoConRuta(8400, { EFECTIVO: 5600, NEQUI: 2800 })).toBe(16800)
+    expect(totalRecibidoConRuta(0.1, { EFECTIVO: 0.2 })).toBe(0.3)
+    expect(totalRecibidoConRuta(3000, null)).toBe(3000)
+    expect(totalRecibidoConRuta(3000, undefined)).toBe(3000)
   })
 })
