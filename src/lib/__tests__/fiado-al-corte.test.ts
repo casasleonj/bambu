@@ -53,8 +53,32 @@ describe('#796 fase 2 · fiado al corte (función pura)', () => {
   })
 
   it('anulado DESPUÉS del corte: en el corte existía y era fiado; las reversiones de la anulación no cuentan', () => {
-    const p = pedido({ estadoEntrega: 'ANULADO', anuladoAt: d('2026-11-06T15:00:00Z'), reversiones: [{ fecha: d('2026-11-06T15:00:00Z'), centavos: 2_300_000 }] })
-    expect(calcularFiadoAlCorte(p, CORTE)).toMatchObject({ existia: true, exigibleCentavos: 2_300_000, aproximado: false })
+    // Forma real (#512): la anulación deja el total en 0; el total previo llega aparte (#1214).
+    const p = pedido({ estadoEntrega: 'ANULADO', totalCentavos: 0, totalPrevioAnulacionCentavos: 2_300_000, anuladoAt: d('2026-11-06T15:00:00Z'),
+      reversiones: [{ fecha: d('2026-11-06T15:00:00Z'), centavos: 2_300_000 }] })
+    expect(calcularFiadoAlCorte(p, CORTE)).toMatchObject({ existia: true, totalAlCorteCentavos: 2_300_000, exigibleCentavos: 2_300_000, aproximado: false })
+  })
+
+  it('#1214: anulado DESPUÉS del corte con total 0 y sin total previo: no cuenta 0 en silencio, se declara aproximado', () => {
+    const p = pedido({ estadoEntrega: 'ANULADO', totalCentavos: 0, totalPrevioAnulacionCentavos: null, anuladoAt: d('2026-11-06T15:00:00Z') })
+    expect(calcularFiadoAlCorte(p, CORTE)).toMatchObject({ existia: true, exigibleCentavos: 0, aproximado: true, motivosAproximado: ['TOTAL_PREVIO_A_ANULACION_DESCONOCIDO'] })
+  })
+
+  it('#1214: anulado DESPUÉS del corte con una rebaja entre el corte y la anulación: vale el total del corte', () => {
+    const p = pedido({ estadoEntrega: 'ANULADO', totalCentavos: 0, totalPrevioAnulacionCentavos: 1_840_000, anuladoAt: d('2026-11-08T15:00:00Z'),
+      cambiosDeTotal: [{ fecha: d('2026-11-06T15:00:00Z'), antesCentavos: 2_300_000, despuesCentavos: 1_840_000 }] })
+    expect(calcularFiadoAlCorte(p, CORTE)).toMatchObject({ totalAlCorteCentavos: 2_300_000, exigibleCentavos: 2_300_000 })
+    expect(calcularFiadoAlCorte(p, d('2026-11-07T05:00:00Z'))).toMatchObject({ totalAlCorteCentavos: 1_840_000, exigibleCentavos: 1_840_000 })
+  })
+
+  it('#1214: cancelado DESPUÉS del corte con entrega parcial y abono: cuenta lo entregado menos lo pagado', () => {
+    const p = pedido({ estadoEntrega: 'CANCELADO', totalCentavos: 0, totalPrevioAnulacionCentavos: 2_800_000, anuladoAt: d('2026-11-06T15:00:00Z'), entregadoAt: null,
+      hechosDeEntrega: [{ entregadoAt: d('2026-11-04T16:00:00Z'), valorCentavos: 2_800_000 }], pagos: [{ fecha: d('2026-11-04T16:00:00Z'), centavos: 2_300_000 }] })
+    expect(calcularFiadoAlCorte(p, CORTE)).toMatchObject({ existia: true, entregadoCentavos: 2_800_000, exigibleCentavos: 500_000, aproximado: false })
+  })
+
+  it('#1214: el total previo no se usa si el pedido no está anulado', () => {
+    expect(calcularFiadoAlCorte(pedido({ totalPrevioAnulacionCentavos: 9_999_900 }), CORTE).exigibleCentavos).toBe(2_300_000)
   })
 
   it('anulado ANTES del corte: no existía; sin fecha de anulación: no se inventa y se marca aproximado', () => {
