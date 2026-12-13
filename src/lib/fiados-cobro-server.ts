@@ -63,11 +63,19 @@ export async function prepararCobroEntrega(clienteId: string, pedidoId: string, 
   if (!cobroEntregaFifoActivo() || isConsumidorFinalCanonical(clienteId)) return vacia
   const prep = await prepararCobroFiado(clienteId, db)
   if (!prep) return null
-  const fecha = pedido.fecha.toISOString()
-  const otras = prep.pedidos.filter(p => p.id !== pedidoId)
-  const esAnterior = (p: DeudaFiado) => p.fecha < fecha || (p.fecha === fecha && p.numero < pedido.numero)
-  return { ...vacia, clienteNombre: prep.clienteNombre, activo: true, anteriores: otras.filter(esAnterior), posteriores: otras.filter(p => !esAnterior(p)),
+  return { ...vacia, clienteNombre: prep.clienteNombre, activo: true, ...partirDeudasAlrededor(prep.pedidos, { id: pedidoId, fecha: pedido.fecha, numero: pedido.numero }),
     metodosPorConfirmar: prep.metodosPorConfirmar }
+}
+
+/**
+ * Parte las deudas de un cliente alrededor del pedido que se entrega, en el orden del reparto (fecha, número).
+ * El pedido que se entrega nunca figura en las listas. Lo usan la oficina (#1203) y la hoja del repartidor (#1224).
+ */
+export function partirDeudasAlrededor(deudas: DeudaFiado[], pedido: { id: string; fecha: Date; numero: number }): { anteriores: DeudaFiado[]; posteriores: DeudaFiado[] } {
+  const fecha = pedido.fecha.toISOString()
+  const otras = deudas.filter(p => p.id !== pedido.id)
+  const esAnterior = (p: DeudaFiado) => p.fecha < fecha || (p.fecha === fecha && p.numero < pedido.numero)
+  return { anteriores: otras.filter(esAnterior), posteriores: otras.filter(p => !esAnterior(p)) }
 }
 
 export interface RegistroCobroFiado {

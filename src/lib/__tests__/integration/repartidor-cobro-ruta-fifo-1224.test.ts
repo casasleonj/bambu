@@ -206,6 +206,24 @@ describe('#1224 — cobro en ruta: del fiado más antiguo al más nuevo, sin per
     expect(await pagosDe(hoy.id)).toEqual([])
   })
 
+  it('la hoja lee lo que debía el cliente partido alrededor del pedido de hoy (y nada con los precios ocultos)', async () => {
+    const viejo = await fiadoAnterior(10)
+    const emb = await embarqueEnRuta()
+    const hoy = await pedidoEnRuta(emb.id, 10)
+    const { GET } = await import('@/app/api/pedidos/[id]/entrega/deudas/route')
+    const leer = async () => (await GET(req({}), { params: Promise.resolve({ id: hoy.id }) })).json()
+    const r = await leer()
+    expect(r.success).toBe(true)
+    expect(r.deudas.anteriores.map((d: { id: string }) => d.id)).toEqual([viejo])
+    expect(r.deudas.posteriores).toEqual([])
+    await testPrisma.config.upsert({ where: { clave: 'BLOQUEAR_PRECIOS_REPARTIDOR' }, create: { clave: 'BLOQUEAR_PRECIOS_REPARTIDOR', valor: 'true' }, update: { valor: 'true' } })
+    try {
+      expect((await leer()).deudas).toBeNull()
+    } finally {
+      await testPrisma.config.update({ where: { clave: 'BLOQUEAR_PRECIOS_REPARTIDOR' }, data: { valor: 'false' } })
+    }
+  })
+
   it('con COBRO_RUTA_FIFO=false el dinero va al pedido de hoy como antes', async () => {
     process.env.COBRO_RUTA_FIFO = 'false'
     const viejo = await fiadoAnterior(10)
