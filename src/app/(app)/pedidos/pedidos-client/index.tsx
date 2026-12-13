@@ -9,7 +9,7 @@ import Link from 'next/link'
 import { useShallowSearchParams } from '@/hooks/use-shallow-search-params'
 import dynamic from 'next/dynamic'
 import { useSession } from 'next-auth/react'
-import { canCreatePedidos } from '@/lib/permissions'
+import { canCreatePedidos, canEditPedidos } from '@/lib/permissions'
 import { toast } from 'sonner'
 import { formatCurrency } from '@/lib/utils'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
@@ -281,6 +281,9 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
     setPedidoEditando(null)
     setRechazoMinimoEdicion(null)
   }
+  // #1225: lo mismo al crear. Va atado al formulario abierto (`modalKey`): al abrir otro formulario de
+  // crear, `modalKey` cambia y el rechazo viejo deja de aplicarse sin tener que borrarlo en cada salida.
+  const [rechazoMinimoCreacion, setRechazoMinimoCreacion] = useState<{ modalKey: number; violaciones: VioladorPrecioMinimo[] } | null>(null)
   const [selectedEmbarqueId, setSelectedEmbarqueId] = useState('')
   const tabFromUrl = shallowParams.get('tab')
   const activeTab = tabFromUrl === 'fiados' || tabFromUrl === 'alertas' ? tabFromUrl : 'hoy'
@@ -1029,6 +1032,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   const envioEncoladoRef = useRef(false)
   const { create: crearPedido } = useCrearPedido({
     onSuccess: () => {
+      setRechazoMinimoCreacion(null)
       setShowModal(false)
       setShowVentaRapida(false)
       setPedidoInicial(undefined)
@@ -1055,12 +1059,22 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
         (precargaWorkspace?.cliente.id === payload.clienteId ? precargaWorkspace.cliente.nombre : undefined) ??
         'Cliente'
       setPendingPedidos((prev) => [...prev, buildPendingPedido(localId, payload, clienteNombre)])
+      setRechazoMinimoCreacion(null)
       setShowModal(false)
       setShowVentaRapida(false)
       setPedidoInicial(undefined)
       setPrecargaWorkspace(null)
       setNuevaDemanda(null)
       setPedidoEditando(null)
+    },
+    // #1225: el 422 PRECIO_BAJO_MINIMO al crear se muestra en la línea (aviso «No se guardó», mínimo del
+    // servidor y botón apagado), igual que al editar (#1205/#1216). El formulario sigue abierto con lo escrito.
+    onRechazoServidor: ({ statusCode, code, violaciones }) => {
+      if (statusCode !== 422 || code !== 'PRECIO_BAJO_MINIMO') return false
+      const leidas = leerViolacionesRechazo(violaciones)
+      if (leidas.length === 0) return false
+      setRechazoMinimoCreacion({ modalKey, violaciones: leidas })
+      return true
     },
   })
 
@@ -2389,7 +2403,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
 
       </div>
       {/* Modal Formulario Unificado */}
-      <Modal open={showModal || showVentaRapida} onClose={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null) }} className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[95vh] overflow-hidden flex flex-col">
+      <Modal open={showModal || showVentaRapida} onClose={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null); setRechazoMinimoCreacion(null) }} className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[95vh] overflow-hidden flex flex-col">
         <div className={`p-4 border-b flex justify-between items-center ${showVentaRapida ? 'bg-green-50' : 'bg-blue-50'}`}>
           <div>
             <h2 className={`text-xl font-bold ${showVentaRapida ? 'text-green-800' : 'text-blue-800'}`}>
@@ -2403,7 +2417,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
             )}
           </div>
           <button
-            onClick={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null) }}
+            onClick={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null); setRechazoMinimoCreacion(null) }}
             className="text-gray-500 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100 transition"
             aria-label="Cerrar"
           >
@@ -2416,6 +2430,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
               key={`ws-nd-${nuevaDemanda.pedidoOrigenId}-${modalKey}`}
               puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
               puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
+              rechazoServidorMinimo={rechazoMinimoCreacion?.modalKey === modalKey ? rechazoMinimoCreacion.violaciones : undefined}
               clientes={clientes}
               modo="nueva-demanda"
               pedidoOrigenNumero={nuevaDemanda.numeroOrigen}
@@ -2425,13 +2440,14 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
                 pedidoOrigenId: nuevaDemanda.pedidoOrigenId,
               }}
               onSubmit={handlePedidoSubmit}
-              onCancel={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null) }}
+              onCancel={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null); setRechazoMinimoCreacion(null) }}
             />
           ) : hubMode && !pedidoInicial ? (
             <PedidosWorkspace
               key={`ws-${modalKey}`}
               puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
               puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
+              rechazoServidorMinimo={rechazoMinimoCreacion?.modalKey === modalKey ? rechazoMinimoCreacion.violaciones : undefined}
               clientes={clientes}
               intent={showVentaRapida ? 'venta-rapida' : 'pedido'}
               ventaEnRuta={showVentaRapida && ventaEnRutaActiva ? { repartidores: gestionAdmin.repartidores } : undefined}
@@ -2439,17 +2455,18 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
               clientePrecargado={precargaWorkspace?.cliente}
               offlineIdInicial={correccion?.offlineId}
               onSubmit={handlePedidoSubmit}
-              onCancel={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null) }}
+              onCancel={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null); setRechazoMinimoCreacion(null) }}
             />
           ) : (
             <PedidoFormUnified
               key={`${pedidoInicial?.id || 'new'}-${modalKey}`}
               puedeAutorizarRegalos={userRole === 'ADMIN'} puedeModificarPrecios={puedeModificarPrecios}
               puedeAutorizarPrecioBajoMinimo={userRole === 'ADMIN' && puedeModificarPrecios}
+              rechazoServidorMinimo={rechazoMinimoCreacion?.modalKey === modalKey ? rechazoMinimoCreacion.violaciones : undefined}
               contexto={showVentaRapida ? 'PUNTO' : 'DOMICILIO'}
               clientes={clientes}
               onSubmit={handlePedidoSubmit}
-              onClose={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null) }}
+              onClose={() => { setShowModal(false); setShowVentaRapida(false); setPedidoInicial(undefined); setPrecargaWorkspace(null); setNuevaDemanda(null); setCorreccion(null); setRechazoMinimoCreacion(null) }}
               pedidoInicial={pedidoInicial}
             />
           )}
@@ -2665,6 +2682,11 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
               setPedidoDocumento(null)
               switch (key) {
                 case 'editar':
+                  // #1217: el detalle ya no ofrece Editar a quien el PUT rechaza; esto cubre cualquier otro camino.
+                  if (!canEditPedidos(userRole)) {
+                    toast.info('Solo Administración puede editar pedidos. Avisa a un administrador.')
+                    break
+                  }
                   setPedidoEditando(selectedPedido)
                   setShowDetailModal(false)
                   break
