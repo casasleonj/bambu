@@ -16,7 +16,7 @@ const pagos = [
 // #796: pedido que lee el clasificador (creado y entregado ese día: todo es venta de hoy).
 const pedidoClasificable = {
   id: 'ped-1', fecha: pedido.fecha, estadoEntrega: 'ENTREGADO', total: 1726.0, entregadoAt: pedido.fecha, factura: null, abonos: [],
-  pagos: pagos.map((g) => ({ id: g.id, createdAt: pedido.fecha, monto: g.monto })),
+  pagos: pagos.map((g) => ({ id: g.id, createdAt: pedido.fecha, monto: g.monto, correcciones: [], abonoEspejo: null })),
 }
 const pagoFind = vi.fn()
 const ventas = [{ id: 'venta-sintetica', entregadoAt: pedido.fecha, origen: 'PEDIDO', estadoEntrega: 'ENTREGADO', total: 500, totalPagado: 120, saldo: 380, cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 }]

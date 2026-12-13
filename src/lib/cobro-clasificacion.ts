@@ -79,14 +79,29 @@ function entregasDelPedido(p: PedidoParaClasificar): { entregas: Entrega[]; orig
   return { entregas: [{ id: 'pedido:creacion', entregadoAt: p.fecha, valorEntregado: total, asignado: 0, dia: diaBogota(p.fecha) }], origen: 'CREACION' }
 }
 
+export interface CorreccionDeCobro {
+  /** Clave del cobro corregido (la misma `id` de `CobroDePedido`). */
+  cobroId: string
+  /** Instante de la corrección (`CorreccionAbono.createdAt`). */
+  at: Date
+  /** Monto revertido (> 0). */
+  monto: unknown
+}
+
 /**
  * Clasifica todos los cobros de UN pedido. Los cobros se procesan en orden cronológico y cada uno consume
  * primero las entregas más antiguas que ya habían ocurrido (misma jornada o anterior) al día del cobro.
  * Lo que no cubre ninguna entrega (anticipo, sobrante) se queda como cobro de la jornada, igual que hoy.
+ *
+ * #1029 (hallazgo B): una corrección (`CorreccionAbono`, append-only) es un hecho con su propio instante. Desde
+ * ese instante libera lo que el cobro corregido había cubierto: primero su crédito todavía sin usar, después sus
+ * entregas de la más reciente a la más antigua. El cobro corregido conserva su clasificación (la caja recibe la
+ * reversión como ajuste aparte); un cobro posterior a la corrección vuelve a cubrir lo liberado con el mismo FIFO.
  */
 export function clasificarCobrosDePedido(
   pedido: PedidoParaClasificar,
   cobros: readonly CobroDePedido[],
+  correcciones: readonly CorreccionDeCobro[] = [],
 ): Map<string, ClasificacionCobro> {
   const { entregas, origen } = entregasDelPedido(pedido)
   const aproximado = origen === 'CREACION' && pedido.estadoEntrega === 'ENTREGADO'
@@ -94,7 +109,16 @@ export function clasificarCobrosDePedido(
   const ordenados = [...cobros].sort((a, b) => a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : 1))
   // Anticipo (sobrante de un cobro anterior a la entrega): queda como crédito del pedido y cubre las entregas más
   // antiguas cuando ya ocurrieron, con el mismo FIFO. No cambia cómo se clasificó el dinero al recibirlo (fue de su jornada).
-  let credito = 0
+  // El crédito se lleva por cobro de origen (orden de llegada) para poder revertirlo con exactitud (#1029).
+  const credito: { cobroId: string; centavos: number }[] = []
+  const creditoTotal = (): number => credito.reduce((s, c) => s + c.centavos, 0)
+  // Lo que cada cobro cubrió de cada entrega (centavos), incluido lo cubierto después con su crédito.
+  const consumo = new Map<string, Map<string, number>>()
+  const anotar = (cobroId: string, entregaId: string, c: number): void => {
+    const m = consumo.get(cobroId) ?? new Map<string, number>()
+    m.set(entregaId, (m.get(entregaId) ?? 0) + c)
+    consumo.set(cobroId, m)
+  }
   const aplicar = (elegibles: Entrega[], monto: number): { aplicado: Map<string, number>; sobrante: number } => {
     const { deltas, sobrante } = asignarPagoFIFO(elegibles, monto)
     const aplicado = new Map<string, number>()
@@ -106,16 +130,73 @@ export function clasificarCobrosDePedido(
     }
     return { aplicado, sobrante: aCentavos(sobrante) }
   }
-  for (const cobro of ordenados) {
+  const aplicarCredito = (elegibles: Entrega[]): void => {
+    if (creditoTotal() <= 0) return
+    const { aplicado } = aplicar(elegibles, creditoTotal() / 100)
+    // Lo aplicado se descuenta del crédito más antiguo primero, en el orden de las entregas cubiertas.
+    for (const e of elegibles) {
+      let c = aplicado.get(e.id) ?? 0
+      while (c > 0 && credito.length > 0) {
+        const primero = credito[0]
+        const usa = Math.min(c, primero.centavos)
+        anotar(primero.cobroId, e.id, usa)
+        primero.centavos -= usa
+        c -= usa
+        if (primero.centavos === 0) credito.shift()
+      }
+    }
+  }
+  const procesados = new Set<string>()
+  const revertir = (cobroId: string, monto: number): void => {
+    let resto = monto
+    for (let i = credito.length - 1; i >= 0 && resto > 0; i--) {
+      if (credito[i].cobroId !== cobroId) continue
+      const usa = Math.min(resto, credito[i].centavos)
+      credito[i].centavos -= usa
+      resto -= usa
+      if (credito[i].centavos === 0) credito.splice(i, 1)
+    }
+    const propio = consumo.get(cobroId)
+    if (!propio) return
+    // De la entrega más reciente a la más antigua (inverso del FIFO, desempate por id).
+    const porLiberar = entregas.filter((e) => (propio.get(e.id) ?? 0) > 0)
+      .sort((a, b) => b.entregadoAt.getTime() - a.entregadoAt.getTime() || (a.id < b.id ? 1 : -1))
+    for (const e of porLiberar) {
+      if (resto <= 0) break
+      const usa = Math.min(resto, propio.get(e.id) ?? 0, aCentavos(e.asignado))
+      if (usa <= 0) continue
+      e.asignado = (aCentavos(e.asignado) - usa) / 100
+      propio.set(e.id, (propio.get(e.id) ?? 0) - usa)
+      resto -= usa
+    }
+  }
+  // Una corrección nunca antecede a su cobro: si el dato lo dice, se toma en el instante del cobro.
+  const instanteCobro = new Map(ordenados.map((c) => [c.id, c.at.getTime()]))
+  type Evento = { t: number; orden: number; cobro?: CobroDePedido; correccion?: CorreccionDeCobro }
+  const eventos: Evento[] = [
+    ...ordenados.map((c, i): Evento => ({ t: c.at.getTime(), orden: i, cobro: c })),
+    ...correcciones
+      .filter((k) => instanteCobro.has(k.cobroId) && aCentavos(k.monto) > 0)
+      .map((k, i): Evento => ({ t: Math.max(k.at.getTime(), instanteCobro.get(k.cobroId) ?? 0), orden: ordenados.length + i, correccion: k })),
+  ].sort((a, b) => a.t - b.t || a.orden - b.orden)
+  for (const ev of eventos) {
+    if (ev.correccion) {
+      if (procesados.has(ev.correccion.cobroId)) revertir(ev.correccion.cobroId, aCentavos(ev.correccion.monto))
+      continue
+    }
+    const cobro = ev.cobro
+    if (!cobro) continue
+    procesados.add(cobro.id)
     const diaCobro = diaBogota(cobro.at)
     let ventaDia = 0
     let cartera = 0
     // Restricción temporal: solo entregas ocurridas hasta el instante del cobro (salvo legado aproximado). El FIFO (antigüedad, id) es el existente.
     const elegibles = entregas.filter((e) => origen === 'CREACION' ? e.dia <= diaCobro : e.entregadoAt <= cobro.at)
-    if (credito > 0) credito = aplicar(elegibles, credito / 100).sobrante
+    aplicarCredito(elegibles)
     const { aplicado, sobrante } = aplicar(elegibles, Number(cobro.monto ?? 0))
     for (const e of elegibles) {
       const c = aplicado.get(e.id) ?? 0
+      if (c > 0) anotar(cobro.id, e.id, c)
       const cierre = pedido.cierresPorDia?.get(e.dia)
       const consolidado = origen !== 'CREACION' && cierre !== undefined && Number.isFinite(cierre.getTime()) &&
         diaBogota(cierre) === e.dia && cierre >= e.entregadoAt && cobro.at >= cierre
@@ -128,7 +209,7 @@ export function clasificarCobrosDePedido(
       if (origen === 'CREACION' && diaBogota(pedido.fecha) !== diaCobro) cartera += sobrante
       else {
         ventaDia += sobrante
-        credito += sobrante
+        credito.push({ cobroId: cobro.id, centavos: sobrante })
       }
     }
     resultado.set(cobro.id, { ventaDiaCentavos: ventaDia, carteraCentavos: cartera, origenFecha: origen, aproximado })
