@@ -4,7 +4,7 @@
 // Dos pasos (datos → revisar antes de guardar). El servidor decide las reglas;
 // aquí se guía con mensajes sencillos. Solo en línea: no usa fetchResilient para
 // que una orden de administrador nunca se reenvíe sobre un estado viejo.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Modal } from '@/components/modal'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import {
@@ -26,12 +26,18 @@ import {
   validar,
   DIAS_MAX_ATRAS,
   CLIENTE_ANONIMO,
+  deudaOtrosPedidos,
+  repartoCobro,
+  tieneOtrasDeudas,
   type DatosEntrega,
+  type DeudasCliente,
   type LineaCobro,
   type MetodoCobro,
   type PedidoParaEntrega,
   type Repartidor,
 } from './logica'
+import { cargarDeudasCliente } from './cargar-deudas-cliente'
+import { RepartoCobroEntregaVista } from './reparto-cobro-vista'
 
 interface Props {
   pedido: PedidoParaEntrega
@@ -70,15 +76,31 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
   // borrador nuevo y los reintentos reusan la misma clave.
   const [offlineId] = useState(() => crypto.randomUUID())
 
+  // #1203: otras deudas del cliente; con ellas el dinero paga primero lo más antiguo.
+  const conCliente = pedido.clienteId !== CLIENTE_ANONIMO
+  const [deudas, setDeudas] = useState<DeudasCliente | null>(null)
+  const [estadoDeudas, setEstadoDeudas] = useState<'cargando' | 'listo' | 'error'>(conCliente ? 'cargando' : 'listo')
+  const [lecturaDeudas, setLecturaDeudas] = useState(0)
+  useEffect(() => {
+    if (!conCliente) return
+    let cancelado = false
+    cargarDeudasCliente(pedido.clienteId, pedido.id)
+      .then((d) => { if (!cancelado) { setDeudas(d); setEstadoDeudas('listo') } })
+      .catch(() => { if (!cancelado) setEstadoDeudas('error') })
+    return () => { cancelado = true }
+  }, [conCliente, pedido.clienteId, pedido.id, lecturaDeudas])
+  const leerDeudasDeNuevo = () => { setEstadoDeudas('cargando'); setLecturaDeudas((n) => n + 1) }
+
   const modoParcial = fiadoParcialActivo || promesaExigidaPorServidor
-  const errores = validar(pedido, datos, new Date(), modoParcial)
+  const errores = validar(pedido, datos, new Date(), modoParcial, deudas)
   const esDomicilio = pedido.canal === 'DOMICILIO'
   const pend = pendientes(pedido)
   const regaloResumen = resumenRegalos(pedido, datos)
   const monto = montoNumero(datos)
   const saldo = saldoActual(pedido)
   const entregaCompleta = datos.alcance !== null && completa(pedido, datos)
-  const deudaEntregada = saldoEntregadoTrasEntrega(pedido, datos, modoParcial)
+  const deudaEntregada = saldoEntregadoTrasEntrega(pedido, datos, modoParcial, deudas)
+  const reparto = repartoCobro(pedido, datos, deudas)
   const debe = (deudaEntregada ?? 0) > 0 && pedido.clienteId !== CLIENTE_ANONIMO
   const repartidorFijo = pedido.entregadoPorId ? repartidores.find((r) => r.id === pedido.entregadoPorId) : undefined
   const hoy = hoyBogota()
@@ -100,6 +122,7 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
 
   function revisar() {
     setIntento(true)
+    if (estadoDeudas !== 'listo') return
     if (hayErrores(errores)) return
     setErrorServidor(null)
     setPaso('revisar')
@@ -308,8 +331,18 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
                     + Agregar otro medio
                   </button>
                 )}
-                <p className={AYUDA}>Se debe {pesos(saldo)}. Déjalo vacío si no se recibió nada.</p>
-                {monto > 0 && (
+                <p className={AYUDA}>
+                  Se debe {pesos(saldo)}{tieneOtrasDeudas(deudas) ? ` de este pedido y ${pesos(deudaOtrosPedidos(deudas))} de otros pedidos` : ''}. Déjalo vacío si no se recibió nada.
+                </p>
+                {estadoDeudas === 'cargando' && <p className={AYUDA} data-testid="re-deudas-cargando">Consultando otras deudas del cliente…</p>}
+                {estadoDeudas === 'error' && (
+                  <p role="alert" className="mt-1 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800" data-testid="re-deudas-error">
+                    No se pudieron consultar las otras deudas del cliente, y sin ellas no sabemos a qué pedidos va el dinero.{' '}
+                    <button type="button" onClick={leerDeudasDeNuevo} className="font-semibold underline" data-testid="re-deudas-reintentar">Intentar de nuevo</button>
+                  </p>
+                )}
+                {reparto && <RepartoCobroEntregaVista pedido={pedido} deudas={deudas!} reparto={reparto} monto={monto} />}
+                {monto > 0 && !reparto && (
                   <p
                     className={`mt-1 flex justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${monto > saldo ? 'border-red-300 bg-red-50 text-red-800' : 'border-gray-200 bg-gray-50 text-gray-900'}`}
                     data-testid="re-recibido"
@@ -344,7 +377,10 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
 
             {debe && (
               <section className="rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-900">
-                <b>Quedan debiendo {pesos(deudaEntregada ?? 0)}</b> a {pedido.nombreCliente}.
+                <b>Quedan debiendo {pesos(deudaEntregada ?? 0)}</b>{tieneOtrasDeudas(deudas) ? ' de este pedido' : ''} a {pedido.nombreCliente}.
+                {tieneOtrasDeudas(deudas) && monto <= 0 && (
+                  <p className="mt-1" data-testid="re-ya-debia">Ya debía {pesos(deudaOtrosPedidos(deudas))} de otros pedidos; esos no cambian.</p>
+                )}
                 {!entregaCompleta && <p className={AYUDA}>Solo lo entregado; la mercancía pendiente no se cobra como recibida.</p>}
                 <label htmlFor="re-promesa" className="mt-2 block font-semibold">¿Hasta cuándo promete pagar? *</label>
                 <input id="re-promesa" type="date" className={`${CAMPO} mt-1`} value={datos.promesa} min={hoy} onChange={(e) => set('promesa', e.target.value)} />
@@ -357,7 +393,12 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
               <input id="re-nota" className={CAMPO} maxLength={500} value={datos.nota} onChange={(e) => set('nota', e.target.value)} />
             </section>
 
-            {intento && hayErrores(errores) && (
+            {intento && estadoDeudas !== 'listo' && (
+              <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+                {estadoDeudas === 'cargando' ? 'Espera un momento: estamos consultando las otras deudas del cliente.' : 'Primero hay que consultar las otras deudas del cliente.'}
+              </p>
+            )}
+            {intento && estadoDeudas === 'listo' && hayErrores(errores) && (
               <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">Revisa los campos marcados para continuar.</p>
             )}
             <div className="flex gap-2">
@@ -368,7 +409,7 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
         ) : (
           <>
             <ul className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-900" data-testid="re-resumen">
-              {resumen(pedido, datos, repartidores, nombreProducto, modoParcial).map((f) => <li key={f}>• {f}</li>)}
+              {resumen(pedido, datos, repartidores, nombreProducto, modoParcial, deudas).map((f) => <li key={f}>• {f}</li>)}
             </ul>
             <p className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">
               <b>Esto no se puede deshacer desde aquí.</b> Si algo está mal, vuelve y corrígelo ahora.

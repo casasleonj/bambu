@@ -29,10 +29,20 @@ import { nominaQueCubre } from '@/lib/nomina-cobertura'
 import { todayStringBogota } from '@/lib/dates'
 import { diaBogota, validarFechaHechoOficina } from '@/lib/gestion-admin-fecha'
 import { RegaloPedidoError } from '../services/regalo-pedido.service'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { cobroEntregaFifoActivo } from '@/lib/cobro-entrega-fifo-flag'
+import { aplicarCobroEntregaFifo, type CobroEntregaFifoResultado } from '@/lib/cobro-entrega-fifo'
 import type { RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 
 
 const tieneCobro = (input: EntregarPedidoInput): boolean => (input.pagos ?? []).some((p) => p.monto > 0)
+
+/**
+ * #1203: solo la entrega que registra la oficina, con dinero y sin BONO (el BONO consume saldo a favor por su camino
+ * propio). La entrega del repartidor nunca reparte: su cobro va al pedido y se concilia en la oficina.
+ */
+const cobroRepartible = (input: EntregarPedidoInput): boolean =>
+  Boolean(input.oficina) && cobroEntregaFifoActivo() && tieneCobro(input) && !(input.pagos ?? []).some((p) => p.metodo === 'BONO')
 
 export class EntregarPedidoUseCase {
   constructor(
@@ -61,7 +71,23 @@ export class EntregarPedidoUseCase {
     // lock global de secuencia — solo serializar las transiciones de ESTE
     // pedido (§6 del contrato). El faltante de una entrega parcial vive en el
     // propio pedido.
-    return this.txManager.executeWithLock('PEDIDO', input.pedidoId, async (tx) => {
+    // #1203: si el cobro de la oficina puede pagar otras deudas, el orden de candados es el de «Cobrar fiado»:
+    // CARTERA del cliente primero y luego PEDIDO; así ambos caminos nunca se esperan en sentidos opuestos. El
+    // cliente se lee antes; dentro se comprueba que no cambió (si cambió, el cobro sigue el camino anterior).
+    const clienteFifo = cobroRepartible(input)
+      ? await this.txManager.execute(async (tx) => (await tx.pedido.findUnique({ where: { id: input.pedidoId }, select: { clienteId: true } }))?.clienteId ?? null)
+      : null
+    if (clienteFifo && clienteFifo !== CANONICAL_CONSUMIDOR_FINAL_ID) {
+      return this.txManager.executeWithLock('CARTERA', clienteFifo, async (tx) => {
+        await acquireAdvisoryLockTx(tx, 'PEDIDO', input.pedidoId)
+        return this.entregarBajoCandado(tx, input, clienteFifo)
+      })
+    }
+    return this.txManager.executeWithLock('PEDIDO', input.pedidoId, (tx) => this.entregarBajoCandado(tx, input, null))
+  }
+
+  private async entregarBajoCandado(tx: TransactionClient, input: EntregarPedidoInput, clienteFifo: string | null): Promise<EntregarPedidoResult> {
+    {
       const pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
       if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
       const tieneRegalos = pedido.items.some(i => i.cantRegaloPedido > 0)
@@ -209,9 +235,31 @@ export class EntregarPedidoUseCase {
       const embarqueLiberadoId = input.clienteRetiro ? pedido.embarqueId : embarqueAntesOficina
       if (input.clienteRetiro || oficina) pedido.liberarEmbarque()
 
+      // #1203: con otras deudas, el cobro de la oficina paga primero las más antiguas (mismo reparto que «Cobrar
+      // fiado») y a este pedido solo llega su parte, nunca más que su saldo; lo que sobra queda como saldo a favor.
+      // Sin otras deudas `aplicarCobroEntregaFifo` no escribe nada y devuelve null: el camino de siempre.
+      let pagosPedido = input.pagos ?? []
+      let cobroFifo: CobroEntregaFifoResultado | null = null
+      if (oficina && clienteFifo && pedido.clienteId === clienteFifo && pagosPedido.length > 0) {
+        cobroFifo = await aplicarCobroEntregaFifo(tx, {
+          clienteId: clienteFifo,
+          pedidoId: input.pedidoId,
+          pedidoNumero: pedido.numero,
+          saldoPedidoCentavos: pedido.saldo.cents,
+          pagos: pagosPedido,
+          offlineId: input.offlineId ?? null,
+          extrasPago: {
+            recibidoPorId: oficina.recibioDinero === 'REPARTIDOR' ? (repartidorOficinaId ?? null) : null,
+            ocurridoAt: diaBogota(oficina.fechaEntrega) !== todayStringBogota() ? oficina.fechaEntrega : null,
+          },
+          usuarioId: input.actorId,
+        })
+        if (cobroFifo) pagosPedido = cobroFifo.pagosPedido as typeof pagosPedido
+      }
+
       // Register payments
-      if (input.pagos && input.pagos.length > 0) {
-        for (const p of input.pagos) {
+      if (pagosPedido.length > 0) {
+        for (const p of pagosPedido) {
           pedido.registrarPago(p)
         }
         // ADR-PAGO-REPORTADO-CONFIRMADO-001 §2: una lectura de Config por
@@ -225,7 +273,7 @@ export class EntregarPedidoUseCase {
         // deriva de `pedido.embarqueId`.
         await this.pagoRepo.createMany(
           pedido.id.get(),
-          input.pagos,
+          pagosPedido,
           tx,
           metodosConfirmacion,
           input.embarqueId ?? null,
@@ -317,8 +365,8 @@ export class EntregarPedidoUseCase {
       }
 
       // FASE FINAL (ADR-MONETARIO-001, §12): proyección de auditoría de los pagos.
-      if (input.pagos && input.pagos.length > 0) {
-        const montoPagadoEnEntrega = input.pagos.reduce((sum, p) => sum + p.monto, 0)
+      if (pagosPedido.length > 0) {
+        const montoPagadoEnEntrega = pagosPedido.reduce((sum, p) => sum + p.monto, 0)
         await registrarReceivableEntry(tx, {
           pedidoId: updated.id.get(),
           clienteId: updated.clienteId,
@@ -410,8 +458,10 @@ export class EntregarPedidoUseCase {
         pedido: PedidoDTOMapper.toResumen(updated),
         hijo: undefined,
         ...(embarqueLiberadoId ? { embarqueLiberadoId } : {}),
+        ...(cobroFifo ? { cobroOtrasDeudas: { pagosAplicados: cobroFifo.pagosOtros.map(({ pedidoId, numero, montoAplicado, saldoRestante }) => ({ pedidoId, numero, montoAplicado, saldoRestante })),
+          culminados: cobroFifo.culminados, saldoFavorAcreditado: cobroFifo.saldoFavorAcreditado } } : {}),
       }
-    })
+    }
   }
 
   /**

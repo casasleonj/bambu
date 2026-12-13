@@ -28,7 +28,7 @@ import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
-import { validarConteosReporte, construirReporteJefes, cierreGuardadoDesdeFila, type DatosReporteJefesGuardados } from '@/lib/reporte-jefes'
+import { validarConteosReporte, faltaObjetoConteos, CODIGO_PANTALLA_DESACTUALIZADA, MENSAJE_PANTALLA_DESACTUALIZADA, construirReporteJefes, cierreGuardadoDesdeFila, type DatosReporteJefesGuardados } from '@/lib/reporte-jefes'
 import { leerVentasEntregadasDia } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 
 /** #306: hay días anteriores sin cerrar que tuvieron operación (o son demasiados para revisarlos). */
@@ -228,6 +228,12 @@ export async function POST(request: NextRequest) {
   const parsed = CierreCreateSchema.safeParse(body)
   if (!parsed.success) {
     return apiError(formatZodError(parsed.error), 400)
+  }
+
+  // #1219: sin el objeto de conteos la petición viene de una pantalla anterior a #1183 (no tiene los campos).
+  // Se pide recargar; no se cierra. Una petición con el objeto incompleto sigue la validación de abajo.
+  if (faltaObjetoConteos(parsed.data.conteosReporte)) {
+    return apiError(MENSAJE_PANTALLA_DESACTUALIZADA, 400, { code: CODIGO_PANTALLA_DESACTUALIZADA })
   }
 
   // #1183: sin los tres conteos del Reporte Jefes no se cierra ni se genera el reporte. Vacío nunca es 0.
