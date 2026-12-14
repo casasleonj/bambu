@@ -8,7 +8,7 @@ import { DENOMINACIONES } from '@/components/arqueo-caja'
 import type { CierreData } from '../cierre-client/types'
 import { FechasPagosComision } from '../cierre-client/fechas-pagos-comision'
 import { getTodayString } from '@/lib/dates'
-import { descripcionCobro, etiquetaMetodoCobro, horaCobro, quienRecibio } from '@/components/cierre/cobros-post-cierre'
+import { descripcionCobro, estadoEntregaCobro, etiquetaMetodoCobro, horaCobro, idCobroFila, quienRecibio } from '@/components/cierre/cobros-post-cierre'
 
 const ORIGEN_LABELS: Record<string, string> = {
   PEDIDO: 'Pedido',
@@ -273,21 +273,30 @@ function ReporteContent() {
           {(data.postCierre.cobros?.filas.length ?? 0) > 0 && (
             <table className="w-full text-sm mb-3" data-testid="reporte-cobros-post-cierre">
               <thead>
-                <tr className="border-b border-amber-300"><th className="text-left py-1">Hora</th><th className="text-left py-1">Qué fue</th><th className="text-right py-1">Monto</th><th className="text-left py-1 pl-2">Lo recibió</th></tr>
+                <tr className="border-b border-amber-300"><th className="text-left py-1">Hora</th><th className="text-left py-1">Qué fue</th><th className="text-right py-1">Monto</th><th className="text-left py-1 pl-2">Lo tiene</th><th className="text-left py-1 pl-2">Entrega</th></tr>
               </thead>
               <tbody>
                 {data.postCierre.cobros!.filas.map(c => (
-                  <tr key={c.pagoId ?? c.abonoId}>
+                  <tr key={idCobroFila(c)}>
                     <td className="py-1">{horaCobro(c.registradoAt)}</td>
                     <td className="py-1">{descripcionCobro(c)}</td>
                     <td className="text-right">{formatMoney(c.monto)} {etiquetaMetodoCobro(c.metodo).toLowerCase()}</td>
                     <td className="py-1 pl-2">{quienRecibio(c)}</td>
+                    <td className="py-1 pl-2">{estadoEntregaCobro(c).texto}</td>
                   </tr>
                 ))}
                 <tr className="border-t border-amber-300 font-bold">
                   <td className="py-1" colSpan={2}>Efectivo después del cierre</td>
                   <td className="text-right">{formatMoney(data.postCierre.cobros!.totales.efectivo)}</td>
-                  <td className="py-1 pl-2 font-normal">Digital {formatMoney(data.postCierre.cobros!.totales.digital)}</td>
+                  <td className="py-1 pl-2 font-normal" colSpan={2}>Digital {formatMoney(data.postCierre.cobros!.totales.digital)}</td>
+                </tr>
+                <tr className="font-bold" data-testid="reporte-entrega-totales">
+                  <td className="py-1" colSpan={5}>
+                    Entregado {formatMoney(data.postCierre.cobros!.totales.entregado)} · Por entregar {formatMoney(data.postCierre.cobros!.totales.porEntregar)}
+                    {data.postCierre.cobros!.totales.porEntregarPorResponsable.length > 0 && (
+                      <span className="font-normal"> ({data.postCierre.cobros!.totales.porEntregarPorResponsable.map(r => `${r.responsable} ${formatMoney(r.total)}`).join(', ')})</span>
+                    )}
+                  </td>
                 </tr>
               </tbody>
             </table>
