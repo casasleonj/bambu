@@ -3,7 +3,7 @@
 // tienen prioridad de entrega, justo después de los «ya toca» por hora prometida.
 import { describe, it, expect } from 'vitest'
 import { ordenarPrioridadPedidos } from '../pedidos-prioridad-921'
-import { prioridadHabitualBarrio } from '../barrios/prioridad-gestion-barrio'
+import { prioridadHabitualBarrio, claveGestionBarrio } from '../barrios/prioridad-gestion-barrio'
 
 const ahora = new Date('2026-11-20T14:30:00Z') // 09:30 Bogotá
 function p(id: string, created: string, opts: { pago?: number; hora?: string | null; fecha?: string; origen?: string; entregado?: number } = {}) {
@@ -74,5 +74,54 @@ describe('#1238 habituales primero dentro del barrio', () => {
     expect(prioridadHabitualBarrio({ ...entregado, origen: 'RECURRENTE' }, ahora)).toBe(1)
     expect(prioridadHabitualBarrio({ ...base, estadoEntrega: 'ANULADO', origen: 'RECURRENTE' }, ahora)).toBe(1)
     expect(prioridadHabitualBarrio({ ...base, fechaEntrega: new Date('2026-11-22T13:00:00Z'), origen: 'RECURRENTE' }, ahora)).toBe(1)
+  })
+})
+
+// QA en navegador de Ernei (14-dic-2026, .qa/pr-1239.md paso 6): en la vista por
+// barrio el «ya toca» quedaba último. Ernei: «Sí, también por barrio».
+describe('#1238 «ya toca» primero también dentro del barrio', () => {
+  const ahoraQA = new Date('2026-12-14T12:00:00Z') // 07:00 Bogotá
+  function b(id: string, created: string, opts: { hora?: string; origen?: string; fecha?: string; entregado?: boolean } = {}) {
+    return {
+      id, createdAt: new Date(created), saldo: 2000,
+      estadoEntrega: opts.entregado ? 'ENTREGADO' : 'PENDIENTE',
+      fechaEntrega: new Date(opts.fecha ?? '2026-12-14T00:00:00-05:00'),
+      entregaNoAntesDe: opts.hora ?? null,
+      origen: opts.origen ?? 'PEDIDO',
+      items: [{ cantPedido: 10, cantEntrega: opts.entregado ? 10 : 0, cantRegaloPedido: 0, cantRegaloEntrega: 0 }],
+    }
+  }
+  const orden = (xs: ReturnType<typeof b>[]) => [...xs]
+    .map(x => ({ x, k: claveGestionBarrio(x, ahoraQA) }))
+    .sort((a, c) => a.k.nivel - c.k.nivel || a.k.prioridad - c.k.prioridad ||
+      a.x.createdAt.getTime() - c.x.createdAt.getTime() || a.x.id.localeCompare(c.x.id))
+    .map(({ x }) => x.id)
+
+  it('caso del QA: ya toca, luego habituales, luego normales (aunque los normales sean más viejos)', () => {
+    expect(orden([
+      b('normal-1', '2026-12-14T09:00:00Z'),
+      b('normal-2', '2026-12-14T10:00:00Z'),
+      b('habitual-1', '2026-12-14T11:00:00Z', { origen: 'RECURRENTE' }),
+      b('habitual-2', '2026-12-14T11:01:00Z', { origen: 'RECURRENTE' }),
+      b('ya-toca', '2026-12-14T11:30:00Z', { hora: '07:30' }),
+    ])).toEqual(['ya-toca', 'habitual-1', 'habitual-2', 'normal-1', 'normal-2'])
+  })
+
+  it('un «ya toca» cuya fecha guardada lleva hora posterior a ahora no cae a «futuro»', () => {
+    expect(claveGestionBarrio(b('x', '2026-12-14T11:00:00Z', { hora: '07:40', fecha: '2026-12-14T07:40:00-05:00' }), ahoraQA))
+      .toEqual({ nivel: 0, prioridad: 0 })
+  })
+
+  it('con hora lejana o de otro día no se adelanta; entregado no cuenta como ya toca', () => {
+    expect(claveGestionBarrio(b('tarde', '2026-12-14T11:00:00Z', { hora: '15:00' }), ahoraQA)).toEqual({ nivel: 0, prioridad: 2 })
+    expect(claveGestionBarrio(b('manana', '2026-12-14T11:00:00Z', { hora: '07:30', fecha: '2026-12-15T00:00:00-05:00' }), ahoraQA))
+      .toEqual({ nivel: 1, prioridad: 2 })
+    expect(claveGestionBarrio(b('ent', '2026-12-14T11:00:00Z', { hora: '07:30', entregado: true }), ahoraQA))
+      .toEqual({ nivel: 2, prioridad: 2 })
+  })
+
+  it('sin hora acordada el orden de #859 y el desempate del habitual no cambian', () => {
+    expect(claveGestionBarrio(b('h', '2026-12-14T11:00:00Z', { origen: 'RECURRENTE' }), ahoraQA)).toEqual({ nivel: 0, prioridad: 1 })
+    expect(claveGestionBarrio(b('n', '2026-12-14T11:00:00Z'), ahoraQA)).toEqual({ nivel: 0, prioridad: 2 })
   })
 })
