@@ -107,6 +107,16 @@ export function primeraEntregaMinima(ahora: Date = new Date()): string {
   return ajustarPrimeraEntrega(sumarDias(fechaBogota(ahora), 1)).fecha
 }
 
+/**
+ * #1236 (QA en navegador del 14-dic-2026): la primera entrega va desde mañana.
+ * El atributo `min` del selector no basta (se puede teclear otra fecha), así
+ * que guardar también lo exige. Domingo de mañana vale porque pasa al lunes.
+ */
+export function primeraEntregaPermitida(iso: string, ahora: Date = new Date()): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false
+  return ajustarPrimeraEntrega(iso).fecha >= primeraEntregaMinima(ahora)
+}
+
 const conTexto = (v: unknown) => typeof v === 'string' && v.trim().length > 0
 const conCoords = (c: { lat?: unknown; lng?: unknown }) =>
   c.lat != null && c.lng != null && Number(c.lat) !== 0 && Number(c.lng) !== 0

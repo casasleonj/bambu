@@ -24,6 +24,7 @@ import {
   opcionesDestino,
   payloadHabitual,
   primeraEntregaMinima,
+  primeraEntregaPermitida,
   totalUnidades,
   type CanalHabitual,
   type OpcionDestino,
@@ -103,9 +104,10 @@ export function NuevoHabitual({
   const cadaNDias = frecuencia === 'otro' ? Number.parseInt(otroDias, 10) : Number(frecuencia)
   const cadaNDiasValido = Number.isInteger(cadaNDias) && cadaNDias >= 1 && cadaNDias <= 365
   const ajuste = primeraEntrega ? ajustarPrimeraEntrega(primeraEntrega) : null
+  const fechaAntesDeMinima = !!primeraEntrega && !primeraEntregaPermitida(primeraEntrega)
   const guardando = estado.tipo === 'guardando'
   const puedeGuardar =
-    !!destino && !existente && total >= MINIMO_UNIDADES && cadaNDiasValido && !!ajuste && online && !guardando
+    !!destino && !existente && total >= MINIMO_UNIDADES && cadaNDiasValido && !!ajuste && !fechaAntesDeMinima && online && !guardando
 
   async function guardar() {
     if (!destino || !ajuste || !puedeGuardar) return
@@ -313,7 +315,12 @@ export function NuevoHabitual({
                     className={inputBase}
                   />
                 </label>
-                {ajuste?.eraDomingo && (
+                {fechaAntesDeMinima && (
+                  <p className="mt-2 text-sm text-red-700">
+                    La primera entrega es desde mañana, {fechaLarga(minima)}.
+                  </p>
+                )}
+                {!fechaAntesDeMinima && ajuste?.eraDomingo && (
                   <p className="mt-2 text-sm text-amber-800">
                     El {fechaCorta(primeraEntrega)} es domingo. La primera entrega queda para el {fechaLarga(ajuste.fecha)}.
                   </p>
