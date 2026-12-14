@@ -141,10 +141,10 @@ export function EntregaEncargadoDialog({ fecha, responsable, cobros, onClose, on
       </select>
       {error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-800">{error}</p>}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={onClose} disabled={guardando}>Cancelar</button>
+        <button type="button" className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm" onClick={onClose} disabled={guardando}>Cancelar</button>
         <button
           type="button"
-          className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          className="min-h-11 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           onClick={guardar}
           disabled={!puedeGuardar}
           data-testid="entrega-confirmar"
@@ -178,7 +178,7 @@ export function PorEntregarPorPersona({ fecha, cobros, onEntregado }: {
             </span>
             <button
               type="button"
-              className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white"
+              className="min-h-11 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white"
               onClick={() => setAbierto(g.responsableClave)}
               data-testid={`entregar-${g.responsableClave}`}
             >

@@ -271,7 +271,8 @@ function ReporteContent() {
           </p>
 
           {(data.postCierre.cobros?.filas.length ?? 0) > 0 && (
-            <table className="w-full text-sm mb-3" data-testid="reporte-cobros-post-cierre">
+            <div className="mb-3 overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-sm" data-testid="reporte-cobros-post-cierre">
               <thead>
                 <tr className="border-b border-amber-300"><th className="text-left py-1">Hora</th><th className="text-left py-1">Qué fue</th><th className="text-right py-1">Monto</th><th className="text-left py-1 pl-2">Lo tiene</th><th className="text-left py-1 pl-2">Entrega</th></tr>
               </thead>
@@ -300,6 +301,7 @@ function ReporteContent() {
                 </tr>
               </tbody>
             </table>
+            </div>
           )}
 
           {data.postCierre.pedidos.length > 0 && (
