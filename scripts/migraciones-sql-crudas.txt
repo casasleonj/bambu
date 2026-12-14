@@ -76,3 +76,4 @@ scripts/sql-crudas/715-checks-dinero.sql
 20261213_equipos_produccion_630
 20261213_redondeo_pago_comision_1029
 20261214_redondeo_nomina_1029
+20261214_entrega_encargado_1222

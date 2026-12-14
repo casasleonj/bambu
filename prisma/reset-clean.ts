@@ -120,6 +120,9 @@ const TABLAS = [
   'Gasto',
   'GpsTrack',
   'PedidoItem',
+  // #1222 fase 2: entrega al encargado (hijas de Pago/Abono/IngresoSaldoFavor; append-only, TRUNCATE no dispara el trigger).
+  'EntregaEncargadoItem',
+  'EntregaEncargado',
   'Pago',
   'Regularizacion', // #402: después de Pago (FK RESTRICT desde Pago.regularizacionId)
   'NotaCredito',

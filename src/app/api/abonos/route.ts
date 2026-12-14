@@ -14,6 +14,7 @@ import { registrarReceivableEntry, detectarDivergencia, registrarDivergencia } f
 import { calcularEstadoPago } from '@/lib/pedido-utils'
 import { BonoSaldoFavorError, consumirBonoDeSaldoFavor, idConsumoBonoAbono, OPERACION_CONSUMO_BONO } from '@/lib/bono-saldo-favor'
 import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 export async function GET(request: NextRequest) {
   // FIX CRITICAL (C-SEC-2): Only ADMIN/CONTADOR can read abonos
@@ -112,7 +113,8 @@ export async function POST(request: NextRequest) {
       // Calcular siguiente número
       const nextNum = await getNextNumero(tx, { model: 'abono', field: 'numero' })
 
-      // Crear abono
+      // Crear abono. #1222 fase 2: la base registra quién lo hizo con el usuario de la sesión.
+      await fijarUsuarioDeCambio(tx, (authResult.user as { id?: string } | undefined)?.id)
       const abono = await tx.abono.create({
         data: {
           numero: `ABO-${nextNum.toString().padStart(5, '0')}`,

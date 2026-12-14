@@ -1,11 +1,6 @@
-import type { Prisma } from '@prisma/client'
-
 /**
  * #1056: deja el usuario que hace el cambio en la transacción (`app.user_id`) para que el
- * diario de versiones de tarifa (trigger de la base) lo registre. Solo vale dentro de la
- * transacción actual. Sin usuario no hace nada y la versión queda sin autor.
+ * diario de versiones de tarifa (trigger de la base) lo registre. La función vive en
+ * `usuario-transaccion` porque #1222 la reutiliza para «quién registró» cada cobro.
  */
-export async function fijarUsuarioDeCambio(tx: Prisma.TransactionClient, usuarioId: string | undefined): Promise<void> {
-  if (!usuarioId) return
-  await tx.$executeRaw`SELECT set_config('app.user_id', ${usuarioId}, true)`
-}
+export { fijarUsuarioDeCambio } from './usuario-transaccion'
