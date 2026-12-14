@@ -189,7 +189,8 @@ export async function GET(request: NextRequest) {
           horaCierre: cierreExistente.horaCierre?.toISOString() ?? null,
           netoCaja: Number(cierreExistente.netoCaja || 0),
           // #1183: el Reporte Jefes sale del mismo corte guardado que el PDF (misma función, sin recalcular).
-          reporteJefes: construirReporteJefes(cierreGuardadoDesdeFila(cierreExistente, fechaStr)),
+          // #1222 fase 2: más la página 04 con lo que entró después del cierre (lectura en vivo, no cambia el corte).
+          reporteJefes: construirReporteJefes(cierreGuardadoDesdeFila(cierreExistente, fechaStr), postCierre?.cobros ?? null),
         },
       })
     }

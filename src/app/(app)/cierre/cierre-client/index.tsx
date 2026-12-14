@@ -17,6 +17,7 @@ import { CierreEstadoConsulta, type ErrorConsultaCierre } from '@/components/cie
 import { CierreKpiGrid, CierreDetalleVentas } from '@/components/cierre/cierre-kpi-grid'
 import CierreDesgloseCobros from '@/components/cierre/cierre-desglose-cobros'
 import { CobrosPostCierreLista } from '@/components/cierre/cobros-post-cierre'
+import { PorEntregarPorPersona } from '@/components/cierre/entrega-encargado-dialog'
 import CierreEfectivoEsperado, { efectivoEsperadoDelCierre } from '@/components/cierre/cierre-efectivo-esperado'
 import CierreSection from '@/components/cierre/cierre-section'
 import CierreStockBlock from '@/components/cierre/cierre-stock-block'
@@ -634,7 +635,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               </div>
             </div>
 
-            {post!.cobros && <CobrosPostCierreLista cobros={post!.cobros} />}
+            {post!.cobros && (
+              <CobrosPostCierreLista
+                cobros={post!.cobros}
+                accionesEntrega={userRole === 'ADMIN' && (
+                  // #1222 fase 2: tras guardar una entrega se vuelve a leer el cierre de la misma fecha.
+                  <PorEntregarPorPersona fecha={data.fecha} cobros={post!.cobros} onEntregado={reintentarFiado} />
+                )}
+              />
+            )}
 
             {post!.pedidos.length > 0 && (
               <div className="mb-3">

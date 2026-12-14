@@ -35,6 +35,7 @@ import { requiereEntregaSuficiente, ubicacionEntregaValida } from '@/modules/ped
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
 import { resolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { prisma } from '@/lib/prisma'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 // F1 (Autoridad de Crédito, docs/AGUA_BAMBU_F1_DISENO_TECNICO_AUTORIDAD_CREDITO_v1.0.md):
 // esta ruta vive fuera del composition root del módulo `pedidos` (usa `tx`
@@ -156,6 +157,8 @@ export async function POST(request: NextRequest) {
     // resto de creadores de pedidos). `Pedido.numero` sale de la misma
     // secuencia que CrearPedido (`getNextNumero`, ver más abajo).
     const result = await withAdvisoryLock('SECUENCIA', 'pedido', async (tx) => {
+      // #1222 fase 2: los pagos de esta venta quedan registrados por el usuario de la sesión (lo pone la base).
+      await fijarUsuarioDeCambio(tx, authResult.user?.id)
       // 1. Verificar embarque existe y está abierto
       const embarque = await tx.embarque.findUnique({
         where: { id: embarqueId },
