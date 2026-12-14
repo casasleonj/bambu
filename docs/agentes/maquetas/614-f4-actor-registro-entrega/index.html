@@ -1,0 +1,46 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>#614 F4 · Maqueta: quién registró la entrega</title>
+<style>
+body{font:14px system-ui;background:#f3f4f6;margin:0;padding:16px;color:#1f2937}
+h1{font-size:18px}h2{font-size:14px;margin:20px 0 8px;color:#374151}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.frame{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px}
+.pc{width:520px}.mov{width:340px}
+.card h3{margin:0 0 10px;font-size:15px}
+ol{list-style:none;margin:0;padding:0}li{display:flex;gap:10px;margin-bottom:12px}
+.dot{width:12px;height:12px;border-radius:50%;border:2px solid #22c55e;background:#22c55e;margin-top:3px;flex:none}
+.dot.off{background:#fff;border-color:#d1d5db}.l{font-weight:600}.f{color:#6b7280;font-weight:400}
+.d{font-size:12px;color:#6b7280}.new{background:#fef9c3;border-radius:4px;padding:0 3px}
+.pie{font-size:12px;color:#4b5563;margin-top:10px}.sk{height:10px;background:#e5e7eb;border-radius:4px;width:120px;margin-top:4px}
+.err{font-size:12px;color:#92400e;background:#fffbeb;border-radius:6px;padding:4px 8px;margin-top:4px}
+.note{font-size:12px;color:#6b7280;margin:4px 0 0}
+</style>
+<h1>#614 F4 · Tarjeta «Entrega»: quién registró cada entrega</h1>
+<p class="note">Lo resaltado en amarillo es lo único nuevo. Fechas/estilo actuales se conservan. Maqueta para aprobación del PO (escritorio y móvil). No es la app.</p>
+
+<h2>A · Pedido #1963 entregado (escritorio y móvil)</h2>
+<div class="row">
+ <div class="frame pc card"><b>Escritorio</b><h3>Entrega</h3><ol>
+  <li><span class="dot"></span><div><div class="l">Creado <span class="f">· 07/12 9:40 a. m.</span></div><div class="d">por Jhonnatan</div></div></li>
+  <li><span class="dot"></span><div><div class="l">En Ruta <span class="f">· 07/12 10:30 a. m.</span></div><div class="d">Embarque #3 · Germain Leon</div></div></li>
+  <li><span class="dot"></span><div><div class="l">Entregado <span class="f">· 07/12 11:12 a. m.</span></div><div class="d"><span class="new">por Jhonnatan</span></div></div></li></ol>
+  <div class="pie">Entregado por Germain Leon<br><span class="new">Creado por Jhonnatan</span> <i>(hoy dice «Registrado por»; ver Q1)</i></div></div>
+ <div class="frame mov card"><b>Móvil (390 px)</b><h3>Entrega</h3><ol>
+  <li><span class="dot"></span><div><div class="l">Creado <span class="f">· 07/12 9:40</span></div><div class="d">por Jhonnatan</div></div></li>
+  <li><span class="dot"></span><div><div class="l">Entregado <span class="f">· 07/12 11:12 a. m.</span></div><div class="d"><span class="new">por Jhonnatan</span></div></div></li></ol>
+  <div class="pie">Entregado por Germain Leon</div></div>
+</div>
+
+<h2>B · Entrega parcial en dos eventos</h2>
+<div class="frame pc card"><ol>
+ <li><span class="dot"></span><div><div class="l">Entregado (parcial) <span class="f">· 05/12 4:05 p. m.</span></div><div class="d"><span class="new">por Lilia</span> · 10 paca agua</div></div></li>
+ <li><span class="dot"></span><div><div class="l">Entregado <span class="f">· 06/12 9:20 a. m.</span></div><div class="d"><span class="new">por Jhonnatan</span> · 5 paca agua</div></div></li></ol></div>
+
+<h2>C · Estados: sin constancia, carga, error</h2>
+<div class="row">
+ <div class="frame mov card"><b>Dato histórico</b><ol><li><span class="dot"></span><div><div class="l">Entregado <span class="f">· 02/09 2:00 p. m.</span></div><div class="d"><span class="new">registrador no consta</span></div></div></li></ol></div>
+ <div class="frame mov card"><b>Cargando</b><ol><li><span class="dot"></span><div><div class="l">Entregado <span class="f">· 07/12 11:12 a. m.</span></div><div class="sk new"></div></div></li></ol></div>
+ <div class="frame mov card"><b>Error al leer</b><ol><li><span class="dot"></span><div><div class="l">Entregado <span class="f">· 07/12 11:12 a. m.</span></div><div class="err new">No se pudo cargar quién registró · Reintentar</div></div></li></ol></div>
+</div>
+<p class="note">Confirmación: no aplica (solo lectura; no hay acción ni botón nuevo).</p>
+</html>
