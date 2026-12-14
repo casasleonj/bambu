@@ -4,6 +4,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { RegistrarEntregaDialog } from '../registrar-entrega-dialog'
 import type { PedidoParaEntrega } from '../logica'
 
+// #1222 fase 2: el aviso de día cerrado hace su propia consulta; aquí se cuentan las llamadas del diálogo.
+vi.mock('@/components/cierre/aviso-dia-cerrado', () => ({ AvisoDiaCerrado: () => null }))
+
 // #1203: estas pruebas fijan el diálogo de un cliente SIN otras deudas (comportamiento de siempre).
 vi.mock('../cargar-deudas-cliente', () => ({ cargarDeudasCliente: vi.fn(async () => ({ anteriores: [], posteriores: [] })) }))
 

@@ -262,6 +262,13 @@ model User {
 
   trabajador Trabajador?
 
+  // #1222 fase 2
+  pagosRegistrados           Pago[]             @relation("PagoRegistradoPor")
+  abonosRegistrados          Abono[]            @relation("AbonoRegistradoPor")
+  ingresosSaldoFavorRegistrados IngresoSaldoFavor[] @relation("IngresoSaldoFavorRegistradoPor")
+  entregasEncargadoRecibidas EntregaEncargado[] @relation("EntregaEncargadoReceptor")
+  entregasEncargadoHechas    EntregaEncargado[] @relation("EntregaEncargadoRegistrador")
+
   clientesCreados     Cliente[]                @relation("ClienteCreador")
   pedidosCreados      Pedido[]                 @relation("PedidoCreador")
   facturasCreadas     Factura[]                @relation("FacturaCreador")
@@ -1357,6 +1364,14 @@ model Pago {
   embarqueId String?
   embarque   Embarque? @relation("PagoEmbarque", fields: [embarqueId], references: [id], onDelete: SetNull)
 
+  /// #1222 fase 2: usuario que registró el pago. Lo pone la base con el usuario de la sesión
+  /// (`app.user_id`, ver `fijarUsuarioDeCambio`); cualquier valor que mande la app se ignora y
+  /// no se puede cambiar después (trigger). `null` = dato anterior o escritura sin sesión.
+  registradoPorId  String?
+  registradoPor    User?                 @relation("PagoRegistradoPor", fields: [registradoPorId], references: [id], onDelete: SetNull)
+  /// #1222 fase 2: entrega de este cobro (efectivo después del cierre) al encargado del dinero.
+  entregaEncargado EntregaEncargadoItem?
+
   /// #617: correcciones de la fecha efectiva (append-only; `createdAt` nunca cambia).
   correccionesFecha PagoFechaCorreccion[]
 
@@ -2289,6 +2304,12 @@ model Abono {
   offlineId String? @unique
 
   createdAt DateTime @default(now()) @db.Timestamptz()
+
+  /// #1222 fase 2: usuario que registró el abono; mismo contrato que `Pago.registradoPorId`.
+  registradoPorId  String?
+  registradoPor    User?                 @relation("AbonoRegistradoPor", fields: [registradoPorId], references: [id], onDelete: SetNull)
+  /// #1222 fase 2: entrega de este cobro (efectivo después del cierre) al encargado del dinero.
+  entregaEncargado EntregaEncargadoItem?
 
   correcciones CorreccionAbono[]
 
@@ -3526,6 +3547,11 @@ model IngresoSaldoFavor {
   embarque      Embarque?   @relation("IngresoSaldoFavorEmbarque", fields: [embarqueId], references: [id], onDelete: SetNull)
   recibidoPorId String?
   recibidoPor   Trabajador? @relation("IngresoSaldoFavorRecibidoPor", fields: [recibidoPorId], references: [id], onDelete: SetNull)
+  /// #1222 fase 2: usuario que registró el ingreso; mismo contrato que `Pago.registradoPorId`
+  /// (lo pone la base, inmutable). `createdById` lo manda la app y se conserva por compatibilidad.
+  registradoPorId  String?
+  registradoPor    User?                 @relation("IngresoSaldoFavorRegistradoPor", fields: [registradoPorId], references: [id], onDelete: SetNull)
+  entregaEncargado EntregaEncargadoItem?
 
   @@unique([origen, offlineId, metodo])
   @@index([embarqueId])
@@ -3640,3 +3666,36 @@ model FiadoTraslado {
   createdAt    DateTime           @default(now()) @db.Timestamptz()
 }
 
+/// #1222 fase 2: el efectivo cobrado después del cierre se entrega al encargado del dinero.
+/// Nadie escribe montos: cada ítem es un cobro completo (pago, abono o sobrante a saldo a favor) y su monto lo copia el
+/// servidor del cobro. Un cobro se entrega una sola vez (únicos en el ítem). Append-only:
+/// la base impide editar o borrar (trigger). No cambia el cierre guardado ni ninguna caja.
+model EntregaEncargado {
+  id              String                 @id @default(cuid())
+  /// Día de operación (Bogotá) del cierre al que pertenecen los cobros.
+  fecha           DateTime               @db.Date
+  encargadoId     String
+  encargado       User                   @relation("EntregaEncargadoReceptor", fields: [encargadoId], references: [id], onDelete: Restrict)
+  registradaPorId String
+  registradaPor   User                   @relation("EntregaEncargadoRegistrador", fields: [registradaPorId], references: [id], onDelete: Restrict)
+  total           Decimal                @db.Decimal(12, 2)
+  createdAt       DateTime               @default(now()) @db.Timestamptz()
+  items           EntregaEncargadoItem[]
+
+  @@index([fecha])
+}
+
+model EntregaEncargadoItem {
+  id        String           @id @default(cuid())
+  entregaId String
+  entrega   EntregaEncargado @relation(fields: [entregaId], references: [id], onDelete: Restrict)
+  pagoId    String?          @unique
+  pago      Pago?            @relation(fields: [pagoId], references: [id], onDelete: Restrict)
+  abonoId   String?          @unique
+  abono     Abono?           @relation(fields: [abonoId], references: [id], onDelete: Restrict)
+  ingresoSaldoFavorId String?            @unique
+  ingresoSaldoFavor   IngresoSaldoFavor? @relation(fields: [ingresoSaldoFavorId], references: [id], onDelete: Restrict)
+  monto     Decimal          @db.Decimal(10, 2)
+
+  @@index([entregaId])
+}
