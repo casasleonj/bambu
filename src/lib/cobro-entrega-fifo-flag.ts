@@ -8,3 +8,9 @@ export const cobroEntregaFifoActivo = (): boolean => process.env.COBRO_ENTREGA_F
  *  guarda el embarque y quién recibió el dinero. Decisión del PO del 13-dic-2026. `COBRO_RUTA_FIFO=false` lo apaga y
  *  el cobro vuelve a ir entero al pedido que se entrega (camino anterior). */
 export const cobroRutaFifoActivo = (): boolean => process.env.COBRO_RUTA_FIFO !== 'false'
+
+/** #1039: cada negocio, y lo que la persona pide sin negocio, responde por su propia deuda (decisión del PO del
+ *  26-nov-2026, confirmada el 14-dic-2026). El cobro al fiado más antiguo (Fiados, entrega en oficina, hoja del
+ *  repartidor y cierre de embarque) solo reparte dentro del grupo del pedido o del grupo elegido.
+ *  `COBRO_FIADO_POR_NEGOCIO=false` lo apaga y todo vuelve a repartir entre todos los fiados del titular. */
+export const cobroFiadoPorNegocioActivo = (): boolean => process.env.COBRO_FIADO_POR_NEGOCIO !== 'false'

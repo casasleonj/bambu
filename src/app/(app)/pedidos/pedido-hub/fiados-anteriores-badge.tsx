@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { parametroGrupo } from '@/lib/fiados-cobro'
 import { formatCurrency } from '@/lib/utils'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import type { ResumenFiadosAnteriores } from '@/lib/fiados-anteriores-pedido'
@@ -20,12 +21,15 @@ export function FiadosAnterioresBadge({
   resumen,
   pedidoId,
   clienteId,
+  negocioId,
   titular,
   consultaError = false,
 }: {
   resumen: ResumenFiadosAnteriores | undefined
   pedidoId: string
   clienteId: string
+  /** #1039: negocio del pedido (null si es sin negocio). Con él, el enlace abre en Fiados solo la fila de ese grupo. */
+  negocioId?: string | null
   /** Nombre de la persona titular; solo se usa para nombrar los pedidos sin negocio. */
   titular?: string
   consultaError?: boolean
@@ -69,6 +73,7 @@ export function FiadosAnterioresBadge({
   const grupo = resumen.negocio?.trim() ||
     (nombreTitular ? nombreTitular + ' (sin negocio)' : 'pedidos sin negocio')
   const linkFiados = '/pedidos?tab=fiados&fiadosCliente=' + encodeURIComponent(clienteId)
+    + (negocioId === undefined ? '' : '&fiadosNegocio=' + encodeURIComponent(parametroGrupo(negocioId)))
 
   return (
     <div
@@ -139,7 +144,7 @@ export function FiadosAnterioresBadge({
           href={linkFiados}
           className="mt-2 inline-flex min-h-9 items-center rounded-md border border-amber-300 px-2 text-xs font-semibold text-amber-900 underline underline-offset-2 hover:bg-amber-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
         >
-          Ver fiados del cliente
+          {negocioId === undefined ? 'Ver fiados del cliente' : 'Ver fiados de ' + grupo}
         </a>
       </div>
     </div>

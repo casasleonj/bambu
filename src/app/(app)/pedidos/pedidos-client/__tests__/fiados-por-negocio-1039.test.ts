@@ -61,3 +61,13 @@ describe('#1039 filasFiados: una fila por grupo de deuda', () => {
     expect(visibles(null, null)).toHaveLength(3)
   })
 })
+
+describe('#1039 etiquetaGrupo: cómo se nombra cada fila al cobrar', () => {
+  it('negocio por su nombre; sin negocio con la aclaración solo si la persona también debe en un negocio', async () => {
+    const { etiquetaGrupo } = await import('../fiados-table')
+    const filas = filasFiados(juan, 'todos')
+    expect(etiquetaGrupo(filas.find(f => f.negocioId === 'tienda')!)).toBe('Negocio tienda')
+    expect(etiquetaGrupo(filas.find(f => f.clienteId === 'juan' && f.negocioId == null)!)).toBe('Juan Pérez (sin negocio)')
+    expect(etiquetaGrupo(filas.find(f => f.clienteId === 'ana')!)).toBe('Juan Pérez')
+  })
+})
