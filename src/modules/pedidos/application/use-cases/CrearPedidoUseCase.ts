@@ -35,6 +35,7 @@ import type { ResolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import { EntregaInsuficienteError } from '../../domain/services/entrega-suficiencia.errors'
 import { PrecioBajoMinimoError, encontrarViolacionesPrecioMinimo } from '../../domain/services/precio-minimo.service'
+import { exigirPreciosResueltos } from '../../domain/services/precio-no-resuelto.service'
 import { UbicacionEntregaInvalidaError, UbicacionSoloDomicilioError } from '../../domain/services/pedido-edicion.errors'
 import {
   estadoEntregaAlCrear,
@@ -264,6 +265,10 @@ export class CrearPedidoUseCase {
         input.canal,
         pricingData,
       )
+
+      // #1245: una unidad cobrada nunca se guarda a $0 porque su producto no tiene precio.
+      // Va después del dedup por offlineId: un reenvío de algo ya guardado no se rechaza.
+      exigirPreciosResueltos(preciosResueltos.map(pr => ({ codigo: pr.producto, cantidad: pr.cantidad, precio: pr.precio })))
 
       // D5 (#1060): el servidor permite la excepción manual solo al administrador autorizado.
       const violaciones = encontrarViolacionesPrecioMinimo(
