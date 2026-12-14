@@ -108,6 +108,20 @@ export interface UseCrearPedidoOptions {
    *  ningún rastro visible hasta que sincronice, y el usuario asume que no
    *  se guardó (mismo bug reportado con clientes, ver bug Aponte). */
   onOffline?: (info: { localId: string; payload: CrearPedidoPayload }) => void
+  /**
+   * #1225: el servidor respondió con error (4xx/5xx) y trajo `code`/`violaciones`. Si la pantalla lo
+   * muestra ella misma (p. ej. el 422 `PRECIO_BAJO_MINIMO` en la línea del pedido), devuelve `true` y el
+   * hook no muestra el toast ni llama `onError`. Con `false` o sin esta opción, todo sigue como antes.
+   */
+  onRechazoServidor?: (rechazo: RechazoServidorCrear) => boolean
+}
+
+/** #1225: lo que el servidor dijo al rechazar la creación. `violaciones` llega sin validar. */
+export interface RechazoServidorCrear {
+  statusCode: number
+  code?: string
+  violaciones?: unknown
+  mensaje: string
 }
 
 export function useCrearPedido(options?: UseCrearPedidoOptions) {
@@ -148,6 +162,13 @@ export function useCrearPedido(options?: UseCrearPedidoOptions) {
       }
 
       // status === 'error'
+      const manejado = options?.onRechazoServidor?.({
+        statusCode: result.statusCode,
+        code: result.code,
+        violaciones: result.violaciones,
+        mensaje: result.error,
+      }) === true
+      if (manejado) return null
       options?.onError?.(result.error)
       toast.error(result.error)
       return null
