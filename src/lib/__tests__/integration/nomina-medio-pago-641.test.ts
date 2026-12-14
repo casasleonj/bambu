@@ -96,7 +96,7 @@ describe('#641 — pago de nómina con medio y gastos manuales NÓMINA', () => {
   it('un gasto manual de NÓMINA se rechaza (422); los demás siguen funcionando', async () => {
     const post = (categoria: string) => crearGasto(new NextRequest('http://localhost/api/gastos', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ categoria, descripcion: 'Pago a Carlos', monto: 80000 }),
+      body: JSON.stringify({ categoria, descripcion: 'Pago a Carlos', monto: 80000, metodoPago: 'EFECTIVO' }),
     }))
     const bloqueado = await post('NOMINA')
     expect(bloqueado.status).toBe(422)

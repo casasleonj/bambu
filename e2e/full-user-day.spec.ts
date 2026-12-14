@@ -344,7 +344,7 @@ test.describe('Dia completo de usuario', () => {
     await nav(page, '/gastos')
 
     // Create gasto via API with browser session cookies
-    await page.evaluate(async () => {
+    const alta = await page.evaluate(async () => {
       const res = await fetch('/api/gastos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -352,11 +352,14 @@ test.describe('Dia completo de usuario', () => {
           categoria: 'TRANSPORTE',
           descripcion: 'Gasolina ruta norte E2E',
           monto: 25000,
+          metodoPago: 'EFECTIVO',
           responsable: 'Juan',
         }),
       })
       return { status: res.status, body: await res.json() }
     })
+    expect(alta.status).toBe(201)
+    expect(alta.body.gasto.metodoPago).toBe('EFECTIVO')
 
     // If API returns gastos in paginated format, the page might not show them
     // Navigate to gastos which fetches today's gastos
