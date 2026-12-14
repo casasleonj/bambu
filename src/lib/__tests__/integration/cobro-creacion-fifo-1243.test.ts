@@ -22,6 +22,7 @@ import { POST as crearRoute } from '@/app/api/pedidos/route'
 import { POST as previewRoute } from '@/app/api/pedidos/preview/route'
 import { POST as entregaOficina } from '@/app/api/pedidos/[id]/gestion-admin/entrega/route'
 import { GET as cierreGet } from '@/app/api/cierre/route'
+import { GET as historialGet } from '@/app/api/clientes/[id]/historial/route'
 import { crearPedidoUseCase } from '@/modules/pedidos'
 import { verificarIntegridad } from '@/lib/integridad/verificar'
 import { leerCobrosPeriodo } from '@/lib/cobros-periodo'
@@ -305,6 +306,47 @@ describe('#1243 — pago al crear un pedido: primero el fiado más antiguo (Post
     expect(aud).toMatchObject({ origen: 'CREACION_PEDIDO', vendidoPorId: repartidorId,
       resultado: { recepcion: { quien: 'REPARTIDOR', nombre: 'Carlos 1243' } } })
     expect(await violaciones([viejo, nuevo])).toEqual([])
+  })
+
+  it('historial del cliente (QA del PR): cada pago dice que se cobró al crear el pedido #N y, en ruta, qué repartidor lo recibió', async () => {
+    const leerHistorial = async (clienteId: string) => {
+      const res = await historialGet(new NextRequest(`http://localhost/api/clientes/${clienteId}/historial?pageSize=50`), { params: Promise.resolve({ id: clienteId }) })
+      expect(res.status).toBe(200)
+      return ((await res.json()) as Json).events as Json[]
+    }
+    // venta en ruta: el repartidor recibió el dinero
+    const c = await nuevoCliente()
+    const viejo = await fiado(c)
+    const base = { origen: 'VENTA_RAPIDA', canal: 'DOMICILIO', clienteId: c, items: [{ producto: 'PACA_AGUA', cantidad: 10 }], vendidoPorId: repartidorId }
+    const tn = Number((await preview({ ...base, pagos: [] })).body.calculation.total)
+    const r = await crear({ ...base, pagos: [{ metodo: 'EFECTIVO', monto: tn }] })
+    expect(r.status).toBe(201)
+    const nuevoNumero = (r.body.data ?? r.body).pedido.numero
+    const viejoNumero = (await pedido(viejo)).numero
+    const pagoViejo = (await leerHistorial(c)).filter((e) => e.tipo === 'PAGO' && e.numero === viejoNumero)
+    expect(pagoViejo.length).toBeGreaterThan(0)
+    for (const e of pagoViejo) {
+      expect(e.descripcion).toBe(`Cobrado al crear el pedido #${nuevoNumero} · Recibió: Carlos 1243 (repartidor)`)
+    }
+
+    // en la oficina: se dice de qué pedido vino, sin inventar quién recibió
+    const c2 = await nuevoCliente()
+    const viejo2 = await fiado(c2)
+    const r2 = await crear(ventaRapida(c2, await totalVenta(c2)))
+    expect(r2.status).toBe(201)
+    const n2 = (r2.body.data ?? r2.body).pedido.numero
+    const v2 = (await pedido(viejo2)).numero
+    const ev2 = (await leerHistorial(c2)).filter((e) => e.tipo === 'PAGO' && e.numero === v2)
+    expect(ev2.length).toBeGreaterThan(0)
+    for (const e of ev2) expect(e.descripcion).toBe(`Cobrado al crear el pedido #${n2}`)
+
+    // regresión: un cliente sin fiados no lleva esa nota en sus pagos
+    const c3 = await nuevoCliente()
+    const r3 = await crear(ventaRapida(c3, await totalVenta(c3)))
+    expect(r3.status).toBe(201)
+    const ev3 = (await leerHistorial(c3)).filter((e) => e.tipo === 'PAGO')
+    expect(ev3.length).toBeGreaterThan(0)
+    for (const e of ev3) expect(e.descripcion).toBeUndefined()
   })
 
   it('reintento con la misma clave: no duplica pagos ni reparto', async () => {

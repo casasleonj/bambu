@@ -7,6 +7,7 @@ import { tituloMovimientoSaldoFavor } from '@/lib/saldo-favor-textos'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { getPaginationParams, getPrismaPagination } from '@/lib/pagination'
 import { formatCurrency } from '@/lib/utils'
+import { notaDeCobroCreacion } from '@/lib/cobro-creacion-nota'
 import type { TimelineEvent } from '@/app/(app)/clientes/clientes-client/types'
 
 function getDesdeDate(meses: string | null): Date | undefined {
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const fechaFilter = desde ? { gte: desde } : undefined
 
   try {
-    const [pedidos, facturas, casos, notasCredito, auditoria, embarques, correcciones] = await Promise.all([
+    const [pedidos, facturas, casos, notasCredito, auditoria, embarques, correcciones, cobrosCreacion] = await Promise.all([
       prisma.pedido.findMany({
         where: { clienteId: id, ...(fechaFilter ? { fecha: fechaFilter } : {}) },
         orderBy: { fecha: 'desc' },
@@ -107,9 +108,24 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           autorizadoPor: { select: { username: true } },
         },
       }),
+      // #1243: cobros hechos al CREAR un pedido (reparto a los fiados más antiguos). Sus pagos comparten el offlineId
+      // de la creación; con esto cada pago dice de qué pedido vino el dinero y, en ruta, qué repartidor lo recibió.
+      prisma.historial.findMany({
+        where: { entidad: 'Pedido', registroId: id, datos: { contains: '"origen":"CREACION_PEDIDO"' }, ...(fechaFilter ? { fecha: fechaFilter } : {}) },
+        orderBy: { fecha: 'desc' },
+        take: 500,
+        select: { datos: true },
+      }),
     ])
 
     const events: TimelineEvent[] = []
+
+    const numeroPorPedido = new Map(pedidos.map((p) => [p.id, p.numero]))
+    const notaCobroCreacion = new Map<string, string>()
+    for (const h of cobrosCreacion) {
+      const nota = notaDeCobroCreacion(h.datos, numeroPorPedido)
+      if (nota) notaCobroCreacion.set(nota.referencia, nota.texto)
+    }
 
     // #696: movimientos del saldo a favor (entradas por cobro, correcciones, anulaciones) con su origen.
     // Si no se pueden leer se avisa (`saldoFavorNoDisponible`): no se muestran como si no hubiera.
@@ -158,6 +174,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           metodo: pago.metodo,
           numero: p.numero,
           link: `/pedidos?openPedido=${p.id}`,
+          ...(pago.offlineId && notaCobroCreacion.has(pago.offlineId) ? { descripcion: notaCobroCreacion.get(pago.offlineId) } : {}),
         })
       }
 

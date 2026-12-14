@@ -18,6 +18,7 @@ import { PedidoPricingSummary } from '@/components/pedido-form-unified/pedido-pr
 import { PedidoRiskSignals } from './pedido-risk-signals'
 import { PedidoCreditoPanel } from './pedido-credito-panel'
 import { CobroFiadosReparto, CobroFiadosConflicto } from './cobro-fiados-reparto'
+import { cifrasPedidoNuevo, conflictoEntreRepartos, type RepartoVisto } from './reparto-workspace'
 import { fechaCortaFiado } from './cobro-aviso'
 import { useExcepcionCredito } from './use-excepcion-credito'
 import { PedidoProposal } from './pedido-proposal'
@@ -293,16 +294,26 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   const calc = state.preview?.calculation
   // #1243: si entre dos vistas previas la deuda del mismo cliente bajó, otro usuario le cobró mientras se armaba el pedido.
   const [conflictoReparto, setConflictoReparto] = useState(false)
-  const repartoVisto = useRef<{ clienteId: string; deudaAntes: number; version: string } | null>(null)
+  const repartoVisto = useRef<RepartoVisto | null>(null)
   useEffect(() => {
-    const r = state.preview?.repartoFiados
+    if (!state.preview) return // sin vista previa vigente (recalculando, sin conexión) no hay nada que comparar
+    const r = state.preview.repartoFiados
     const clienteId = state.draft.clienteId ?? ''
-    if (!r) return
     const previo = repartoVisto.current
-    if (previo && previo.clienteId === clienteId && previo.version !== r.version && r.deudaAntes < previo.deudaAntes) setConflictoReparto(true)
+    if (conflictoEntreRepartos(previo, r, { clienteId })) setConflictoReparto(true)
     if (previo && previo.clienteId !== clienteId) setConflictoReparto(false)
-    repartoVisto.current = { clienteId, deudaAntes: r.deudaAntes, version: r.version }
+    if (r) repartoVisto.current = { clienteId, deudaAntes: r.deudaAntes, version: r.version }
   }, [state.preview, state.draft.clienteId])
+  // #1243 (QA): al volver a esta pestaña o ventana, si el cliente debía, se vuelve a pedir la vista previa: si otro
+  // usuario le cobró mientras tanto, el aviso de conflicto sale antes de guardar, sin tener que editar nada.
+  const hayRepartoVisible = Boolean(state.preview?.repartoFiados) && !state.sinConexion
+  useEffect(() => {
+    if (!hayRepartoVisible) return
+    const revalidar = () => { if (document.visibilityState === 'visible') dispatch({ type: 'REVALIDATE_PREVIEW' }) }
+    window.addEventListener('focus', revalidar)
+    document.addEventListener('visibilitychange', revalidar)
+    return () => { window.removeEventListener('focus', revalidar); document.removeEventListener('visibilitychange', revalidar) }
+  }, [hayRepartoVisible])
   const repartoRef = useRef<HTMLDivElement | null>(null)
   // #1082: avisos de riesgo a mostrar; los últimos conocidos del mismo comprador mientras no hay preview vigente.
   const riesgoMostrado = state.preview ?? state.riesgoVisual
@@ -617,7 +628,11 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   const pideFechaRuta = Boolean(ventaEnRuta) && tieneComprador && (calc?.saldoProyectado ?? 0) > 0
   const faltanDatosRuta = Boolean(ventaEnRuta) && (!vendidoPorId || (pideFechaRuta && !promesaPagoFecha))
   const faltaCompradorParaDespues = entregarDespues && !tieneComprador
-  const pagadoCompleto = (calc?.saldoProyectado ?? 1) <= 0
+  // #1243: el pago abona primero los fiados más antiguos del cliente (solo al crear, con conexión y si el cliente debe).
+  const repartoFiados = !modoEdicion && !sinConexion ? state.preview?.repartoFiados : undefined
+  // #1243 (QA): «Pagado», «Saldo», «Cobrar» y «anticipado (pagado)» hablan del pedido nuevo, no del dinero que fue a otros.
+  const cifrasNuevo = cifrasPedidoNuevo(calc, repartoFiados)
+  const pagadoCompleto = cifrasNuevo.quedaPagado
   // #425: «Cobrar» solo si hay dinero aplicado y el preview del servidor proyecta saldo cero.
   const cobrado = pagadoCompleto && (calc?.total ?? 0) > 0 && state.draft.pagos.some((p) => p.monto > 0)
   // #426: la casilla solo existe al crear, a domicilio, con comprador real y un punto propio del pedido.
@@ -640,8 +655,6 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     : null
   // #1088: sin conexión no se guarda una venta sin cliente que quedaría con saldo.
   const anonimaConSaldoOffline = sinConexion && !modoEdicion && ventaAnonimaConSaldo(state.draft, totalLocal ?? totalEstimado)
-  // #1243: el pago abona primero los fiados más antiguos del cliente (solo al crear, con conexión y si el cliente debe).
-  const repartoFiados = !modoEdicion && !sinConexion ? state.preview?.repartoFiados : undefined
   const nombreClienteReparto = clienteSeleccionado
     ? [clienteSeleccionado.nombre, clienteSeleccionado.apellido].filter(Boolean).join(' ')
     : ''
@@ -1033,8 +1046,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           total={totalLocal ?? calc?.total ?? totalReferencia ?? (pricingLineas.length === 0 ? 0 : null)}
           // #1082: mientras el servidor recalcula se usa lo aplicado en el borrador, para que
           // las filas «Pagado»/«Saldo» no aparezcan y desaparezcan en cada edición.
-          totalPagado={calc?.totalPagado ?? pagadoBorrador}
-          saldoPendiente={calc?.saldoProyectado ?? Math.max(0, (totalLocal ?? totalReferencia ?? 0) - pagadoBorrador)}
+          totalPagado={cifrasNuevo.totalPagado ?? pagadoBorrador}
+          saldoPendiente={cifrasNuevo.saldoPendiente ?? Math.max(0, (totalLocal ?? totalReferencia ?? 0) - pagadoBorrador)}
         />
         {/* Franja de estado con alto fijo (#1082): «Calculando…» no empuja el formulario. */}
         <div className="mt-1 h-4" aria-live="polite">
@@ -1119,6 +1132,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       {!modoEdicion && (
         <PedidoCreditoPanel
           credito={state.preview?.credito}
+          conReparto={Boolean(repartoFiados)}
           excepcionAplicada={Boolean(state.preview?.excepcionAplicada)}
           excepcionNoAplica={state.preview?.excepcionNoAplica}
           vista={excepcionCredito.excepcion}

@@ -4,6 +4,8 @@ import { render, screen, fireEvent, within } from '@testing-library/react'
 import { CobroFiadosReparto, CobroFiadosConflicto } from '../cobro-fiados-reparto'
 import { WorkspaceDinero } from '../workspace-dinero'
 import { textoAvisoCobroFiados, fechaCortaFiado } from '../cobro-aviso'
+import { cifrasPedidoNuevo, conflictoEntreRepartos } from '../reparto-workspace'
+import { PedidoCreditoPanel } from '../pedido-credito-panel'
 import type { RepartoFiadosPreviewDTO } from '@/modules/pedidos/application/dto'
 import { formatImportePedido as importe } from '@/lib/precio-formato'
 
@@ -92,5 +94,39 @@ describe('#1243 — aviso final', () => {
   it('fecha corta en hora de Bogotá', () => {
     expect(fechaCortaFiado('2026-12-04T03:00:00.000Z')).toBe('3 dic') // 22:00 del 3 en Bogotá
     expect(fechaCortaFiado('no-fecha')).toBe('')
+  })
+})
+
+describe('#1243 — QA del PR #1244: el formulario no llama «pagado» al dinero que fue a otro pedido', () => {
+  it('con reparto: Pagado/Saldo/pagado completo son los del pedido nuevo; sin reparto, los del servidor', () => {
+    const calc = { totalPagado: 23000, saldoProyectado: 0 }
+    expect(cifrasPedidoNuevo(calc, reparto())).toEqual({ totalPagado: 0, saldoPendiente: 23000, quedaPagado: false })
+    expect(cifrasPedidoNuevo({ totalPagado: 5000, saldoProyectado: 18000 }, reparto({ alPedido: 0, saldoPedido: 23000 })))
+      .toEqual({ totalPagado: 0, saldoPendiente: 23000, quedaPagado: false })
+    expect(cifrasPedidoNuevo(calc, reparto({ alPedido: 23000, saldoPedido: 0, sobrante: 4000 })).quedaPagado).toBe(true)
+    expect(cifrasPedidoNuevo(calc, undefined)).toEqual({ totalPagado: 23000, saldoPendiente: 0, quedaPagado: true })
+    expect(cifrasPedidoNuevo(null, undefined).quedaPagado).toBe(false)
+  })
+
+  it('conflicto: solo cuando la deuda del mismo cliente baja; no al cambiar de cliente ni si el reparto desaparece', () => {
+    const previo = { clienteId: 'c1', deudaAntes: 34200, version: 'v1' }
+    expect(conflictoEntreRepartos(previo, reparto({ deudaAntes: 31200, version: 'v2' }), { clienteId: 'c1' })).toBe(true)
+    expect(conflictoEntreRepartos(previo, reparto({ deudaAntes: 34200, version: 'v1' }), { clienteId: 'c1' })).toBe(false)
+    expect(conflictoEntreRepartos(previo, reparto({ deudaAntes: 40000, version: 'v3' }), { clienteId: 'c1' })).toBe(false)
+    expect(conflictoEntreRepartos(previo, reparto({ deudaAntes: 1000, version: 'v4' }), { clienteId: 'c2' })).toBe(false)
+    expect(conflictoEntreRepartos(previo, undefined, { clienteId: 'c1' })).toBe(false) // vista previa sin reparto (o sin leer)
+    expect(conflictoEntreRepartos(null, reparto(), { clienteId: 'c1' })).toBe(false)
+  })
+
+  it('panel de crédito con reparto: la fila dice «Sube la deuda», no «Esta venta deja»', () => {
+    const credito = { limite: 2, abiertos: 2, saldoAbierto: 34200, saldoOperacion: 18000, abiertosDespues: 3, saldoDespues: 52200, bloqueado: true, causa: 'LIMITE' as const }
+    const props = { credito, excepcionAplicada: false, excepcionNoAplica: undefined, vista: null, solicitando: false, error: null, total: 23000,
+      onSolicitar: vi.fn(), onReiniciar: vi.fn(), onCobrarAhora: vi.fn() }
+    const { rerender } = render(<PedidoCreditoPanel {...props} />)
+    expect(screen.getByTestId('credito-tabla').textContent).toContain('Esta venta deja')
+    rerender(<PedidoCreditoPanel {...props} conReparto />)
+    const tabla = screen.getByTestId('credito-tabla').textContent ?? ''
+    expect(tabla).toContain('Sube la deuda')
+    expect(tabla).not.toContain('Esta venta deja')
   })
 })
