@@ -130,6 +130,12 @@ describe('pasoPedidosValidoV2', () => {
   it('cobrar justo el saldo es válido', () => {
     expect(pasoPedidosValidoV2([mkPedidoV2({ totalPagado: 3000 })], { p1: cuadreV2(10, { pagos: [{ metodo: 'EFECTIVO', monto: 20000 }] }) }).valido).toBe(true)
   })
+  it('#1224: con otras deudas el cobro mayor al saldo de hoy se reparte y no bloquea', () => {
+    const deudas = { p1: { anteriores: [{ id: 'v1', numero: 1001, fecha: '2026-12-01T15:00:00.000Z', total: 10000, totalPagado: 0, saldo: 10000, factura: null }], posteriores: [] } }
+    const cuadres = { p1: cuadreV2(10, { pagos: [{ metodo: 'EFECTIVO', monto: 30000 }] }) }
+    expect(pasoPedidosValidoV2([mkPedidoV2()], cuadres).valido).toBe(false)
+    expect(pasoPedidosValidoV2([mkPedidoV2()], cuadres, deudas).valido).toBe(true)
+  })
   it('un pedido sin cuadre se ignora', () => {
     expect(pasoPedidosValidoV2([mkPedidoV2()], {}).valido).toBe(true)
   })

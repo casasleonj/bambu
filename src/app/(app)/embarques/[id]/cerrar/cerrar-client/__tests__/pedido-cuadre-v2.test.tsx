@@ -1,7 +1,7 @@
 // @tests #447 Fase A — tarjeta de pedido del cierre V2: entrega derivada, decisión obligatoria, dinero.
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { PedidoCuadreV2 } from '../pedido-cuadre-v2'
 import { entregaCompleta } from '../cierre-logic'
 import type { Pedido, CuadrePedido, PagoItem } from '../types'
@@ -19,7 +19,9 @@ const pedido: Pedido = {
   total: 23000, totalPagado: 3000, saldo: 20000,
 }
 
-function Harness({ onCuadre }: { onCuadre?: (c: CuadrePedido) => void }) {
+type Extra = Partial<Pick<ComponentProps<typeof PedidoCuadreV2>, 'deudas' | 'recibidoEnRuta' | 'repartidor' | 'embarqueNumero'>>
+
+function Harness({ onCuadre, extra = {} }: { onCuadre?: (c: CuadrePedido) => void; extra?: Extra }) {
   const [c, setC] = useState<CuadrePedido>({
     pedidoId: 'p1', entregado: 'COMPLETO', productosEntregados: entregaCompleta(pedido),
     preciosReales: { pacaAgua: 2300, pacaHielo: 0, botellonFab: 0, botellonDom: 0, bolsaAgua: 0, bolsaHielo: 0 },
@@ -42,6 +44,7 @@ function Harness({ onCuadre }: { onCuadre?: (c: CuadrePedido) => void }) {
       onAgregarPago={() => set((p) => ({ ...p, pagos: [...p.pagos, { metodo: 'EFECTIVO', monto: 0 } as PagoItem] }))}
       onEliminarPago={(_, i) => set((p) => ({ ...p, pagos: p.pagos.filter((_x, k) => k !== i) }))}
       onUpdatePago={(_, i, f, v) => set((p) => ({ ...p, pagos: p.pagos.map((x, k) => (k === i ? { ...x, [f]: v } : x)) }))}
+      {...extra}
     />
   )
 }
@@ -96,5 +99,56 @@ describe('PedidoCuadreV2', () => {
     fireEvent.click(screen.getByText('No entregué nada'))
     expect(screen.getByTestId('estado-derivado')).toHaveTextContent('No entregado')
     expect(screen.queryByTestId('panel-dinero')).toBeNull()
+  })
+
+  describe('#1224: otras deudas y lo recibido en la calle', () => {
+    const deudas = {
+      anteriores: [{ id: 'v1', numero: 1001, fecha: '2026-12-01T15:00:00.000Z', total: 10000, totalPagado: 0, saldo: 10000, factura: null }],
+      posteriores: [],
+    }
+    const extra: Extra = { deudas, repartidor: 'Juan', embarqueNumero: 45 }
+
+    it('muestra lo que debía de antes y reparte el cobro del más antiguo al de hoy, con quién lo recibió', () => {
+      render(<Harness extra={extra} />)
+      expect(screen.getByTestId('cuadre-debia-antes')).toHaveTextContent('Carlos Gómez debía de antes')
+      expect(screen.queryByTestId('cobrar-saldo')).toBeNull()
+      fireEvent.click(screen.getByText('+ Agregar pago'))
+      fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '15000' } })
+      expect(screen.getByTestId('cuadre-reparto-1001')).toHaveTextContent('Pagado')
+      expect(screen.getByTestId('cuadre-reparto')).toHaveTextContent('Hoy')
+      expect(screen.getByTestId('cuadre-recibido-por')).toHaveTextContent('Recibido por Juan · embarque #45')
+      expect(screen.queryByTestId('cobro-excede')).toBeNull()
+      expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/fiado de Carlos Gómez/)
+    })
+
+    it('lo que sobra queda a favor del cliente y no se marca como cobro de más', () => {
+      render(<Harness extra={extra} />)
+      fireEvent.click(screen.getByText('+ Agregar pago'))
+      fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '35000' } })
+      expect(screen.getByTestId('cuadre-sobrante')).toHaveTextContent('quedan a favor de Carlos Gómez')
+      expect(screen.queryByTestId('cobro-excede')).toBeNull()
+    })
+
+    it('avisa lo que el repartidor ya recibió en la calle y lo suma al efectivo que debe entregar', () => {
+      const recibidoEnRuta = { total: 12000, efectivo: 12000, alPedido: 2000, abonos: [{ pedidoId: 'v1', numero: 1001, monto: 10000 }], saldoFavor: 0 }
+      render(<Harness extra={{ ...extra, recibidoEnRuta }} />)
+      const aviso = screen.getByTestId('cuadre-recibido-ruta')
+      expect(aviso).toHaveTextContent('Juan ya recibió')
+      expect(aviso).toHaveTextContent('en la calle por esta entrega')
+      expect(aviso).toHaveTextContent('Se abonaron a #1001')
+      expect(screen.getByText('Cobro nuevo en el cierre')).toBeInTheDocument()
+      expect(screen.getByText(/Efectivo que debe entregar Juan por este pedido/)).toHaveTextContent('12.000')
+    })
+
+    it('sin otras deudas, oculta «Cobrar el saldo» si la hoja ya registró dinero por este pedido (no se cobra dos veces)', () => {
+      const sinDeudas: Extra = { deudas: { anteriores: [], posteriores: [] }, repartidor: 'Juan', embarqueNumero: 45 }
+      const { unmount } = render(<Harness extra={sinDeudas} />)
+      expect(screen.getByTestId('cobrar-saldo')).toBeInTheDocument()
+      unmount()
+      const recibidoEnRuta = { total: 12000, efectivo: 12000, alPedido: 0, abonos: [{ pedidoId: 'v1', numero: 1001, monto: 12000 }], saldoFavor: 0 }
+      render(<Harness extra={{ ...sinDeudas, recibidoEnRuta }} />)
+      expect(screen.getByTestId('cuadre-recibido-ruta')).toBeInTheDocument()
+      expect(screen.queryByTestId('cobrar-saldo')).toBeNull()
+    })
   })
 })

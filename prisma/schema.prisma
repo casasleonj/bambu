@@ -868,6 +868,7 @@ model Trabajador {
   pagosComision     PagoComisionRepartidor[] @relation("PagoComisionTrabajador")
   tarifasComision   ComisionTarifaVersion[]
   pagosRecibidos    Pago[]                   @relation("PagoRecibidoPor")
+  saldoFavorRecibido IngresoSaldoFavor[]    @relation("IngresoSaldoFavorRecibidoPor") // #1224
 
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
@@ -1474,6 +1475,7 @@ model Embarque {
   pedidos       Pedido[]           @relation("PedidoEmbarqueActual")
   pedidosOrigen Pedido[]           @relation("PedidoEmbarqueOrigen")
   pagos         Pago[]             @relation("PagoEmbarque") // ADR-PAGO-EMBARQUE-CAPTURA-001
+  ingresosSaldoFavor IngresoSaldoFavor[] @relation("IngresoSaldoFavorEmbarque") // #1224
   gpsTracks     GpsTrack[]
   productos     EmbarqueProducto[]
   gastos        Gasto[]
@@ -3518,8 +3520,15 @@ model IngresoSaldoFavor {
   auditoriaId String?
   createdById String?
   createdAt   DateTime   @default(now()) @db.Timestamptz()
+  // #1224: sobrante de un cobro en ruta. Embarque donde se recibió el dinero (entra en el cuadre del repartidor) y
+  // trabajador que lo recibió. `null` = cobro de oficina o dato anterior. Igual que `Pago.embarqueId`/`recibidoPorId`.
+  embarqueId    String?
+  embarque      Embarque?   @relation("IngresoSaldoFavorEmbarque", fields: [embarqueId], references: [id], onDelete: SetNull)
+  recibidoPorId String?
+  recibidoPor   Trabajador? @relation("IngresoSaldoFavorRecibidoPor", fields: [recibidoPorId], references: [id], onDelete: SetNull)
 
   @@unique([origen, offlineId, metodo])
+  @@index([embarqueId])
   @@index([auditoriaId])
   @@index([clienteId])
   @@index([createdAt])

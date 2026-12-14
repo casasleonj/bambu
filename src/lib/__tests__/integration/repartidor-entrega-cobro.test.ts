@@ -118,7 +118,15 @@ describe('#318 — repartidor entrega y cobra (antifraude)', () => {
     trabajadorId = t.id
   })
 
-  beforeEach(() => { authUser.role = 'REPARTIDOR'; process.env[FLAG] = '2000-01-01T00:00:00.000Z' })
+  beforeEach(async () => {
+    authUser.role = 'REPARTIDOR'; process.env[FLAG] = '2000-01-01T00:00:00.000Z'
+    // #1224: cada caso con su propio cliente. Desde #1224 el dinero que el repartidor recibe paga primero las otras
+    // deudas del cliente; aquí se prueba la entrega de un cliente SIN otras deudas (el reparto está en
+    // repartidor-cobro-ruta-fifo-1224.test.ts).
+    clienteId = (await testPrisma.cliente.create({
+      data: { nombre: 'Cobro Cli', telefono: `3${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, direccion: 'Calle 1', activo: true },
+    })).id
+  })
   afterEach(() => { delete process.env[FLAG] })
   afterAll(async () => { await disconnect() })
 
@@ -133,6 +141,8 @@ describe('#318 — repartidor entrega y cobra (antifraude)', () => {
     expect(pagos).toHaveLength(1)
     expect(Number(pagos[0].monto)).toBe(TOTAL)
     expect(pagos[0].embarqueId).toBe(emb.id)
+    // #1224: el cobro en ruta queda con quién lo recibió (el repartidor del embarque).
+    expect(pagos[0].recibidoPorId).toBe(trabajadorId)
     const ev = await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: emb.id, tipo: 'ENTREGA' } })
     expect(ev.reduce((s, m) => s + m.cantidad, 0)).toBe(CANT)
   })

@@ -4,6 +4,7 @@ import { requirePagePermission } from '@/lib/auth-guard'
 import { getConfigBool } from '@/lib/config'
 import { mapsLinkDeCoords, pickCoords } from '@/lib/geo/pedido-coords'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { leerDeudasRuta } from '@/lib/cobro-ruta-deudas'
 
 export default async function RepartidorPage() {
   // requirePagePermission ya llama a auth() internamente y devuelve la sesión.
@@ -84,6 +85,15 @@ export default async function RepartidorPage() {
       })
     : []
   const negocioMap = new Map(negocios.map(n => [n.id, n]))
+
+  // #1224: lo que cada cliente debía de antes, para que la hoja «Entregar» muestre el reparto. Se carga al abrir la
+  // ruta (sirve sin señal); la hoja lo actualiza al abrirse si hay red. Con los precios ocultos no se cobra: nada.
+  const pendientes = embarque && !maskPrices
+    ? embarque.pedidos.filter(p => !['ENTREGADO', 'CANCELADO', 'ANULADO'].includes(p.estadoEntrega) && Number(p.saldo) > 0)
+    : []
+  const deudasRuta = pendientes.length
+    ? await leerDeudasRuta(pendientes.map(p => ({ id: p.id, clienteId: p.clienteId, fecha: p.fecha, numero: p.numero })))
+    : {}
 
   const embarqueData = embarque
     ? {
@@ -167,6 +177,7 @@ export default async function RepartidorPage() {
       embarque={embarqueData ? JSON.parse(JSON.stringify(embarqueData)) : null}
       userRole={userRole}
       preciosOcultos={maskPrices}
+      deudasRuta={JSON.parse(JSON.stringify(deudasRuta))}
     />
   )
 }

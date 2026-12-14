@@ -23,6 +23,9 @@ export interface FondoCobro extends LineaCobroFiado {
 export const fondosDesdePagos = (pagos: LineaCobroFiado[]): FondoCobro[] =>
   pagos.map(p => ({ ...p, restante: Math.round(p.monto * 100), aplicado: 0 }))
 
+/** Quién recibió el dinero, cuándo ocurrió y (#1224) en qué embarque se capturó. */
+export interface ExtrasPago { recibidoPorId: string | null; ocurridoAt: Date | null; embarqueId?: string | null }
+
 export interface AplicarFondosInput {
   clienteId: string
   /** Deudas en el orden del reparto (fecha, número), como las da `prepararCobroFiado`. */
@@ -30,8 +33,8 @@ export interface AplicarFondosInput {
   /** Se modifican en sitio: `restante` baja y `aplicado` sube. */
   fondos: FondoCobro[]
   offlineId?: string | null
-  /** Solo la gestión de oficina (#472) los escribe en el Pago. */
-  extrasPago?: { recibidoPorId: string | null; ocurridoAt: Date | null }
+  /** La gestión de oficina (#472) y el cobro en ruta (#1224) los escriben en el Pago. */
+  extrasPago?: ExtrasPago
   metodosPorConfirmar: string[]
   /** #796: el cobro de UN pedido del día no crea el Abono espejo. */
   sinEspejo: boolean
@@ -115,6 +118,8 @@ export async function aplicarFondosAPedidos(tx: Prisma.TransactionClient, input:
 export async function acreditarSobranteSaldoFavor(tx: Prisma.TransactionClient, input: {
   clienteId: string; fondos: FondoCobro[]; offlineId?: string | null; auditoriaId: string; usuarioId?: string | null
   esConsumidorFinal: boolean
+  /** #1224: sobrante de un cobro en ruta: embarque de captura y quién lo recibió (cuadre del repartidor). */
+  captura?: { embarqueId: string | null; recibidoPorId: string | null }
 }): Promise<number> {
   const sobrante = input.fondos.reduce((sum, f) => sum + f.restante, 0) / 100
   if (sobrante <= 0 || input.esConsumidorFinal) return 0
@@ -122,7 +127,8 @@ export async function acreditarSobranteSaldoFavor(tx: Prisma.TransactionClient, 
   for (const f of input.fondos) {
     if (f.restante <= 0 || f.metodo === 'BONO') continue
     await tx.ingresoSaldoFavor.create({ data: { clienteId: input.clienteId, metodo: f.metodo, monto: f.restante / 100,
-      origen: 'PAGAR_FIADO', offlineId: input.offlineId ?? null, auditoriaId: input.auditoriaId, createdById: input.usuarioId ?? null } })
+      origen: 'PAGAR_FIADO', offlineId: input.offlineId ?? null, auditoriaId: input.auditoriaId, createdById: input.usuarioId ?? null,
+      ...(input.captura ? { embarqueId: input.captura.embarqueId, recibidoPorId: input.captura.recibidoPorId } : {}) } })
   }
   return sobrante
 }
