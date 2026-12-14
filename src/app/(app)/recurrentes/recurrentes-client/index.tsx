@@ -155,8 +155,8 @@ export default function RecurrentesClient({
         />
       )}
       <div className="rounded-xl border border-stone-200 bg-[#f7f3eb] p-3 text-sm text-stone-700">
-        Revisa lo previsto para hoy. Los pedidos se crean después de tu
-        confirmación.
+        Cada día a las 6 a. m. se crean solos los pedidos habituales de ese
+        día. Aquí puedes revisarlos y crear antes los de los próximos días.
       </div>
       {actor ? (
         <GeneracionHabituales

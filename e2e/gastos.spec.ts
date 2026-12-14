@@ -36,6 +36,8 @@ test.describe('Gastos', () => {
 
     await page.locator('#gasto-descripcion').fill('Gasto E2E test')
     await page.locator('#gasto-monto').fill('15000')
+    await expect(page.getByRole('button', { name: 'Guardar gasto' })).toBeDisabled()
+    await page.locator('#gasto-metodoPago').selectOption('NEQUI')
 
     const [response] = await Promise.all([
       page.waitForResponse(
@@ -63,6 +65,7 @@ test.describe('Gastos', () => {
 
     await page.locator('#gasto-descripcion').fill('Gasto completo E2E')
     await page.locator('#gasto-monto').fill('25000')
+    await page.locator('#gasto-metodoPago').selectOption('EFECTIVO')
 
     const responsableInput = page.locator('#gasto-responsable')
     await responsableInput.fill('Admin Test')
@@ -87,12 +90,18 @@ test.describe('Gastos', () => {
     await loginAs(page, 'admin')
     await goto(page, '/gastos')
     await page.getByRole('button', { name: 'Nuevo gasto', exact: true }).click()
+    // Modal enfoca el primer campo al abrir. Esperar ese estado antes de
+    // escribir en otro evita competir con su autofoco diferido.
+    await expect(page.locator('#gasto-categoria')).toBeFocused()
     await page.locator('#gasto-descripcion').fill('Prueba categoría obligatoria')
+    await expect(page.locator('#gasto-descripcion')).toHaveValue('Prueba categoría obligatoria')
     await page.locator('#gasto-monto').fill('5000')
+    await page.locator('#gasto-metodoPago').selectOption('EFECTIVO')
     const guardar = page.getByRole('button', { name: 'Guardar gasto' })
     await expect(page.locator('#gasto-categoria')).toHaveValue('')
     await expect(guardar).toBeDisabled()
     await elegirCategoria(page, 'Otro')
+    await expect(page.locator('#gasto-descripcion')).toHaveValue('Prueba categoría obligatoria')
     await expect(guardar).toBeEnabled()
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/api/gastos') && r.request().method() === 'POST'),
@@ -112,6 +121,7 @@ test.describe('Gastos', () => {
     await expect(categoria).toHaveValue('Repuestos Menores')
     await page.locator('#gasto-descripcion').fill('Repuestos E2E categoría')
     await page.locator('#gasto-monto').fill('9000')
+    await page.locator('#gasto-metodoPago').selectOption('EFECTIVO')
     const [alta] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/api/gastos') && r.request().method() === 'POST'),
       page.getByRole('button', { name: 'Guardar gasto' }).click(),
@@ -182,6 +192,7 @@ test.describe('Gastos', () => {
     await elegirCategoria(page, 'Transporte')
     await page.locator('#gasto-descripcion').fill(descripcion)
     await page.locator('#gasto-monto').fill('50000')
+    await page.locator('#gasto-metodoPago').selectOption('EFECTIVO')
 
     const [alta] = await Promise.all([
       page.waitForResponse(res => res.url().endsWith('/api/gastos') && res.request().method() === 'POST'),
@@ -198,6 +209,7 @@ test.describe('Gastos', () => {
     await expect(detalle).toContainText('50.000')
     await detalle.getByRole('button', { name: 'Corregir', exact: true }).click()
     await detalle.locator('#editar-monto').fill('45000')
+    await detalle.locator('#editar-metodoPago').selectOption('NEQUI')
     await detalle.locator('#gasto-motivo-ajuste').fill('Comprobante inicial mal digitado')
 
     const [correccion] = await Promise.all([
@@ -226,6 +238,7 @@ test.describe('Gastos', () => {
     const gasto = (await final.json()).gasto
     expect(Number(gasto.monto)).toBe(0)
     expect(Number(gasto.montoAntesAnular)).toBe(45000)
+    expect(gasto.metodoPago).toBe('NEQUI')
     expect(gasto.anuladoAt).toBeTruthy()
     expect(gasto.version).toBe(2)
     await goto(page, '/gastos')
@@ -238,7 +251,7 @@ test.describe('Gastos', () => {
 
   test('#973: Corregir en la lista abre directamente el formulario en modal', async ({ page }) => {
     await loginAs(page, 'admin')
-    const creado = await apiPost(page, '/api/gastos', {
+    const creado = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'TRANSPORTE',
       descripcion: 'Corregir desde lista #973',
       monto: 13000,
@@ -279,7 +292,7 @@ test.describe('Gastos', () => {
   test('#979: tarjeta móvil legible y acciones visibles en 320 px', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 740 })
     await loginAs(page, 'admin')
-    const creado = await apiPost(page, '/api/gastos', {
+    const creado = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO', descripcion: 'Cuota motocarro nuevo', monto: 100000,
       responsable: 'Administración',
     })
@@ -305,7 +318,7 @@ test.describe('Gastos', () => {
 
   test('#979: cancelar sin cambios no pide confirmación y descartar creación usa modal propio', async ({ page }) => {
     await loginAs(page, 'admin')
-    const creado = await apiPost(page, '/api/gastos', {
+    const creado = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'INSUMOS', descripcion: 'Prueba cancelar sin cambios', monto: 4000,
     })
     expect(creado.status()).toBe(201)
@@ -347,7 +360,7 @@ test.describe('Gastos', () => {
 
   test('#979: el polling no oculta gastos ni duplica la carga inicial', async ({ page }) => {
     await loginAs(page, 'admin')
-    const alta = await apiPost(page, '/api/gastos', {
+    const alta = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO', descripcion: 'Sigue visible al refrescar', monto: 8500,
     })
     expect(alta.status()).toBe(201)
@@ -377,10 +390,56 @@ test.describe('Gastos', () => {
     await expect(page.getByText('Sigue visible al refrescar')).toBeVisible()
   })
 
+  test('#755: perder la respuesta y reintentar no duplica el gasto', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await goto(page, '/gastos')
+    await page.getByRole('button', { name: 'Nuevo gasto', exact: true }).click()
+    await elegirCategoria(page, 'Transporte')
+    const descripcion = 'Respuesta perdida #755'
+    await page.locator('#gasto-descripcion').fill(descripcion)
+    await page.locator('#gasto-monto').fill('12345.67')
+    await page.locator('#gasto-metodoPago').selectOption('DAVIPLATA')
+    const claves: string[] = []
+    await page.route('**/api/gastos', async ruta => {
+      if (ruta.request().method() !== 'POST') return ruta.continue()
+      claves.push(ruta.request().postDataJSON().altaId)
+      if (claves.length === 1) {
+        const guardado = await ruta.fetch()
+        expect(guardado.status()).toBe(201)
+        // El servidor guardó, pero el navegador nunca recibió la respuesta.
+        return ruta.abort('failed')
+      }
+      return ruta.continue()
+    })
+    const guardar = page.getByRole('button', { name: 'Guardar gasto', exact: true })
+    await guardar.click()
+    await expect(page.getByText('Error registrando gasto', { exact: true })).toBeVisible()
+    await expect(page.locator('#gasto-descripcion')).toHaveValue(descripcion)
+    await expect(page.locator('#gasto-metodoPago')).toHaveValue('DAVIPLATA')
+    await expect(guardar).toBeEnabled()
+    // En pantallas estrechas el aviso temporal queda encima del botón. El
+    // cursor de Playwright lo mantiene abierto por hover: salir del aviso y
+    // esperar su desaparición, sin forzar clics ni eliminarlo del DOM.
+    await page.mouse.move(0, 0)
+    await expect(page.getByText('Error registrando gasto', { exact: true })).toBeHidden({ timeout: 10000 })
+    const [respuesta] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/gastos') && r.request().method() === 'POST'),
+      guardar.click(),
+    ])
+    expect(respuesta.status()).toBe(200)
+    expect((await respuesta.json()).deduped).toBe(true)
+    expect(claves).toHaveLength(2)
+    expect(claves[0]).toBeTruthy()
+    expect(claves[1]).toBe(claves[0])
+    await expect(page.getByTestId('gasto-detalle')).toHaveCount(0)
+    const listado = await (await apiGet(page, '/api/gastos?all=true')).json()
+    expect(listado.gastos.filter((g: { descripcion: string }) => g.descripcion === descripcion)).toHaveLength(1)
+  })
+
   test('API crear gasto', async ({ page }) => {
     await loginAs(page, 'admin')
 
-    const res = await apiPost(page, '/api/gastos', {
+    const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO',
       categoria: 'OTRO',
       descripcion: 'Gasto API E2E',
       monto: 10000,
