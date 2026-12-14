@@ -10,6 +10,7 @@ import { PrismaFinanzasRepository } from './infrastructure/finanzas.repository'
 import { getDashboardData } from './application'
 import { prisma } from '@/shared/infrastructure'
 import { unidadesEntregadasDelDia } from '@/lib/unidades-entregadas-dia'
+import { leerInventarioTablero } from '@/lib/inventario-tablero'
 import {
   PrismaPedidoRepository,
   PrismaProduccionRepository,
@@ -46,6 +47,7 @@ export async function fetchDashboardData(
     gastos: gastosRepo,
     embarques: embarquesRepo,
     unidadesDelDia: (r) => unidadesEntregadasDelDia(prisma, { desde: r.start, hasta: r.end }),
+    inventario: (dia) => leerInventarioTablero(prisma, dia),
   })
 }
 

@@ -7,6 +7,7 @@
 
 import type { CobrosPeriodo } from '@/lib/cobros-periodo'
 import type { ProductCode } from '@/shared/domain'
+import type { InventarioTablero } from '@/lib/inventario-tablero'
 
 // ── Raw Pedido (from Prisma) ────────────────────────────────────────────
 
@@ -40,8 +41,7 @@ export interface PedidoRaw {
 export interface StockSnapshot {
   agua: number
   hielo: number
-  // Botellones NO se trackean: son passthrough. No hay ciclo de stock.
-  // Se cuentan como ventas (VendidosHoy.botellon) pero no como inventario.
+  // Botellones llenos: ver `inventario.botellon` (#756, con el ciclo de stock de #618).
 }
 
 export interface FranjaHoraria {
@@ -132,6 +132,8 @@ export interface DashboardData {
   consultadoAt?: string | null
   kpis: DashboardKPIs
   stock: StockSnapshot
+  /** #756: inventario de la tarjeta (incluye botellones llenos). null = la lectura falló; ausente = no se calculó. */
+  inventario?: InventarioTablero | null
   produccion: ProduccionDiaria
   vendidos: VendidosHoy
   ventasPorPrecio: VentaPorPrecio[]
