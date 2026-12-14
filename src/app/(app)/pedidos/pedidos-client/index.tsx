@@ -178,7 +178,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   const [showDetailModal, setShowDetailModal] = useState(false)
   const [preciosActuales, setPreciosActuales] = useState<Record<string, { precio: number; origen: string }>>({})
   const [clientes, setClientes] = useState<Cliente[]>([])
-  const [clienteCobro, setClienteCobro] = useState<{ id: string; nombre: string; pedido?: { id: string; numero: number } } | null>(null)
+  const [clienteCobro, setClienteCobro] = useState<{ id: string; nombre: string; pedido?: { id: string; numero: number }; negocioId?: string | null; nombreNegocio?: string | null; etiqueta?: string } | null>(null)
   const [facturaConsulta, setFacturaConsulta] = useState<{ id: string; volver: string; pedidoId?: string; pedidoNumero?: number; consulta?:string; desdePedido?:boolean } | null>(null)
   const [pedidoDocumento, setPedidoDocumento] = useState<{ id: string; volver: string; loading: boolean; error: string | null } | null>(null)
 

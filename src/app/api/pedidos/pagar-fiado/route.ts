@@ -22,13 +22,21 @@ import { EntregaOficinaError, ESTADO_HTTP_OFICINA } from '@/modules/pedidos/doma
 import { idResultadoFiado, huellaCobroFiado, prepararCobroFiado, prepararCobroEntrega, leerResultadoFiado, errorCobroPedido } from '@/lib/fiados-cobro-server'
 import { BonoSaldoFavorError, consumirBonoDeSaldoFavor } from '@/lib/bono-saldo-favor'
 import { acreditarSobranteSaldoFavor, aplicarFondosAPedidos, fondosDesdePagos } from '@/lib/cobro-fifo-aplicar'
-import type { ResultadoCobroFiado } from '@/lib/fiados-cobro'
+import { grupoDesdeParametro, type GrupoDeuda, type ResultadoCobroFiado } from '@/lib/fiados-cobro'
 import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-trasladado'
 
 /** #772: un BONO sin respaldo o no aplicable nunca puede pagar deuda ni generar crédito.
  * La excepción hace ROLLBACK del lock CARTERA, incluso si había cobros previos
  * en la misma solicitud. No retornar una Response después de escrituras.
  */
+/** #1039: el negocio elegido debe ser de este cliente; si no, el cobro podría ir a la deuda de otra persona. */
+async function grupoAjeno(clienteId: string, grupo: GrupoDeuda | undefined): Promise<Response | null> {
+  if (!grupo?.negocioId) return null
+  const negocio = await prisma.negocio.findUnique({ where: { id: grupo.negocioId }, select: { clienteId: true } })
+  return negocio?.clienteId === clienteId ? null
+    : apiError('Ese negocio no pertenece a este cliente. Vuelve a abrir el cobro desde Fiados.', 400, { code: 'NEGOCIO_AJENO' })
+}
+
 class BonoSinDeudaError extends Error {
   readonly code = 'BONO_SIN_DEUDA'
   constructor() { super('El BONO excede la deuda aplicable. Reduce el BONO o ajusta los medios de pago.') }
@@ -69,7 +77,10 @@ export async function GET(request: NextRequest) {
       return preparacionEntrega ? apiSuccess({ preparacionEntrega }) : apiError('Pedido no encontrado', 404)
     }
     const pedidoId = q.get('pedidoId') || undefined
-    const preparacion = await prepararCobroFiado(clienteId, prisma, pedidoId)
+    const grupo = grupoDesdeParametro(q.get('negocioId'))
+    const ajeno = await grupoAjeno(clienteId, grupo)
+    if (ajeno) return ajeno
+    const preparacion = await prepararCobroFiado(clienteId, prisma, pedidoId, grupo)
     if (!preparacion) return apiError('Cliente no encontrado', 404)
     const rechazo = pedidoId ? errorCobroPedido(preparacion, clienteId) : null
     return rechazo ? apiError(rechazo.message, rechazo.status, { code: rechazo.code }) : apiSuccess({ preparacion })
@@ -85,10 +96,14 @@ export async function POST(request: NextRequest) {
   try {
     const parsed = PagarFiadoSchema.safeParse(await request.json())
     if (!parsed.success) return apiError('Revisa los medios y montos del cobro', 400)
-    const { clienteId, pedidoId, monto, pagos, offlineId, versionDeuda, recibioDinero, repartidorId, fechaRecepcion } = parsed.data
+    const { clienteId, pedidoId, negocioId, monto, pagos, offlineId, versionDeuda, recibioDinero, repartidorId, fechaRecepcion } = parsed.data
     const oficina = recibioDinero !== undefined || repartidorId !== undefined || fechaRecepcion !== undefined
-    const huella = huellaCobroFiado({ clienteId, ...(pedidoId ? { pedidoId } : {}), pagos, recibioDinero: recibioDinero ?? null,
-      repartidorId: repartidorId ?? null, fechaRecepcion: fechaRecepcion ?? null })
+    const grupo: GrupoDeuda | undefined = negocioId === undefined ? undefined : { negocioId }
+    const ajeno = await grupoAjeno(clienteId, grupo)
+    if (ajeno) return ajeno
+    // Sin grupo la huella es la de antes, para que un reintento de un cobro guardado sin conexión se reconozca.
+    const huella = huellaCobroFiado({ clienteId, ...(pedidoId ? { pedidoId } : {}), ...(grupo ? { negocioId: grupo.negocioId } : {}),
+      pagos, recibioDinero: recibioDinero ?? null, repartidorId: repartidorId ?? null, fechaRecepcion: fechaRecepcion ?? null })
     const outcome = await withAdvisoryLock('CARTERA', clienteId, async tx => {
       // Dedup antes de la versión: el pago registrado ya cambió la deuda.
       if (offlineId) {
@@ -134,7 +149,7 @@ export async function POST(request: NextRequest) {
       }
       const candidatos = await tx.pedido.findMany({ where: { clienteId, saldo: { gt: 0 } }, select: { id: true }, orderBy: { id: 'asc' } })
       for (const p of candidatos) await acquireAdvisoryLockTx(tx, 'PEDIDO', p.id)
-      const preparacion = await prepararCobroFiado(clienteId, tx, pedidoId)
+      const preparacion = await prepararCobroFiado(clienteId, tx, pedidoId, grupo)
       if (!preparacion) return apiError('Cliente no encontrado', 404)
       if (pedidoId) {
         const rechazo = errorCobroPedido(preparacion, clienteId, Math.round(monto * 100))
@@ -179,6 +194,7 @@ export async function POST(request: NextRequest) {
         usuarioId: auth.user?.id, esConsumidorFinal: isConsumidorFinalCanonical(clienteId) })
       const resultado: ResultadoCobroFiado = { referencia: offlineId ?? null, clienteId,
         clienteNombre: preparacion.clienteNombre, registradoAt: new Date().toISOString(), pagosAplicados, ...(recepcion ? { recepcion } : {}),
+        ...(preparacion.grupo ? { grupo: preparacion.grupo } : {}),
         montoRecibido: monto, montoAplicado: (Math.round(monto * 100) - Math.round(sobrante * 100)) / 100, montoSobrante: sobrante, saldoFavorAcreditado,
         medios: fondos.map(f => ({ metodo: f.metodo, monto: f.monto, montoAplicado: f.aplicado / 100,
           saldoFavor: f.restante / 100, confirmacion: f.aplicado > 0 ? datosConfirmacionInicial(f.metodo, preparacion.metodosPorConfirmar).confirmacion : null })) }
