@@ -187,7 +187,9 @@ describe('#740 — el inicial de jornadas abiertas no se confirma con un dato vi
       where: { produccionId: prod3Id, producto: 'PACA_AGUA' },
       select: { stockIni: true, stockFinFisico: true, stockFinEsperado: true },
     })
-    expect(tras?.stockIni).toBe(100)
+    // #630 F2-C (opción B): D3 se creó con el teórico de D2 sin cierre (100 + 10 producidas − 0 entregas = 110),
+    // no con el cierre viejo de D1. Lo que se prueba aquí no cambia: el conflicto no escribe nada.
+    expect(tras?.stockIni).toBe(110)
     void d3
   })
 
