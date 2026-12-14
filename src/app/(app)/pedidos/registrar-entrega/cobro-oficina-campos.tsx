@@ -86,7 +86,7 @@ export function CobroOficinaCampos({ datos, errores, intento, repartidores, onCh
           max={hoy}
           onChange={(e) => onChange({ fecha: e.target.value || hoy })}
         />
-        <p className="mt-1 text-xs text-gray-600">Hasta {DIAS_MAX_ATRAS} días atrás. No un día ya cerrado.</p>
+        <p className="mt-1 text-xs text-gray-600">Hasta {DIAS_MAX_ATRAS} días atrás, pero no un día anterior ya cerrado. Si hoy ya se cerró, queda «Después del cierre».</p>
         {intento && errores.fecha && <p className={ERROR}>{errores.fecha}</p>}
       </div>
     </div>
