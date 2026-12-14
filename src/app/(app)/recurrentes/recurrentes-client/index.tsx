@@ -2,8 +2,6 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useSession } from 'next-auth/react'
-import { useRouter } from 'next/navigation'
-import { pedidosV2Enabled } from '@/lib/flags'
 import { buscarDifuso } from '@/lib/busqueda-fuzzy'
 import { useShallowSearchParams } from '@/hooks/use-shallow-search-params'
 import { usePollingRefetch } from '@/hooks/use-polling-refetch'
@@ -11,6 +9,8 @@ import { vueltaAPedidos } from '@/lib/pedidos-contexto'
 import type { Recurrente } from './types'
 import { ProductosHabituales, fechaHabitual } from './habituales-ui'
 import { GeneracionHabituales } from './generacion-habituales'
+import { NuevoHabitual, type HabitualGuardado } from './nuevo-habitual'
+import { fechaLarga } from './nuevo-habitual-logica'
 
 export default function RecurrentesClient({
   initialRecurrentes,
@@ -22,7 +22,6 @@ export default function RecurrentesClient({
   initialLeidoAt?: string
 }) {
   const { data: session } = useSession()
-  const router = useRouter()
   const actor = session?.user?.id ?? ''
   const rol = session?.user?.role ?? ''
   const params = useShallowSearchParams()
@@ -45,6 +44,11 @@ export default function RecurrentesClient({
   const [leidoAt, setLeidoAt] = useState(initialLeidoAt ?? null)
   const [error, setError] = useState<string | null>(initialError ?? null)
   const [loading, setLoading] = useState(initialRecurrentes === undefined)
+  // #1236: crear un habitual desde esta sección (antes solo desde el modal
+  // «Esto se repite» después de cada pedido). Mismos roles que POST /api/recurrentes.
+  const puedeCrear = ['ADMIN', 'ASISTENTE', 'CONTADOR'].includes(rol)
+  const [creando, setCreando] = useState(false)
+  const [guardado, setGuardado] = useState<HabitualGuardado | null>(null)
   const abort = useRef<AbortController | null>(null)
   const cargar = useCallback(async () => {
     abort.current?.abort()
@@ -113,13 +117,14 @@ export default function RecurrentesClient({
             Consulta los productos y la frecuencia de cada cliente o negocio.
           </p>
         </div>
-        {!pedidosV2Enabled() && (
+        {puedeCrear && (
           <button
             type="button"
-            onClick={() => router.push('/recurrentes/nuevo')}
-            className="inline-flex min-h-11 items-center rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white"
+            onClick={() => setCreando(true)}
+            disabled={!interactivo}
+            className="inline-flex min-h-11 items-center rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white disabled:opacity-50"
           >
-            + Nueva Plantilla
+            + Nuevo habitual
           </button>
         )}
         <a
@@ -129,6 +134,26 @@ export default function RecurrentesClient({
           ← Pedidos
         </a>
       </header>
+      {guardado && (
+        <p
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"
+        >
+          Habitual de {guardado.nombre} guardado. Primera entrega:{' '}
+          {fechaLarga(guardado.primeraEntrega)}.
+        </p>
+      )}
+      {creando && (
+        <NuevoHabitual
+          recurrentes={recurrentes ?? []}
+          onCerrar={() => setCreando(false)}
+          onGuardado={(h) => {
+            setCreando(false)
+            setGuardado(h)
+            void cargar()
+          }}
+        />
+      )}
       <div className="rounded-xl border border-stone-200 bg-[#f7f3eb] p-3 text-sm text-stone-700">
         Cada día a las 6 a. m. se crean solos los pedidos habituales de ese
         día. Aquí puedes revisarlos y crear antes los de los próximos días.
@@ -255,7 +280,9 @@ export default function RecurrentesClient({
             <p className="mt-1 text-sm text-stone-600">
               {recurrentes?.length
                 ? 'Revisa el nombre o selecciona Todos.'
-                : 'Puedes guardar uno después de crear un pedido.'}
+                : puedeCrear
+                  ? 'Crea el primero con + Nuevo habitual.'
+                  : 'Todavía no hay habituales para consultar.'}
             </p>
           </div>
         )}
@@ -264,7 +291,8 @@ export default function RecurrentesClient({
             <article
               key={r.id}
               data-testid={`habitual-${r.id}`}
-              className="grid min-w-0 gap-3 py-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] xl:items-center"
+              data-recien-guardado={guardado?.id === r.id ? 'true' : undefined}
+              className={`grid min-w-0 gap-3 py-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] xl:items-center ${guardado?.id === r.id ? 'rounded-lg bg-emerald-50 px-2' : ''}`}
             >
               <div className="min-w-0">
                 <p className="break-words font-bold text-stone-900">

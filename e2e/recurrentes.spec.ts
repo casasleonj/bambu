@@ -31,37 +31,21 @@ test.describe('Recurrentes', () => {
 
     await goto(page, '/recurrentes')
 
-    await page.click('button:has-text("+ Nueva Plantilla")')
-    await page.waitForURL('**/recurrentes/nuevo')
-    await page.waitForTimeout(500)
+    // #1236: se crea desde la sección, en el panel «Nuevo habitual».
+    await page.getByRole('button', { name: '+ Nuevo habitual' }).click()
+    const panel = page.getByRole('dialog', { name: 'Nuevo habitual' })
+    await expect(panel).toBeVisible()
 
-    // Buscar cliente por nombre
-    const searchInput = page.locator('[data-testid="cliente-search-input"]').first()
-    await expect(searchInput).toBeVisible({ timeout: 5000 })
-    await searchInput.fill(cliente.nombre)
+    await panel.getByLabel(/para quién/i).fill(cliente.nombre)
+    // debounce 300ms + red
+    await panel.getByRole('button', { name: `Elegir ${cliente.nombre}`, exact: true }).click({ timeout: 5000 })
 
-    // Esperar a que aparezcan opciones de búsqueda (debounce 300ms + network)
-    const clienteOption = page.locator('[data-testid="cliente-option"]').filter({ hasText: cliente.nombre }).first()
-    await expect(clienteOption, `cliente "${cliente.nombre}" no aparece en búsqueda`).toBeVisible({ timeout: 5000 })
-    await clienteOption.click()
+    // Mínimo 3 unidades por entrega.
+    await panel.getByLabel('Cantidad de Paca de agua').fill('3')
+    await panel.getByRole('button', { name: /Guardar habitual/ }).click()
 
-    // Verificar que el cliente quedó seleccionado
-    await expect(page.locator('[data-testid="cliente-seleccionado-nombre"]')).toHaveText(cliente.nombre, { timeout: 5000 })
-    await page.waitForTimeout(300)
-
-    // Agregar producto: 3 pacas de agua (mínimo 3 productos por entrega)
-    const aguaSpin = page.locator('[aria-label="Cantidad de Paca Agua"]').first()
-    if (await aguaSpin.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await aguaSpin.fill('3')
-      await page.waitForTimeout(300)
-    }
-
-    await page.click('button:has-text("Crear Plantilla")')
-    await page.waitForTimeout(2000)
-
-    await page.waitForURL('**/recurrentes', { timeout: 10000 })
-    await handleBaseCaja(page)
-    await page.waitForTimeout(500)
+    await expect(page.getByText(`Habitual de ${cliente.nombre} guardado.`, { exact: false })).toBeVisible({ timeout: 10000 })
+    await expect(panel).toBeHidden()
 
     const bodyText = await page.locator('body').innerText()
     expect(bodyText).toContain(cliente.nombre)
