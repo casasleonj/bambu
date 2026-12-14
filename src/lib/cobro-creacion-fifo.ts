@@ -36,6 +36,8 @@ export interface RepartoCreacionFifo {
   pagos: LineaCobroFiado[]
   clienteNombre: string
   metodosPorConfirmar: string[]
+  /** #1039: grupo de deuda repartido (negocio del pedido nuevo, o sin negocio). Ausente: por titular. */
+  grupo?: { negocioId: string | null; nombre: string | null }
   montoRecibidoCentavos: number
   alPedidoCentavos: number
   /** Fecha (ISO) de cada deuda pagada, para el aviso. */
@@ -49,6 +51,8 @@ export async function repartirCobroCreacionFifo(tx: Prisma.TransactionClient, in
   cupoPedidoCentavos: number
   offlineId?: string | null
   usuarioId?: string | null
+  /** #1039: negocio del pedido nuevo (null = sin negocio). Solo se pagan fiados de ese mismo grupo. */
+  negocioId?: string | null
 }): Promise<RepartoCreacionFifo | null> {
   const { clienteId } = input
   const pagos = input.pagos.filter(p => Math.round(p.monto * 100) > 0)
@@ -56,7 +60,7 @@ export async function repartirCobroCreacionFifo(tx: Prisma.TransactionClient, in
   await acquireAdvisoryLockTx(tx, 'CARTERA', clienteId)
   const candidatos = await tx.pedido.findMany({ where: { clienteId, saldo: { gt: 0 } }, select: { id: true }, orderBy: { id: 'asc' } })
   for (const c of candidatos) await acquireAdvisoryLockTx(tx, 'PEDIDO', c.id)
-  const prep = await prepararCobroFiado(clienteId, tx)
+  const prep = await prepararCobroFiado(clienteId, tx, undefined, { negocioId: input.negocioId ?? null })
   if (!prep || prep.pedidos.length === 0) return null
 
   const fondos = fondosDesdePagos(pagos)
@@ -74,6 +78,7 @@ export async function repartirCobroCreacionFifo(tx: Prisma.TransactionClient, in
   }
   return { pagosPedido, pagosOtros: antes.pagosAplicados, culminados: antes.culminados, fondos, pagos,
     clienteNombre: prep.clienteNombre, metodosPorConfirmar: prep.metodosPorConfirmar,
+    ...(prep.grupo ? { grupo: prep.grupo } : {}),
     montoRecibidoCentavos: pagos.reduce((s, p) => s + Math.round(p.monto * 100), 0),
     alPedidoCentavos: pagosPedido.reduce((s, p) => s + Math.round(p.monto * 100), 0),
     fechas: new Map(prep.pedidos.map(p => [p.id, p.fecha])) }
@@ -104,7 +109,7 @@ export async function cerrarCobroCreacionFifo(tx: Prisma.TransactionClient, repa
     : null
   const registradoAt = new Date().toISOString()
   const resultado: ResultadoCobroFiado = { referencia: input.offlineId ?? null, clienteId, clienteNombre: reparto.clienteNombre,
-    registradoAt, ...(vendedor ? { recepcion: { quien: 'REPARTIDOR' as const, nombre: vendedor.nombre, fecha: registradoAt } } : {}),
+    registradoAt, ...(reparto.grupo ? { grupo: reparto.grupo } : {}), ...(vendedor ? { recepcion: { quien: 'REPARTIDOR' as const, nombre: vendedor.nombre, fecha: registradoAt } } : {}),
     pagosAplicados,
     montoRecibido: reparto.montoRecibidoCentavos / 100, montoAplicado: (reparto.montoRecibidoCentavos - sobranteCentavos) / 100,
     montoSobrante: sobranteCentavos / 100, saldoFavorAcreditado,

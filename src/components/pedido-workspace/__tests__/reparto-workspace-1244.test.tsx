@@ -23,16 +23,18 @@ const clientes = [{ id: 'c1', nombre: 'Tienda X', telefono: '3001112222', direcc
 describe('#1243 — formulario completo con reparto a fiados (QA del PR #1244)', () => {
   let previews: number
   let conReparto: boolean
+  let grupoNombre: string | null
   beforeEach(() => {
     previews = 0
     conReparto = true
+    grupoNombre = null
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { body?: string }) => {
       if (url.includes('/api/pedidos/preview')) {
         previews += 1
         const body = init?.body ? JSON.parse(init.body) : {}
         const pagado = (body.pagos ?? []).some((p: { monto: number }) => p.monto > 0)
-        return { ok: true, json: async () => (pagado && conReparto ? { ...base, repartoFiados } : pagado ? base
+        return { ok: true, json: async () => (pagado && conReparto ? { ...base, repartoFiados: { ...repartoFiados, ...(grupoNombre ? { grupoNombre } : {}) } } : pagado ? base
           : { ...base, calculation: { ...calculation, totalPagado: 0, saldoProyectado: 30000, estadoPagoProyectado: 'PENDIENTE' } }) }
       }
       if (url.includes('/fiado-status')) return { ok: true, json: async () => ({ success: true, status: { nivel: 'ok', count: 1, limite: 4 } }) }
@@ -71,6 +73,14 @@ describe('#1243 — formulario completo con reparto a fiados (QA del PR #1244)',
     await waitFor(() => expect(within(screen.getByTestId('workspace-calculo')).getByText('Pagado:')).toBeInTheDocument(), { timeout: 3000 })
     await waitFor(() => expect(screen.getByTestId('workspace-commit').textContent).toMatch(/Cobrar/), { timeout: 3000 })
     expect(screen.queryByTestId('cobro-fiados-reparto')).toBeNull()
+  })
+
+  it('#1039: con negocio, el resumen de deuda nombra al negocio, no al titular', async () => {
+    grupoNombre = 'Granero El Sol'
+    await armar()
+    const panel = await screen.findByTestId('cobro-fiados-reparto', {}, { timeout: 3000 })
+    expect(within(panel).getByText('Deuda de Granero El Sol antes')).toBeInTheDocument()
+    expect(within(panel).queryByText('Deuda de Tienda X antes')).toBeNull()
   })
 
   it('al volver a la ventana con un reparto a la vista se pide otra vez la vista previa', async () => {

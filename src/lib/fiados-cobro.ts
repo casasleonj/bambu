@@ -22,6 +22,8 @@ export interface ResultadoCobroFiado {
   clienteNombre: string
   registradoAt: string
   recepcion?: { quien: 'OFICINA' | 'REPARTIDOR'; nombre: string; fecha: string }
+  /** #1039: grupo cobrado (un negocio, o sin negocio). Ausente: cobro por titular. */
+  grupo?: { negocioId: string | null; nombre: string | null }
   pagosAplicados: AplicacionFiado[]
   montoRecibido: number
   montoAplicado: number
@@ -35,7 +37,23 @@ export interface PreparacionCobroFiado {
   pedidos: DeudaFiado[]; metodosPorConfirmar: string[]
   /** #597: al cobrar UN pedido, otras deudas del cliente que el reparto por antigüedad pagaría ANTES. */
   deudaAnterior?: { cantidad: number; masAntiguaNumero: number }
+  /** #1039: grupo de deuda al que se limita el cobro (un negocio, o lo pedido sin negocio). Ausente: todo el titular. */
+  grupo?: { negocioId: string | null; nombre: string | null }
+  /** #1039: deuda exigible del mismo titular en sus otros grupos; este cobro no la toca. */
+  deudaOtrosGrupos?: number
 }
+
+/**
+ * #1039: grupo de deuda. Cada negocio, y lo que la persona pide sin negocio, responde por su propia deuda aunque el
+ * titular sea el mismo. `negocioId: null` es el grupo «sin negocio».
+ */
+export interface GrupoDeuda { negocioId: string | null }
+/** Valor del parámetro de consulta que nombra el grupo «sin negocio» (un id de negocio nunca lo toma). */
+export const SIN_NEGOCIO = 'sin-negocio'
+export const parametroGrupo = (negocioId: string | null | undefined): string => negocioId ?? SIN_NEGOCIO
+export const grupoDesdeParametro = (valor: string | null | undefined): GrupoDeuda | undefined =>
+  valor == null || valor === '' ? undefined : { negocioId: valor === SIN_NEGOCIO ? null : valor }
+export const claveGrupoDeuda = (clienteId: string, negocioId: string | null | undefined): string => `${clienteId}::${negocioId ?? ''}`
 
 /** El cálculo compartido usa centavos; el servidor vuelve a leer bajo CARTERA. */
 export function repartirCobroFiado(pedidos: DeudaFiado[], monto: number) {

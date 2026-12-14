@@ -400,6 +400,8 @@ export class CrearPedidoUseCase {
           cupoPedidoCentavos: Math.round(totalDespuesCredito * 100),
           offlineId: input.offlineId ?? null,
           usuarioId: input.createdById,
+          // #1039: solo fiados del mismo negocio que el pedido nuevo (o sin negocio).
+          negocioId: input.negocioId ?? null,
         })
       }
       if (cobroCreacion) {

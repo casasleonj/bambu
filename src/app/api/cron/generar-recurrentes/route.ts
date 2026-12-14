@@ -1,5 +1,10 @@
 import { NextRequest } from 'next/server'
-import { previewGeneracionRecurrentes, generarPedidosRecurrentes } from '@/lib/recurrentes'
+import {
+  previewGeneracionRecurrentes,
+  generarPedidosRecurrentes,
+  realinearRecurrentesAtrasadas,
+  esDeHoyOAtrasada,
+} from '@/lib/recurrentes'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { requireCronSecret } from '@/lib/cron-auth'
@@ -11,12 +16,25 @@ import { USUARIO_SISTEMA } from '@/lib/usuario-sistema'
 const SISTEMA_USERNAME = USUARIO_SISTEMA
 
 /**
- * POST /api/cron/generar-recurrentes
- * Runs daily at 6am. Generates pedidos from recurrent templates.
- * Protected by CRON_SECRET via x-cron-secret header.
- * Uses POST (not GET) because it creates resources — prevents accidental caching/prefetch.
+ * GET|POST /api/cron/generar-recurrentes
+ * Corre cada día a las 6:00 a. m. de Bogotá (vercel.json, `0 11 * * *` UTC)
+ * y genera los pedidos habituales de hoy.
+ *
+ * #1235: Vercel Cron llama con GET y envía `Authorization: Bearer
+ * <CRON_SECRET>`; con solo POST respondía 405 y nunca generó nada. POST se
+ * mantiene para llamadas manuales con `x-cron-secret`. En Next 16 un GET de
+ * route handler no se cachea por defecto, y sin el secreto responde 401, así
+ * que una precarga o un rastreador no pueden dispararlo.
  */
+export async function GET(request: NextRequest) {
+  return generarHabitualesDeHoy(request)
+}
+
 export async function POST(request: NextRequest) {
+  return generarHabitualesDeHoy(request)
+}
+
+async function generarHabitualesDeHoy(request: NextRequest) {
   const authError = requireCronSecret(request)
   if (authError) return authError
 
@@ -30,9 +48,17 @@ export async function POST(request: NextRequest) {
       return apiError('SYSTEM user no existe. Ejecutar seed primero.', 500)
     }
 
-    const preview = await previewGeneracionRecurrentes()
+    const hoy = new Date()
+    const realineadas = await realinearRecurrentesAtrasadas(hoy)
+    if (realineadas > 0) {
+      logger.info({ realineadas }, 'Cron: plantillas atrasadas llevadas a hoy')
+    }
 
+    const preview = await previewGeneracionRecurrentes(hoy)
+
+    // El preview mira hasta 2 días adelante; el cron solo genera lo de hoy.
     const decisiones = preview
+      .filter(p => esDeHoyOAtrasada(p.proximaFecha, hoy))
       .map(p => ({
         recurrenteId: p.recurrenteId,
         decision: 'NORMAL' as const,
@@ -42,7 +68,7 @@ export async function POST(request: NextRequest) {
       return apiSuccess({ message: 'Nada que generar', generados: 0, saltados: 0 })
     }
 
-    const resultado = await generarPedidosRecurrentes(decisiones, new Date(), {
+    const resultado = await generarPedidosRecurrentes(decisiones, hoy, {
       actor: { usuarioId: systemUser.id, proceso: 'cron' },
     })
 

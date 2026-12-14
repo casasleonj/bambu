@@ -69,7 +69,7 @@ test.describe('#932 Cobro pendiente en General de Pedidos', () => {
         })
         expect(desborda).toBe(false)
       }
-      await detalle.getByRole('link', { name: 'Ver fiados del cliente' }).click()
+      await detalle.getByRole('link', { name: /^Ver fiados de / }).click()
       await expect(page).toHaveURL(/tab=fiados/)
       await expect(page).toHaveURL(new RegExp('fiadosCliente=' + cliente.id))
     })

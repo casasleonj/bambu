@@ -1082,7 +1082,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           )}
           {repartoFiados && (
             <div ref={repartoRef}>
-              <CobroFiadosReparto reparto={repartoFiados} clienteNombre={nombreClienteReparto}
+              <CobroFiadosReparto reparto={repartoFiados} clienteNombre={repartoFiados.grupoNombre || nombreClienteReparto}
                 entregaDespues={entregaDespuesReparto} repartidorNombre={repartidorReparto} />
             </div>
           )}

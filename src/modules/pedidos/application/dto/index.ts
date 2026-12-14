@@ -555,4 +555,7 @@ export interface RepartoFiadosPreviewDTO {
   deudaDespues: number
   /** Huella de las deudas leídas: si cambia entre dos vistas previas, otro usuario cobró mientras tanto. */
   version: string
+  /** #1039: nombre del negocio cuyas deudas se reparten (el del pedido nuevo). Ausente o null: deudas sin negocio o
+   *  del titular entero; la pantalla nombra al cliente. */
+  grupoNombre?: string | null
 }

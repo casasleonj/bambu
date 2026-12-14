@@ -30,7 +30,6 @@ import { CobroFiadoDialog } from './cobro-fiado-dialog'
 import { ConsultaPedidosHub } from '../pedido-hub/consulta-pedidos-hub'
 import { PedidoHub } from '../pedido-hub'
 import type { ResultadoConsultaPedidos } from '@/lib/pedidos-consulta'
-import { EstoSeRepite, type EstoSeRepiteContexto } from '../pedido-hub/esto-se-repite'
 import { PedidosWorkspace, type WorkspacePedidoInicial } from '@/components/pedido-workspace'
 import { resumenCobro, textoAvisoCobro, textoAvisoCobroFiados, type AyudaCaja, type CobroFiadosAnteriores } from '@/components/pedido-workspace/cobro-aviso'
 import { pedidosV2Enabled } from '@/lib/flags'
@@ -179,7 +178,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   const [showDetailModal, setShowDetailModal] = useState(false)
   const [preciosActuales, setPreciosActuales] = useState<Record<string, { precio: number; origen: string }>>({})
   const [clientes, setClientes] = useState<Cliente[]>([])
-  const [clienteCobro, setClienteCobro] = useState<{ id: string; nombre: string; pedido?: { id: string; numero: number } } | null>(null)
+  const [clienteCobro, setClienteCobro] = useState<{ id: string; nombre: string; pedido?: { id: string; numero: number }; negocioId?: string | null; nombreNegocio?: string | null; etiqueta?: string } | null>(null)
   const [facturaConsulta, setFacturaConsulta] = useState<{ id: string; volver: string; pedidoId?: string; pedidoNumero?: number; consulta?:string; desdePedido?:boolean } | null>(null)
   const [pedidoDocumento, setPedidoDocumento] = useState<{ id: string; volver: string; loading: boolean; error: string | null } | null>(null)
 
@@ -317,10 +316,6 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   // canal del pedido origen (inmutables) y `pedidoOrigenId` seteado.
   const [nuevaDemanda, setNuevaDemanda] = useState<
     { pedidoOrigenId: string; numeroOrigen: number; clienteId: string; canal: 'PUNTO' | 'DOMICILIO' } | null
-  >(null)
-  // F8-ii — "esto se repite": propuesta post-commit (transacción separada).
-  const [proponerHabitual, setProponerHabitual] = useState<
-    { contexto: EstoSeRepiteContexto; canal: 'PUNTO' | 'DOMICILIO'; items: Array<{ producto: string; cantidad: number }> } | null
   >(null)
   const anularMotivoRef = useRef<string>('')
   const anularDevolverStockRef = useRef<boolean>(false)
@@ -1252,20 +1247,8 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
         setPedidoEditando(null)
         refreshPedidos()
         fetchClientes()
-        // F8-ii: "esto se repite" — propuesta POST-commit, transacción
-        // separada (Q5). Solo Hub + contexto real + >=3 productos +
-        // ADMIN/ASISTENTE. Nunca en el mismo paso que "Crear pedido".
-        const totalItems = (data.items ?? []).reduce((s, i) => s + (i.cantidad || 0), 0)
-        const contextoReal = data.clienteId && data.clienteId !== 'CONSUMIDOR_FINAL'
-        if (hubMode && contextoReal && totalItems >= 3 && (userRole === 'ADMIN' || userRole === 'ASISTENTE')) {
-          setProponerHabitual({
-            contexto: data.negocioId
-              ? { tipo: 'negocio', id: data.negocioId }
-              : { tipo: 'cliente', id: data.clienteId as string, nombre: clientes.find(c => c.id === data.clienteId)?.nombre },
-            canal: data.canal,
-            items: (data.items ?? []).map(i => ({ producto: i.producto, cantidad: i.cantidad })),
-          })
-        }
+        // #1236: ya no se propone «Esto se repite» al crear un pedido; los
+        // habituales se crean desde su sección (/recurrentes).
         // ADR-VENTA-RUTA-ENTREGA-POSTERIOR-001: "entregar después" deja una
         // entrega/retiro pendiente — el toast debe decirlo (no confundir con
         // una venta de mostrador ya entregada).
@@ -2484,18 +2467,6 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
             />
           )}
         </div>
-      </Modal>
-
-      {/* F8-ii: "esto se repite" — propuesta post-commit, modal aparte */}
-      <Modal open={!!proponerHabitual} onClose={() => setProponerHabitual(null)} className="bg-white rounded-xl shadow-xl max-w-sm w-full">
-        {proponerHabitual && (
-          <EstoSeRepite
-            contexto={proponerHabitual.contexto}
-            canal={proponerHabitual.canal}
-            items={proponerHabitual.items}
-            onClose={() => setProponerHabitual(null)}
-          />
-        )}
       </Modal>
 
       {/* Modal Asignar Embarque */}

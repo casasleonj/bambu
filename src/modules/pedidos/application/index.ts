@@ -111,10 +111,11 @@ export const previewPedidoUseCase = new PreviewPedidoUseCase({
     return buscarVentaRepetida({ ...q, ventanaSeg })
   },
   // #1243: mismas deudas que lee el servidor al guardar (exigibles, orden fecha y número).
-  leerFiadosReparto: async (clienteId) => {
+  leerFiadosReparto: async (clienteId, negocioId) => {
     if (!cobroCreacionFifoActivo()) return null
-    const prep = await prepararCobroFiado(clienteId)
-    return prep ? { deudas: prep.pedidos, version: prep.version } : null
+    // #1039: solo las deudas del negocio del pedido nuevo (o las sin negocio).
+    const prep = await prepararCobroFiado(clienteId, undefined, undefined, { negocioId: negocioId ?? null })
+    return prep ? { deudas: prep.pedidos, version: prep.version, grupoNombre: prep.grupo?.nombre ?? null } : null
   },
 })
 

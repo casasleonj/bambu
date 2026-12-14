@@ -61,7 +61,7 @@ export interface PreviewPedidoDeps {
    * #1243: deudas exigibles del cliente en el orden del reparto (las mismas que lee el servidor al guardar).
    * `null` si la función está apagada o el cliente no existe. Opcional: sin él, el preview no muestra el reparto.
    */
-  leerFiadosReparto?: (clienteId: string) => Promise<{ deudas: DeudaFiado[]; version: string } | null>
+  leerFiadosReparto?: (clienteId: string, negocioId: string | null) => Promise<{ deudas: DeudaFiado[]; version: string; grupoNombre?: string | null } | null>
 }
 
 /** Id sintético de un cliente nuevo que aún no existe (solo vive en el preview, nunca se persiste). */
@@ -481,7 +481,7 @@ export class PreviewPedidoUseCase {
     const montoRecibidoCentavos = (input.pagos ?? []).reduce((s, p) => s + Math.max(0, Math.round(p.monto * 100)), 0)
     if (!esEdicion && !esAnonimo && clienteId && clienteId !== CLIENTE_NUEVO_PREVIEW_ID && montoRecibidoCentavos > 0 && this.deps.leerFiadosReparto) {
       try {
-        const fiados = await this.deps.leerFiadosReparto(clienteId)
+        const fiados = await this.deps.leerFiadosReparto(clienteId, input.negocioId ?? null)
         if (fiados && fiados.deudas.length > 0) {
           const totalCentavos = Math.round(total * 100)
           // Igual que al guardar: el saldo a favor que el cliente ya tenía se aplica primero a la venta nueva.
@@ -501,6 +501,7 @@ export class PreviewPedidoUseCase {
             deudaAntes: deudaAntesCentavos / 100,
             deudaDespues: (deudaAntesCentavos - aplicadoAnterioresCentavos + saldoPedidoCentavos) / 100,
             version: fiados.version,
+            ...(fiados.grupoNombre ? { grupoNombre: fiados.grupoNombre } : {}),
           }
         }
       } catch {

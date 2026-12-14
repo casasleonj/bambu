@@ -47,17 +47,17 @@ async function nuevoCliente(extra: Record<string, unknown> = {}) {
 }
 
 /** Pedido a domicilio sin pago (camino de siempre: el cliente no debe nada exigible todavía). */
-async function pedidoSinPago(clienteId: string, cant = 10) {
+async function pedidoSinPago(clienteId: string, cant = 10, negocioId?: string) {
   const { pedido } = await crearPedidoUseCase.execute({
-    clienteId, canal: 'DOMICILIO', origen: 'PEDIDO', items: [{ producto: 'PACA_AGUA', cantidad: cant }],
+    clienteId, ...(negocioId ? { negocioId } : {}), canal: 'DOMICILIO', origen: 'PEDIDO', items: [{ producto: 'PACA_AGUA', cantidad: cant }],
     pagos: [], createdById: adminId, createdByRole: 'ADMIN', offlineId: unico(),
   })
   return pedido.id
 }
 
 /** Un pedido entregado desde la oficina sin dinero: queda fiado con promesa (deuda exigible). */
-async function fiado(clienteId: string, cant = 10) {
-  const id = await pedidoSinPago(clienteId, cant)
+async function fiado(clienteId: string, cant = 10, negocioId?: string) {
+  const id = await pedidoSinPago(clienteId, cant, negocioId)
   const req = new NextRequest(`http://localhost/api/pedidos/${id}/gestion-admin/entrega`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ offlineId: unico(), repartidorId, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: cant }], promesaPagoFecha: manana() }),
@@ -98,8 +98,8 @@ const deudaTotal = async (c: string) => (await testPrisma.pedido.findMany({ wher
   .reduce((s, p) => s + Math.round(Number(p.saldo) * 100), 0) / 100
 
 /** Valor de 10 pacas en venta de mostrador (lo calcula el servidor: no se adivina el precio). */
-async function totalVenta(clienteId: string) {
-  const r = await preview({ ...ventaRapida(clienteId, 0) })
+async function totalVenta(clienteId: string, extra: Record<string, unknown> = {}) {
+  const r = await preview({ ...ventaRapida(clienteId, 0, extra) })
   expect(r.status).toBe(200)
   return Number(r.body.calculation.total)
 }
@@ -351,6 +351,52 @@ describe('#1243 — pago al crear un pedido: primero el fiado más antiguo (Post
     const ev3 = (await leerHistorial(c3)).filter((e) => e.tipo === 'PAGO')
     expect(ev3.length).toBeGreaterThan(0)
     for (const e of ev3) expect(e.descripcion).toBeUndefined()
+  })
+
+  it('#1039: con negocio, el pago al crear va al fiado más antiguo de ESE negocio; lo de la casa no se toca', async () => {
+    const c = await nuevoCliente()
+    const tienda = (await testPrisma.negocio.create({ data: { clienteId: c, nombre: `Tienda 1243 ${contador}` } })).id
+    const casaVieja = await fiado(c) // el más antiguo del titular, sin negocio
+    const tiendaVieja = await fiado(c, 10, tienda)
+    const [tCasa, tTienda] = [await totalDe(casaVieja), await totalDe(tiendaVieja)]
+    const monto = await totalVenta(c, { negocioId: tienda })
+
+    const p = await preview({ ...ventaRapida(c, monto, { negocioId: tienda }) })
+    expect(p.status).toBe(200)
+    expect(p.body.repartoFiados.anteriores.map((a: Json) => a.pedidoId)).toEqual([tiendaVieja])
+    expect(p.body.repartoFiados.deudaAntes).toBe(tTienda) // solo la deuda de la tienda
+    expect(p.body.repartoFiados.grupoNombre).toBe(`Tienda 1243 ${contador}`)
+
+    const r = await crear(ventaRapida(c, monto, { negocioId: tienda }))
+    expect(r.status).toBe(201)
+    const nuevo = (r.body.data ?? r.body).pedido.id
+    expect(await saldo(casaVieja)).toBe(tCasa)
+    expect(await pagosDe(casaVieja)).toEqual([])
+    expect(await saldo(tiendaVieja)).toBe(Math.max(0, tTienda - monto))
+    expect((await pagosDe(tiendaVieja)).length).toBe(1)
+    const [aud] = await auditoriaCreacion(nuevo)
+    expect(aud.resultado.grupo).toMatchObject({ negocioId: tienda })
+    expect(await violaciones([casaVieja, tiendaVieja, nuevo])).toEqual([])
+
+    // Y sin negocio, el pago va a lo de la casa, no a la tienda.
+    const montoCasa = await totalVenta(c)
+    const r2 = await crear(ventaRapida(c, montoCasa))
+    expect(r2.status).toBe(201)
+    expect(await saldo(casaVieja)).toBe(Math.max(0, tCasa - montoCasa))
+    expect((await pagosDe(tiendaVieja)).length).toBe(1)
+  })
+
+  it('#1039 apagado (COBRO_FIADO_POR_NEGOCIO=false): vuelve a repartir entre todos los fiados del titular', async () => {
+    vi.stubEnv('COBRO_FIADO_POR_NEGOCIO', 'false')
+    const c = await nuevoCliente()
+    const tienda = (await testPrisma.negocio.create({ data: { clienteId: c, nombre: `Tienda 1243 ${contador}` } })).id
+    const casaVieja = await fiado(c)
+    const tiendaVieja = await fiado(c, 10, tienda)
+    const [tCasa, tTienda] = [await totalDe(casaVieja), await totalDe(tiendaVieja)]
+    const r = await crear(ventaRapida(c, 10000, { negocioId: tienda }))
+    expect(r.status).toBe(201)
+    expect(await saldo(casaVieja)).toBe(tCasa - 10000)
+    expect(await saldo(tiendaVieja)).toBe(tTienda)
   })
 
   it('reintento con la misma clave: no duplica pagos ni reparto', async () => {
