@@ -99,7 +99,9 @@ describe('#1222 — cobros registrados después del cierre de hoy', () => {
 
   it('el efectivo suma solo efectivo; lo digital se informa aparte', async () => {
     const { totales } = (await leer()).postCierre.cobros
-    expect(totales).toEqual({ efectivo: 32000, digital: 15000, credito: 0, cantidad: 3 })
+    expect(totales).toMatchObject({ efectivo: 32000, digital: 15000, credito: 0, cantidad: 3 })
+    // #1222 fase 2: sin entregas, todo el efectivo está por entregar (estos pagos no tienen quién registró: «Oficina»).
+    expect(totales).toMatchObject({ entregado: 0, porEntregar: 32000 })
   })
 
   it('no toca el cierre guardado ni la lista de pedidos nuevos de siempre', async () => {

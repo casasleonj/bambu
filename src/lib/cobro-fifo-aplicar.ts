@@ -5,6 +5,7 @@ import { getNextNumero } from './sequence'
 import { registrarReceivableEntry } from './receivable-entry'
 import { datosConfirmacionInicial } from './pago-confirmacion'
 import { idConsumoBonoAbono, idConsumoBonoPago, OPERACION_CONSUMO_BONO } from './bono-saldo-favor'
+import { fijarUsuarioDeCambio } from './usuario-transaccion'
 import type { AplicacionFiado, DeudaFiado, LineaCobroFiado } from './fiados-cobro'
 
 /**
@@ -48,6 +49,8 @@ export interface AplicarFondosResultado {
 
 export async function aplicarFondosAPedidos(tx: Prisma.TransactionClient, input: AplicarFondosInput): Promise<AplicarFondosResultado> {
   const { clienteId, fondos, offlineId, extrasPago, metodosPorConfirmar, sinEspejo, usuarioId } = input
+  // #1222 fase 2: la base pone «quién registró» de cada Pago/Abono con este usuario (no se puede falsear).
+  await fijarUsuarioDeCambio(tx, usuarioId)
   const pagosAplicados: AplicacionFiado[] = []
   const culminados: Array<{ pedidoId: string; numero: number }> = []
   for (const pedido of input.pedidos) {
@@ -123,6 +126,7 @@ export async function acreditarSobranteSaldoFavor(tx: Prisma.TransactionClient, 
 }): Promise<number> {
   const sobrante = input.fondos.reduce((sum, f) => sum + f.restante, 0) / 100
   if (sobrante <= 0 || input.esConsumidorFinal) return 0
+  await fijarUsuarioDeCambio(tx, input.usuarioId)
   await tx.cliente.update({ where: { id: input.clienteId }, data: { saldoFavor: { increment: sobrante } } })
   for (const f of input.fondos) {
     if (f.restante <= 0 || f.metodo === 'BONO') continue

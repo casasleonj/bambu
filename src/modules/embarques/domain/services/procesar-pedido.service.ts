@@ -36,6 +36,7 @@ import type { MetodoPago, Prisma } from '@prisma/client'
 import { aplicarCobroEntregaFifo } from '@/lib/cobro-entrega-fifo'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import type { LineaCobroFiado } from '@/lib/fiados-cobro'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 // Tipo del cliente (Tx o Prisma global)
 // Reutilizamos la misma técnica que el use case
@@ -252,6 +253,8 @@ export class ProcesarPedidoService {
     // #1224: otro pedido del mismo cliente en este cierre pudo haber recibido un abono del reparto (va al fiado más
     // antiguo). La foto de `pedidosRaw` ya no sirve para el dinero: se relee bajo el candado.
     if (cobroCierre) pedido = await this.releerDinero(client, pedido)
+    // #1222 fase 2: los pagos de este cierre quedan registrados por quien lo cierra (lo pone la base).
+    await fijarUsuarioDeCambio(client, userId)
     const entProd = cuadre.productosEntregados ?? {
       cPacaAguaEnt: 0,
       cPacaHieloEnt: 0,
