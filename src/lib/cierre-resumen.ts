@@ -514,6 +514,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
             entregasAgua: r.entregasAgua, entregasHielo: r.entregasHielo, entregasBotellon: r.entregasBotellon,
             comAgua: r.comAgua, comHielo: r.comHielo, comBotellon: r.comBotellon,
             tarifas: r.tarifas, porOrigen: r.porOrigen, fuentes: r.fuentes, revisiones: r.revisiones,
+            // #1029 HU-06: saldo de redondeo y lo entregado (lo guarda el cierre para el Reporte Jefes).
+            redondeo: r.redondeo,
           })),
         },
 
