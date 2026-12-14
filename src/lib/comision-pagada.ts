@@ -16,7 +16,7 @@ import { entregadoPagoCentavos, leerRedondeoDelDia, type RedondeoTrabajadorDia }
  * - Legado NULL: se conserva explícitamente el criterio anterior por captura, sin inventar una fecha física.
  */
 
-export type TxPagoComision = TxComision & Pick<Prisma.TransactionClient, 'pagoComisionRepartidor' | 'produccion'>
+export type TxPagoComision = TxComision & Pick<Prisma.TransactionClient, 'pagoComisionRepartidor' | 'produccion' | 'nomina'>
 
 const num = (v: Prisma.Decimal | number | null | undefined) => Number(v ?? 0)
 
