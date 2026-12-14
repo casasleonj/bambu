@@ -3,13 +3,13 @@ import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { leerMetodosRequierenConfirmacion } from './pago-confirmacion'
-import type { DeudaFiado, PreparacionCobroEntrega, PreparacionCobroFiado, ResultadoCobroFiado } from './fiados-cobro'
-import { cobroEntregaFifoActivo } from './cobro-entrega-fifo-flag'
+import type { DeudaFiado, GrupoDeuda, PreparacionCobroEntrega, PreparacionCobroFiado, ResultadoCobroFiado } from './fiados-cobro'
+import { cobroEntregaFifoActivo, cobroFiadoPorNegocioActivo } from './cobro-entrega-fifo-flag'
 import { isConsumidorFinalCanonical } from './cliente-canonical'
 import { diaBogota } from './gestion-admin-fecha'
 import { todayStringBogota } from './dates'
 
-type Lectura = Pick<Prisma.TransactionClient, 'pedido' | 'cliente' | 'config'>
+type Lectura = Pick<Prisma.TransactionClient, 'pedido' | 'cliente' | 'config' | 'negocio'>
 export const idResultadoFiado = (offlineId: string) => `cobro-fiado:${offlineId}`
 export const huellaCobroFiado = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -17,21 +17,35 @@ export const huellaCobroFiado = (value: unknown) => createHash('sha256').update(
  * Misma lectura para la revisión y para revalidar bajo CARTERA al registrar.
  * Con `pedidoId` (#597) solo devuelve ese pedido y, aparte, si el reparto por antigüedad pagaría
  * ANTES otra deuda del cliente (`deudaAnterior`): en ese caso el dinero no debe ir a este pedido.
+ *
+ * #1039: con `grupo` (o con `pedidoId`, que toma el grupo de ese pedido) solo cuentan las deudas de ese negocio, o
+ * las sin negocio si `negocioId` es null; las de los otros grupos del titular se informan aparte en
+ * `deudaOtrosGrupos` y no entran en la versión, así un pago de otro grupo no invalida esta revisión. Sin `grupo` ni
+ * `pedidoId` (cobros guardados antes del cambio) o con la bandera apagada, el reparto sigue siendo por titular.
  */
-export async function prepararCobroFiado(clienteId: string, db: Lectura = prisma, pedidoId?: string): Promise<PreparacionCobroFiado | null> {
+export async function prepararCobroFiado(clienteId: string, db: Lectura = prisma, pedidoId?: string, grupo?: GrupoDeuda): Promise<PreparacionCobroFiado | null> {
   const [cliente, candidatas, metodosPorConfirmar] = await Promise.all([
     db.cliente.findUnique({ where: { id: clienteId }, select: { nombre: true, apellido: true } }),
     db.pedido.findMany({ where: { clienteId, estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] }, saldo: { gt: 0 } },
       orderBy: [{ fecha: 'asc' }, { numero: 'asc' }],
       select: { id: true, numero: true, fecha: true, total: true, totalPagado: true, saldo: true, estadoEntrega: true,
         factura: { select: { id: true, numero: true, estado: true, saldo: true, montoPagado: true } },
-        entregadoAt: true, promesaPagoFecha: true },
+        entregadoAt: true, promesaPagoFecha: true, negocioId: true },
     }),
     leerMetodosRequierenConfirmacion(db),
   ])
   if (!cliente) return null
   const exigibles = await leerExigibles(db, { id: { in: candidatas.map(p => p.id) } })
-  const todas = candidatas.filter(p => (exigibles.get(p.id) ?? 0) > 0)
+  const delTitular = candidatas.filter(p => (exigibles.get(p.id) ?? 0) > 0)
+  const porNegocio = cobroFiadoPorNegocioActivo()
+  const delPedido = pedidoId ? candidatas.find(p => p.id === pedidoId) : undefined
+  const grupoEfectivo: GrupoDeuda | undefined = !porNegocio ? undefined
+    : delPedido ? { negocioId: delPedido.negocioId } : pedidoId ? undefined : grupo
+  const enGrupo = (p: { negocioId: string | null }) => !grupoEfectivo || p.negocioId === grupoEfectivo.negocioId
+  const todas = delTitular.filter(enGrupo)
+  const centavosOtros = delTitular.filter(p => !enGrupo(p)).reduce((sum, p) => sum + Math.round((exigibles.get(p.id) ?? 0) * 100), 0)
+  const negocio = grupoEfectivo?.negocioId
+    ? await db.negocio.findUnique({ where: { id: grupoEfectivo.negocioId }, select: { nombre: true } }) : null
   // El orden de `todas` es el del reparto (fecha, número): lo que esté antes del pedido se paga antes.
   const indice = pedidoId ? todas.findIndex(p => p.id === pedidoId) : -1
   const raw = pedidoId ? (indice >= 0 ? [todas[indice]] : []) : todas
@@ -41,13 +55,16 @@ export async function prepararCobroFiado(clienteId: string, db: Lectura = prisma
     factura: p.factura ? { id: p.factura.id, numero: p.factura.numero } : null,
     ...(pedidoId ? { entregadoAt: p.entregadoAt?.toISOString() ?? null, promesaPagoFecha: p.promesaPagoFecha?.toISOString() ?? null } : {}) }))
   // La versión no cambia para el cobro de Fiados: no incluye los campos agregados por #597.
-  const base = raw.map(({ entregadoAt: _e, promesaPagoFecha: _p, ...resto }) => resto)
+  const base = raw.map(({ entregadoAt: _e, promesaPagoFecha: _p, negocioId: _n, ...resto }) => resto)
   return { clienteId, clienteNombre: [cliente.nombre, cliente.apellido].filter(Boolean).join(' '), pedidos,
     deudaTotal: pedidos.reduce((sum, p) => sum + Math.round((p.exigible ?? p.saldo) * 100), 0) / 100,
     metodosPorConfirmar,
     ...(pedidoId ? { deudaAnterior: { cantidad: anteriores.length, masAntiguaNumero: anteriores[0]?.numero ?? 0 } } : {}),
+    ...(grupoEfectivo ? { grupo: { negocioId: grupoEfectivo.negocioId, nombre: negocio?.nombre ?? null }, deudaOtrosGrupos: centavosOtros / 100 } : {}),
+    // Sin grupo la huella es la de antes (cobros guardados sin conexión); con grupo se agrega para no confundir revisiones.
     version: huellaCobroFiado({ clienteId, raw: base, exigibles: pedidos.map(p => p.exigible), metodosPorConfirmar,
-      ...(pedidoId ? { pedidoId, anteriores: anteriores.length } : {}) }),
+      ...(pedidoId ? { pedidoId, anteriores: anteriores.length } : {}),
+      ...(grupoEfectivo ? { negocioId: grupoEfectivo.negocioId } : {}) }),
   }
 }
 
@@ -57,17 +74,26 @@ export async function prepararCobroFiado(clienteId: string, db: Lectura = prisma
  * nunca figura en las listas (su tope es su saldo, no lo exigible). La venta sin cliente no tiene deudas.
  */
 export async function prepararCobroEntrega(clienteId: string, pedidoId: string, db: Lectura = prisma): Promise<PreparacionCobroEntrega | null> {
-  const pedido = await db.pedido.findUnique({ where: { id: pedidoId }, select: { clienteId: true, fecha: true, numero: true } })
+  const pedido = await db.pedido.findUnique({ where: { id: pedidoId }, select: { clienteId: true, fecha: true, numero: true, negocioId: true } })
   if (!pedido || pedido.clienteId !== clienteId) return null
   const vacia: PreparacionCobroEntrega = { clienteId, pedidoId, clienteNombre: '', activo: false, anteriores: [], posteriores: [], metodosPorConfirmar: [] }
   if (!cobroEntregaFifoActivo() || isConsumidorFinalCanonical(clienteId)) return vacia
-  const prep = await prepararCobroFiado(clienteId, db)
+  // #1039: solo las deudas del grupo del pedido que se entrega (su negocio, o sin negocio).
+  const prep = await prepararCobroFiado(clienteId, db, undefined, { negocioId: pedido.negocioId })
   if (!prep) return null
-  const fecha = pedido.fecha.toISOString()
-  const otras = prep.pedidos.filter(p => p.id !== pedidoId)
-  const esAnterior = (p: DeudaFiado) => p.fecha < fecha || (p.fecha === fecha && p.numero < pedido.numero)
-  return { ...vacia, clienteNombre: prep.clienteNombre, activo: true, anteriores: otras.filter(esAnterior), posteriores: otras.filter(p => !esAnterior(p)),
+  return { ...vacia, clienteNombre: prep.clienteNombre, activo: true, ...partirDeudasAlrededor(prep.pedidos, { id: pedidoId, fecha: pedido.fecha, numero: pedido.numero }),
     metodosPorConfirmar: prep.metodosPorConfirmar }
+}
+
+/**
+ * Parte las deudas de un cliente alrededor del pedido que se entrega, en el orden del reparto (fecha, número).
+ * El pedido que se entrega nunca figura en las listas. Lo usan la oficina (#1203) y la hoja del repartidor (#1224).
+ */
+export function partirDeudasAlrededor(deudas: DeudaFiado[], pedido: { id: string; fecha: Date; numero: number }): { anteriores: DeudaFiado[]; posteriores: DeudaFiado[] } {
+  const fecha = pedido.fecha.toISOString()
+  const otras = deudas.filter(p => p.id !== pedido.id)
+  const esAnterior = (p: DeudaFiado) => p.fecha < fecha || (p.fecha === fecha && p.numero < pedido.numero)
+  return { anteriores: otras.filter(esAnterior), posteriores: otras.filter(p => !esAnterior(p)) }
 }
 
 export interface RegistroCobroFiado {

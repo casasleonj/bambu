@@ -87,12 +87,21 @@ describe('Recurrentes — auditoría de generación (§5.E)', () => {
     }) as never)
     expect(res.status).toBe(200)
 
+    // #1235: la plantilla atrasada (PROX = 1-sep) se realinea a hoy antes de
+    // generar, así que la generación queda con la fecha de hoy en Bogotá.
+    // Un domingo la generación la pasa al lunes y no crea pedido.
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
+    if (new Date(`${hoy}T12:00:00Z`).getUTCDay() === 0) {
+      expect(await testPrisma.pedido.count({ where: { idOrigen: plantillaId } })).toBe(0)
+      return
+    }
+
     const pedido = await testPrisma.pedido.findFirstOrThrow({ where: { idOrigen: plantillaId, origen: 'RECURRENTE' } })
     expect(pedido.createdById).toBe(systemId)
 
     const [g] = await generaciones(plantillaId)
     expect(g.usuarioId).toBe(systemId)
-    expect(g.datos).toMatchObject({ resultado: 'GENERADO', proceso: 'cron', pedidoId: pedido.id, numero: pedido.numero, prox: '2026-09-01' })
+    expect(g.datos).toMatchObject({ resultado: 'GENERADO', proceso: 'cron', pedidoId: pedido.id, numero: pedido.numero, prox: hoy })
 
     const create = await testPrisma.historial.findFirst({ where: { entidad: 'Pedido', registroId: pedido.id, accion: 'CREATE' } })
     expect(create?.usuarioId).toBe(systemId)

@@ -45,7 +45,9 @@ export function FechasPagosComision({ pagos, efectivo, sinFechaVerificada, conci
           {sinFechaVerificada} pago(s) con fecha real sin verificar. Se conserva su día de registro como criterio anterior de caja; no se supone que fue el día trabajado.
         </p>}
         {pagos.map(p => <article key={p.id} className="rounded-xl border border-slate-200 bg-white p-3">
-          <p className="font-semibold text-slate-800">{p.nombre} · {formatCurrency(p.monto)} · {p.metodo}</p>
+          <p className="font-semibold text-slate-800">{p.nombre} · {formatCurrency(p.entregado ?? p.monto - p.descuentoDeuda)} · {p.metodo}
+            {/* #1029 HU-06: lo entregado puede diferir de la comisión exacta por deudas o por el redondeo a la centena. */}
+            {p.entregado !== undefined && Math.round(p.entregado * 100) !== Math.round(p.monto * 100) && <span className="font-normal text-slate-500"> · comisión exacta {formatCurrency(p.monto)}</span>}</p>
           <p className="mt-1 text-slate-600">Trabajo del {dia(p.fechaTrabajo)}.</p>
           <p className="mt-1 font-medium text-blue-900">Día real del pago: {p.fechaPagoReal ? dia(p.fechaPagoReal) : 'sin verificar'}.</p>
           <p className="mt-1 text-xs text-slate-500">Registrado el {registro(p.registradoAt)}.</p>

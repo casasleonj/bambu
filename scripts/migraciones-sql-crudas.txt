@@ -74,3 +74,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 20261208_descuento_deuda_al_pagar_569
 20261209_abono_deuda_metodo_570
 20261213_equipos_produccion_630
+20261213_redondeo_pago_comision_1029
+20261214_redondeo_nomina_1029
+20261214_entrega_encargado_1222

@@ -38,6 +38,7 @@ import {
 } from './logica'
 import { cargarDeudasCliente } from './cargar-deudas-cliente'
 import { RepartoCobroEntregaVista } from './reparto-cobro-vista'
+import { AvisoDiaCerrado } from '@/components/cierre/aviso-dia-cerrado'
 
 interface Props {
   pedido: PedidoParaEntrega
@@ -271,7 +272,8 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
                 max={hoy}
                 onChange={(e) => set('fecha', e.target.value || hoy)}
               />
-              <p className={AYUDA}>Puedes elegir hasta {DIAS_MAX_ATRAS} días atrás. No un día ya cerrado.</p>
+              <p className={AYUDA}>Puedes elegir hasta {DIAS_MAX_ATRAS} días atrás, pero no un día anterior ya cerrado. Si hoy ya se cerró, lo que registres queda «Después del cierre».</p>
+              <AvisoDiaCerrado />
               {intento && errores.fecha && <p className={ERROR}>{errores.fecha}</p>}
             </section>
 

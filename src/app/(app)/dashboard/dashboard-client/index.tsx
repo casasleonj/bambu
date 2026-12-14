@@ -12,6 +12,7 @@ import {
 } from './cobros-dashboard'
 import { ShoppingBag, ClipboardList, Receipt } from 'lucide-react'
 import { EntregasHoyCard } from './entregas-hoy-card'
+import { InventarioCard } from './inventario-card'
 import { MoneyDisplay } from '@/components/money-display'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { PRODUCT_LABELS } from '@/shared/domain'
@@ -318,9 +319,9 @@ export function DashboardClient({
     franjas,
     maxFranja,
     ventasPorPrecio,
+    inventario,
     stockAgua,
     stockHielo,
-    // stockBotellon eliminado — botellones son passthrough (sin ciclo de stock).
     embarquesAbiertos,
     stockAlertas,
     fechaHoy,
@@ -925,24 +926,16 @@ export function DashboardClient({
 
       {/* Inventario y Caja + Cartera */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Stock */}
-        <div className="bg-white p-5 rounded-xl shadow-sm">
-          <h2 className="text-lg font-semibold text-gray-800 mb-4">Inventario</h2>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-blue-50 p-4 rounded-xl text-center">
-              <p className="text-sm text-gray-500 mb-1">Agua</p>
-              <p className="text-3xl font-bold text-blue-600">{stockAgua}</p>
-              <p className="text-xs text-gray-400">pacas</p>
-            </div>
-            <div className="bg-cyan-50 p-4 rounded-xl text-center">
-              <p className="text-sm text-gray-500 mb-1">Hielo</p>
-              <p className="text-3xl font-bold text-cyan-600">{stockHielo}</p>
-              <p className="text-xs text-gray-400">pacas</p>
-            </div>
-          </div>
-          <p className="text-xs text-gray-400 mt-3 text-center">Stock inicial + Producción - Ventas entregadas</p>
-          <Link href="/produccion" className="block mt-3 text-center text-sm text-blue-600 hover:underline">Registrar producción</Link>
-        </div>
+        {/* Stock (#756) */}
+        <InventarioCard
+          inventario={inventario}
+          // Solo al reintentar tras un fallo; en una actualización normal se
+          // conservan las cifras como en las demás tarjetas.
+          cargando={refreshing && inventario === null}
+          hoy={hoyBogota()}
+          onReintentar={actualizar}
+          legado={{ agua: stockAgua, hielo: stockHielo }}
+        />
 
         {/* Caja */}
         <div className="bg-white p-5 rounded-xl shadow-sm">

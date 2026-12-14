@@ -6,7 +6,7 @@ import { cobroAnteriorAlPedido, puedeCorregirFechaPago } from '@/lib/pago-fecha-
 import { ReduccionComercialPanel } from '@/components/reduccion-comercial/reduccion-comercial-panel'
 import { SaldoFavorHistorial } from '@/components/saldo-favor/saldo-favor-historial'
 import { cierreV2Enabled } from '@/lib/flags'
-import { canReadFacturas, isRouteAllowed } from '@/lib/permissions'
+import { canEditPedidos, canReadFacturas, isRouteAllowed } from '@/lib/permissions'
 import type { Role } from '@/lib/constants'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -125,7 +125,7 @@ export function PedidoDetalle({
       toast.error('No se pudo copiar el enlace. Prueba desde el navegador.')
     }
   }
-  const acciones = accionesDetalle(pedido.estadoEntrega, pedido.embarqueResumen?.estado, { gestionAdmin })
+  const acciones = accionesDetalle(pedido.estadoEntrega, pedido.embarqueResumen?.estado, { gestionAdmin, puedeEditar: canEditPedidos(userRole) })
   const busy = updatingId === pedido.id
   const pasos = lineaDeTiempo(pedido)
   const items = itemsDe(pedido)

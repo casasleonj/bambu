@@ -37,6 +37,11 @@ const CORREGIR_CANAL: AccionDetalle = { key: 'corregir-canal', label: 'Corregir 
 export interface OpcionesAcciones {
   /** TEMPORAL-SIN-EMBARQUE(#472): ADMIN con la gestión temporal activa. */
   gestionAdmin?: boolean
+  /**
+   * #1217: el rol puede guardar la edición (`canEditPedidos`, misma regla que el PUT). Con `false` no se
+   * ofrece «Editar». Sin dato se conserva lo de antes (se ofrece); la pantalla de pedidos siempre lo pasa.
+   */
+  puedeEditar?: boolean
 }
 
 /**
@@ -48,7 +53,7 @@ export interface OpcionesAcciones {
  */
 export function accionesDetalle(estadoEntrega: string, embarqueEstado?: string | null, opciones: OpcionesAcciones = {}): AccionesDetalle {
   if (opciones.gestionAdmin) {
-    const base = accionesDetalle(estadoEntrega, embarqueEstado)
+    const base = accionesDetalle(estadoEntrega, embarqueEstado, { puedeEditar: opciones.puedeEditar })
     if (estadoEntrega === 'PENDIENTE') {
       return { primaria: REGISTRAR_ENTREGA, secundarias: [ENVIAR, CORREGIR_CANAL, ...base.secundarias], sinAcciones: null }
     }
@@ -62,7 +67,7 @@ export function accionesDetalle(estadoEntrega: string, embarqueEstado?: string |
   }
   switch (estadoEntrega) {
     case 'PENDIENTE':
-      return { primaria: ENVIAR, secundarias: [EDITAR, CANCELAR], sinAcciones: null }
+      return { primaria: ENVIAR, secundarias: opciones.puedeEditar === false ? [CANCELAR] : [EDITAR, CANCELAR], sinAcciones: null }
     case 'EN_RUTA':
       return embarqueEstado === 'EN_RUTA'
         ? { primaria: ENTREGAR_REPARTIDOR, secundarias: [ENTREGAR_RETIRO, VOLVER], sinAcciones: null }

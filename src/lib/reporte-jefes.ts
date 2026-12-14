@@ -4,6 +4,9 @@
 // La pantalla y el PDF dibujan este mismo modelo, así que tienen el mismo orden, las mismas cifras y la misma fecha.
 // Aquí no se consulta la base ni se recalcula nada del día: solo se presenta lo que quedó guardado al cerrar.
 // Formato: el Reporte Jefes aprobado por el PO (3 páginas: caja, ventas y cartera, operación e inventario).
+// #1222 fase 2: página 04 «Después del cierre», solo si quien llama pasa la lectura en vivo de esos cobros.
+
+import type { CobroPostCierre, CobrosPostCierre } from '@/lib/cobros-post-cierre'
 
 /** Conteos que se piden antes de cerrar (decisión del PO en #1183). `null` en sueltas = no se informaron. */
 export interface ConteosReporteJefes {
@@ -100,7 +103,7 @@ export function validarConteosReporte(raw: unknown): ResultadoConteos {
   }
 }
 
-/** «Pago de comisión» se muestra aproximado a la centena más cercana; la cifra registrada no cambia. */
+/** Cierres guardados antes de #1029 HU-06: «Pago de comisión» se muestra aproximado a la centena; la cifra registrada no cambia. */
 export function redondearCentena(valor: number): number {
   return Math.round(valor / 100) * 100
 }
@@ -123,7 +126,7 @@ export type BloqueReporte =
   | { tipo: 'nota'; texto: string }
 
 export interface SeccionReporte {
-  numero: '01' | '02' | '03'
+  numero: '01' | '02' | '03' | '04'
   titulo: string
   subtitulo: string
   bloques: BloqueReporte[]
@@ -482,22 +485,49 @@ function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosRepo
   if (conPerdidas) bloques.push({ tipo: 'nota', texto: 'Pérdidas: filtradas, merma y consumo interno registrados en Producción.' })
 
   const com = obj(r.comisionesAuto)
+  // #1029 HU-06: los cierres guardados desde el redondeo traen, por persona, lo ENTREGADO y su saldo de redondeo.
+  const redondeoDe = (s: Obj): { entregado: number; antes: number; despues: number } | null => {
+    const red = obj(s.redondeo)
+    if (typeof red.entregado !== 'number') return null
+    const u = obj(red.ultimo)
+    return { entregado: n0(red.entregado), antes: n0(u.antes), despues: n0(u.despues) }
+  }
   const personas = [
-    ...lista(com.selladores).map((s) => ({ nombre: txt(s.nombre) || 'Sellador', rol: 'sellador', calculada: n0(s.total), pagada: n0(s.pagado) })),
-    ...lista(com.repartidores).map((s) => ({ nombre: txt(s.nombre) || 'Repartidor', rol: 'repartidor', calculada: n0(s.total), pagada: n0(s.pagado) })),
+    ...lista(com.selladores).map((s) => ({ nombre: txt(s.nombre) || 'Sellador', rol: 'sellador', calculada: n0(s.total), pagada: n0(s.pagado), redondeo: redondeoDe(s) })),
+    ...lista(com.repartidores).map((s) => ({ nombre: txt(s.nombre) || 'Repartidor', rol: 'repartidor', calculada: n0(s.total), pagada: n0(s.pagado), redondeo: redondeoDe(s) })),
   ].filter((p) => p.calculada !== 0 || p.pagada !== 0)
-  bloques.push({ tipo: 'subtitulo', texto: 'Pago de comisión', nota: '(aproximado a la centena más cercana)' })
+  const conRedondeo = personas.some((p) => p.redondeo !== null)
+  bloques.push(conRedondeo
+    ? { tipo: 'subtitulo', texto: 'Pago de comisión' }
+    : { tipo: 'subtitulo', texto: 'Pago de comisión', nota: '(aproximado a la centena más cercana)' })
   if (personas.length > 0) {
     const totalPagado = personas.reduce((s, p) => s + Math.round(p.pagada * 100), 0) / 100
     const totalCalculado = personas.reduce((s, p) => s + Math.round(p.calculada * 100), 0) / 100
-    bloques.push({
-      tipo: 'tabla', columnas: ['Persona', 'Pago de comisión', 'Pagada exacta', 'Calculada'],
-      filas: [
-        ...personas.map((p) => ({ celdas: [`${p.nombre} · ${p.rol}`, pesos(redondearCentena(p.pagada)), pesos(p.pagada), pesos(p.calculada)] })),
-        { celdas: ['Total', pesos(personas.reduce((s, p) => s + redondearCentena(p.pagada), 0)), pesos(totalPagado), pesos(totalCalculado)], estilo: 'total' as const },
-      ],
-    })
-    bloques.push({ tipo: 'nota', texto: `La caja se concilió con el pago exacto registrado: ${pesos(c.comisiones)}. «Pago de comisión» solo redondea a la centena para mostrarlo; no cambia lo registrado.` })
+    if (conRedondeo) {
+      const centavos = (v: number) => Math.round(v * 100)
+      const saldoAntes = (v: number) => (centavos(v) > 0 ? `+${pesos(v)} aplicado` : centavos(v) < 0 ? `−${pesos(-v)} descontado` : '')
+      const saldoQueda = (v: number) => (centavos(v) > 0 ? `+${pesos(v)} para el próximo` : centavos(v) < 0 ? `−${pesos(-v)} para el próximo` : '')
+      // Sin pagos ese día la persona no tiene entregado: se muestra lo pagado (0) y ningún saldo.
+      const entregado = (p: (typeof personas)[number]) => (p.redondeo ? p.redondeo.entregado : p.pagada)
+      bloques.push({
+        tipo: 'tabla', columnas: ['Persona', 'Entregado', 'Comisión exacta', 'Saldo anterior', 'Saldo que queda'],
+        filas: [
+          ...personas.map((p) => ({ celdas: [`${p.nombre} · ${p.rol}`, pesos(entregado(p)), pesos(p.pagada),
+            p.redondeo && p.pagada > 0 ? saldoAntes(p.redondeo.antes) : '', p.redondeo && p.pagada > 0 ? saldoQueda(p.redondeo.despues) : ''] })),
+          { celdas: ['Total', pesos(personas.reduce((s, p) => s + centavos(entregado(p)), 0) / 100), pesos(totalPagado), '', ''], estilo: 'total' as const },
+        ],
+      })
+      bloques.push({ tipo: 'nota', texto: `La caja se concilió con lo entregado en efectivo: ${pesos(c.comisiones)}. Las comisiones quedan registradas exactas: ${pesos(totalPagado)}.` })
+    } else {
+      bloques.push({
+        tipo: 'tabla', columnas: ['Persona', 'Pago de comisión', 'Pagada exacta', 'Calculada'],
+        filas: [
+          ...personas.map((p) => ({ celdas: [`${p.nombre} · ${p.rol}`, pesos(redondearCentena(p.pagada)), pesos(p.pagada), pesos(p.calculada)] })),
+          { celdas: ['Total', pesos(personas.reduce((s, p) => s + redondearCentena(p.pagada), 0)), pesos(totalPagado), pesos(totalCalculado)], estilo: 'total' as const },
+        ],
+      })
+      bloques.push({ tipo: 'nota', texto: `La caja se concilió con el pago exacto registrado: ${pesos(c.comisiones)}. «Pago de comisión» solo redondea a la centena para mostrarlo; no cambia lo registrado.` })
+    }
     const pendiente = (Math.round(totalCalculado * 100) - Math.round(totalPagado * 100)) / 100
     if (pendiente > 0) bloques.push({ tipo: 'nota', texto: `Quedó comisión calculada sin pagar al cerrar: ${pesos(pendiente)}.` })
   } else {
@@ -541,18 +571,68 @@ function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosRepo
   return { numero: '03', titulo: 'Operación e inventario', subtitulo: '03 · Producción, existencias y comisiones', bloques }
 }
 
-/** Arma el Reporte Jefes del cierre guardado. No consulta nada ni recalcula el día. */
-export function construirReporteJefes(c: CierreGuardadoParaReporte): ReporteJefes {
+const TIPO_POST: Record<CobroPostCierre['tipo'], string> = {
+  COBRO_ANTERIOR: 'Cobro',
+  VENTA_NUEVA: 'Venta',
+  ABONO_CARTERA: 'Abono a factura',
+  SALDO_A_FAVOR: 'Sobrante a saldo a favor',
+}
+
+/**
+ * #1222 fase 2: lo que entró después del cierre, en vivo. No es parte del corte guardado ni lo cambia: el
+ * PDF y la pantalla lo muestran tal como está al momento de generarlos. Sin cobros, la sección no aparece.
+ */
+function seccionDespuesDelCierre(cobros: CobrosPostCierre, hora: string | null): SeccionReporte | null {
+  if (cobros.filas.length === 0) return null
+  const estado = (f: CobroPostCierre): string => {
+    if (f.entrega) return `Entregado a ${f.entrega.encargado} ${horaBogota(new Date(f.entrega.at))}`
+    if (!f.esEfectivo) return f.metodo === 'BONO' ? 'Bono, no es dinero' : 'Digital'
+    if (f.neto <= 0) return 'Corregido'
+    return 'Por entregar'
+  }
+  const filas: FilaReporte[] = cobros.filas.map((f) => ({
+    celdas: [
+      `${TIPO_POST[f.tipo]}${f.pedidoNumero != null ? ` #${f.pedidoNumero}` : ''} · ${f.cliente}`,
+      `${pesos(f.monto)} ${(METODO[f.metodo] ?? f.metodo).toLowerCase()}`,
+      `${f.responsable} · ${horaBogota(new Date(f.registradoAt))}`,
+      estado(f),
+    ],
+  }))
+  const t = cobros.totales
+  filas.push({ celdas: ['Efectivo después del cierre', pesos(t.efectivo), `Entregado ${pesos(t.entregado)}`, `Por entregar ${pesos(t.porEntregar)}`], estilo: 'total' })
+  const bloques: BloqueReporte[] = [{ tipo: 'tabla', columnas: ['Qué fue', 'Monto', 'Lo tiene', 'Entrega'], filas }]
+  for (const r of t.porEntregarPorResponsable) {
+    bloques.push({ tipo: 'destacado', etiqueta: `Por entregar · ${r.responsable}`, valor: pesos(r.total), detalle: `${r.cantidad} ${r.cantidad === 1 ? 'cobro' : 'cobros'}` })
+  }
+  if (t.digital > 0) bloques.push({ tipo: 'nota', texto: `Digital ${pesos(t.digital)}: llega a la cuenta, no se entrega en efectivo.` })
+  bloques.push({ tipo: 'nota', texto: 'Muestra lo que hay al momento de generar el reporte.' })
+  return {
+    numero: '04',
+    titulo: 'Después del cierre',
+    // La hora ya termina en «p. m.»: no se agrega otro punto.
+    subtitulo: hora ? `04 · Lo que entró después de las ${hora} No cambia el cierre.` : '04 · Lo que entró después del cierre. No cambia el cierre.',
+    bloques,
+  }
+}
+
+/**
+ * Arma el Reporte Jefes del cierre guardado. No consulta nada ni recalcula el día. `postCierre` (#1222) es la
+ * lectura en vivo de lo que entró después; si llega, agrega la sección 04 sin tocar las otras tres.
+ */
+export function construirReporteJefes(c: CierreGuardadoParaReporte, postCierre?: CobrosPostCierre | null): ReporteJefes {
+
   const r = obj(c.reporte)
   const datos = leerDatosGuardados(r)
   const hora = c.horaCierre ?? c.createdAt
+  const horaTexto = hora ? horaBogota(hora) : null
+  const despues = postCierre ? seccionDespuesDelCierre(postCierre, horaTexto) : null
   return {
     fecha: c.fecha,
     fechaLarga: fechaLargaReporte(c.fecha),
-    horaCierre: hora ? horaBogota(hora) : null,
+    horaCierre: horaTexto,
     archivo: `Reporte-Jefes-${c.fecha}.pdf`,
     conConteos: datos !== null,
-    secciones: [seccionCaja(c, r), seccionVentas(c, r, datos), seccionOperacion(c, r, datos)],
+    secciones: [seccionCaja(c, r), seccionVentas(c, r, datos), seccionOperacion(c, r, datos), ...(despues ? [despues] : [])],
   }
 }
 

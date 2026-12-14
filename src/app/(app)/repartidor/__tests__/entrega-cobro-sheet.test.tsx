@@ -37,6 +37,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   capturarGps.mockResolvedValue({ lat: 6.2, lng: -75.5, accuracy: 10 })
   fetchResilient.mockResolvedValue({ status: 'ok', statusCode: 200, data: { success: true } })
+  // #1224: la hoja relee las deudas del cliente al abrirse; por defecto, no debe nada más.
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, deudas: null }) })))
 })
 
 describe('EntregaCobroSheet (#318)', () => {
@@ -162,5 +164,95 @@ describe('EntregaCobroSheet (#318)', () => {
     await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(2))
     const ids = fetchResilient.mock.calls.map((c) => (c[1] as { body: { offlineId: string } }).body.offlineId)
     expect(ids[0]).toBe(ids[1])
+  })
+})
+
+// #1224: el cliente ya debía otros pedidos. Datos de la maqueta aprobada: Pedro debe #1001 (8 dic, $10.000) y
+// #1050 (10 dic, $6.000); hoy Juan le entrega #2100 por $10.000 en el embarque #45.
+describe('EntregaCobroSheet con otras deudas (#1224)', () => {
+  const deuda = (id: string, numero: number, fecha: string, saldo: number) => ({ id, numero, fecha, total: saldo, totalPagado: 0, saldo, factura: null })
+  const DEUDAS = { anteriores: [deuda('a', 1001, '2026-12-08T15:00:00.000Z', 10_000), deuda('b', 1050, '2026-12-10T15:00:00.000Z', 6_000)], posteriores: [] }
+  const PEDRO: Partial<PedidoParaEntregar> = { id: 'p2100', numero: 2100, nombre: 'Pedro Pérez', saldo: 10_000, deudas: DEUDAS }
+  const digitos = (t: string | null | undefined) => (t ?? '').replace(/\D/g, '')
+  const fetchGlobal = vi.fn()
+
+  beforeEach(() => {
+    fetchGlobal.mockResolvedValue({ ok: true, json: async () => ({ success: true, deudas: DEUDAS }) })
+    vi.stubGlobal('fetch', fetchGlobal)
+  })
+
+  const abrirPedro = (over: Partial<PedidoParaEntregar> = {}) =>
+    abrir({ ...PEDRO, ...over }, { embarque: { ...EMB, numero: 45 }, recibidoPor: 'Juan' })
+
+  it('caso A: paga lo de hoy → abona #1001, se puede entregar sin promesa y envía todo lo recibido', async () => {
+    abrirPedro()
+    await waitFor(() => expect(fetchGlobal).toHaveBeenCalledWith('/api/pedidos/p2100/entrega/deudas', expect.anything()))
+    expect(digitos(screen.getByTestId('cobro-debia-antes').textContent)).toBe('16000')
+    expect(screen.getByTestId('cobro-reparto-1001').textContent).toContain('Pagado')
+    expect(screen.getByTestId('cobro-reparto-1050').textContent).toMatch(/Quedan \$\s?6\.000/)
+    expect(screen.getByTestId('cobro-reparto-hoy').textContent).toContain('Quedan')
+    expect(screen.getByTestId('cobro-mensaje').textContent).toContain('no sube')
+    expect(screen.getByTestId('cobro-recibido-por').textContent).toContain('Juan')
+    expect(screen.getByTestId('cobro-recibido-por').textContent).toContain('#45')
+    await waitFor(() => expect(screen.getByTestId('entrega-gps-estado').textContent).toContain('lista'))
+    await tomarFoto()
+    const boton = screen.getByTestId('entrega-confirmar') as HTMLButtonElement
+    expect(boton.disabled).toBe(false)
+    expect(boton.textContent).toContain('Cobrar')
+    fireEvent.click(boton)
+    await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(1))
+    const [, opts] = fetchResilient.mock.calls[0] as [string, { body: Record<string, unknown> }]
+    expect(opts.body).toMatchObject({ pagos: [{ metodo: 'EFECTIVO', monto: 10_000 }], embarqueId: 'e1' })
+  })
+
+  it('caso B: paga menos sin deuda aceptada → bloquea, dice cuánto falta y pide devolver el dinero', async () => {
+    abrirPedro()
+    fireEvent.change(screen.getByTestId('cobro-monto'), { target: { value: '5000' } })
+    await waitFor(() => expect(screen.getByTestId('entrega-gps-estado').textContent).toContain('lista'))
+    await tomarFoto()
+    expect((screen.getByTestId('entrega-confirmar') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('cobro-mensaje').textContent).toContain('no autorizó')
+    expect(digitos(screen.getByTestId('cobro-devolver').textContent)).toBe('5000')
+    expect(screen.getByTestId('entrega-no-entregar')).toBeTruthy()
+  })
+
+  it('paga de más: no hay tope, lo que sobra se muestra a favor del cliente y se envía completo', async () => {
+    abrirPedro()
+    fireEvent.change(screen.getByTestId('cobro-monto'), { target: { value: '30000' } })
+    expect(digitos(screen.getByTestId('cobro-sobrante').textContent)).toBe('4000')
+    await waitFor(() => expect(screen.getByTestId('entrega-gps-estado').textContent).toContain('lista'))
+    await tomarFoto()
+    fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(1))
+    const [, opts] = fetchResilient.mock.calls[0] as [string, { body: Record<string, unknown> }]
+    expect(opts.body).toMatchObject({ pagos: [{ metodo: 'EFECTIVO', monto: 30_000 }] })
+  })
+
+  it('si la oficina cobró algo después de cargar la ruta, avisa que el reparto cambió y usa lo nuevo', async () => {
+    fetchGlobal.mockResolvedValue({ ok: true, json: async () => ({ success: true, deudas: { anteriores: [DEUDAS.anteriores[1]], posteriores: [] } }) })
+    abrirPedro()
+    await waitFor(() => expect(screen.getByTestId('cobro-deudas-cambio')).toBeTruthy())
+    expect(screen.queryByTestId('cobro-reparto-1001')).toBeNull()
+  })
+
+  it('si no se pueden leer las deudas, ofrece reintentar y sigue con lo cargado al abrir la ruta', async () => {
+    fetchGlobal.mockRejectedValueOnce(new Error('red'))
+    abrirPedro()
+    await waitFor(() => expect(screen.getByTestId('cobro-deudas-error')).toBeTruthy())
+    expect(screen.getByTestId('cobro-reparto-1001')).toBeTruthy()
+    fireEvent.click(screen.getByText('Reintentar'))
+    await waitFor(() => expect(fetchGlobal).toHaveBeenCalledTimes(2))
+  })
+
+  it('con BONO no hay reparto (va al pedido de hoy como antes)', async () => {
+    abrirPedro()
+    fireEvent.click(screen.getByTestId('cobro-metodo-BONO'))
+    expect(screen.queryByTestId('cobro-reparto')).toBeNull()
+  })
+
+  it('con los precios ocultos no consulta deudas ni muestra montos', async () => {
+    abrir({ ...PEDRO }, { embarque: { ...EMB, numero: 45 }, recibidoPor: 'Juan', preciosOcultos: true })
+    expect(screen.queryByTestId('cobro-monto')).toBeNull()
+    expect(fetchGlobal).not.toHaveBeenCalled()
   })
 })

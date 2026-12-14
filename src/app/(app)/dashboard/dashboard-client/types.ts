@@ -1,3 +1,4 @@
+import type { InventarioTablero } from '@/lib/inventario-tablero'
 import type { CobrosPeriodo } from '@/lib/cobros-periodo'
 export interface VentaPorPrecio {
   producto: string
@@ -47,7 +48,8 @@ export interface DashboardData {
   prodEficienciaTrend: number
   stockAgua: number
   stockHielo: number
-  // stockBotellon eliminado — botellones son passthrough (sin ciclo de stock).
+  /** #756: inventario de la tarjeta (incluye botellones llenos). null = la lectura falló. */
+  inventario?: InventarioTablero | null
   embarquesAbiertos: number
   stockAlertas: Array<{
     id: string

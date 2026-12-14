@@ -92,6 +92,15 @@ export function canCreatePedidos(role: string | null | undefined): boolean {
 }
 
 /**
+ * ¿Puede el rol editar un pedido? Misma regla que `PUT /api/pedidos/[id]` (ADMIN o ASISTENTE). La UI
+ * la usa para no ofrecer «Editar» a quien el servidor va a rechazar con 403 (#1217). No da ni quita
+ * permisos: el servidor sigue siendo la autoridad.
+ */
+export function canEditPedidos(role: string | null | undefined): boolean {
+  return role === ROLES.ADMIN || role === ROLES.ASISTENTE
+}
+
+/**
  * Lectura de facturas (#556, decisión del PO 2026-11-01): ADMIN, CONTADOR y ASISTENTE. Misma regla que
  * GET /api/facturas, /api/facturas/[id] y /api/facturas/buscar. Crear o modificar sigue siendo ADMIN/CONTADOR.
  */

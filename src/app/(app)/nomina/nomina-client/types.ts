@@ -16,6 +16,8 @@ export interface Nomina {
   comisionPagadaCaja?: number
   total: number
   estado: string
+  /** #1029 HU-06 parte 2: en nóminas pagadas con redondeo, lo entregado y el saldo de redondeo antes y después. */
+  redondeo?: { entregado: number; antes: number; despues: number } | null
   trabajador: {
     nombre: string
     rol: string

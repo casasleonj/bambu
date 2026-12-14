@@ -3,11 +3,13 @@
 import { AlertCircle, FileText, Info, Tag, Wallet } from 'lucide-react'
 import { CategoriaGastoSelect } from './categoria-select'
 import { PARECE_PAGO_PERSONAL } from './types'
+import { MEDIOS_GASTO, etiquetaMetodoGasto } from '@/lib/gastos-medios'
 
 export interface DatosFormularioGasto {
   categoria: string
   descripcion: string
   monto: string
+  metodoPago: string
   responsable: string
   notas: string
 }
@@ -19,12 +21,13 @@ interface Props {
   categorias: readonly string[]
   bloqueado?: boolean
   legado?: boolean
+  medioRequerido?: boolean
 }
 
 const input = 'h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-blue-600 focus:ring-4 focus:ring-blue-100 disabled:opacity-60'
 const label = 'mb-1.5 block text-sm font-semibold text-slate-800'
 
-export function CamposGasto({ prefijo, datos, cambiar, categorias, bloqueado = false, legado = false }: Props) {
+export function CamposGasto({ prefijo, datos, cambiar, categorias, bloqueado = false, legado = false, medioRequerido = true }: Props) {
   return (
     <div className="space-y-4">
       <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-3 sm:p-4">
@@ -65,6 +68,20 @@ export function CamposGasto({ prefijo, datos, cambiar, categorias, bloqueado = f
             placeholder="0" value={datos.monto} onChange={event => cambiar('monto', event.target.value)} />
         </div>
         <p className="mt-1 text-xs text-slate-600">Ejemplo: escribe 35000 para registrar $35.000. No uses puntos de miles.</p>
+      </div>
+
+      <div>
+        <label htmlFor={`${prefijo}-metodoPago`} className={label}>
+          Método de pago {medioRequerido && <span className="text-red-700">*</span>}
+        </label>
+        <select id={`${prefijo}-metodoPago`} required={medioRequerido} disabled={bloqueado} className={input}
+          value={datos.metodoPago} onChange={event => cambiar('metodoPago', event.target.value)}>
+          <option value="">{medioRequerido ? 'Selecciona el método de pago' : 'Medio no registrado'}</option>
+          {MEDIOS_GASTO.map(medio => <option key={medio} value={medio}>{etiquetaMetodoGasto(medio)}</option>)}
+        </select>
+        {datos.metodoPago && datos.metodoPago !== 'EFECTIVO' && (
+          <p className="mt-1 text-xs text-slate-600">No afecta el efectivo físico de caja.</p>
+        )}
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3">

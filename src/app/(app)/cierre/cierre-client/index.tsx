@@ -16,6 +16,8 @@ import CierreHeader from '@/components/cierre/cierre-header'
 import { CierreEstadoConsulta, type ErrorConsultaCierre } from '@/components/cierre/cierre-estado-consulta'
 import { CierreKpiGrid, CierreDetalleVentas } from '@/components/cierre/cierre-kpi-grid'
 import CierreDesgloseCobros from '@/components/cierre/cierre-desglose-cobros'
+import { CobrosPostCierreLista } from '@/components/cierre/cobros-post-cierre'
+import { PorEntregarPorPersona } from '@/components/cierre/entrega-encargado-dialog'
 import CierreEfectivoEsperado, { efectivoEsperadoDelCierre } from '@/components/cierre/cierre-efectivo-esperado'
 import CierreSection from '@/components/cierre/cierre-section'
 import CierreStockBlock from '@/components/cierre/cierre-stock-block'
@@ -226,7 +228,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #601: el conteo de billetes y monedas se compara con el efectivo que debe haber, no con el neto total.
   const calcularEfectivoEsperado = useCallback(() => efectivoEsperadoDelCierre({
     baseDia, efectivoPagos: data?.efectivo ?? 0, cobroCarteraEfectivo: data?.cobroCarteraEfectivo, abonosDeudaEfectivo: data?.abonosDeudaEfectivo,
-    totalGastos: data?.totalGastos ?? 0, comisiones, salarios,
+    totalGastos: data?.totalGastos ?? 0, gastosCajaCalculados: data?.gastosCajaCalculados, comisiones, salarios,
   }), [data, baseDia, comisiones, salarios])
 
   const efectivoEsperado = calcularEfectivoEsperado()
@@ -343,6 +345,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       const cierreData = {
         fecha,
         baseDia,
+        efectivoEsperadoConfirmado: debeHaber,
         salarios,
         stockIniAgua, prodAgua, stockFinAgua,
         stockIniHielo, prodHielo, stockFinHielo,
@@ -505,9 +508,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
 
   if (yaCerrado && data) {
     const post = data.postCierre
-    const hasPost = post && (post.pedidos.length > 0 || post.embarques.length > 0 || post.gastos.length > 0)
+    // #1222: un cobro tardío sobre un pedido anterior también es un movimiento posterior.
+    const hasPost = post && (post.pedidos.length > 0 || post.embarques.length > 0 || post.gastos.length > 0 || (post.cobros?.filas.length ?? 0) > 0)
     const postVentas = post?.pedidos.reduce((s, p) => s + p.total, 0) || 0
-    const postCobrado = post?.pedidos.reduce((s, p) => s + p.totalPagado, 0) || 0
     const postGastos = post?.gastos.reduce((s, g) => s + g.monto, 0) || 0
     const horaCierreLabel = data.horaCierre
       ? new Date(data.horaCierre).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
@@ -620,20 +623,27 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               Se detectaron operaciones posteriores al cierre. Sus cobros y gastos requieren conciliación: no se presupone que el dinero se entregó ni que salió en efectivo.
             </p>
 
-            <div className="grid grid-cols-3 gap-3 mb-4">
+            {/* #1222: lo cobrado sale de los cobros (cada pago una vez), no del total pagado de los pedidos nuevos. */}
+            <div className="grid grid-cols-2 gap-3 mb-4">
               <div className="bg-white rounded-lg p-3 border border-amber-200">
                 <div className="text-xs text-amber-700">Ventas post-cierre</div>
                 <div className="text-lg font-bold text-amber-900">{formatMoney(postVentas)}</div>
-              </div>
-              <div className="bg-white rounded-lg p-3 border border-amber-200">
-                <div className="text-xs text-amber-700">Cobrado post-cierre</div>
-                <div className="text-lg font-bold text-amber-900">{formatMoney(postCobrado)}</div>
               </div>
               <div className="bg-white rounded-lg p-3 border border-amber-200">
                 <div className="text-xs text-amber-700">Gastos post-cierre</div>
                 <div className="text-lg font-bold text-amber-900">{formatMoney(postGastos)}</div>
               </div>
             </div>
+
+            {post!.cobros && (
+              <CobrosPostCierreLista
+                cobros={post!.cobros}
+                accionesEntrega={userRole === 'ADMIN' && (
+                  // #1222 fase 2: tras guardar una entrega se vuelve a leer el cierre de la misma fecha.
+                  <PorEntregarPorPersona fecha={data.fecha} cobros={post!.cobros} onEntregado={reintentarFiado} />
+                )}
+              />
+            )}
 
             {post!.pedidos.length > 0 && (
               <div className="mb-3">
@@ -749,7 +759,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #688: con la base ingresada, la ficha dice de dónde viene (y avisa si cambió); sin base, se exige ingresarla.
   const debeHaberCon = (b: number) => efectivoEsperadoDelCierre({
     baseDia: b, efectivoPagos: data?.efectivo ?? 0, cobroCarteraEfectivo: data?.cobroCarteraEfectivo, abonosDeudaEfectivo: data?.abonosDeudaEfectivo,
-    totalGastos: data?.totalGastos ?? 0, comisiones, salarios,
+    totalGastos: data?.totalGastos ?? 0, gastosCajaCalculados: data?.gastosCajaCalculados, comisiones, salarios,
   })
   const pieBase = base.estado === 'ingresada' ? (
     <>
@@ -832,7 +842,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         <div className="mb-4">
           <CierreEfectivoEsperado
             baseDia={baseDia} sinBase={sinBase} pie={pieBase} efectivoPagos={data.efectivo ?? 0} cobroCarteraEfectivo={data.cobroCarteraEfectivo ?? 0} abonosDeudaEfectivo={data.abonosDeudaEfectivo ?? 0}
-            totalGastos={data.totalGastos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
+            totalGastos={data.totalGastos} gastosCajaCalculados={data.gastosCajaCalculados} gastosSinMedioOperativos={data.gastosSinMedioOperativos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
             pagosDigitalesSinConfirmar={data.cobroPorConfirmarHoy}
             efectivoEnReparto={data.efectivoEnReparto}
           />
