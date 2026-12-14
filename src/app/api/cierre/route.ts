@@ -189,7 +189,8 @@ export async function GET(request: NextRequest) {
           horaCierre: cierreExistente.horaCierre?.toISOString() ?? null,
           netoCaja: Number(cierreExistente.netoCaja || 0),
           // #1183: el Reporte Jefes sale del mismo corte guardado que el PDF (misma función, sin recalcular).
-          reporteJefes: construirReporteJefes(cierreGuardadoDesdeFila(cierreExistente, fechaStr)),
+          // #1222 fase 2: más la página 04 con lo que entró después del cierre (lectura en vivo, no cambia el corte).
+          reporteJefes: construirReporteJefes(cierreGuardadoDesdeFila(cierreExistente, fechaStr), postCierre?.cobros ?? null),
         },
       })
     }
@@ -336,8 +337,12 @@ export async function POST(request: NextRequest) {
         // (sin Nequi, transferencias ni demás pagos digitales), no con el neto total.
         const efectivoEsperado = calcularEfectivoEsperado({
           baseDia: parsed.data.baseDia, efectivoPagos: efectivo, cobroCarteraEfectivo: resumen.cobroCarteraEfectivo, abonosDeudaEfectivo: resumen.abonosDeudaEfectivo,
-          totalGastos: gastosTotal, comisiones: comisiones.total, salariosEfectivo,
+          totalGastos: gastosTotal, gastosCajaCalculados: resumen.gastosCajaCalculados, comisiones: comisiones.total, salariosEfectivo,
         })
+        if (parsed.data.efectivoEsperadoConfirmado !== undefined &&
+          Math.round(parsed.data.efectivoEsperadoConfirmado * 100) !== Math.round(efectivoEsperado * 100)) {
+          throw new Error('EFECTIVO_ESPERADO_CAMBIO')
+        }
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
         // #1183: lo que el Reporte Jefes necesita y el resumen no guarda: los conteos confirmados y las ventas
         // entregadas del día por precio y canal (misma valoración que el dashboard, #883). Se guarda una vez aquí;
@@ -474,6 +479,9 @@ export async function POST(request: NextRequest) {
       }
       if (error instanceof ProduccionFaltanteError) {
         return apiError('Falta reportar la producción de este día. Regístrala o marca «Ese día no se produjo».', 422, { code: 'PRODUCCION_FALTANTE' })
+      }
+      if (lastError.message === 'EFECTIVO_ESPERADO_CAMBIO') {
+        return apiError('Cambió el efectivo esperado mientras revisabas. Revisa el nuevo importe y confirma de nuevo.', 409, { code: 'EFECTIVO_ESPERADO_CAMBIO' })
       }
       if (lastError.message === 'CIERRE_YA_EXISTE') {
         return apiError('Ya existe un cierre para esta fecha', 409)

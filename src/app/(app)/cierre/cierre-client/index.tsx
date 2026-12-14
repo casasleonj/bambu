@@ -17,6 +17,7 @@ import { CierreEstadoConsulta, type ErrorConsultaCierre } from '@/components/cie
 import { CierreKpiGrid, CierreDetalleVentas } from '@/components/cierre/cierre-kpi-grid'
 import CierreDesgloseCobros from '@/components/cierre/cierre-desglose-cobros'
 import { CobrosPostCierreLista } from '@/components/cierre/cobros-post-cierre'
+import { PorEntregarPorPersona } from '@/components/cierre/entrega-encargado-dialog'
 import CierreEfectivoEsperado, { efectivoEsperadoDelCierre } from '@/components/cierre/cierre-efectivo-esperado'
 import CierreSection from '@/components/cierre/cierre-section'
 import CierreStockBlock from '@/components/cierre/cierre-stock-block'
@@ -227,7 +228,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #601: el conteo de billetes y monedas se compara con el efectivo que debe haber, no con el neto total.
   const calcularEfectivoEsperado = useCallback(() => efectivoEsperadoDelCierre({
     baseDia, efectivoPagos: data?.efectivo ?? 0, cobroCarteraEfectivo: data?.cobroCarteraEfectivo, abonosDeudaEfectivo: data?.abonosDeudaEfectivo,
-    totalGastos: data?.totalGastos ?? 0, comisiones, salarios,
+    totalGastos: data?.totalGastos ?? 0, gastosCajaCalculados: data?.gastosCajaCalculados, comisiones, salarios,
   }), [data, baseDia, comisiones, salarios])
 
   const efectivoEsperado = calcularEfectivoEsperado()
@@ -344,6 +345,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       const cierreData = {
         fecha,
         baseDia,
+        efectivoEsperadoConfirmado: debeHaber,
         salarios,
         stockIniAgua, prodAgua, stockFinAgua,
         stockIniHielo, prodHielo, stockFinHielo,
@@ -633,7 +635,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               </div>
             </div>
 
-            {post!.cobros && <CobrosPostCierreLista cobros={post!.cobros} />}
+            {post!.cobros && (
+              <CobrosPostCierreLista
+                cobros={post!.cobros}
+                accionesEntrega={userRole === 'ADMIN' && (
+                  // #1222 fase 2: tras guardar una entrega se vuelve a leer el cierre de la misma fecha.
+                  <PorEntregarPorPersona fecha={data.fecha} cobros={post!.cobros} onEntregado={reintentarFiado} />
+                )}
+              />
+            )}
 
             {post!.pedidos.length > 0 && (
               <div className="mb-3">
@@ -749,7 +759,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #688: con la base ingresada, la ficha dice de dónde viene (y avisa si cambió); sin base, se exige ingresarla.
   const debeHaberCon = (b: number) => efectivoEsperadoDelCierre({
     baseDia: b, efectivoPagos: data?.efectivo ?? 0, cobroCarteraEfectivo: data?.cobroCarteraEfectivo, abonosDeudaEfectivo: data?.abonosDeudaEfectivo,
-    totalGastos: data?.totalGastos ?? 0, comisiones, salarios,
+    totalGastos: data?.totalGastos ?? 0, gastosCajaCalculados: data?.gastosCajaCalculados, comisiones, salarios,
   })
   const pieBase = base.estado === 'ingresada' ? (
     <>
@@ -832,7 +842,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         <div className="mb-4">
           <CierreEfectivoEsperado
             baseDia={baseDia} sinBase={sinBase} pie={pieBase} efectivoPagos={data.efectivo ?? 0} cobroCarteraEfectivo={data.cobroCarteraEfectivo ?? 0} abonosDeudaEfectivo={data.abonosDeudaEfectivo ?? 0}
-            totalGastos={data.totalGastos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
+            totalGastos={data.totalGastos} gastosCajaCalculados={data.gastosCajaCalculados} gastosSinMedioOperativos={data.gastosSinMedioOperativos} comisiones={comisiones} salarios={salarios} pagosDigitales={data.cobroDigitalHoy ?? 0}
             pagosDigitalesSinConfirmar={data.cobroPorConfirmarHoy}
             efectivoEnReparto={data.efectivoEnReparto}
           />

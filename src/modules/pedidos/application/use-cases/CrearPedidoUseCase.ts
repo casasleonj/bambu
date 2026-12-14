@@ -51,6 +51,7 @@ import { EntregaOficinaError } from '../../domain/services/entrega-oficina.error
 import { resolverRegaloPedido } from '../services/regalo-pedido.service'
 import { cerrarCobroCreacionFifo, repartirCobroCreacionFifo, type RepartoCreacionFifo } from '@/lib/cobro-creacion-fifo'
 import type { CobroFiadosAnterioresDTO } from '../dto'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 export class CrearPedidoUseCase {
   constructor(
@@ -503,6 +504,8 @@ export class CrearPedidoUseCase {
         const metodosConfirmacion = await leerMetodosRequierenConfirmacion(
           tx as unknown as Parameters<typeof leerMetodosRequierenConfirmacion>[0],
         )
+        // #1222 fase 2: la base registra en cada Pago quién creó el pedido con el cobro.
+        await fijarUsuarioDeCambio(tx, input.createdById)
         await this.pagoRepo.createMany(saved.id.get(), pagosNormalizados, tx, metodosConfirmacion)
       }
 

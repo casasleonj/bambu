@@ -206,6 +206,10 @@ describe('#1243 — pago al crear un pedido: primero el fiado más antiguo (Post
     expect(await saldo(nuevo)).toBe(tn - 3000)
     expect((await pagosDe(nuevo)).map((p) => Number(p.monto))).toEqual([3000])
     expect((await pedido(nuevo)).estadoPago).toBe('PARCIAL')
+    // #1222 fase 2: los pagos del reparto también llevan «quién registró» (quien creó el pedido), no vacío.
+    const todos = [...await pagosDe(viejo1), ...await pagosDe(viejo2), ...await pagosDe(nuevo)]
+    expect(todos.length).toBe(3)
+    expect(todos.map((p) => p.registradoPorId)).toEqual([adminId, adminId, adminId])
     expect(await violaciones([viejo1, viejo2, nuevo])).toEqual([])
     expect(Math.round(((await cajaDelCierre()) - cajaAntes) * 100) / 100).toBe(monto)
   })

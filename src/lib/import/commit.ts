@@ -16,6 +16,7 @@ import type {
   NormalizedCompra,
 } from './types'
 import type { CommitResult } from './application'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 import type { OrigenPedido, MetodoPago, Turno } from '@prisma/client'
 import { getNextNumero } from '@/lib/sequence'
 import { calcularEstadoPago } from '@/modules/pedidos/domain/services/pagos-calculator.service'
@@ -65,6 +66,8 @@ export async function commitBatch(batchId: string, userId: string): Promise<Comm
 
   try {
     await prisma.$transaction(async (tx) => {
+      // #1222 fase 2: los pagos importados quedan registrados por quien confirma la importación.
+      await fijarUsuarioDeCambio(tx, userId)
       const clientCache = new Map<string, string>() // teléfono/nombre → clienteId
 
       for (const row of batch.rows) {
