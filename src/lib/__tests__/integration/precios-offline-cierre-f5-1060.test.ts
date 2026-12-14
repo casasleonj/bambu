@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { testPrisma as db, resetAndSeed, disconnect } from './setup'
+import { logger } from '@/lib/logger'
 
 const auth = vi.hoisted(() => ({ user: { id: '', role: 'ADMIN' } }))
 vi.mock('@/lib/auth', () => ({ auth: vi.fn(async () => ({ ...auth, expires: '2099-01-01T00:00:00Z' })) }))
@@ -68,18 +69,41 @@ describe('#1060 F5 · offline sin permiso y comisión por unidades', () => {
       expect(await db.pedido.count()).toBe(antes)
     })
 
-    it('si viene de la cola offline, la venta ya ocurrió: se guarda con su precio, SIN autorización, y queda para revisar', async () => {
+    // #1246 (decisión del PO, 14 dic): ninguna pantalla manda precio a mano a venta libre; la marca de
+    // «reenvío offline» y la fecha la pone el cliente, así que ya no abren la puerta. Sin permiso vigente: 403.
+    it('#1246: aunque diga venir de la cola offline, sin permiso se rechaza (403) y no se crea nada', async () => {
       auth.user.id = asistente.id
       auth.user.role = 'ASISTENTE'
       const body = cuerpo(await embarqueAbierto())
       const res = await ventaLibre(post('pedidos/venta-libre', body, { 'x-bambu-replay': 'offline' }))
-      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
-      const pedido = await db.pedido.findFirstOrThrow({ where: { offlineId: body.offlineId }, include: { items: true } })
-      const item = pedido.items.find((i) => i.producto === 'PACA_AGUA')!
-      expect(Number(item.precio)).toBe(1500)
-      expect(item.precioOrigen).toBe('manual')
-      expect(item.autorizadoPorAdmin).toBe(false) // nadie con permiso lo autorizó: lo detecta la alerta de precio sin autorizar
-      expect(Number(pedido.total)).toBe(3000)
+      expect(res.status).toBe(403)
+      expect(JSON.stringify(await res.json())).toContain('PRECIO_SIN_PERMISO')
+      expect(await db.pedido.count({ where: { offlineId: body.offlineId } })).toBe(0)
+    })
+
+    it('#1246: con fecha de venta vieja (venta «tardía»), sin permiso también se rechaza (403)', async () => {
+      auth.user.id = asistente.id
+      auth.user.role = 'ASISTENTE'
+      const hace3Dias = new Date(Date.now() - 3 * 86_400_000).toISOString()
+      const body = { ...cuerpo(await embarqueAbierto()), occurredAt: hace3Dias, capturedAt: hace3Dias }
+      const res = await ventaLibre(post('pedidos/venta-libre', body))
+      expect(res.status).toBe(403)
+      expect(await db.pedido.count({ where: { offlineId: body.offlineId } })).toBe(0)
+    })
+
+    it('#1246: si la venta ya se guardó (con permiso) y llega otra vez de alguien sin permiso, se devuelve la guardada, no un 403', async () => {
+      const body = cuerpo(await embarqueAbierto())
+      auth.user.id = admin.id
+      auth.user.role = 'ADMIN'
+      const primera = await ventaLibre(post('pedidos/venta-libre', body))
+      expect(primera.status).toBe(201)
+      const id = (await primera.json()).data?.pedido?.id ?? (await db.pedido.findFirstOrThrow({ where: { offlineId: body.offlineId } })).id
+      auth.user.id = asistente.id
+      auth.user.role = 'ASISTENTE'
+      const reenvio = await ventaLibre(post('pedidos/venta-libre', body, { 'x-bambu-replay': 'offline' }))
+      expect(reenvio.status, JSON.stringify(await reenvio.clone().json())).toBe(201)
+      expect(await db.pedido.count({ where: { offlineId: body.offlineId } })).toBe(1)
+      expect((await db.pedido.findFirstOrThrow({ where: { offlineId: body.offlineId } })).id).toBe(id)
     })
 
     it('quien SÍ tiene el permiso: el precio a mano queda guardado como manual y AUTORIZADO por esa persona', async () => {
@@ -104,13 +128,43 @@ describe('#1060 F5 · offline sin permiso y comisión por unidades', () => {
     })
 
     it('reenviar la misma venta offline no la duplica', async () => {
-      auth.user.id = asistente.id
-      auth.user.role = 'ASISTENTE'
+      auth.user.id = admin.id
+      auth.user.role = 'ADMIN'
       const body = cuerpo(await embarqueAbierto())
       const headers = { 'x-bambu-replay': 'offline' }
       await ventaLibre(post('pedidos/venta-libre', body, headers))
       await ventaLibre(post('pedidos/venta-libre', body, headers))
       expect(await db.pedido.count({ where: { offlineId: body.offlineId } })).toBe(1)
+    })
+
+    it('#1246: un reenvío con otro precio devuelve la venta guardada sin cambiarla y deja la diferencia registrada', async () => {
+      auth.user.id = admin.id
+      auth.user.role = 'ADMIN'
+      const body = cuerpo(await embarqueAbierto())
+      expect((await ventaLibre(post('pedidos/venta-libre', body))).status).toBe(201)
+      const aviso = vi.spyOn(logger, 'warn')
+      const otro = { ...body, items: [{ producto: 'PACA_AGUA', cantidad: 3, precioManual: 900 }], pagos: [{ metodo: 'EFECTIVO', monto: 2700 }] }
+      const res = await ventaLibre(post('pedidos/venta-libre', otro, { 'x-bambu-replay': 'offline' }))
+      expect(res.status).toBe(201)
+      const pedido = await db.pedido.findFirstOrThrow({ where: { offlineId: body.offlineId }, include: { items: true } })
+      expect({ total: Number(pedido.total), precio: Number(pedido.items[0].precio), cant: pedido.items[0].cantPedido }).toEqual({ total: 3000, precio: 1500, cant: 2 })
+      const llamada = aviso.mock.calls.find((c) => String(c[1] ?? '').includes('reenvío distinto'))
+      expect(llamada, 'debe registrar la diferencia del reenvío').toBeDefined()
+      expect(JSON.stringify(llamada![0])).toContain('PACA_AGUA: cantidad guardada 2, reenviada 3')
+      aviso.mockRestore()
+    })
+
+    it('#1246: un reenvío de quien tiene permiso no marca como autorizada una venta guardada sin autorización', async () => {
+      auth.user.id = admin.id
+      auth.user.role = 'ADMIN'
+      const body = cuerpo(await embarqueAbierto())
+      expect((await ventaLibre(post('pedidos/venta-libre', body))).status).toBe(201)
+      const pedido = await db.pedido.findFirstOrThrow({ where: { offlineId: body.offlineId } })
+      // Venta guardada sin autorización (como las que dejaba pasar la regla anterior).
+      await db.pedidoItem.updateMany({ where: { pedidoId: pedido.id }, data: { autorizadoPorAdmin: false, autorizadoPorId: null } })
+      expect((await ventaLibre(post('pedidos/venta-libre', body, { 'x-bambu-replay': 'offline' }))).status).toBe(201)
+      const item = (await db.pedidoItem.findFirstOrThrow({ where: { pedidoId: pedido.id } }))
+      expect({ autorizado: item.autorizadoPorAdmin, por: item.autorizadoPorId }).toEqual({ autorizado: false, por: null })
     })
   })
 
