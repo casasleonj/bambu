@@ -144,7 +144,12 @@ describe('vercel.json programa el cron de habituales (#1235)', () => {
     expect(cron?.schedule).toBe('0 11 * * *')
   })
 
-  it('no cambia el cron de alertas que ya existía', () => {
-    expect(config.crons).toContainEqual({ path: '/api/cron/alertas-batch', schedule: '*/5 * * * *' })
+  // Decisión de Ernei (14 dic, «Clave sin alertas»): al crear CRON_SECRET en
+  // producción, el cron antifraude alertas-batch empezaría a correr cada 5
+  // minutos. Queda fuera del horario hasta que tenga su propia revisión; la
+  // ruta sigue existiendo y se puede llamar a mano con la clave.
+  it('solo programa el cron de habituales; alertas-batch queda fuera del horario', () => {
+    expect(config.crons).toEqual([{ path: '/api/cron/generar-recurrentes', schedule: '0 11 * * *' }])
+    expect(config.crons?.some((c) => c.path === '/api/cron/alertas-batch')).toBe(false)
   })
 })
