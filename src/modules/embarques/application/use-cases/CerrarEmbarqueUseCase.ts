@@ -49,7 +49,7 @@ import { Carga, type ProductCode } from '../../domain/value-objects/Carga'
 import { EstadoEmbarque as EstadoEmbarqueVO } from '../../domain/value-objects/EstadoEmbarque'
 import type { CerrarEmbarqueInput, CierreResultadoDTO } from '../dto'
 import type { ITransactionManager } from '../../infrastructure/transactions/PrismaTransactionManager'
-import { coleccionarPagosDeMision, calcularCajaFinal } from './cerrar-embarque-caja.helper'
+import { coleccionarPagosDeMision, calcularCajaFinal, prepararCobroCierre } from './cerrar-embarque-caja.helper'
 
 type TxOrPrisma = Parameters<Parameters<typeof prisma.$transaction>[0]>[0]
 
@@ -137,6 +137,7 @@ export class CerrarEmbarqueUseCase {
       const transitionResult = this.transitions.cerrar(embarque.estado)
       if (!transitionResult.success) throw new Error(transitionResult.error)
 
+      const cobroCierre = await prepararCobroCierre(client, input, embarque.trabajadorId) // #1224: CARTERA antes que PEDIDO
       // PR-1C: modo "entrega viva" → se bloquean los pedidos de la misión ANTES de
       // leerlos (una `/entrega` concurrente termina antes o espera: sin foto vencida).
       const modoVivo = await this.salidasMision.esModoVivo(client, input.id, embarque.createdAt)
@@ -190,8 +191,7 @@ export class CerrarEmbarqueUseCase {
           this.userId,
           pedidosHijosCreados,
           pedidosActualizados,
-          metodosConfirmacion,
-          entregasDelCierre,
+          metodosConfirmacion, entregasDelCierre, cobroCierre,
         )
         totalVentas += totalReal
       }

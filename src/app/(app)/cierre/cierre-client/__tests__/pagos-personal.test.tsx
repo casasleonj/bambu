@@ -9,7 +9,13 @@ import { todayStringBogota } from '@/lib/dates'
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 const fetchMock = vi.fn()
 // #569: la vista previa del descuento de deudas es otra llamada; aquí no hay deuda que descontar.
-const vistaSinDescuento = { ok: true, status: 200, json: async () => ({ success: true, bruto: 0, descuento: 0, neto: 0, vencidoSinCobrar: 0, autorizacion: null, sinAutorizacionConDeuda: false }) }
+// #1029 HU-06: la misma vista trae el saldo de redondeo; aquí sin saldo y con montos redondos, se entrega lo mismo.
+const vistaSinDescuento = (url: unknown) => {
+  const bruto = Number(new URL(String(url), 'http://x').searchParams.get('bruto'))
+  const metodo = new URL(String(url), 'http://x').searchParams.get('metodo') ?? 'EFECTIVO'
+  return { ok: true, status: 200, json: async () => ({ success: true, bruto, descuento: 0, neto: bruto, vencidoSinCobrar: 0, autorizacion: null, sinAutorizacionConDeuda: false,
+    redondeo: { redondea: metodo === 'EFECTIVO', saldoAnterior: 0, objetivo: bruto, entregado: bruto, ajuste: 0, saldoQueda: 0 } }) }
+}
 const descuentoListo = () => waitFor(() => expect(screen.queryByTestId('descuento-cargando')).toBeNull())
 
 const carlos = { trabajadorId: 'c1', nombre: 'Carlos Pérez', total: 35000, pagado: 0, pendiente: 35000 }
@@ -29,7 +35,7 @@ function montar(data: CierreData | null, over: Partial<React.ComponentProps<type
   return { onPagado }
 }
 
-beforeEach(() => { vi.clearAllMocks(); fetchMock.mockReset(); vi.stubGlobal('fetch', (url: unknown, init?: unknown) => String(url).includes('/api/nomina/dia/descuento') ? Promise.resolve(vistaSinDescuento) : fetchMock(url, init)) })
+beforeEach(() => { vi.clearAllMocks(); fetchMock.mockReset(); vi.stubGlobal('fetch', (url: unknown, init?: unknown) => String(url).includes('/api/nomina/dia/descuento') ? Promise.resolve(vistaSinDescuento(url)) : fetchMock(url, init)) })
 
 describe('resumenPagosPersonal', () => {
   it('suma comisiones y sueldos: del día, pagado y pendiente', () => {
@@ -129,12 +135,12 @@ describe('PagosPersonal', () => {
   })
 
   it('pagar sigue usando el mismo endpoint, la confirmación y el monto esperado', async () => {
-    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ pago: { monto: 35000, metodo: 'EFECTIVO', fechaPagoReal: todayStringBogota() } }) })
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ pago: { monto: 35000, entregado: 35000, metodo: 'EFECTIVO', fechaPagoReal: todayStringBogota() } }) })
     const { onPagado } = montar(datos({ sueldosQueTocan: [] }))
     fireEvent.click(screen.getByTestId('pagar-comision-c1'))
     await descuentoListo()
     expect(fetchMock).not.toHaveBeenCalled()
-    fireEvent.click(await screen.findByRole('button', { name: 'Sí, ya le pagué' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Sí, le (entregué|pagué)/ }))
     await waitFor(() => expect(onPagado).toHaveBeenCalled())
     expect(fetchMock.mock.calls[0][0]).toBe('/api/nomina/dia/pagar')
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ trabajadorId: 'c1', fecha: '2026-11-05', montoEsperado: 35000, concepto: 'REPARTO' })

@@ -1,9 +1,12 @@
 import type { Pedido, PagoItem, CuadrePedido, EmbarqueAbierto, DecisionPendiente } from './types'
 import { METODOS_PAGO } from './types'
-import { derivarEntrega, entregaCompleta, lineasEntrega, resumenDineroPedido, type LineaEntrega } from './cierre-logic'
+import { derivarEntrega, entregaCompleta, lineasEntrega, puedeCobrarSaldo, resumenDineroPedido, type LineaEntrega } from './cierre-logic'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { formatCurrency } from '@/lib/utils'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
+import type { DeudasRuta } from '@/lib/cobro-entrega'
+import type { RecibidoEnRuta } from '@/lib/cierre-recibido-ruta'
+import type { AplicacionFiado } from '@/lib/fiados-cobro'
 
 interface PedidoCuadreV2Props {
   pedido: Pedido
@@ -14,6 +17,21 @@ interface PedidoCuadreV2Props {
   onAgregarPago: (pedidoId: string) => void
   onEliminarPago: (pedidoId: string, index: number) => void
   onUpdatePago: (pedidoId: string, index: number, field: keyof PagoItem, value: string | number) => void
+  /** #1224: lo que el cliente debía de antes (el cobro del cierre va primero al fiado más antiguo). */
+  deudas?: DeudasRuta | null
+  /** #1224: lo que el repartidor ya recibió en la calle por esta entrega (hoja «Entregar»). */
+  recibidoEnRuta?: RecibidoEnRuta | null
+  repartidor?: string
+  embarqueNumero?: number
+}
+
+function FilaReparto({ a, etiqueta }: { a: AplicacionFiado; etiqueta?: string }) {
+  return (
+    <li className="flex justify-between gap-2" data-testid={`cuadre-reparto-${a.numero}`}>
+      <span>#{a.numero}{etiqueta ? ` · ${etiqueta}` : ''}</span>
+      <span>{a.saldoRestante <= 0.001 ? `Pagado · ${formatCurrency(a.montoAplicado)}` : `Abona ${formatCurrency(a.montoAplicado)} · quedan ${formatCurrency(a.saldoRestante)}`}</span>
+    </li>
+  )
 }
 
 const ESTADO_UI = {
@@ -102,10 +120,15 @@ export function PedidoCuadreV2({
   onAgregarPago,
   onEliminarPago,
   onUpdatePago,
+  deudas = null,
+  recibidoEnRuta = null,
+  repartidor = 'el repartidor',
+  embarqueNumero,
 }: PedidoCuadreV2Props) {
   const lineas = lineasEntrega(pedido, cuadre.productosEntregados)
   const r = derivarEntrega(lineas)
-  const dinero = resumenDineroPedido(pedido, cuadre.pagos)
+  const dinero = resumenDineroPedido(pedido, cuadre.pagos, { deudas, recibidoEnRuta })
+  const enRuta = dinero.recibidoEnRuta
   const nombre = `${pedido.nombreCli}${pedido.apellidoCli ? ` ${pedido.apellidoCli}` : ''}`
   const ui = ESTADO_UI[r.estado]
 
@@ -128,8 +151,8 @@ export function PedidoCuadreV2({
   }
 
   function cobrarSaldo() {
+    if (!puedeCobrarSaldo(dinero)) return
     const restante = dinero.saldoPrevio - dinero.cobrarAhora
-    if (restante <= 0) return
     if (cuadre.pagos.length === 0) {
       onAgregarPago(pedido.id)
       onUpdatePago(pedido.id, 0, 'monto', restante)
@@ -242,9 +265,21 @@ export function PedidoCuadreV2({
           <div className="text-sm font-semibold text-gray-700">Dinero de este pedido</div>
           <dl className="mt-2 space-y-1 text-sm">
             <div className="flex justify-between"><dt>Valor del pedido</dt><dd>{formatCurrency(dinero.valorPedido)}</dd></div>
+            {dinero.deudaAntes > 0 && (
+              <div className="flex justify-between" data-testid="cuadre-debia-antes"><dt>{nombre} debía de antes</dt><dd>{formatCurrency(dinero.deudaAntes)}</dd></div>
+            )}
             <div className="flex justify-between"><dt>Ya pagado antes</dt><dd>{formatCurrency(dinero.yaPagado)}</dd></div>
-            <div className="flex justify-between"><dt>Cobrar ahora</dt><dd className="font-semibold">{formatCurrency(dinero.cobrarAhora)}</dd></div>
+            <div className="flex justify-between"><dt>{enRuta ? 'Cobro nuevo en el cierre' : 'Cobrar ahora'}</dt><dd className="font-semibold">{formatCurrency(dinero.cobrarAhora)}</dd></div>
           </dl>
+
+          {enRuta && (
+            <div className="mt-2 rounded-lg bg-blue-50 p-2 text-sm text-blue-900" data-testid="cuadre-recibido-ruta">
+              🧾 {repartidor} ya recibió {formatCurrency(enRuta.total)} en la calle por esta entrega.
+              {enRuta.abonos.length > 0 && <> Se abonaron a {enRuta.abonos.map((a) => `#${a.numero}`).join(', ')}.</>}
+              {enRuta.saldoFavor > 0 && <> Quedaron {formatCurrency(enRuta.saldoFavor)} a favor de {nombre}.</>}
+              <p className="mt-1 text-xs text-blue-800">Escribe abajo solo dinero que no se registró en la hoja.</p>
+            </div>
+          )}
 
           <div className="mt-2 space-y-2">
             {cuadre.pagos.map((pago, idx) => (
@@ -278,13 +313,33 @@ export function PedidoCuadreV2({
               <button type="button" onClick={() => onAgregarPago(pedido.id)} className="min-h-11 text-sm font-medium text-blue-600">
                 + Agregar pago
               </button>
-              {dinero.saldoPrevio - dinero.cobrarAhora > 0.01 && (
+              {puedeCobrarSaldo(dinero) && (
                 <button type="button" onClick={cobrarSaldo} className="min-h-11 text-sm font-medium text-blue-600" data-testid="cobrar-saldo">
                   Cobrar el saldo ({formatCurrency(dinero.saldoPrevio - dinero.cobrarAhora)})
                 </button>
               )}
             </div>
           </div>
+
+          {dinero.reparto && (
+            <div className="mt-2 rounded-lg border bg-white p-2 text-sm" data-testid="cuadre-reparto">
+              <p className="font-medium text-gray-700">Se abona del más antiguo al de hoy</p>
+              <ul className="mt-1 space-y-1">
+                {dinero.reparto.anteriores.map((a) => <FilaReparto key={a.pedidoId} a={a} />)}
+                <FilaReparto
+                  a={{ pedidoId: pedido.id, numero: pedido.numero, montoAplicado: dinero.reparto.alPedido, saldoRestante: dinero.queda }}
+                  etiqueta="Hoy"
+                />
+                {dinero.reparto.posteriores.map((a) => <FilaReparto key={a.pedidoId} a={a} />)}
+              </ul>
+              {dinero.reparto.sobrante > 0 && (
+                <p className="mt-1 text-gray-700" data-testid="cuadre-sobrante">Sobran {formatCurrency(dinero.reparto.sobrante)}: quedan a favor de {nombre}.</p>
+              )}
+              <p className="mt-1 text-xs text-gray-600" data-testid="cuadre-recibido-por">
+                🧾 Recibido por {repartidor}{embarqueNumero ? ` · embarque #${embarqueNumero}` : ''}
+              </p>
+            </div>
+          )}
 
           {dinero.excede && (
             <p className="mt-2 text-sm font-medium text-red-700" data-testid="cobro-excede">
@@ -298,7 +353,7 @@ export function PedidoCuadreV2({
               : 'Pagado completo'}
           </div>
           <p className="mt-1 text-xs text-gray-600">
-            Efectivo que debe entregar el repartidor por este pedido: {formatCurrency(dinero.efectivo)}
+            Efectivo que debe entregar {repartidor} por este pedido: {formatCurrency(dinero.efectivoDebeEntregar)}
             {dinero.digitalPorVerificar > 0 && <> · cobro digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
           </p>
         </div>

@@ -4,7 +4,7 @@ import { acquireAdvisoryLockTx } from './locks'
 import { logAudit } from './audit'
 import { datosConfirmacionInicial } from './pago-confirmacion'
 import { huellaCobroFiado, idResultadoFiado, prepararCobroEntrega } from './fiados-cobro-server'
-import { acreditarSobranteSaldoFavor, aplicarFondosAPedidos, fondosDesdePagos } from './cobro-fifo-aplicar'
+import { acreditarSobranteSaldoFavor, aplicarFondosAPedidos, fondosDesdePagos, type ExtrasPago } from './cobro-fifo-aplicar'
 import type { AplicacionFiado, LineaCobroFiado, ResultadoCobroFiado } from './fiados-cobro'
 
 /**
@@ -27,7 +27,12 @@ export interface CobroEntregaFifoInput {
   saldoPedidoCentavos: number
   pagos: LineaCobroFiado[]
   offlineId?: string | null
-  extrasPago: { recibidoPorId: string | null; ocurridoAt: Date | null }
+  extrasPago: ExtrasPago
+  /**
+   * #1224: quién registra el cobro. La ruta y el cierre del embarque guardan el embarque y el repartidor en cada abono
+   * y en el sobrante (el dinero lo recibió el repartidor en esa misión).
+   */
+  origen?: 'ENTREGA_OFICINA' | 'ENTREGA_RUTA' | 'CIERRE_EMBARQUE'
   usuarioId?: string
 }
 
@@ -38,6 +43,8 @@ export interface CobroEntregaFifoResultado {
   pagosOtros: AplicacionFiado[]
   culminados: Array<{ pedidoId: string; numero: number }>
   saldoFavorAcreditado: number
+  /** Total recibido (centavos), para la regla de entrega del repartidor (#1224). */
+  montoRecibidoCentavos: number
 }
 
 export async function aplicarCobroEntregaFifo(tx: Prisma.TransactionClient, input: CobroEntregaFifoInput): Promise<CobroEntregaFifoResultado | null> {
@@ -67,8 +74,12 @@ export async function aplicarCobroEntregaFifo(tx: Prisma.TransactionClient, inpu
   // Misma auditoría que «Cobrar fiado» (COBRO_FIADO_V2): el cierre la usa para conciliar el saldo a favor con su
   // ingreso, y el historial del cliente muestra el reparto. Espacio de ids propio para no chocar con Fiados.
   const auditoriaId = idResultadoFiado(`entrega:${input.offlineId ?? randomUUID()}`)
+  const origen = input.origen ?? 'ENTREGA_OFICINA'
+  const embarqueId = input.extrasPago.embarqueId ?? null
+  const capturaEnMision = origen !== 'ENTREGA_OFICINA'
   const saldoFavorAcreditado = await acreditarSobranteSaldoFavor(tx, { clienteId, fondos, offlineId: input.offlineId,
-    auditoriaId, usuarioId: input.usuarioId, esConsumidorFinal: false })
+    auditoriaId, usuarioId: input.usuarioId, esConsumidorFinal: false,
+    ...(capturaEnMision ? { captura: { embarqueId, recibidoPorId: input.extrasPago.recibidoPorId } } : {}) })
   const montoRecibidoCentavos = input.pagos.reduce((s, p) => s + Math.round(p.monto * 100), 0)
   const sobranteCentavos = fondos.reduce((s, f) => s + f.restante, 0)
   const saldoPedidoTras = (Math.max(0, input.saldoPedidoCentavos) - alPedidoCentavos) / 100
@@ -82,10 +93,11 @@ export async function aplicarCobroEntregaFifo(tx: Prisma.TransactionClient, inpu
     medios: fondos.map(f => ({ metodo: f.metodo, monto: f.monto, montoAplicado: f.aplicado / 100, saldoFavor: f.restante / 100,
       confirmacion: f.aplicado > 0 ? datosConfirmacionInicial(f.metodo, prep.metodosPorConfirmar).confirmacion : null })) }
   await logAudit({ id: auditoriaId, entidad: 'Pedido', registroId: clienteId, accion: 'UPDATE', usuarioId: input.usuarioId,
-    datos: { operacion: 'COBRO_FIADO_V2', origen: 'ENTREGA_OFICINA', pedidoEntregadoId: pedidoId,
+    datos: { operacion: 'COBRO_FIADO_V2', origen, pedidoEntregadoId: pedidoId,
+      ...(capturaEnMision ? { embarqueId, recibidoPorId: input.extrasPago.recibidoPorId } : {}),
       huella: huellaCobroFiado({ clienteId, pedidoId, pagos: input.pagos, offlineId: input.offlineId ?? null }), resultado,
       monto: montoRecibidoCentavos / 100, pagos: input.pagos, pagosAplicados, saldoFavorAcreditado } }, tx)
 
   return { pagosPedido, pagosOtros: [...antes.pagosAplicados, ...despues.pagosAplicados],
-    culminados: [...antes.culminados, ...despues.culminados], saldoFavorAcreditado }
+    culminados: [...antes.culminados, ...despues.culminados], saldoFavorAcreditado, montoRecibidoCentavos }
 }

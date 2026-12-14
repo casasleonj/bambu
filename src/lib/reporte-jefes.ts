@@ -100,7 +100,7 @@ export function validarConteosReporte(raw: unknown): ResultadoConteos {
   }
 }
 
-/** «Pago de comisión» se muestra aproximado a la centena más cercana; la cifra registrada no cambia. */
+/** Cierres guardados antes de #1029 HU-06: «Pago de comisión» se muestra aproximado a la centena; la cifra registrada no cambia. */
 export function redondearCentena(valor: number): number {
   return Math.round(valor / 100) * 100
 }
@@ -482,22 +482,49 @@ function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosRepo
   if (conPerdidas) bloques.push({ tipo: 'nota', texto: 'Pérdidas: filtradas, merma y consumo interno registrados en Producción.' })
 
   const com = obj(r.comisionesAuto)
+  // #1029 HU-06: los cierres guardados desde el redondeo traen, por persona, lo ENTREGADO y su saldo de redondeo.
+  const redondeoDe = (s: Obj): { entregado: number; antes: number; despues: number } | null => {
+    const red = obj(s.redondeo)
+    if (typeof red.entregado !== 'number') return null
+    const u = obj(red.ultimo)
+    return { entregado: n0(red.entregado), antes: n0(u.antes), despues: n0(u.despues) }
+  }
   const personas = [
-    ...lista(com.selladores).map((s) => ({ nombre: txt(s.nombre) || 'Sellador', rol: 'sellador', calculada: n0(s.total), pagada: n0(s.pagado) })),
-    ...lista(com.repartidores).map((s) => ({ nombre: txt(s.nombre) || 'Repartidor', rol: 'repartidor', calculada: n0(s.total), pagada: n0(s.pagado) })),
+    ...lista(com.selladores).map((s) => ({ nombre: txt(s.nombre) || 'Sellador', rol: 'sellador', calculada: n0(s.total), pagada: n0(s.pagado), redondeo: redondeoDe(s) })),
+    ...lista(com.repartidores).map((s) => ({ nombre: txt(s.nombre) || 'Repartidor', rol: 'repartidor', calculada: n0(s.total), pagada: n0(s.pagado), redondeo: redondeoDe(s) })),
   ].filter((p) => p.calculada !== 0 || p.pagada !== 0)
-  bloques.push({ tipo: 'subtitulo', texto: 'Pago de comisión', nota: '(aproximado a la centena más cercana)' })
+  const conRedondeo = personas.some((p) => p.redondeo !== null)
+  bloques.push(conRedondeo
+    ? { tipo: 'subtitulo', texto: 'Pago de comisión' }
+    : { tipo: 'subtitulo', texto: 'Pago de comisión', nota: '(aproximado a la centena más cercana)' })
   if (personas.length > 0) {
     const totalPagado = personas.reduce((s, p) => s + Math.round(p.pagada * 100), 0) / 100
     const totalCalculado = personas.reduce((s, p) => s + Math.round(p.calculada * 100), 0) / 100
-    bloques.push({
-      tipo: 'tabla', columnas: ['Persona', 'Pago de comisión', 'Pagada exacta', 'Calculada'],
-      filas: [
-        ...personas.map((p) => ({ celdas: [`${p.nombre} · ${p.rol}`, pesos(redondearCentena(p.pagada)), pesos(p.pagada), pesos(p.calculada)] })),
-        { celdas: ['Total', pesos(personas.reduce((s, p) => s + redondearCentena(p.pagada), 0)), pesos(totalPagado), pesos(totalCalculado)], estilo: 'total' as const },
-      ],
-    })
-    bloques.push({ tipo: 'nota', texto: `La caja se concilió con el pago exacto registrado: ${pesos(c.comisiones)}. «Pago de comisión» solo redondea a la centena para mostrarlo; no cambia lo registrado.` })
+    if (conRedondeo) {
+      const centavos = (v: number) => Math.round(v * 100)
+      const saldoAntes = (v: number) => (centavos(v) > 0 ? `+${pesos(v)} aplicado` : centavos(v) < 0 ? `−${pesos(-v)} descontado` : '')
+      const saldoQueda = (v: number) => (centavos(v) > 0 ? `+${pesos(v)} para el próximo` : centavos(v) < 0 ? `−${pesos(-v)} para el próximo` : '')
+      // Sin pagos ese día la persona no tiene entregado: se muestra lo pagado (0) y ningún saldo.
+      const entregado = (p: (typeof personas)[number]) => (p.redondeo ? p.redondeo.entregado : p.pagada)
+      bloques.push({
+        tipo: 'tabla', columnas: ['Persona', 'Entregado', 'Comisión exacta', 'Saldo anterior', 'Saldo que queda'],
+        filas: [
+          ...personas.map((p) => ({ celdas: [`${p.nombre} · ${p.rol}`, pesos(entregado(p)), pesos(p.pagada),
+            p.redondeo && p.pagada > 0 ? saldoAntes(p.redondeo.antes) : '', p.redondeo && p.pagada > 0 ? saldoQueda(p.redondeo.despues) : ''] })),
+          { celdas: ['Total', pesos(personas.reduce((s, p) => s + centavos(entregado(p)), 0) / 100), pesos(totalPagado), '', ''], estilo: 'total' as const },
+        ],
+      })
+      bloques.push({ tipo: 'nota', texto: `La caja se concilió con lo entregado en efectivo: ${pesos(c.comisiones)}. Las comisiones quedan registradas exactas: ${pesos(totalPagado)}.` })
+    } else {
+      bloques.push({
+        tipo: 'tabla', columnas: ['Persona', 'Pago de comisión', 'Pagada exacta', 'Calculada'],
+        filas: [
+          ...personas.map((p) => ({ celdas: [`${p.nombre} · ${p.rol}`, pesos(redondearCentena(p.pagada)), pesos(p.pagada), pesos(p.calculada)] })),
+          { celdas: ['Total', pesos(personas.reduce((s, p) => s + redondearCentena(p.pagada), 0)), pesos(totalPagado), pesos(totalCalculado)], estilo: 'total' as const },
+        ],
+      })
+      bloques.push({ tipo: 'nota', texto: `La caja se concilió con el pago exacto registrado: ${pesos(c.comisiones)}. «Pago de comisión» solo redondea a la centena para mostrarlo; no cambia lo registrado.` })
+    }
     const pendiente = (Math.round(totalCalculado * 100) - Math.round(totalPagado * 100)) / 100
     if (pendiente > 0) bloques.push({ tipo: 'nota', texto: `Quedó comisión calculada sin pagar al cerrar: ${pesos(pendiente)}.` })
   } else {

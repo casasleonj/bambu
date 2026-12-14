@@ -32,7 +32,15 @@ export interface ResilientRequest {
 export type ResilientResult<T> =
   | { status: 'ok'; data: T; statusCode: number }
   | { status: 'offline'; localId: string; reason: 'network' | 'timeout' }
-  | { status: 'error'; error: string; statusCode: number }
+  | {
+      status: 'error'
+      error: string
+      statusCode: number
+      /** #1225: `error.code` que mandó el servidor (p. ej. `PRECIO_BAJO_MINIMO`). Solo si vino. */
+      code?: string
+      /** #1225: `error.violaciones` del 422 de precio mínimo, sin validar (el llamador la lee). Solo si vino. */
+      violaciones?: unknown
+    }
 
 const DEFAULT_TIMEOUT_MS = 10_000
 // Para mutaciones de creación (POST) que pueden tardar >10s en Vercel Hobby
@@ -52,6 +60,15 @@ function buildErrorDetails(error?: { formErrors?: string[]; fieldErrors?: Record
     }
   }
   return parts.join('; ')
+}
+
+/** #1225: copia `code` y `violaciones` del error del servidor, solo si vinieron (sin claves vacías). */
+function detallesRechazo(error?: { code?: unknown; violaciones?: unknown }): { code?: string; violaciones?: unknown } {
+  if (!error) return {}
+  return {
+    ...(typeof error.code === 'string' ? { code: error.code } : {}),
+    ...(error.violaciones !== undefined ? { violaciones: error.violaciones } : {}),
+  }
 }
 
 function isResilientEnabled(): boolean {
@@ -165,12 +182,12 @@ export async function fetchResilient<T = unknown>(
     // 4xx/5xx NO son fallos de red — son respuestas del server.
     // Devolvemos error para que el hook muestre el mensaje al usuario.
     // Incluimos detalles de validación si el server los envía.
-    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]> } })?.error
+    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: unknown; violaciones?: unknown } })?.error
     const details = buildErrorDetails(serverError)
     const errMsg = serverError?.message
       ? `${serverError.message}${details ? ` (${details})` : ''}`
       : `Error ${res.status} en ${init.localEndpoint}`
-    return { status: 'error', error: errMsg, statusCode: res.status }
+    return { status: 'error', error: errMsg, statusCode: res.status, ...detallesRechazo(serverError) }
   } catch (err) {
     clearTimeout(timeoutId)
     // TypeError = fetch failed (network down)
@@ -228,12 +245,12 @@ async function fetchDirect<T>(
     const data = (await res.json()) as T
     if (res.ok) return { status: 'ok', data, statusCode: res.status }
     dispatchAuthExpired(url, res.status, 'direct')
-    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]> } })?.error
+    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: unknown; violaciones?: unknown } })?.error
     const details = buildErrorDetails(serverError)
     const errMsg = serverError?.message
       ? `${serverError.message}${details ? ` (${details})` : ''}`
       : `Error ${res.status}`
-    return { status: 'error', error: errMsg, statusCode: res.status }
+    return { status: 'error', error: errMsg, statusCode: res.status, ...detallesRechazo(serverError) }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Error desconocido'
     return { status: 'error', error: errMsg, statusCode: 0 }

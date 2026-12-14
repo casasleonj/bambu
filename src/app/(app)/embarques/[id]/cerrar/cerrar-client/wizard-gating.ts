@@ -1,5 +1,6 @@
 import { calcularMontoPagado, calcularTotalEntregado, type CuadrePedido, type Pedido, type VentaLibre } from './types'
 import { derivarEntrega, lineasEntrega, resumenDineroPedido, validarVentaLibre } from './cierre-logic'
+import type { DeudasRuta } from '@/lib/cobro-entrega'
 
 /**
  * Fase 7 — gating del wizard forzado de cierre.
@@ -42,7 +43,12 @@ export function pasoPedidosValido(cuadres: Record<string, CuadrePedido>): PasoVa
  * de 10). Lo que sí exige es una decisión explícita cuando queda pendiente, y
  * que el cobro no exceda lo que el cliente debe (regla PAGOS_EXCEDIDOS).
  */
-export function pasoPedidosValidoV2(pedidos: Pedido[], cuadres: Record<string, CuadrePedido>): PasoValidez {
+export function pasoPedidosValidoV2(
+  pedidos: Pedido[],
+  cuadres: Record<string, CuadrePedido>,
+  /** #1224: deudas previas por pedido. Con ellas el cobro se reparte y lo que sobra queda a favor: no «excede». */
+  deudas?: Record<string, DeudasRuta>,
+): PasoValidez {
   const motivos: string[] = []
   for (const pedido of pedidos) {
     const c = cuadres[pedido.id]
@@ -56,7 +62,7 @@ export function pasoPedidosValidoV2(pedidos: Pedido[], cuadres: Record<string, C
       motivos.push(`Pedido #${pedido.numero}: quedan ${r.totalFalta} unidad(es) sin entregar. Elige qué pasa con lo que falta.`)
     }
     if (r.estado !== 'NO_ENTREGADO') {
-      const d = resumenDineroPedido(pedido, c.pagos)
+      const d = resumenDineroPedido(pedido, c.pagos, { deudas: deudas?.[pedido.id] })
       if (d.excede) {
         motivos.push(`Pedido #${pedido.numero}: el cobro (${d.cobrarAhora}) excede lo que el cliente debe (${d.saldoPrevio}).`)
       }

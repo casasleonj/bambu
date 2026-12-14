@@ -1,7 +1,7 @@
 /**
- * #1203: qué camino de candados toma la entrega. Solo el cobro con dinero que registra la oficina, sin BONO, con
- * la función encendida y para un cliente registrado puede repartirse entre las deudas (CARTERA primero, como en
- * «Cobrar fiado»). Todo lo demás sigue exactamente como antes: un solo candado PEDIDO y sin lectura previa.
+ * #1203: qué camino de candados toma la entrega. El cobro con dinero que registra la oficina (#1203) o el repartidor
+ * en ruta (#1224), sin BONO, con su función encendida y para un cliente registrado puede repartirse entre las deudas
+ * (CARTERA primero, como en «Cobrar fiado»). Todo lo demás sigue como antes: un solo candado PEDIDO.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { EntregarPedidoUseCase } from '../EntregarPedidoUseCase'
@@ -27,7 +27,10 @@ afterEach(() => { vi.unstubAllEnvs() })
 
 describe('#1203 EntregarPedidoUseCase: camino de candados', () => {
   it.each<[string, EntregarPedidoInput]>([
-    ['entrega del repartidor con dinero (ruta del repartidor)', { ...base, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }], embarqueId: 'e1' }],
+    ['entrega con dinero sin embarque ni oficina', { ...base, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }] }],
+    ['retiro del cliente con dinero', { ...base, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }], embarqueId: 'e1', clienteRetiro: true }],
+    ['repartidor en ruta sin dinero', { ...base, embarqueId: 'e1' }],
+    ['repartidor en ruta con BONO', { ...base, pagos: [{ metodo: 'BONO', monto: 5000 }], embarqueId: 'e1' }],
     ['oficina sin dinero', { ...base, oficina: OFICINA }],
     ['oficina con monto cero', { ...base, oficina: OFICINA, pagos: [{ metodo: 'EFECTIVO', monto: 0 }] }],
     ['oficina con BONO', { ...base, oficina: OFICINA, pagos: [{ metodo: 'BONO', monto: 5000 }] }],
@@ -64,6 +67,29 @@ describe('#1203 EntregarPedidoUseCase: camino de candados', () => {
     const { uc, execute, executeWithLock } = armar('cli_1')
     await uc.execute({ ...base, oficina: OFICINA, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }, { metodo: 'NEQUI', monto: 1000 }] })
     expect(execute).toHaveBeenCalledTimes(1)
+    expect(executeWithLock.mock.calls[0].slice(0, 2)).toEqual(['CARTERA', 'cli_1'])
+  })
+
+  // #1224: el cobro del repartidor en ruta también reparte (decisión del PO del 13-dic-2026).
+  it('repartidor en ruta con dinero y cliente registrado: CARTERA del cliente primero', async () => {
+    const { uc, execute, executeWithLock } = armar('cli_1')
+    await uc.execute({ ...base, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }], embarqueId: 'e1' })
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(executeWithLock.mock.calls[0].slice(0, 2)).toEqual(['CARTERA', 'cli_1'])
+  })
+
+  it('con COBRO_RUTA_FIFO=false, el repartidor en ruta sigue el camino anterior (candado PEDIDO)', async () => {
+    vi.stubEnv('COBRO_RUTA_FIFO', 'false')
+    const { uc, execute, executeWithLock } = armar()
+    await uc.execute({ ...base, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }], embarqueId: 'e1' })
+    expect(execute).not.toHaveBeenCalled()
+    expect(executeWithLock.mock.calls[0].slice(0, 2)).toEqual(['PEDIDO', 'p1'])
+  })
+
+  it('COBRO_RUTA_FIFO=false no apaga el reparto de la oficina', async () => {
+    vi.stubEnv('COBRO_RUTA_FIFO', 'false')
+    const { uc, executeWithLock } = armar('cli_1')
+    await uc.execute({ ...base, oficina: OFICINA, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }] })
     expect(executeWithLock.mock.calls[0].slice(0, 2)).toEqual(['CARTERA', 'cli_1'])
   })
 })
