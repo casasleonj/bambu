@@ -186,6 +186,7 @@ describe('Validators — property-based: nunca tumban, nunca aceptan inválido',
   describe('GastoCreateSchema', () => {
     it('monto cero → rechaza (positive only)', () => {
       const r = GastoCreateSchema.safeParse({
+        metodoPago: 'EFECTIVO',
         categoria: 'OTRO',
         descripcion: 'Test',
         monto: 0,
@@ -197,6 +198,7 @@ describe('Validators — property-based: nunca tumban, nunca aceptan inválido',
       fc.assert(
         fc.property(fc.integer({ min: -1000000, max: -1 }), (m) => {
           const r = GastoCreateSchema.safeParse({
+            metodoPago: 'EFECTIVO',
             categoria: 'OTRO',
             descripcion: 'Test',
             monto: m,
@@ -209,6 +211,7 @@ describe('Validators — property-based: nunca tumban, nunca aceptan inválido',
 
     it('categoria inválida → rechaza', () => {
       const r = GastoCreateSchema.safeParse({
+        metodoPago: 'EFECTIVO',
         categoria: 'NO_ES_VALIDA',
         descripcion: 'Test',
         monto: 100,
@@ -219,6 +222,7 @@ describe('Validators — property-based: nunca tumban, nunca aceptan inválido',
     it('descripción de 10k chars → acepta pero no rompe (max 200 esperado, pero validamos 10k)', () => {
       const huge = 'a'.repeat(10000)
       const r = GastoCreateSchema.safeParse({
+        metodoPago: 'EFECTIVO',
         categoria: 'OTRO',
         descripcion: huge,
         monto: 100,

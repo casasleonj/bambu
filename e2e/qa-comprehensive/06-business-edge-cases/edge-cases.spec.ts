@@ -322,6 +322,7 @@ test.describe('Business Edge - Long Strings', () => {
 
   test('EDGE-LONG-03: Gasto with descripcion 500 chars (over limit)', async ({ page }) => {
     const res = await apiPost(page, '/api/gastos', {
+      metodoPago: 'EFECTIVO',
       categoria: 'OTRO',
       descripcion: 'B'.repeat(500), // over 200
       monto: 100,
