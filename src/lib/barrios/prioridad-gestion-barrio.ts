@@ -3,6 +3,7 @@
  * No decide el orden entre barrios (FIFO o Recorrido) ni modifica los pedidos.
  * Dentro de cada categoría conserva la antigüedad original.
  */
+import { clasificarFranja } from '@/lib/pedidos-franja'
 export interface PedidoGestionBarrio {
   estadoEntrega: string
   fechaEntrega?: Date | null
@@ -41,4 +42,26 @@ export function nivelGestionBarrio(p: PedidoGestionBarrio, ahora: Date): number 
  */
 export function prioridadHabitualBarrio(p: PedidoGestionBarrio & { origen?: string | null }, ahora: Date): number {
   return p.origen === 'RECURRENTE' && nivelGestionBarrio(p, ahora) === 0 ? 0 : 1
+}
+
+/**
+ * #1238 (QA en navegador del 14-dic-2026; Ernei: «Sí, también por barrio»):
+ * clave de orden dentro del barrio, igual que en la lista plana.
+ * - `nivel`: el de #859, salvo que un pedido con entrega física pendiente y
+ *   hora acordada que «ya toca» cuenta como exigible ahora (nivel 0), aunque su
+ *   fecha guardada lleve una hora posterior a `ahora`.
+ * - `prioridad`: 0 = «ya toca», 1 = habitual exigible, 2 = el resto.
+ * Se ordena por `nivel`, luego `prioridad`, luego antigüedad. No cambia el orden
+ * entre barrios ni los niveles de #859 para pedidos sin hora acordada.
+ */
+export function claveGestionBarrio(
+  p: PedidoGestionBarrio & { origen?: string | null; entregaNoAntesDe?: string | null },
+  ahora: Date,
+): { nivel: number; prioridad: number } {
+  const nivel = nivelGestionBarrio(p, ahora)
+  const faltanteFisico = p.estadoEntrega !== 'ENTREGADO' &&
+    p.estadoEntrega !== 'ANULADO' && p.estadoEntrega !== 'CANCELADO' &&
+    p.items.some(i => i.cantPedido > i.cantEntrega || i.cantRegaloPedido > i.cantRegaloEntrega)
+  if (faltanteFisico && clasificarFranja(p, ahora).franja === 'ya_toca') return { nivel: 0, prioridad: 0 }
+  return { nivel, prioridad: prioridadHabitualBarrio(p, ahora) === 0 ? 1 : 2 }
 }

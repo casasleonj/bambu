@@ -23,7 +23,7 @@ import {
 } from "./barrios/grupo-barrio";
 import { remanentesPorProducto } from "./barrios/remanentes-barrio";
 import { ordenarBarriosFIFO } from "./barrios/fifo-barrio";
-import { nivelGestionBarrio, prioridadHabitualBarrio } from "./barrios/prioridad-gestion-barrio";
+import { claveGestionBarrio } from "./barrios/prioridad-gestion-barrio";
 import { tipoDesdeCanal } from "./pedido-canal";
 import { endOfDayBogota, todayStringBogota } from "./dates";
 import { detalleUnidadesEntregadasDelDia } from "./unidades-entregadas-dia";
@@ -676,7 +676,7 @@ async function leerConsultaPedidos(
           tx.pedido.findMany({
             where: whereLista,
             select: {
-              id: true, clienteId: true, origen: true, fecha: true, createdAt: true, numero: true, estadoEntrega: true, fechaEntrega: true, saldo: true, direccionEntrega: true, barrioEntrega: true,
+              id: true, clienteId: true, origen: true, fecha: true, createdAt: true, numero: true, estadoEntrega: true, fechaEntrega: true, entregaNoAntesDe: true, saldo: true, direccionEntrega: true, barrioEntrega: true,
               items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
               cliente: { select: { direccion: true, barrio: true, barrioCanonico: canonico } },
               negocio: { select: { direccion: true, barrio: true, barrioCanonico: canonico } },
@@ -754,16 +754,12 @@ async function leerConsultaPedidos(
           // #859: conservar FIFO entre pendientes/parciales dentro de cada barrio,
           // pero nunca adelantar entregados a los que aún requieren gestión.
           // Se aplica al conjunto COMPLETO antes de paginar, tanto en FIFO como Recorrido.
-          const nivelPorId = new Map(elegibles.map(c => [c.id, nivelGestionBarrio({
+          // #1238: dentro del barrio, «ya toca» primero, luego el habitual exigible
+          // (mismo criterio que la lista plana); sin hora acordada, #859 no cambia.
+          const clavePorId = new Map(elegibles.map(c => [c.id, claveGestionBarrio({
             estadoEntrega: c.estadoEntrega,
             fechaEntrega: c.fechaEntrega,
-            saldo: Number(c.saldo),
-            items: c.items,
-          }, ahora)]));
-          // #1238: dentro del mismo nivel, el habitual exigible va primero.
-          const habitualPorId = new Map(elegibles.map(c => [c.id, prioridadHabitualBarrio({
-            estadoEntrega: c.estadoEntrega,
-            fechaEntrega: c.fechaEntrega,
+            entregaNoAntesDe: c.entregaNoAntesDe,
             saldo: Number(c.saldo),
             items: c.items,
             origen: c.origen,
@@ -771,8 +767,8 @@ async function leerConsultaPedidos(
           ordenPagina = [...elegibles]
             .sort((a, b) =>
               (posGrupo.get(grupoPorId!.get(a.id)!.clave)! - posGrupo.get(grupoPorId!.get(b.id)!.clave)!) ||
-              (nivelPorId.get(a.id)! - nivelPorId.get(b.id)!) ||
-              (habitualPorId.get(a.id)! - habitualPorId.get(b.id)!) ||
+              (clavePorId.get(a.id)!.nivel - clavePorId.get(b.id)!.nivel) ||
+              (clavePorId.get(a.id)!.prioridad - clavePorId.get(b.id)!.prioridad) ||
               (a.createdAt.getTime() - b.createdAt.getTime()) ||
               (a.numero - b.numero) ||
               (a.id < b.id ? -1 : 1))
