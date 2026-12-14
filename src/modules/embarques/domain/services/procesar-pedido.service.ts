@@ -32,7 +32,10 @@ import { calcularEstadoPago } from '@/lib/pedido-utils'
 import { datosConfirmacionInicial, leerMetodosRequierenConfirmacion } from '@/lib/pago-confirmacion'
 import { aplicarEntregaConObligacion, type EntregaAValidar } from '@/lib/obligacion-guard'
 import type { CerrarEmbarqueInput } from '../../application/dto'
-import type { MetodoPago } from '@prisma/client'
+import type { MetodoPago, Prisma } from '@prisma/client'
+import { aplicarCobroEntregaFifo } from '@/lib/cobro-entrega-fifo'
+import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
+import type { LineaCobroFiado } from '@/lib/fiados-cobro'
 
 // Tipo del cliente (Tx o Prisma global)
 // Reutilizamos la misma técnica que el use case
@@ -206,6 +209,18 @@ export interface EntregaDelCierre {
   cantidad: number
 }
 
+/**
+ * #1224: cobro registrado al cerrar el embarque. Con reparto activo el dinero va primero al fiado más antiguo del
+ * cliente (igual que en la hoja del repartidor y en la oficina) y cada abono queda a nombre del repartidor y del
+ * embarque. Sin este contexto el cierre cobra solo el pedido, como antes.
+ */
+export interface CobroCierreContexto {
+  embarqueId: string
+  recibidoPorId: string | null
+}
+
+type PagoCuadre = CerrarEmbarqueInput['pedidos'][number]['pagos'][number]
+
 export class ProcesarPedidoService {
   /**
    * Procesa un pedido individual según su estado de entrega:
@@ -232,7 +247,11 @@ export class ProcesarPedidoService {
     // acumulado). Los lee el caso de uso para conciliar y escribir el ledger sin
     // volver a mirar el acumulado histórico del pedido.
     entregasDelCierre?: EntregaDelCierre[],
+    cobroCierre?: CobroCierreContexto,
   ): Promise<number> {
+    // #1224: otro pedido del mismo cliente en este cierre pudo haber recibido un abono del reparto (va al fiado más
+    // antiguo). La foto de `pedidosRaw` ya no sirve para el dinero: se relee bajo el candado.
+    if (cobroCierre) pedido = await this.releerDinero(client, pedido)
     const entProd = cuadre.productosEntregados ?? {
       cPacaAguaEnt: 0,
       cPacaHieloEnt: 0,
@@ -241,7 +260,6 @@ export class ProcesarPedidoService {
       cBolsaAguaEnt: 0,
       cBolsaHieloEnt: 0,
     }
-    const montoPagado = cuadre.pagos.reduce((sum, p) => sum + p.monto, 0)
 
     // NO_ENTREGADO case
     if (cuadre.entregado === 'NO_ENTREGADO') {
@@ -293,7 +311,7 @@ export class ProcesarPedidoService {
     // pedido hijo y NO registra pagos (eso es PR-2). Solo acumula lo entregado
     // físicamente y deja el pendiente re-planificable.
     if (cuadre.entregado === 'PARCIAL') {
-      return this.procesarEntregaParcial(client, pedido, entProd, cuadre, userRole, userId, pedidosActualizados, metodosRequieren)
+      return this.procesarEntregaParcial(client, pedido, entProd, cuadre, userRole, userId, pedidosActualizados, metodosRequieren, cobroCierre)
     }
 
     // Resolve prices (frozen original prices)
@@ -345,12 +363,16 @@ export class ProcesarPedidoService {
     // `chk_pedido_montopagado_le_total` es exacta — un guard más laxo dejaría
     // pasar montos que luego abortan toda la tx del cierre por constraint.
     const saldoPendientePrevio = totalObligacion - totalPagadoPrevio
-    if (montoPagado > saldoPendientePrevio + 0.01) {
-      throw new Error(`PAGOS_EXCEDIDOS: el cobro de misión ($${montoPagado}) excede el saldo pendiente ($${saldoPendientePrevio}) del pedido #${pedido.numero}`)
+    // #1224: con otras deudas el cobro se reparte (fiado más antiguo primero); al pedido llega solo su parte, que
+    // nunca pasa de su saldo. Sin otras deudas el cobro es del pedido y el guard de siempre aplica.
+    const pagosDelPedido = await this.repartirCobroCierre(client, pedido, cuadre.pagos, saldoPendientePrevio, cobroCierre, userId)
+    const montoPedido = pagosDelPedido.reduce((sum, p) => sum + p.monto, 0)
+    if (montoPedido > saldoPendientePrevio + 0.01) {
+      throw new Error(`PAGOS_EXCEDIDOS: el cobro de misión ($${montoPedido}) excede el saldo pendiente ($${saldoPendientePrevio}) del pedido #${pedido.numero}`)
     }
     // Clamp defensivo al centavo: garantiza `totalPagado <= total` aunque el
     // epsilon del guard deje pasar una fracción.
-    const nuevoTotalPagado = Math.min(totalObligacion, totalPagadoPrevio + montoPagado)
+    const nuevoTotalPagado = Math.min(totalObligacion, totalPagadoPrevio + montoPedido)
 
     const estadoPago = calcularEstadoPago(totalObligacion, nuevoTotalPagado)
 
@@ -411,13 +433,15 @@ export class ProcesarPedidoService {
       (await leerMetodosRequierenConfirmacion(
         client as unknown as Parameters<typeof leerMetodosRequierenConfirmacion>[0],
       ))
-    for (const pago of cuadre.pagos) {
+    for (const pago of pagosDelPedido) {
       if (pago.monto > 0) {
         await tx.pago.create({
           data: {
             pedidoId: pedido.id,
             metodo: pago.metodo as MetodoPago,
             monto: pago.monto,
+            // #1224: el dinero del cierre lo recibió el repartidor del embarque.
+            ...(cobroCierre ? { recibidoPorId: cobroCierre.recibidoPorId } : {}),
             // ADR-PAGO-EMBARQUE-CAPTURA-001: cobro registrado en el cierre →
             // capturado EN ese embarque. `pedido.embarqueId` acá ES el embarque
             // que se cierra (fetchPedidosForEmbarque filtra por él), no un proxy
@@ -480,6 +504,7 @@ export class ProcesarPedidoService {
     userId: string | undefined,
     pedidosActualizados: Array<{ id: string; estado: string }>,
     metodosRequieren?: string[],
+    cobroCierre?: CobroCierreContexto,
   ): Promise<number> {
     const tx = client as unknown as {
       pedido: { update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<unknown> }
@@ -520,10 +545,12 @@ export class ProcesarPedidoService {
       pedido.items.every(i => (i.cantRegaloEntrega ?? 0) === (i.cantRegaloPedido ?? 0))
 
     // PR-2 (ADR-PAGO-EMBARQUE-CAPTURA-001 §7 / F9): cobro nuevo de esta misión.
-    const montoPagado = cuadre.pagos.reduce((sum, p) => sum + p.monto, 0)
     const totalObligacionPed = toNumber(pedido.total)
     const totalPagadoPrevio = toNumber(pedido.totalPagado)
     const saldoPendientePrevio = totalObligacionPed - totalPagadoPrevio
+    // #1224: mismo reparto que la rama COMPLETO.
+    const pagosDelPedido = await this.repartirCobroCierre(client, pedido, cuadre.pagos, saldoPendientePrevio, cobroCierre, userId)
+    const montoPagado = pagosDelPedido.reduce((sum, p) => sum + p.monto, 0)
     // Mismo guard F7 exacto que la rama COMPLETO (ver comentario allá).
     if (montoPagado > saldoPendientePrevio + 0.01) {
       throw new Error(`PAGOS_EXCEDIDOS: el cobro de misión ($${montoPagado}) excede el saldo pendiente ($${saldoPendientePrevio}) del pedido #${pedido.numero}`)
@@ -596,7 +623,7 @@ export class ProcesarPedidoService {
         (await leerMetodosRequierenConfirmacion(
           client as unknown as Parameters<typeof leerMetodosRequierenConfirmacion>[0],
         ))
-      for (const pago of cuadre.pagos) {
+      for (const pago of pagosDelPedido) {
         if (pago.monto > 0) {
           await tx.pago.create({
             data: {
@@ -604,6 +631,7 @@ export class ProcesarPedidoService {
               metodo: pago.metodo as MetodoPago,
               monto: pago.monto,
               embarqueId: pedido.embarqueId,
+              ...(cobroCierre ? { recibidoPorId: cobroCierre.recibidoPorId } : {}),
               ...datosConfirmacionInicial(pago.metodo, metodosConfirmacion),
             },
           })
@@ -683,6 +711,51 @@ export class ProcesarPedidoService {
     await this.logPrecioCierre(client, pedido, originales, originales, valorEntregadoEnCierre, userId)
 
     return valorEntregadoEnCierre
+  }
+
+  /** #1224: total y pagado vigentes del pedido (el resto de la foto sigue igual). */
+  private async releerDinero(client: TxOrPrisma, pedido: PedidoRawInput): Promise<PedidoRawInput> {
+    const db = client as unknown as {
+      pedido: {
+        findUnique: (args: { where: { id: string }; select: { total: true; totalPagado: true } }) =>
+          Promise<{ total: PedidoRawInput['total']; totalPagado: PedidoRawInput['totalPagado'] } | null>
+      }
+    }
+    const fresco = await db.pedido.findUnique({ where: { id: pedido.id }, select: { total: true, totalPagado: true } })
+    return fresco ? { ...pedido, total: fresco.total, totalPagado: fresco.totalPagado } : pedido
+  }
+
+  /**
+   * #1224: reparte el cobro del cierre como la hoja del repartidor: fiados más antiguos, luego este pedido (hasta su
+   * saldo), luego los más nuevos; el sobrante queda a favor del cliente. Cada abono y el sobrante quedan con el
+   * embarque y el repartidor, así la caja del cierre (`coleccionarPagosDeMision`) los suma.
+   *
+   * Devuelve lo que se registra en ESTE pedido. Sin contexto, sin cobro, venta sin cliente o sin otras deudas,
+   * devuelve los pagos tal cual (camino de siempre).
+   */
+  private async repartirCobroCierre(
+    client: TxOrPrisma,
+    pedido: PedidoRawInput,
+    pagos: PagoCuadre[],
+    saldoPendientePrevio: number,
+    cobroCierre: CobroCierreContexto | undefined,
+    userId: string | undefined,
+  ): Promise<PagoCuadre[]> {
+    const lineas = pagos.filter((p) => p.monto > 0)
+    if (!cobroCierre || !lineas.length || isConsumidorFinalCanonical(pedido.clienteId)) return pagos
+    const reparto = await aplicarCobroEntregaFifo(client as unknown as Prisma.TransactionClient, {
+      clienteId: pedido.clienteId,
+      pedidoId: pedido.id,
+      pedidoNumero: pedido.numero,
+      saldoPedidoCentavos: Math.round(Math.max(0, saldoPendientePrevio) * 100),
+      pagos: lineas.map((p) => ({ metodo: p.metodo as LineaCobroFiado['metodo'], monto: p.monto })),
+      // Clave estable por embarque y pedido: el cierre ya se deduplica por su propio offlineId.
+      offlineId: `cierre:${cobroCierre.embarqueId}:${pedido.id}`,
+      extrasPago: { recibidoPorId: cobroCierre.recibidoPorId, ocurridoAt: null, embarqueId: cobroCierre.embarqueId },
+      origen: 'CIERRE_EMBARQUE',
+      usuarioId: userId,
+    })
+    return reparto ? reparto.pagosPedido : pagos
   }
 
   /**

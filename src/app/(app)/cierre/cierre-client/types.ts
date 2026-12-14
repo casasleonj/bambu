@@ -205,14 +205,14 @@ export interface CierreData {
     pagosSinFechaVerificada?: number
     sellador: number
     /** #645: comisión de cada sellador del día con lo pagado y lo pendiente */
-    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[]; equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }[]
+    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[]; equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo']; redondeo?: import('@/lib/redondeo-pago').RedondeoTrabajadorDia }[]
     pagadoRepartidores: number
     total: number
-    repartidores: ({ trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number } & Partial<import('@/lib/comision-repartidor-calculo').ComisionRepartidor>)[]
+    repartidores: ({ trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; redondeo?: import('@/lib/redondeo-pago').RedondeoTrabajadorDia } & Partial<import('@/lib/comision-repartidor-calculo').ComisionRepartidor>)[]
   }
 
   // #644: sueldos fijos con fecha de pago cumplida y sin pagar
-  sueldosQueTocan?: { trabajadorId: string; nombre: string; rol: string; fecha: string; monto: number; fueraDeCaja: boolean }[]
+  sueldosQueTocan?: { trabajadorId: string; nombre: string; rol: string; fecha: string; monto: number; fueraDeCaja: boolean; /** #1029: saldo de redondeo (positivo: a su favor). Ausente en respuestas antiguas. */ saldoRedondeo?: number }[]
 
   // Cierre
   netoCaja: number
@@ -271,5 +271,7 @@ export interface CierreData {
     }[]
     /** Anotados tras el cierre, con fecha efectiva anterior. Informativo, nunca efectivo adicional. */
     gastosRetroactivos?: import('@/lib/cierre-gastos-retroactivos').GastoRetroactivoDelCierre[]
+    /** #1222: cobros registrados después del cierre, cada uno una vez (misma regla de la caja). */
+    cobros?: import('@/lib/cobros-post-cierre').CobrosPostCierre
   } | null
 }

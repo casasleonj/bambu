@@ -28,6 +28,8 @@ import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
+// #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
+import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
 import { validarConteosReporte, faltaObjetoConteos, CODIGO_PANTALLA_DESACTUALIZADA, MENSAJE_PANTALLA_DESACTUALIZADA, construirReporteJefes, cierreGuardadoDesdeFila, type DatosReporteJefesGuardados } from '@/lib/reporte-jefes'
 import { leerVentasEntregadasDia } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 
@@ -100,7 +102,7 @@ export async function GET(request: NextRequest) {
       let postCierre = null
       if (cierreExistente.horaCierre || cierreExistente.createdAt) {
         const hc = cierreExistente.horaCierre ?? cierreExistente.createdAt
-        const [pedidosPost, embarquesPost, gastosPost, gastosRetroactivos] = await Promise.all([
+        const [pedidosPost, embarquesPost, gastosPost, gastosRetroactivos, cobros] = await Promise.all([
           prisma.pedido.findMany({
             where: {
               fecha: { gte: hc, lt: endOfDay },
@@ -122,6 +124,7 @@ export async function GET(request: NextRequest) {
             where: { fecha: { gte: hc, lt: endOfDay } },
           }),
           leerGastosRetroactivosCierre(prisma, { inicio: startOfDay, fin: endOfDay, horaCierre: hc }),
+          leerCobrosPostCierre(prisma, { horaCierre: hc, finDia: endOfDay }),
         ])
         postCierre = {
           pedidos: pedidosPost.map(p => ({
@@ -150,6 +153,8 @@ export async function GET(request: NextRequest) {
           })),
           // Se informa aparte: NO forma parte del neto de ventas nocturnas.
           gastosRetroactivos,
+          // #1222: cada cobro posterior al cierre una sola vez (misma regla de la caja). No suma a ningún cierre.
+          cobros,
         }
       }
 

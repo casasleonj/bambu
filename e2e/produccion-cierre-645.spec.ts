@@ -56,7 +56,7 @@ test.describe('Producción dentro del cierre (#645)', () => {
     expect(p.items.find((i) => i.producto === 'BOTELLON')).toMatchObject({ producido: 4, stockFinFisico: 4, diferencia: 0 })
 
     await fila.getByTestId(`pagar-comision-${sellador.id}`).click()
-    await page.getByRole('button', { name: 'Sí, ya le pagué' }).click()
+    await page.getByRole('button', { name: /^Sí, le (entregué|pagué) / }).click()
     await expect(fila.getByTestId('comision-pagado')).toContainText('11.220', { timeout: 15000 })
     expect(await prisma.pagoComisionRepartidor.count({ where: { trabajadorId: sellador.id } })).toBe(1)
   })

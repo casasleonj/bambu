@@ -4,6 +4,7 @@ import { comisionRepartidoresDelDia, type ComisionRepartidorDia, type TxComision
 import { startOfDayBogota } from '@/lib/dates'
 import { dayInBogota } from '@/lib/date-helpers'
 import { partesDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
+import { entregadoPagoCentavos, leerRedondeoDelDia, type RedondeoTrabajadorDia } from '@/lib/redondeo-pago'
 
 /**
  * Pago de la comisión del repartidor desde la caja (#499). La comisión se calcula sola
@@ -15,13 +16,19 @@ import { partesDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-prod
  * - Legado NULL: se conserva explícitamente el criterio anterior por captura, sin inventar una fecha física.
  */
 
-export type TxPagoComision = TxComision & Pick<Prisma.TransactionClient, 'pagoComisionRepartidor' | 'produccion'>
+export type TxPagoComision = TxComision & Pick<Prisma.TransactionClient, 'pagoComisionRepartidor' | 'produccion' | 'nomina'>
 
 const num = (v: Prisma.Decimal | number | null | undefined) => Number(v ?? 0)
 
 export interface PagoComisionDia {
   id: string
   monto: number
+  /** #569: parte del monto descontada de deudas. */
+  descuentoDeuda?: number
+  /** #1029 HU-06: ajuste del redondeo (positivo: se entregó de más). */
+  ajusteRedondeo?: number
+  /** #1029 HU-06: efectivo (o transferencia) que realmente recibió: monto − descuento + ajuste. */
+  entregado?: number
   createdAt: Date
   pagadoPorNombre: string | null
   fechaPagoReal?: Date | null
@@ -33,6 +40,8 @@ export interface ComisionDiaConEstado extends ComisionRepartidorDia {
   /** Lo que falta por pagar hoy; nunca negativo. */
   pendiente: number
   pagos: PagoComisionDia[]
+  /** #1029 HU-06: saldo de redondeo y lo entregado ese día. Solo lo agrega la vista del cierre. */
+  redondeo?: RedondeoTrabajadorDia
 }
 
 /** Lo pagado de la comisión de `trabajadorId` para el día `fecha` (YYYY-MM-DD de Bogotá). */
@@ -61,6 +70,9 @@ export async function comisionDiaConEstado(tx: TxPagoComision, fecha: string): P
     lista.push({
       id: p.id,
       monto: num(p.monto),
+      descuentoDeuda: num(p.descuentoDeuda),
+      ajusteRedondeo: num(p.ajusteRedondeo),
+      entregado: entregadoPagoCentavos(p) / 100,
       createdAt: p.createdAt,
       fechaPagoReal: p.fechaPagoReal,
       metodo: p.metodo,
@@ -110,6 +122,10 @@ export interface PagoComisionCaja {
   monto: number
   /** #569: parte del bruto descontada de deudas; no sale de caja. */
   descuentoDeuda: number
+  /** #1029 HU-06: ajuste del redondeo a la centena (positivo: se entregó de más). Sí sale de caja. Ausente en cierres guardados antes. */
+  ajusteRedondeo?: number
+  /** Lo que salió de la mano: monto − descuentoDeuda + ajusteRedondeo. Ausente en cierres guardados antes (= monto − descuentoDeuda). */
+  entregado?: number
   metodo: string
   fechaTrabajo: string
   fechaPagoReal: string | null
@@ -130,7 +146,8 @@ export async function leerPagosComisionCaja(tx: Pick<Prisma.TransactionClient, '
   const pagos: PagoComisionCaja[] = filas.map(p => {
     const c = p.correcciones[0]
     return {
-      id: p.id, trabajadorId: p.trabajadorId, nombre: p.trabajador.nombre, monto: num(p.monto), descuentoDeuda: num(p.descuentoDeuda), metodo: p.metodo,
+      id: p.id, trabajadorId: p.trabajadorId, nombre: p.trabajador.nombre, monto: num(p.monto), descuentoDeuda: num(p.descuentoDeuda),
+      ajusteRedondeo: num(p.ajusteRedondeo), entregado: entregadoPagoCentavos(p) / 100, metodo: p.metodo,
       fechaTrabajo: dayInBogota(p.fecha), fechaPagoReal: p.fechaPagoReal ? dayInBogota(p.fechaPagoReal) : null,
       registradoAt: p.createdAt.toISOString(),
       correccion: c ? {
@@ -139,7 +156,8 @@ export async function leerPagosComisionCaja(tx: Pick<Prisma.TransactionClient, '
       } : null,
     }
   })
-  const suma = (efectivo: boolean) => pagos.reduce((s, p) => s + ((p.metodo === 'EFECTIVO') === efectivo ? Math.round((p.monto - p.descuentoDeuda) * 100) : 0), 0) / 100
+  // #1029 HU-06: la caja se concilia con lo ENTREGADO (incluye el redondeo), no con la comisión exacta.
+  const suma = (efectivo: boolean) => pagos.reduce((s, p) => s + ((p.metodo === 'EFECTIVO') === efectivo ? Math.round((p.entregado ?? p.monto - p.descuentoDeuda) * 100) : 0), 0) / 100
   return { pagos, efectivo: suma(true), otrosMedios: suma(false), sinFechaVerificada: pagos.filter(p => p.fechaPagoReal === null).length }
 }
 
@@ -171,7 +189,7 @@ export async function leerCorreccionesPosterioresAlCierre(
     where: { corregidoAt: { gt: cierre.createdAt }, pago: { metodo: 'EFECTIVO' } },
     orderBy: { corregidoAt: 'asc' },
     include: {
-      pago: { select: { monto: true, descuentoDeuda: true, createdAt: true, trabajador: { select: { nombre: true } } } },
+      pago: { select: { monto: true, descuentoDeuda: true, ajusteRedondeo: true, createdAt: true, trabajador: { select: { nombre: true } } } },
       corregidoPor: { select: { nombre: true, username: true } },
     },
   })
@@ -181,7 +199,7 @@ export async function leerCorreccionesPosterioresAlCierre(
     const despues = dayInBogota(f.fechaRealNueva)
     if ((antes === dia) === (despues === dia)) continue
     resultado.push({
-      pagoId: f.pagoId, trabajador: f.pago.trabajador.nombre, monto: Math.round((num(f.pago.monto) - num(f.pago.descuentoDeuda)) * 100) / 100,
+      pagoId: f.pagoId, trabajador: f.pago.trabajador.nombre, monto: entregadoPagoCentavos(f.pago) / 100,
       anterior: f.fechaRealAnterior ? dayInBogota(f.fechaRealAnterior) : null, nueva: despues,
       por: f.corregidoPor.nombre || f.corregidoPor.username, at: f.corregidoAt.toISOString(), motivo: f.motivo,
       efecto: antes === dia ? 'sale' : 'entra',
@@ -231,6 +249,8 @@ export interface ComisionSelladorDia {
    * como ayudante; `oficinaPaga` si la oficina le paga a cada uno. `companeros`: con quién trabajó (sin repetir).
    */
   equipo?: { papel: 'SELLADOR' | 'AYUDANTE'; oficinaPaga: boolean; selladorNombre: string; companeros: string[] }
+  /** #1029 HU-06: saldo de redondeo y lo entregado ese día. Solo lo agrega la vista del cierre. */
+  redondeo?: RedondeoTrabajadorDia
 }
 
 /**
@@ -315,6 +335,14 @@ export async function comisionesDelCierre(tx: TxPagoComision, fecha: string, des
     comisionSelladoresDia(tx, fecha, desde, hasta),
     leerPagosComisionCaja(tx, desde, hasta),
   ])
+  // #1029 HU-06: etiquetas de saldo de redondeo de cada fila (solo lectura; el pago recalcula todo en su transacción).
+  const dia = startOfDayBogota(fecha)
+  const [redReparto, redProduccion] = await Promise.all([
+    leerRedondeoDelDia(tx, repartidores.map((r) => r.trabajadorId), dia, 'REPARTO'),
+    leerRedondeoDelDia(tx, selladores.map((r) => r.trabajadorId), dia, 'PRODUCCION'),
+  ])
+  for (const r of repartidores) r.redondeo = redReparto.get(r.trabajadorId)
+  for (const r of selladores) r.redondeo = redProduccion.get(r.trabajadorId)
   // #645: lo único que resta de la caja es lo PAGADO en efectivo (repartidores y selladores); la comisión generada
   // pero no pagada se paga con «Pagar» o por la nómina, nunca se resta sola (antes se contaba dos veces).
   return { repartidores, sellador, selladores, pagadoRepartidores: caja.efectivo, pagadoRepartidoresOtrosMedios: caja.otrosMedios,

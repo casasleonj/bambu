@@ -1,10 +1,12 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { formatCurrency } from '@/lib/utils'
-import { ConfirmarPagoSueldo } from './confirmar-pago-comision'
+import { calcularEntregaRedondeo } from '@/lib/redondeo-pago'
+import { etiquetaSaldoAnterior, leerVistaRedondeo, leyendaSaldoQueda } from '@/components/redondeo-pago'
+import { ConfirmarPagoSueldo, type VistaDescuento } from './confirmar-pago-comision'
 import type { CierreData } from './types'
 
 type Sueldo = NonNullable<CierreData['sueldosQueTocan']>[number]
@@ -16,6 +18,18 @@ const ETIQUETAS: Record<Medio, string> = {
   TRANSFERENCIA: 'Transferencia',
   DAVIPLATA: 'Daviplata',
   FUERA_DE_CAJA: 'Por fuera de la caja',
+}
+
+ type Previa = { estado: 'cargando' | 'ok' | 'error'; datos: VistaDescuento | null }
+
+/** #1029 HU-06 parte 2: lo que se entregaría con el saldo que trae la fila (la ventana lo vuelve a pedir al servidor). */
+function entregaDeFila(s: Sueldo, medio: Medio): number | null {
+  if (s.saldoRedondeo === undefined || s.monto < 0) return null
+  const r = calcularEntregaRedondeo({
+    netoCentavos: Math.round(s.monto * 100), saldoAnteriorCentavos: Math.round(s.saldoRedondeo * 100),
+    metodo: medio === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medio,
+  })
+  return r.entregadoCentavos / 100
 }
 
 const fechaLegible = (f: string) => new Date(`${f}T12:00:00-05:00`).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'long' })
@@ -31,12 +45,34 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
   const [medios, setMedios] = useState<Record<string, Medio>>({})
   const [revision, setRevision] = useState<{ sueldo: Sueldo; medio: Medio } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [previa, setPrevia] = useState<Previa>({ estado: 'cargando', datos: null })
   const enCurso = useRef(false)
+  const pedido = useRef(0)
   const llave = (s: Sueldo) => `${s.trabajadorId}|${s.fecha}`
   const medioDe = (s: Sueldo): Medio => medios[llave(s)] ?? (s.fueraDeCaja ? 'FUERA_DE_CAJA' : 'EFECTIVO')
 
+  // #1029 HU-06 parte 2: el servidor calcula lo que se entrega (saldo de redondeo aplicado; efectivo a la centena). El pago manda
+  // lo que se mostró y, si algo cambió entre tanto, el servidor responde 409 sin pagar y aquí se vuelve a pedir la cuenta.
+  const cargarPrevia = useCallback(async (s: Sueldo, medio: Medio) => {
+    const n = ++pedido.current
+    setPrevia({ estado: 'cargando', datos: null })
+    try {
+      const metodo = medio === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medio
+      const res = await fetch(`/api/nomina/redondeo?trabajadorId=${encodeURIComponent(s.trabajadorId)}&fecha=${s.fecha}&metodo=${metodo}`)
+      const cuerpo = await res.json().catch(() => null) as { neto?: unknown; redondeo?: unknown } | null
+      const redondeo = leerVistaRedondeo(cuerpo?.redondeo)
+      if (n !== pedido.current) return
+      if (!res.ok || !redondeo || typeof cuerpo?.neto !== 'number') { setPrevia({ estado: 'error', datos: null }); return }
+      setPrevia({ estado: 'ok', datos: { bruto: cuerpo.neto, descuento: 0, neto: cuerpo.neto, vencidoSinCobrar: 0, autorizacion: null, sinAutorizacionConDeuda: false, redondeo } })
+    } catch {
+      if (n === pedido.current) setPrevia({ estado: 'error', datos: null })
+    }
+  }, [])
+
   const confirmar = async (fechaPago: string, motivoFecha: string) => {
     if (!revision || enCurso.current || !puedePagar || diaCerrado) return
+    const vista = previa.estado === 'ok' ? previa.datos?.redondeo : undefined
+    if (!vista) return
     const { sueldo: s, medio } = revision
     enCurso.current = true
     setPagando(true)
@@ -50,15 +86,26 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
           metodo: medio === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medio,
           fueraDeCaja: medio === 'FUERA_DE_CAJA',
           fechaPago, ...(motivoFecha ? { motivoFecha } : {}),
+          saldoEsperado: vista.saldoAnterior, entregadoEsperado: vista.entregado,
         }),
       })
       if (res.ok) {
-        toast.success(`Sueldo pagado a ${s.nombre}${medio === 'EFECTIVO' ? `. Resta de la caja del ${fechaLegible(fechaPago)}.` : ''}`)
+        const cuerpo = await res.json().catch(() => null) as { entregado?: number | null; saldoRedondeo?: number | null } | null
+        const entregado = typeof cuerpo?.entregado === 'number' ? cuerpo.entregado : vista.entregado
+        const leyenda = typeof cuerpo?.saldoRedondeo === 'number' ? leyendaSaldoQueda(cuerpo.saldoRedondeo) : null
+        const como = medio === 'EFECTIVO' ? `en efectivo. Resta de la caja del ${fechaLegible(fechaPago)}` : medio === 'FUERA_DE_CAJA' ? 'en efectivo por fuera de la caja' : `por ${ETIQUETAS[medio]}`
+        toast.success(`Sueldo pagado a ${s.nombre}: ${formatCurrency(entregado)} ${como}.${leyenda ? ` ${leyenda}.` : ''}`)
         setRevision(null)
         onPagado()
       } else {
-        const cuerpo = await res.json().catch(() => null)
+        const cuerpo = await res.json().catch(() => null) as { error?: { message?: string; code?: string; impacto?: { entregado?: number } } } | null
         const mensaje = cuerpo?.error?.message ?? 'No se pudo pagar el sueldo'
+        if (res.status === 409 && cuerpo?.error?.code === 'SALDO_REDONDEO_CAMBIO') {
+          const nuevo = cuerpo.error.impacto?.entregado
+          setError(`Lo que se entrega a ${s.nombre} cambió mientras mirabas la pantalla (saldo de redondeo o descuentos de la nómina). No se pagó nada.${typeof nuevo === 'number' ? ` Ahora se entregan ${formatCurrency(nuevo)}.` : ''} Revisa las cifras nuevas.`)
+          void cargarPrevia(s, medio)
+          return
+        }
         if (res.status === 400 || res.status === 422) { setError(mensaje); return }
         toast.error(mensaje)
         setRevision(null)
@@ -84,9 +131,16 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
               <p className="font-bold text-slate-800">{s.nombre}</p>
               <p className="text-xs text-slate-500">Sueldo del {fechaLegible(s.fecha)} (toca hoy) · {formatCurrency(s.monto)}</p>
             </div>
-            <span className="ml-12 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900 sm:ml-0">
-              Pendiente{s.fueraDeCaja ? ' · por fuera de la caja' : ''}
-            </span>
+            <div className="ml-12 flex flex-wrap items-center gap-1 sm:ml-0 sm:flex-col sm:items-end">
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                Pendiente{s.fueraDeCaja ? ' · por fuera de la caja' : ''}
+              </span>
+              {s.saldoRedondeo !== undefined && etiquetaSaldoAnterior(s.saldoRedondeo) && (
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${s.saldoRedondeo > 0 ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'}`} data-testid={`sueldo-saldo-${s.trabajadorId}`}>
+                  {etiquetaSaldoAnterior(s.saldoRedondeo)}
+                </span>
+              )}
+            </div>
           </div>
           {puedePagar && !diaCerrado && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -100,12 +154,10 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
               >
                 {(Object.keys(ETIQUETAS) as Medio[]).map((m) => <option key={m} value={m}>{ETIQUETAS[m]}</option>)}
               </select>
-              <Button size="sm" className="bg-green-600 hover:bg-green-700" disabled={pagando} onClick={() => { setError(null); setRevision({ sueldo: s, medio: medioDe(s) }) }} data-testid={`pagar-sueldo-${s.trabajadorId}`}>
-                {pagando && revision?.sueldo === s ? 'Pagando…' : `Pagar ${formatCurrency(s.monto)}`}
+              <Button size="sm" className="bg-green-600 hover:bg-green-700" disabled={pagando} onClick={() => { setError(null); setRevision({ sueldo: s, medio: medioDe(s) }); void cargarPrevia(s, medioDe(s)) }} data-testid={`pagar-sueldo-${s.trabajadorId}`}>
+                {pagando && revision?.sueldo === s ? 'Pagando…' : `Pagar ${formatCurrency(entregaDeFila(s, medioDe(s)) ?? s.monto)}`}
               </Button>
-              <span className="text-[11px] text-slate-500">
-                {medioDe(s) === 'EFECTIVO' ? 'Confirmarás de qué día salió el efectivo' : 'No resta de la caja'}
-              </span>
+              <span className="text-[11px] text-slate-500" data-testid={`sueldo-explica-${s.trabajadorId}`}>{explicacionFila(s, medioDe(s))}</span>
             </div>
           )}
         </div>
@@ -115,8 +167,21 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
         key={llave(revision.sueldo)} id={`${revision.sueldo.trabajadorId}-${revision.sueldo.fecha}`}
         nombre={revision.sueldo.nombre} monto={revision.sueldo.monto} fechaTrabajo={revision.sueldo.fecha}
         medio={ETIQUETAS[revision.medio]} fechaInicial="" ocupado={pagando} error={error}
+        descuento={{ ...previa, onReintentar: () => { void cargarPrevia(revision.sueldo, revision.medio) } }}
         onClose={() => { setRevision(null); setError(null); if (error) onPagado() }} onConfirmar={confirmar}
       />}
     </div>
   )
+}
+
+/** Texto bajo el botón: de dónde sale el número del botón y si resta de la caja. */
+function explicacionFila(s: Sueldo, medio: Medio): string {
+  const caja = medio === 'EFECTIVO' ? 'Confirmarás de qué día salió el efectivo.' : 'No resta de la caja.'
+  const entrega = entregaDeFila(s, medio)
+  if (entrega === null || s.saldoRedondeo === undefined) return caja
+  const saldo = Math.round(s.saldoRedondeo * 100)
+  const conSaldo = saldo === 0 ? '' : saldo > 0 ? ` + ${formatCurrency(s.saldoRedondeo)} a su favor` : ` − ${formatCurrency(-s.saldoRedondeo)} que debe`
+  if (Math.round(entrega * 100) === Math.round(s.monto * 100)) return caja
+  const como = medio === 'EFECTIVO' || medio === 'FUERA_DE_CAJA' ? `redondeado a ${formatCurrency(entrega)}` : `exacto: ${formatCurrency(entrega)}`
+  return `Sueldo ${formatCurrency(s.monto)}${conSaldo}, ${como}. ${caja}`
 }
