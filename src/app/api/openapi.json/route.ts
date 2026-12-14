@@ -257,7 +257,7 @@ const spec = {
         parameters: [{ name: 'desde', in: 'query', schema: { type: 'string', format: 'date' } }, { name: 'hasta', in: 'query', schema: { type: 'string', format: 'date' } }, { $ref: '#/components/parameters/page' }, { $ref: '#/components/parameters/pageSize' }],
         responses: { '200': { description: 'Gastos' } },
       },
-      post: { tags: ['Finanzas'], summary: 'Registrar gasto (ADMIN/CONTADOR)', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/GastoCreate' } } } }, responses: { '201': { description: 'Gasto registrado' } } },
+      post: { tags: ['Finanzas'], summary: 'Registrar gasto (ADMIN/CONTADOR)', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/GastoCreate' } } } }, responses: { '200': { description: 'Reintento de la misma alta: devuelve el gasto existente sin registrar otro desembolso' }, '201': { description: 'Gasto registrado' }, '400': { description: 'Datos inválidos; el medio de pago es obligatorio' }, '409': { description: 'Jornada cerrada o clave de alta ya utilizada por otro usuario o con otros datos' }, '422': { description: 'Los pagos al personal se registran en Nómina' } } },
     },
     '/api/nomina': {
       get: { tags: ['Finanzas'], summary: 'Listar nóminas', parameters: [{ name: 'pendientes', in: 'query', schema: { type: 'boolean' } }], responses: { '200': { description: 'Nóminas' } } },
@@ -416,7 +416,17 @@ const spec = {
 
       FacturaCreate: { type: 'object', required: ['pedidoId'], properties: { pedidoId: { type: 'string' }, subtotal: { type: 'number' }, total: { type: 'number' }, saldo: { type: 'number' }, obs: { type: 'string' } } },
       AbonoCreate: { type: 'object', required: ['facturaId', 'monto', 'metodo'], properties: { facturaId: { type: 'string' }, monto: { type: 'number', minimum: 1 }, metodo: { type: 'string', enum: ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'] }, obs: { type: 'string' } } },
-      GastoCreate: { type: 'object', required: ['monto', 'categoria', 'descripcion'], properties: { monto: { type: 'number', minimum: 0 }, categoria: { type: 'string' }, descripcion: { type: 'string' }, fecha: { type: 'string', format: 'date-time' }, metodoPago: { type: 'string' } } },
+      GastoCreate: {
+        type: 'object', required: ['monto', 'categoria', 'descripcion', 'metodoPago'],
+        properties: {
+          monto: { type: 'number', exclusiveMinimum: 0, maximum: 99999999.99, multipleOf: 0.01 },
+          categoria: { type: 'string' }, descripcion: { type: 'string', minLength: 1, maxLength: 200 },
+          fecha: { type: 'string', description: 'Opcional: YYYY-MM-DD (jornada de Bogotá) o ISO 8601 con zona horaria explícita' },
+          metodoPago: { type: 'string', enum: ['EFECTIVO', 'NEQUI', 'DAVIPLATA', 'TRANSFERENCIA'] },
+          altaId: { type: 'string', format: 'uuid', description: 'Clave opcional del alta; conservar la misma clave y los mismos datos al reintentar. Otro usuario u otros datos con esa clave producen 409.' },
+          responsable: { type: 'string', maxLength: 100 }, notas: { type: 'string', maxLength: 500 },
+        },
+      },
       NominaCreate: { type: 'object', required: ['trabajadorId', 'monto', 'periodoInicio', 'periodoFin'], properties: { trabajadorId: { type: 'string' }, monto: { type: 'number' }, periodoInicio: { type: 'string', format: 'date' }, periodoFin: { type: 'string', format: 'date' }, obs: { type: 'string' } } },
       CompraCreate: { type: 'object', required: ['insumoId', 'cantidad', 'costoUnitario'], properties: { insumoId: { type: 'string' }, cantidad: { type: 'number', minimum: 0 }, costoUnitario: { type: 'number', minimum: 0 }, proveedorId: { type: 'string' }, fecha: { type: 'string', format: 'date-time' }, obs: { type: 'string' } } },
       InsumoCreate: { type: 'object', required: ['nombre', 'unidad'], properties: { nombre: { type: 'string' }, unidad: { type: 'string' }, stockMin: { type: 'number' }, costoUnitario: { type: 'number' }, proveedorId: { type: 'string' } } },

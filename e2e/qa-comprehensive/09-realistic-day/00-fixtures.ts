@@ -552,7 +552,7 @@ export async function createGastoReal(
     notas?: string
   }
 ) {
-  const res = await apiPost(page, '/api/gastos', data)
+  const res = await apiPost(page, '/api/gastos', { metodoPago: 'EFECTIVO', ...data })
   return res.json()
 }
 

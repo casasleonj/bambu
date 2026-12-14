@@ -13,11 +13,11 @@ import { formatCurrency } from '@/lib/utils'
  */
 export function efectivoEsperadoDelCierre(d: {
   baseDia: number; efectivoPagos: number; cobroCarteraEfectivo?: number; abonosDeudaEfectivo?: number;
-  totalGastos: number; comisiones: number; salarios: number;
+  totalGastos: number; gastosCajaCalculados?: number; comisiones: number; salarios: number;
 }): number {
   return calcularEfectivoEsperado({
     baseDia: d.baseDia, efectivoPagos: d.efectivoPagos, cobroCarteraEfectivo: d.cobroCarteraEfectivo ?? 0, abonosDeudaEfectivo: d.abonosDeudaEfectivo ?? 0,
-    totalGastos: d.totalGastos, comisiones: d.comisiones, salariosEfectivo: d.salarios,
+    totalGastos: d.totalGastos, gastosCajaCalculados: d.gastosCajaCalculados, comisiones: d.comisiones, salariosEfectivo: d.salarios,
   })
 }
 
@@ -47,18 +47,19 @@ function Ficha({ texto, valor, tono, destino, ayuda }: {
   )
 }
 
-export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivoPagos, cobroCarteraEfectivo, abonosDeudaEfectivo = 0, totalGastos, comisiones, salarios, pagosDigitales, pagosDigitalesSinConfirmar, efectivoEnReparto }: {
+export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivoPagos, cobroCarteraEfectivo, abonosDeudaEfectivo = 0, totalGastos, gastosCajaCalculados, gastosSinMedioOperativos = 0, comisiones, salarios, pagosDigitales, pagosDigitalesSinConfirmar, efectivoEnReparto }: {
   baseDia: number; sinBase?: boolean; pie?: ReactNode; efectivoPagos: number; cobroCarteraEfectivo: number;
   /** #570: abonos de deudas de trabajadores recibidos hoy en efectivo. */
   abonosDeudaEfectivo?: number;
-  totalGastos: number; comisiones: number; salarios: number; pagosDigitales: number;
+  totalGastos: number; gastosCajaCalculados?: number; gastosSinMedioOperativos?: number; comisiones: number; salarios: number; pagosDigitales: number;
   /** #1142: parte de `pagosDigitales` que sigue `REPORTADO`; no se puede afirmar que llegó. */
   pagosDigitalesSinConfirmar?: number;
   /** #1145: parte de `efectivoPagos` cobrada en la calle por un repartidor. Puede no estar
    *  en el cajón. Ausente/undefined en cierres guardados antes del cambio → no se asume 0. */
   efectivoEnReparto?: number;
 }) {
-  const debeHaber = efectivoEsperadoDelCierre({ baseDia, efectivoPagos, cobroCarteraEfectivo, abonosDeudaEfectivo, totalGastos, comisiones, salarios })
+  const debeHaber = efectivoEsperadoDelCierre({ baseDia, efectivoPagos, cobroCarteraEfectivo, abonosDeudaEfectivo, totalGastos, gastosCajaCalculados, comisiones, salarios })
+  const gastosDescontados = gastosCajaCalculados ?? totalGastos
   // #1142: la frase afirmaba «ese dinero llegó a la cuenta» de cobros que nadie
   // había verificado. Se separa lo que sí entró de lo que solo está reportado.
   const digitalVerificado = pagosDigitales - (pagosDigitalesSinConfirmar ?? 0)
@@ -83,12 +84,13 @@ export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivo
           {cobroCarteraEfectivo !== 0 && <Ficha texto="+ Abonos en efectivo" valor={cobroCarteraEfectivo} tono="mas" ayuda="Dinero que un cliente pagó a una factura por aparte, en efectivo." />}
           {abonosDeudaEfectivo !== 0 && <Ficha texto="+ Abonos de deudas recibidos" valor={abonosDeudaEfectivo} tono="mas" destino={undefined}
             ayuda="Efectivo que un trabajador entregó hoy para abonar a su deuda (adelanto, faltante…). Los abonos por transferencia no suman aquí." />}
-          {totalGastos !== 0 && <Ficha texto="− Gastos" valor={totalGastos} tono="menos" destino="cierre-gastos" />}
+          {gastosDescontados !== 0 && <Ficha texto="− Gastos de caja" valor={gastosDescontados} tono="menos" destino="cierre-gastos" />}
           {comisiones !== 0 && <Ficha texto="− Comisiones pagadas" valor={comisiones} tono="menos" destino="cierre-comisiones"
             ayuda="Solo lo que ya se le pagó en efectivo a repartidores y selladores. Lo pendiente no resta hasta que se pague." />}
           {salarios > 0 && <Ficha texto="− Salarios" valor={salarios} tono="menos" />}
         </div>
       )}
+      {gastosSinMedioOperativos > 0 && <p role="status" className="mt-3 text-sm text-amber-800">Cifra provisional: hay {gastosSinMedioOperativos} gasto(s) operativo(s) sin medio registrado; se conserva su resta anterior hasta verificar el medio.</p>}
       {/* #1145: el modelo sabe qué efectivo cobró un repartidor (`Pago.recibidoPorId`), y
           ese dinero puede seguir en la calle. No se resta — restarlo afirmaría que no llegó
           y tampoco lo sabemos — pero tampoco se calla: el número de arriba deja de ser
