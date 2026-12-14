@@ -16,6 +16,7 @@ import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equip
 import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
 import { todayStringBogota } from '@/lib/dates'
 import { fechasDePago } from '@/lib/sueldos-fijos'
+import { leerRedondeoNominas } from '@/lib/redondeo-pago'
 
 export async function GET(request: NextRequest) {
   // FIX CRITICAL (C-SEC-3): Only ADMIN/CONTADOR can read nominas
@@ -31,7 +32,10 @@ export async function GET(request: NextRequest) {
       orderBy: { fechaFin: 'desc' },
       include: { trabajador: true },
     })
-    return apiSuccess({ nominas })
+    // #1029 HU-06 parte 2: en las nóminas pagadas con redondeo, lo entregado y el saldo del trabajador antes y después
+    // (chips de la lista). Las pagadas antes del cambio no traen `redondeo` y se ven como siempre.
+    const redondeo = await leerRedondeoNominas(prisma, nominas)
+    return apiSuccess({ nominas: nominas.map((n) => ({ ...n, redondeo: redondeo.get(n.id) ?? null })) })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error fetching nominas:')
     return apiError('Error fetching nominas', 500)
