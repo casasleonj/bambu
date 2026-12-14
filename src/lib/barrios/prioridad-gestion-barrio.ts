@@ -33,3 +33,12 @@ export function nivelGestionBarrio(p: PedidoGestionBarrio, ahora: Date): number 
   if (p.saldo > 0) return 2
   return 3
 }
+
+/**
+ * #1238 (decisión del PO, 13-dic-2026): desempate dentro del mismo nivel del
+ * barrio. 0 = pedido habitual (origen RECURRENTE) con entrega exigible ahora;
+ * 1 = todo lo demás. No cambia el orden entre barrios ni los niveles de #859.
+ */
+export function prioridadHabitualBarrio(p: PedidoGestionBarrio & { origen?: string | null }, ahora: Date): number {
+  return p.origen === 'RECURRENTE' && nivelGestionBarrio(p, ahora) === 0 ? 0 : 1
+}

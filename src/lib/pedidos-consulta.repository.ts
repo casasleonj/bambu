@@ -23,7 +23,7 @@ import {
 } from "./barrios/grupo-barrio";
 import { remanentesPorProducto } from "./barrios/remanentes-barrio";
 import { ordenarBarriosFIFO } from "./barrios/fifo-barrio";
-import { nivelGestionBarrio } from "./barrios/prioridad-gestion-barrio";
+import { nivelGestionBarrio, prioridadHabitualBarrio } from "./barrios/prioridad-gestion-barrio";
 import { tipoDesdeCanal } from "./pedido-canal";
 import { endOfDayBogota, todayStringBogota } from "./dates";
 import { detalleUnidadesEntregadasDelDia } from "./unidades-entregadas-dia";
@@ -760,10 +760,19 @@ async function leerConsultaPedidos(
             saldo: Number(c.saldo),
             items: c.items,
           }, ahora)]));
+          // #1238: dentro del mismo nivel, el habitual exigible va primero.
+          const habitualPorId = new Map(elegibles.map(c => [c.id, prioridadHabitualBarrio({
+            estadoEntrega: c.estadoEntrega,
+            fechaEntrega: c.fechaEntrega,
+            saldo: Number(c.saldo),
+            items: c.items,
+            origen: c.origen,
+          }, ahora)]));
           ordenPagina = [...elegibles]
             .sort((a, b) =>
               (posGrupo.get(grupoPorId!.get(a.id)!.clave)! - posGrupo.get(grupoPorId!.get(b.id)!.clave)!) ||
               (nivelPorId.get(a.id)! - nivelPorId.get(b.id)!) ||
+              (habitualPorId.get(a.id)! - habitualPorId.get(b.id)!) ||
               (a.createdAt.getTime() - b.createdAt.getTime()) ||
               (a.numero - b.numero) ||
               (a.id < b.id ? -1 : 1))
@@ -778,7 +787,7 @@ async function leerConsultaPedidos(
           where: whereLista,
           select: {
             id: true, createdAt: true, total: true, totalPagado: true, saldo: true,
-            estadoEntrega: true, fechaEntrega: true, entregaNoAntesDe: true,
+            estadoEntrega: true, fechaEntrega: true, entregaNoAntesDe: true, origen: true,
             items: { select: { cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
             pagos: { where: { confirmacion: "CONFIRMADO" }, select: { monto: true } },
           },
@@ -801,7 +810,7 @@ async function leerConsultaPedidos(
           where: whereLista,
           select: {
             id: true, createdAt: true, total: true, totalPagado: true, saldo: true,
-            estadoEntrega: true, fechaEntrega: true, entregaNoAntesDe: true,
+            estadoEntrega: true, fechaEntrega: true, entregaNoAntesDe: true, origen: true,
             items: { select: { cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
             pagos: { where: { confirmacion: "CONFIRMADO" }, select: { monto: true } },
           },
