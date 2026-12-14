@@ -7,7 +7,6 @@ import { CierreCreateSchema } from '@/lib/validators'
 import { EstadoEmbarque, EstadoEntrega, Prisma } from '@prisma/client'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
-import { logger } from '@/lib/logger'
 import { getTodayString } from '@/lib/dates'
 import { startOfDayInBogota, nowInBogota } from '@/lib/date-helpers'
 import { notifyEvent } from '@/lib/notifications/notify-event'
@@ -31,7 +30,6 @@ import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
 import { validarConteosReporte, faltaObjetoConteos, CODIGO_PANTALLA_DESACTUALIZADA, MENSAJE_PANTALLA_DESACTUALIZADA, construirReporteJefes, cierreGuardadoDesdeFila, type DatosReporteJefesGuardados } from '@/lib/reporte-jefes'
-import { leerVentasEntregadasDia } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 
 /** #306: hay días anteriores sin cerrar que tuvieron operación (o son demasiados para revisarlos). */
 class HuecoConOperacionError extends Error {
@@ -321,7 +319,9 @@ export async function POST(request: NextRequest) {
 
         // #511/#513: el snapshot completo sale del mismo resumen que el preview,
         // dentro de esta transacción. No se guardan cifras aportadas por el navegador.
-        const { cierre: resumen } = await construirResumenCierre(tx, fechaStr)
+        // #885: el desglose por precio de lo entregado ya viene del resumen (misma lectura que «Entregado hoy»);
+        // se guarda dentro de `datosReporteJefes` y no se duplica en el resto del snapshot.
+        const { cierre: { entregadoPorPrecio, ...resumen } } = await construirResumenCierre(tx, fechaStr)
         const { totalVentas, cobrado, fiado, efectivo, transferencia, nequi, daviplata, bono, cobroVentasHoy, cobroCartera } = resumen
         const gastosTotal = resumen.totalGastos
         const comisiones = resumen.comisionesAuto
@@ -346,17 +346,13 @@ export async function POST(request: NextRequest) {
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
         // #1183: lo que el Reporte Jefes necesita y el resumen no guarda: los conteos confirmados y las ventas
         // entregadas del día por precio y canal (misma valoración que el dashboard, #883). Se guarda una vez aquí;
-        // la pantalla y el PDF lo leen después sin recalcular. Un fallo del cálculo deja las ventas «Sin registrar»;
-        // un error de la base aborta la transacción y el cierre falla y se reintenta como cualquier otro.
-        const ventasEntregadas = await leerVentasEntregadasDia(tx, { start: startOfDay, end: nextDay }).catch((err: unknown) => {
-          logger.error({ err, fechaStr }, 'cierre: no se pudieron valorar las ventas para el Reporte Jefes')
-          return null
-        })
+        // la pantalla y el PDF lo leen después sin recalcular. #885: sale de la misma lectura que «Entregado hoy»;
+        // si esa lectura falla, el resumen falla y el cierre no se guarda (no se guarda una cifra sin verificar).
         const datosReporteJefes: DatosReporteJefesGuardados = {
           version: 1,
           conteos: conteosReporte.conteos,
-          ventasPorPrecio: ventasEntregadas ? ventasEntregadas.desglose : null,
-          ventasSinPrecio: ventasEntregadas?.sinPrecio ?? 0,
+          ventasPorPrecio: entregadoPorPrecio.desglose,
+          ventasSinPrecio: entregadoPorPrecio.sinPrecio,
         }
         const reporteData = {
           ...resumen, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
@@ -426,7 +422,7 @@ export async function POST(request: NextRequest) {
 
       void notifyEvent(NotificationEventType.CIERRE_DIA_COMPLETADO, {
         title: 'Cierre del día completado',
-        body: `Se cerró el día ${cierre.fecha.toISOString().slice(0, 10)}. Total ventas: $${Number(cierre.totalVentas).toLocaleString()}.`,
+        body: `Se cerró el día ${cierre.fecha.toISOString().slice(0, 10)}. Entregado: $${Number(cierre.totalVentas).toLocaleString()}.`,
         url: `/cierre?fecha=${cierre.fecha.toISOString().slice(0, 10)}`,
         tag: `cierre-${cierre.id}`,
       })

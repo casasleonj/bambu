@@ -8,7 +8,7 @@ import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { Desplegable, ListaLimitada } from '@/components/ui/desplegable'
 import { formatCurrency } from '@/lib/utils'
 import { etiquetaMetodoGasto } from '@/lib/gastos-medios'
-import type { PagoPorConfirmarDetalle } from '@/lib/cierre-desglose-cobros'
+import type { PagoPorConfirmarDetalle, ParteDesglose } from '@/lib/cierre-desglose-cobros'
 import type { CierreData } from '@/app/(app)/cierre/cierre-client/types'
 
 const FLAG_CONFIRMACION = process.env.NEXT_PUBLIC_PAGO_CONFIRMACION === 'true'
@@ -106,23 +106,42 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
   // entró a la caja de hoy (correcto), pero la venta ocurrió ayer: llamarlo «venta de
   // hoy» es falso. Se rotula por lo que cada parte es de verdad, y sólo la de entregas
   // de hoy se puede llamar venta.
-  const partes = [
-    {
-      clave: 'ventasHoy',
-      etiqueta: 'Vendido y entregado hoy',
-      ayuda: 'Pedidos que se entregaron hoy y cuyo cobro entró hoy. Esta sí es la venta del día.',
-      parte: d.ventasHoy,
-    },
+  // #885: con la regla «Entregado hoy» el cobro de algo que aún no sale va aparte («Pagos por adelantado»)
+  // y la primera parte es solo el cobro de lo que salió hoy. Un cierre guardado antes no trae `anticipos`
+  // y conserva su rótulo (su cifra sí incluía esos adelantos).
+  const conAnticipos = d.anticipos !== undefined
+  const partes: { clave: string; etiqueta: string; corta?: string; ayuda?: string; parte: ParteDesglose }[] = [
+    conAnticipos
+      ? {
+          clave: 'ventasHoy',
+          etiqueta: 'Cobro de lo entregado hoy',
+          ayuda: 'Dinero que entró hoy por producto que salió hoy.',
+          parte: d.ventasHoy,
+        }
+      : {
+          clave: 'ventasHoy',
+          etiqueta: 'Vendido y entregado hoy',
+          ayuda: 'Pedidos que se entregaron hoy y cuyo cobro entró hoy. Esta sí es la venta del día.',
+          parte: d.ventasHoy,
+        },
+    ...(d.anticipos ? [{
+      clave: 'anticipos',
+      etiqueta: 'Pagos por adelantado (aún no sale)',
+      corta: 'Por adelantado (aún no sale)',
+      ayuda: 'Dinero que entró hoy por producto que todavía no sale. Ya está en la caja. El día que se entregue, cuenta en Entregado de ese día y no queda fiado.',
+      parte: d.anticipos,
+    }] : []),
     {
       clave: 'fiadosAnteriores',
       etiqueta: 'Cobros de entregas anteriores',
+      corta: 'De entregas anteriores',
       ayuda: 'Se entregó otro día y el dinero entró hoy. Entró a la caja de hoy, pero la venta no es de hoy: es cobro de cartera.',
       parte: d.fiadosAnteriores,
     },
-    { clave: 'abonos', etiqueta: 'Abonos y correcciones', ayuda: undefined as string | undefined, parte: d.abonos },
+    { clave: 'abonos', etiqueta: 'Abonos y correcciones', parte: d.abonos },
   ]
   const mediosDigitales: Record<string, number> = {}
-  for (const parte of [d.ventasHoy, d.fiadosAnteriores]) {
+  for (const parte of [d.ventasHoy, ...(d.anticipos ? [d.anticipos] : []), d.fiadosAnteriores]) {
     for (const [m, v] of Object.entries(parte.porMetodo)) mediosDigitales[m] = (mediosDigitales[m] ?? 0) + v
   }
 
@@ -161,8 +180,8 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
                 <div className="my-1 text-2xl font-extrabold tabular-nums text-green-800">{formatCurrency(d.efectivo)}</div>
                 {partes.filter((f) => f.parte.efectivo !== 0).map((f) => (
                   <div key={f.clave} className="flex justify-between border-t border-black/5 py-1 text-xs">
-                    <span className="flex items-center gap-1 text-slate-600">
-                      {f.etiqueta}
+                    <span className="flex items-center gap-1 text-slate-600" data-testid={`cierre-cobro-parte-${f.clave}`}>
+                      {f.corta ? <><span className="hidden md:inline">{f.etiqueta}</span><span className="md:hidden">{f.corta}</span></> : f.etiqueta}
                       {f.ayuda && <AyudaTermino texto={f.ayuda} />}
                     </span>
                     <span className="tabular-nums">{formatCurrency(f.parte.efectivo)}</span>
@@ -176,8 +195,8 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
                 <div className="my-1 text-2xl font-extrabold tabular-nums text-blue-800">{formatCurrency(d.digital)}</div>
                 {partes.filter((f) => f.parte.digital !== 0).map((f) => (
                   <div key={f.clave} className="flex justify-between border-t border-black/5 py-1 text-xs">
-                    <span className="flex items-center gap-1 text-slate-600">
-                      {f.etiqueta}
+                    <span className="flex items-center gap-1 text-slate-600" data-testid={`cierre-cobro-parte-${f.clave}`}>
+                      {f.corta ? <><span className="hidden md:inline">{f.etiqueta}</span><span className="md:hidden">{f.corta}</span></> : f.etiqueta}
                       {f.ayuda && <AyudaTermino texto={f.ayuda} />}
                     </span>
                     <span className="tabular-nums">{formatCurrency(f.parte.digital)}</span>

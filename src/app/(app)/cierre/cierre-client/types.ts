@@ -82,6 +82,22 @@ export interface CierreData {
   parcialesPorConciliar?: { pedidoId: string; numero: number }[]
   notasCreditoVentasAnteriores?: number
   notasCreditoSinAjusteVentas?: number
+  /**
+   * #885 / #1029 HU-01: presente cuando `totalVentas` es «Entregado hoy» (lo que salió ese día,
+   * aunque el pedido se haya creado otro día). Ausente en cierres guardados con la regla anterior
+   * (por fecha del pedido): esos se muestran como «Ventas del día» con su definición original.
+   */
+  reglaVentas?: 'ENTREGA'
+  /** #885: salió hoy de pedidos creados hoy. */
+  entregadoPedidosDelDia?: number
+  /** #885: salió hoy de pedidos creados otros días. */
+  entregadoPedidosAnteriores?: number
+  /** #885: notas de crédito que corrigen entregas de días anteriores (se restan hoy). */
+  notasCreditoEntregasAnteriores?: number
+  /** #885: valor de los pedidos creados hoy que aún no salen (no suma). */
+  pendientePedidosDelDia?: number
+  /** #885: entregas de hoy sin un precio claro (no se sumaron a «Entregado hoy»). */
+  entregadoSinPrecio?: { pedidoId: string; numero: number; unidades: number }[]
   // ADR-PAGO-REPORTADO-CONFIRMADO-001 §6 — informativo, no altera netoCaja.
   porConfirmar?: {
     total: number

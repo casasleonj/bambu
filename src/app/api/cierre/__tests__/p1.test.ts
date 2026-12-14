@@ -7,6 +7,20 @@ import { construirResumenCierre } from '@/lib/cierre-resumen'
 vi.mock('@/lib/comision-pagada', () => ({ comisionesDelCierre: vi.fn(async () => ({ sellador: 0, pagadoRepartidores: 0, total: 0, repartidores: [] })) }))
 vi.mock('@/lib/cobro-cartera', () => ({ resumirAbonosDelDia: vi.fn(async () => ({ total: 0, totalEfectivo: 0, abonosIndependientes: 0, ajustesDeCobros: 0 })) }))
 vi.mock('@/lib/sueldos-pendientes', () => ({ sueldosPendientesAl: vi.fn(async () => []) }))
+// #885: «Entregado hoy» sale de la lectura de entregas del día (misma que el Dashboard). Aquí se fija su resultado:
+// el pedido sintético salió entero hoy ($500) y `ped-1` (solo lo usa el clasificador de cobros) queda sin valorar,
+// así sus pagos no se tratan como adelanto. La lectura real está cubierta en integration/cierre-entregado-hoy-885.
+const unidadesCero = { agua: 0, hielo: 0, botellon: 0, bolsaAgua: 0, bolsaHielo: 0, aproximados: [] }
+vi.mock('@/lib/unidades-entregadas-dia', async (orig) => ({
+  ...(await orig<typeof import('@/lib/unidades-entregadas-dia')>()),
+  detalleUnidadesEntregadasDelDia: vi.fn(async () => ({ unidades: unidadesCero, detalle: [] })),
+}))
+vi.mock('@/modules/dashboard/infrastructure/ventas-entregadas.repository', () => ({
+  leerVentasEntregadasDiaPorPedido: vi.fn(async () => ({
+    unidades: unidadesCero, desglose: [], total: 500, sinPrecio: 0,
+    porPedidoCentavos: new Map([['venta-sintetica', 50_000]]), pedidosSinPrecio: new Set(['ped-1']), conEntregasAnteriores: new Set(),
+  })),
+}))
 const pedido = { fecha: new Date('2026-03-10T17:00:00Z'), numero: 1 } // #631: la fecha del pedido separa ventas de hoy y fiados anteriores
 const pagos = [
   { id: 'g1', pedidoId: 'ped-1', metodo: 'EFECTIVO', monto: '123.10', pedido }, { id: 'g2', pedidoId: 'ped-1', metodo: 'TRANSFERENCIA', monto: '234.20', pedido },
@@ -57,7 +71,8 @@ describe('cierre: ventas y caja mantienen sus fuentes', () => {
       where: {
         createdAt: { gte: new Date('2026-03-10T05:00:00Z'), lt: new Date('2026-03-11T05:00:00Z') },
         regularizacionId: null, pedido: { estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] } },
-      }, select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, pedido: { select: { fecha: true, numero: true } } },
+      }, select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     })
   })
   it('no inventa cobros cuando no hay movimientos de pago', async () => {
