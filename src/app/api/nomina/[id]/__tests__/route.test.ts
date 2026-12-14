@@ -82,7 +82,8 @@ describe('F-N9: ANULAR usa updateMany atómico', () => {
     // para saber si crear el gasto de reversión
     expect(anularBlock).toMatch(/before\.estado\s*===\s*['"]PAGADA['"]/)
     expect(anularBlock).toMatch(/Reversión nómina anulada/)
-    expect(anularBlock).toMatch(/monto:\s*-Number\(before\.total\)/)
+    // #1029 HU-06 parte 2: se revierte lo ENTREGADO (total + ajuste de redondeo); comportamiento en redondeo-nomina-1029.test.ts.
+    expect(anularBlock).toMatch(/monto:\s*-entregadoNominaCentavos\(before\)\s*\/\s*100/)
   })
 
   it('FIX: el bloque ANULAR sigue revirtiendo descuentos aplicados', () => {
@@ -97,7 +98,8 @@ describe('F-N9: ANULAR usa updateMany atómico', () => {
 
 describe('F-N9: ambos bloques están dentro de prisma.$transaction', () => {
   it('FIX: PAGAR mantiene la tx (atomicidad de update + gasto.create)', () => {
-    const pagarMatch = source.match(/action === 'PAGAR'[\s\S]{0,2500}/)
+    // #1029 HU-06 parte 2: el bloque creció con el redondeo (candado, saldo y 409); se amplía la ventana de lectura.
+    const pagarMatch = source.match(/action === 'PAGAR'[\s\S]{0,6000}/)
     const pagarBlock = pagarMatch![0]
 
     expect(pagarBlock).toMatch(/prisma\.\$transaction\(async \(tx\)/)

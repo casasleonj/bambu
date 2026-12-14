@@ -1,5 +1,6 @@
 import { Prisma, EstadoEntrega, EstadoFactura, MetodoPago } from '@prisma/client'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
+import { saldosRedondeoCentavos } from '@/lib/redondeo-pago'
 import { startOfDayInBogota } from '@/lib/date-helpers'
 import { whereEmbarquesPendientesCierreDia } from '@/lib/cierre-dia-embarques'
 import { comisionesDelCierre } from '@/lib/comision-pagada'
@@ -500,7 +501,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         // #668: para un cierre atrasado, solo cierres anteriores a la fecha que se cierra (no el último que exista).
         stockInicialSugerido: await resolverStockInicial(prisma, startOfDay),
         // #644: sueldos fijos con fecha de pago cumplida y sin pagar
-        sueldosQueTocan: await sueldosPendientesAl(prisma, fechaStr),
+        // #1029 HU-06 parte 2: cada sueldo trae el saldo de redondeo del trabajador (para el botón «Pagar $X» y su chip).
+        sueldosQueTocan: await sueldosConSaldoRedondeo(prisma, await sueldosPendientesAl(prisma, fechaStr)),
         comisionesAuto: {
           sellador: comisionesAuto.sellador,
           selladores: comisionesAuto.selladores,
@@ -534,4 +536,11 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         postCierre: null,
       },
     }
+}
+
+/** #1029 HU-06 parte 2: agrega a cada sueldo pendiente el saldo de redondeo vigente del trabajador (pesos; positivo: a su favor). */
+async function sueldosConSaldoRedondeo<T extends { trabajadorId: string }>(prisma: Prisma.TransactionClient, sueldos: T[]): Promise<(T & { saldoRedondeo: number })[]> {
+  if (sueldos.length === 0) return []
+  const saldos = await saldosRedondeoCentavos(prisma, [...new Set(sueldos.map((s) => s.trabajadorId))])
+  return sueldos.map((s) => ({ ...s, saldoRedondeo: (saldos.get(s.trabajadorId) ?? 0) / 100 }))
 }

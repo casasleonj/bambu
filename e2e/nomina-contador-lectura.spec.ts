@@ -83,7 +83,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       await page.getByTestId(`pagar-sueldo-${t.id}`).click()
       const confirmacion = page.getByRole('dialog').filter({ hasText: t.nombre })
       await confirmacion.locator('input[type="date"]').fill(hoy)
-      await confirmacion.getByRole('button', { name: 'Confirmar pago', exact: true }).click()
+      await confirmacion.getByRole('button', { name: /^Sí, le pagué \$/ }).click()
       await expect(page.getByTestId(`sueldo-${t.id}-${hoy}`)).toHaveCount(0)
       await goto(page, '/nomina')
       await expect(page.getByRole('button', { name: /Nueva Nómina/ })).toBeVisible()
