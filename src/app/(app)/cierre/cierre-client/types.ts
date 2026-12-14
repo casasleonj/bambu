@@ -131,6 +131,11 @@ export interface CierreData {
 
   // Gastos
   totalGastos: number
+  gastosCajaCalculados?: number
+  gastosEfectivo?: number
+  gastosDigitales?: number
+  gastosSinMedio?: number
+  gastosSinMedioOperativos?: number
   gastosPorCategoria: GastoCategoria[]
 
   // Embarques
@@ -207,7 +212,7 @@ export interface CierreData {
   }
 
   // #644: sueldos fijos con fecha de pago cumplida y sin pagar
-  sueldosQueTocan?: { trabajadorId: string; nombre: string; rol: string; fecha: string; monto: number; fueraDeCaja: boolean }[]
+  sueldosQueTocan?: { trabajadorId: string; nombre: string; rol: string; fecha: string; monto: number; fueraDeCaja: boolean; /** #1029: saldo de redondeo (positivo: a su favor). Ausente en respuestas antiguas. */ saldoRedondeo?: number }[]
 
   // Cierre
   netoCaja: number

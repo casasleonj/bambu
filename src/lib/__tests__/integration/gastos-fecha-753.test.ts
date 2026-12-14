@@ -18,7 +18,7 @@ import { POST as registrarGasto } from '@/app/api/gastos/route'
 const solicitud = (fecha?: string) => new NextRequest('http://localhost/api/gastos', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ categoria: 'OTRO', descripcion: 'Gasto sintético 753', monto: 100, ...(fecha === undefined ? {} : { fecha }) }),
+  body: JSON.stringify({ categoria: 'OTRO', descripcion: 'Gasto sintético 753', monto: 100, metodoPago: 'EFECTIVO', ...(fecha === undefined ? {} : { fecha }) }),
 })
 
 describe('#753 — POST /api/gastos (PostgreSQL)', () => {
