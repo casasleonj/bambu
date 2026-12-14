@@ -26,6 +26,9 @@ import type {
   GastosRepository,
   EmbarquesRepository,
 } from '../infrastructure'
+import type { InventarioTablero } from '@/lib/inventario-tablero'
+import { dayInBogota } from '@/lib/date-helpers'
+import { logger } from '@/lib/logger'
 
 export interface GetDashboardDeps {
   pedidos: PedidoRepository
@@ -37,6 +40,18 @@ export interface GetDashboardDeps {
   finanzas?: FinanzasRepository
   /** #650 (2b): unidades entregadas en el día. Sin esto se usa el acumulado por fecha de creación. */
   unidadesDelDia?: (rango: { start: Date; end: Date }) => Promise<{ agua: number; hielo: number; botellon: number }>
+  /**
+   * #756: inventario de la tarjeta con la misma regla que Producción y Cierre. Recibe el día del corte (YYYY-MM-DD):
+   * el último día del periodo, sin pasar de hoy. Sin esto se usa el cálculo anterior (solo pruebas que no lo inyectan).
+   */
+  inventario?: (dia: string) => Promise<InventarioTablero>
+  /** Reloj inyectable para el corte del inventario. */
+  ahora?: () => Date
+}
+
+/** #756: día del corte del inventario: el último día del periodo, sin pasar de hoy. */
+export function diaCorteInventario(rango: { start: Date; end: Date }, ahora: Date): string {
+  return dayInBogota(new Date(Math.min(+rango.end - 1, +ahora)))
 }
 
 export async function getDashboardData(
@@ -87,6 +102,7 @@ export async function getDashboardData(
     stockConfigs,
     alertasRiesgo,
     casosActivos,
+    inventario,
   ] = await Promise.all([
     financiero,
     deps.config.getLastCierre(),
@@ -100,6 +116,7 @@ export async function getDashboardData(
     deps.config.getStockConfigs(),
     deps.alertas.getRiskAlerts(),
     deps.alertas.getActiveCases(),
+    leerInventario(todayRange, deps),
   ])
   const {
     pedidosHoy,
@@ -133,13 +150,16 @@ export async function getDashboardData(
     stockConfigs,
   )
 
-  const stock = calcularStock({
-    stockIniAgua: stockInicial.stockIniAgua,
-    stockIniHielo: stockInicial.stockIniHielo,
-    produccion: produccionHoy,
-    aguaVendida: vendidos.agua,
-    hieloVendido: vendidos.hielo,
-  })
+  // #756: con inventario se muestra su cifra, sin recorte a cero. El cálculo anterior queda solo para quien no lo inyecta.
+  const stock = inventario
+    ? { agua: inventario.agua, hielo: inventario.hielo }
+    : calcularStock({
+        stockIniAgua: stockInicial.stockIniAgua,
+        stockIniHielo: stockInicial.stockIniHielo,
+        produccion: produccionHoy,
+        aguaVendida: vendidos.agua,
+        hieloVendido: vendidos.hielo,
+      })
 
   // ── KPIs ──────────────────────────────────────────────────────────────
   const kpis: DashboardKPIs = {
@@ -186,6 +206,7 @@ export async function getDashboardData(
     cobros: finanzas.cobros,
     consultadoAt: finanzas.consultadoAt,
     stock,
+    ...(inventario !== undefined ? { inventario } : {}),
     produccion: produccionHoy,
     vendidos,
     ventasPorPrecio,
@@ -201,5 +222,23 @@ export async function getDashboardData(
     alertasRiesgo,
     casosActivos,
     fechaHoy,
+  }
+}
+
+/**
+ * #756: undefined sin dependencia inyectada; null si la lectura falla. Una falla no tumba el tablero: la tarjeta muestra
+ * el error y no una cifra que se pueda confundir con cero.
+ */
+async function leerInventario(
+  rango: { start: Date; end: Date },
+  deps: GetDashboardDeps,
+): Promise<InventarioTablero | null | undefined> {
+  if (!deps.inventario) return undefined
+  const dia = diaCorteInventario(rango, deps.ahora?.() ?? new Date())
+  try {
+    return await deps.inventario(dia)
+  } catch (err) {
+    logger.error({ err, dia }, 'dashboard: no se pudo calcular el inventario (#756)')
+    return null
   }
 }

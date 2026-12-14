@@ -21,6 +21,10 @@ export interface StockInicialDetallado extends StockInicial {
   fuente: Record<ProductoArrastre, FuenteStockInicial>
   /** Hubo entregas sin detalle por día en los días sin cierre: la cifra teórica es aproximada. */
   entregasAproximadas: number
+  /** #756: día (YYYY-MM-DD, Bogotá) del último cierre anterior al día pedido; null si no hay ninguno (empalme por Config). */
+  ultimoCierreDia: string | null
+  /** #756: día del ancla de cada producto (cierre o conteo «del día»); null con Config. */
+  diaAncla: Record<ProductoArrastre, string | null>
 }
 
 type Db = Pick<Prisma.TransactionClient, 'config' | 'cierreDia' | 'produccion' | 'historial' | 'embarqueMovimiento' | 'pedido'>
@@ -68,10 +72,13 @@ export async function resolverStockInicialDetallado(
   const stockIniBotellon = ultimoCierre?.stockFinBotellon ?? (parseInt(configs.STOCK_INI_BOTELLON) || 0)
   const legado: StockInicial = { ...base, stockIniBotellon }
   const fuenteLegado = ultimoCierre ? 'CIERRE_PREVIO' as const : 'CONFIG' as const
+  const ultimoCierreDia = ultimoCierre ? dayInBogota(ultimoCierre.fecha) : null
   const sinCambio = (): StockInicialDetallado => ({
     ...legado,
     fuente: { PACA_AGUA: fuenteLegado, PACA_HIELO: fuenteLegado, BOTELLON: fuenteLegado },
     entregasAproximadas: 0,
+    ultimoCierreDia,
+    diaAncla: { PACA_AGUA: ultimoCierreDia, PACA_HIELO: ultimoCierreDia, BOTELLON: ultimoCierreDia },
   })
 
   // Sin cierre alguno no hay fecha de ancla: se conserva el empalme por Config.
@@ -109,6 +116,8 @@ export async function resolverStockInicialDetallado(
     ...legado,
     fuente: { PACA_AGUA: 'TEORICO', PACA_HIELO: 'TEORICO', BOTELLON: 'TEORICO' },
     entregasAproximadas: 0,
+    ultimoCierreDia,
+    diaAncla: { PACA_AGUA: diaCierre, PACA_HIELO: diaCierre, BOTELLON: diaCierre },
   }
   const aproximados = new Set<string>()
   for (const p of plan) {
@@ -116,6 +125,7 @@ export async function resolverStockInicialDetallado(
     entregas?.aproximados.forEach((a) => aproximados.add(a.pedidoId))
     res[CAMPO[p.producto]] = p.base + p.produccionNeta - (entregas?.[ENTREGA[p.producto]] ?? 0)
     res.fuente[p.producto] = p.fuente
+    res.diaAncla[p.producto] = p.diaAncla
   }
   res.entregasAproximadas = aproximados.size
   return res
