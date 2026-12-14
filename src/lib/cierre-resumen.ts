@@ -13,6 +13,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { PAGO_DE_PEDIDO_VIGENTE } from '@/lib/pago-confirmacion'
 import { desglosarCobros, detallarPorConfirmar, listarGastosDelDia } from '@/lib/cierre-desglose-cobros'
 import { leerFiadosDeEntregasDelDia } from '@/lib/cierre-fiados-por-entrega'
+import { resumirGastosPorMedio } from '@/lib/gastos-medios'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
 import { valorEntregadoPedidoCentavos, importesEntregaPedido } from '@/lib/valor-entregado-pedido'
@@ -61,10 +62,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       embarquesAbiertos,
       pedidos,
       produccion,
-      gastosAgg,
       notasCredito,
       facturas,
-      gastosDetalle,
       embarquesDetalle,
       pedidosCancelados,
       pedidosNoEntregados,
@@ -97,21 +96,10 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         // #1207: mismo orden que el cierre usa para leer la última producción (desempate por id).
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
-      prisma.gasto.aggregate({
-        where: { fecha: dateRange },
-        _sum: { monto: true },
-      }),
       prisma.notaCredito.findMany({ where: { fecha: dateRange }, include: { pedido: { select: { fecha: true } } } }),
       prisma.factura.findMany({
         where: { fecha: dateRange },
         include: { cliente: { select: { nombre: true } } },
-      }),
-      prisma.gasto.groupBy({
-        by: ['categoria'],
-        where: { fecha: dateRange },
-        orderBy: { categoria: 'asc' },
-        _sum: { monto: true },
-        _count: true,
       }),
       prisma.embarque.findMany({
         where: { fecha: dateRange },
@@ -180,7 +168,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       // #646: cada gasto del día (descripción, categoría, hora, quién lo registró e importe) para el desplegable del cierre.
       prisma.gasto.findMany({
         where: { fecha: dateRange },
-        select: { id: true, categoria: true, descripcion: true, monto: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, createdBy: { select: { nombre: true, username: true } } },
+        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, createdBy: { select: { nombre: true, username: true } } },
         orderBy: [{ fecha: 'asc' }, { id: 'asc' }],
       }),
     ])
@@ -295,6 +283,14 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       startOfDay, endOfDay, abonos, cobroVentasHoy + cobroCartera,
     )
     const gastosDelDia = listarGastosDelDia(gastosLista)
+    const gastosPorMedio = resumirGastosPorMedio(gastosDelDia)
+    const categoriasGastos = new Map<string, { centavos: number; cantidad: number }>()
+    for (const gasto of gastosDelDia) {
+      const actual = categoriasGastos.get(gasto.categoria) ?? { centavos: 0, cantidad: 0 }
+      actual.centavos += Math.round(gasto.monto * 100)
+      actual.cantidad++
+      categoriasGastos.set(gasto.categoria, actual)
+    }
 
     const facturasPagadas = facturas.filter(f => f.estado === EstadoFactura.PAGADA)
     const facturasParcial = facturas.filter(f => f.estado === EstadoFactura.PARCIAL)
@@ -443,12 +439,10 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         })),
 
         // Gastos
-        totalGastos: Number(gastosAgg._sum.monto) || 0,
-        gastosPorCategoria: gastosDetalle.map(g => ({
-          categoria: g.categoria,
-          total: Number(g._sum?.monto) || 0,
-          cantidad: g._count,
-        })),
+        ...gastosPorMedio,
+        gastosPorCategoria: Array.from(categoriasGastos, ([categoria, g]) => ({
+          categoria, total: g.centavos / 100, cantidad: g.cantidad,
+        })).sort((a, b) => a.categoria.localeCompare(b.categoria)),
 
         // Embarques
         embarques: embarquesDetalle.map(e => ({
