@@ -33,6 +33,7 @@ import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { cobroEntregaFifoActivo, cobroRutaFifoActivo } from '@/lib/cobro-entrega-fifo-flag'
 import { aplicarCobroEntregaFifo, type CobroEntregaFifoResultado } from '@/lib/cobro-entrega-fifo'
 import type { RegaloPedidoItem } from '../../domain/entities/PedidoItem'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 
 const tieneCobro = (input: EntregarPedidoInput): boolean => (input.pagos ?? []).some((p) => p.monto > 0)
@@ -292,6 +293,8 @@ export class EntregarPedidoUseCase {
         // ADR-PAGO-EMBARQUE-CAPTURA-001: el cobro de la entrega se capturó en el
         // embarque que declara el payload (validado en el route). Nunca se
         // deriva de `pedido.embarqueId`.
+        // #1222 fase 2: la base registra en cada Pago quién hizo la entrega (usuario de la sesión).
+        await fijarUsuarioDeCambio(tx, input.actorId)
         await this.pagoRepo.createMany(
           pedido.id.get(),
           pagosPedido,

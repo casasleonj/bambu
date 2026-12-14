@@ -66,7 +66,7 @@ async function recorrido(viewport, label) {
     }
 
     await page.getByTestId('pagar-sueldo-' + trabajador.id).click()
-    assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Confirmar pago' }).isEnabled(), false, 'Sin fecha no se puede pagar')
+    assert.equal(await page.getByRole('dialog').getByRole('button', { name: /^Sí, le (entregué|pagué)/ }).isEnabled(), false, 'Sin fecha no se puede pagar')
     await page.getByTestId('sueldo-fecha-' + trabajador.id + '-' + fechaSueldo).fill(fechaReal)
     await page.getByTestId('sueldo-motivo-' + trabajador.id + '-' + fechaSueldo)
       .fill('QA independiente: fecha real diferente')
@@ -79,12 +79,12 @@ async function recorrido(viewport, label) {
     await page.getByTestId('sueldo-fecha-' + trabajador.id + '-' + fechaSueldo).fill(fechaReal)
     await page.getByTestId('sueldo-motivo-' + trabajador.id + '-' + fechaSueldo)
       .fill('QA independiente: fecha real diferente')
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar pago' }).waitFor()
+    await page.getByRole('dialog').getByRole('button', { name: /^Sí, le (entregué|pagué)/ }).waitFor()
     const respuesta = page.waitForResponse(
       res => res.url().endsWith('/api/nomina/sueldo/pagar') &&
              res.request().method() === 'POST',
     )
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar pago' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: /^Sí, le (entregué|pagué)/ }).click()
     assert.equal((await respuesta).status(), 201, 'Pago desde Cierre debe devolver 201')
 
     await tarjeta.waitFor({ state: 'detached', timeout: 20000 })

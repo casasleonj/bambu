@@ -24,6 +24,7 @@ import { getNextNumero } from '@/lib/sequence'
 import { datosConfirmacionInicial, leerMetodosRequierenConfirmacion } from '@/lib/pago-confirmacion'
 import type { CerrarEmbarqueInput } from '../../application/dto'
 import type { MetodoPago, PrismaClient } from '@prisma/client'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 type TxOrPrisma = {
   $queryRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<unknown[]>
@@ -54,6 +55,8 @@ export class CrearVentasLibresService {
     // ADR-CIERRE-002 §5: resumen por venta (saldo y unidades) para calcular señales.
     resumenes?: VentaLibreResumen[],
   ): Promise<number> {
+    // #1222 fase 2: los pagos de las ventas libres quedan registrados por quien cierra el embarque.
+    await fijarUsuarioDeCambio(client, userId)
     const tx = client as unknown as {
       pedido: {
         create: (args: { data: Record<string, unknown> }) => Promise<{ id: string; numero: number }>

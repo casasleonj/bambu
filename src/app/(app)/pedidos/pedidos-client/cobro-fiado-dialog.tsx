@@ -13,6 +13,7 @@ import { importeFiadoSchema, metodoFiadoSchema, repartirCobroFiado, sumarCobroFi
 import { CobroOficinaCampos } from '../registrar-entrega/cobro-oficina-campos'
 import { camposCobro, datosCobroIniciales, validarCobro, hayErroresCobro, type DatosCobroOficina } from '../registrar-entrega/logica-cobro'
 import { PedidoDocumentLinks, type AccesoDocumentosPedido } from './pedido-document-links'
+import { AvisoDiaCerrado } from '@/components/cierre/aviso-dia-cerrado'
 
 /** #597: con `pedido` el cobro es de ESE pedido (del día); sin él, es el cobro de Fiados. */
 interface ClienteCobro { id: string; nombre: string; pedido?: { id: string; numero: number } }
@@ -317,6 +318,7 @@ export function CobroFiadoDialog({ cliente, actorId, visible, userRole, onClose,
           {preparacion && !delPedido && <p className="mb-3 text-sm font-semibold" data-testid="deuda-cliente-preparada">Deuda entregada consultada: {dinero(preparacion.deudaTotal)}</p>}
           {draft.lineas.map((l, i) => <div key={i} className="mb-3 grid grid-cols-[1fr_1fr_auto] items-start gap-2"><div className="min-w-0 text-sm"><label htmlFor={`metodo-${i}`}>Medio {i + 1}</label><select id={`metodo-${i}`} value={l.metodo} onChange={e => editarLinea(i, 'metodo', e.target.value)} aria-invalid={!!errores[`metodo-${i}`]} className={bodyClass}><option value="">Seleccionar…</option>{Object.entries(METODOS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>{errores[`metodo-${i}`] && <small className="text-red-700">{errores[`metodo-${i}`]}</small>}</div><div className="min-w-0 text-sm"><label htmlFor={`monto-${i}`}>Monto {i + 1}</label><input id={`monto-${i}`} placeholder="Monto a pagar" inputMode="decimal" type="number" min="0.01" step="0.01" value={l.monto} onChange={e => editarLinea(i, 'monto', e.target.value)} aria-invalid={!!errores[`monto-${i}`]} className={bodyClass} />{errores[`monto-${i}`] && <small className="text-red-700">{errores[`monto-${i}`]}</small>}</div><button className="mt-5 min-h-11 min-w-11 rounded border" aria-label={`Quitar medio ${i + 1}`} disabled={draft.lineas.length === 1} onClick={() => guardar({ ...draft, lineas: draft.lineas.filter((_, index) => i !== index) })}>×</button></div>)}
           <button className="mb-4 min-h-11 rounded-lg border px-4 text-sm" disabled={draft.lineas.length >= 10} onClick={() => guardar({ ...draft, lineas: [...draft.lineas, { metodo: '', monto: '' }] })}>Añadir otro medio</button>
+          <AvisoDiaCerrado className="mb-3" />
           {gestion.activa && <CobroOficinaCampos datos={draft.cobro} errores={validarCobro(draft.cobro)} intento={Object.keys(errores).length > 0} repartidores={gestion.repartidores} onChange={patch => guardar({ ...draft, cobro: { ...draft.cobro, ...patch } })} />}
           {errores.oficina && <p role="alert" className="mt-2 text-sm text-red-700">{errores.oficina}</p>}
         </>}
