@@ -210,7 +210,7 @@ export function InventarioCard({
       </div>
       <p className="text-xs text-gray-500 mt-3 text-center">{base}</p>
       {aviso && (
-        <div role={aviso.tono === 'rojo' ? 'alert' : 'status'} className={`mt-3 rounded-lg border p-3 text-sm ${TONO[aviso.tono]}`}>
+        <div role="status" className={`mt-3 rounded-lg border p-3 text-sm ${TONO[aviso.tono]}`}>
           <p className="font-semibold">{aviso.titulo}</p>
           {aviso.lineas.map((l) => <p key={l} className="mt-1 text-xs">{l}</p>)}
           <Link

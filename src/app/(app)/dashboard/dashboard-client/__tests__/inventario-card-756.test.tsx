@@ -57,7 +57,10 @@ describe('#756 tarjeta Inventario', () => {
   it('negativo: número en rojo y aviso que manda a Producción', () => {
     render(<InventarioCard inventario={inv({ agua: -6 })} cargando={false} hoy={HOY} onReintentar={() => {}} />)
     expect(screen.getByText('-6').className).toContain('text-red-600')
-    expect(screen.getByRole('alert')).toHaveTextContent('Revisar: da menos de cero')
+    // Aviso persistente: status, no alert. Un alert aquí choca con el aviso de fallo de
+    // actualización del tablero (e2e/dashboard-cobros-526, «una sola alerta en main»).
+    expect(screen.getByRole('status')).toHaveTextContent('Revisar: da menos de cero')
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByRole('link', { name: 'Ir a Producción' })).toHaveAttribute('href', '/produccion')
   })
 
