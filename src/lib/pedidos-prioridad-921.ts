@@ -11,6 +11,8 @@ export interface PedidoPrioridad extends PedidoConHora {
   totalPagado: number
   saldo: number
   confirmado: number
+  /** #1238: origen del pedido; `RECURRENTE` = pedido habitual. Opcional para consultas que no lo traen. */
+  origen?: string
   items: ReadonlyArray<{ cantPedido: number; cantEntrega: number; cantRegaloPedido: number; cantRegaloEntrega: number }>
 }
 
@@ -26,6 +28,9 @@ export function ordenarPrioridadPedidos<T extends PedidoPrioridad>(pedidos: read
     // Programado para otro día: no adelantar por pago.
     if (p.fechaEntrega && new Date(p.fechaEntrega).getTime() > ahora.getTime() &&
         clasificarFranja(p, ahora).minutosFaltantes === null) return 3.5
+    // #1238 (decisión del PO, 13-dic-2026): el habitual pendiente de hoy va
+    // justo después de los «ya toca» y antes de pagados, anticipos y el resto.
+    if (p.origen === 'RECURRENTE') return 0.5
     if (p.total > 0 && p.saldo <= 0 && p.confirmado >= p.total) return 1
     if (p.confirmado > 0 && p.saldo > 0) return 2
     return 3
