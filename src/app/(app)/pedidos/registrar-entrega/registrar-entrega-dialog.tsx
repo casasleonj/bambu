@@ -271,7 +271,7 @@ export function RegistrarEntregaDialog({ pedido, repartidores, fiadoParcialActiv
                 max={hoy}
                 onChange={(e) => set('fecha', e.target.value || hoy)}
               />
-              <p className={AYUDA}>Puedes elegir hasta {DIAS_MAX_ATRAS} días atrás. No un día ya cerrado.</p>
+              <p className={AYUDA}>Puedes elegir hasta {DIAS_MAX_ATRAS} días atrás, pero no un día anterior ya cerrado. Si hoy ya se cerró, lo que registres queda «Después del cierre».</p>
               {intento && errores.fecha && <p className={ERROR}>{errores.fecha}</p>}
             </section>
 
