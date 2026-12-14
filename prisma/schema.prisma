@@ -919,6 +919,9 @@ model PagoComisionRepartidor {
   offlineId     String?                       @unique
   /// #569: parte del `monto` (bruto liquidado) que se descontó de deudas del trabajador. No sale de caja: el efectivo es monto - descuentoDeuda.
   descuentoDeuda Decimal                      @default(0) @db.Decimal(10, 2)
+  /// #1029 HU-06: ajuste del redondeo a la centena del efectivo entregado. Entregado = monto - descuentoDeuda + ajusteRedondeo.
+  /// Positivo = se entregó de más (se descuenta del próximo pago); negativo = de menos (se suma al próximo). Saldo = -Σ ajustes.
+  ajusteRedondeo Decimal                      @default(0) @db.Decimal(10, 2)
   deducciones   DeduccionDeuda[]
   createdAt     DateTime                      @default(now()) @db.Timestamptz()
   /// #834: correcciones administrativas del día real (solo añaden filas; `createdAt` y `fecha` nunca cambian).

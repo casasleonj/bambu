@@ -60,9 +60,11 @@ async function recorrido(viewport, label) {
     await pagar.click()
     await page.screenshot({ path: output + '/' + label + '-confirmacion.png', fullPage: true })
     const respuesta = page.waitForResponse(r => r.url().endsWith('/api/nomina/dia/pagar') && r.request().method() === 'POST')
-    await page.getByRole('button', { name: 'Sí, ya le pagué' }).click()
+    // HU-06 #1029: el botón muestra lo que se entrega (efectivo redondeado a $100: 11.220 → 11.200).
+    await page.getByRole('button', { name: /^Sí, le (entregué|pagué) / }).click()
     assert.equal((await respuesta).status(), 201)
     await expect(fila.getByTestId('comision-pagado')).toContainText('11.220', { timeout: 20000 })
+    if (label !== 'movil') await expect(fila.getByTestId('comision-pagado')).toContainText('11.200')
     await page.reload()
     await expect(fila.getByTestId('comision-pagado')).toContainText('11.220', { timeout: 20000 })
     await expect(pagar).toHaveCount(0)
@@ -71,6 +73,8 @@ async function recorrido(viewport, label) {
     assert.equal(pagos.length, 1)
     assert.equal(Number(pagos[0].monto), 11220)
     assert.equal(pagos[0].metodo, label === 'movil' ? 'NEQUI' : 'EFECTIVO')
+    // Efectivo: se entregan 11.200 y los 20 pasan al siguiente pago; Nequi paga exacto.
+    assert.equal(Number(pagos[0].ajusteRedondeo), label === 'movil' ? 0 : -20)
     assert.equal(pagos[0].evidencia?.datos.desembolsoCentavos, 1122000)
     // F2A aún no tiene pantalla propia: consultar el contrato de lectura con la misma sesión.
     const ruta = '/api/nomina/comisiones?modo=detalle&trabajadorId=' + t.id + '&fechaTrabajo=' + hoy + '&concepto=PRODUCCION'

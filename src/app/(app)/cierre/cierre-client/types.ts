@@ -200,10 +200,10 @@ export interface CierreData {
     pagosSinFechaVerificada?: number
     sellador: number
     /** #645: comisión de cada sellador del día con lo pagado y lo pendiente */
-    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[]; equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }[]
+    selladores?: { trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; detalle: { producto: string; unidades: number; comision: number }[]; equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo']; redondeo?: import('@/lib/redondeo-pago').RedondeoTrabajadorDia }[]
     pagadoRepartidores: number
     total: number
-    repartidores: ({ trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number } & Partial<import('@/lib/comision-repartidor-calculo').ComisionRepartidor>)[]
+    repartidores: ({ trabajadorId: string; nombre: string; total: number; pagado: number; pendiente: number; redondeo?: import('@/lib/redondeo-pago').RedondeoTrabajadorDia } & Partial<import('@/lib/comision-repartidor-calculo').ComisionRepartidor>)[]
   }
 
   // #644: sueldos fijos con fecha de pago cumplida y sin pagar
