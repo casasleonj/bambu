@@ -302,3 +302,51 @@ describe('Revisión manual aprobada', () => {
     )
   })
 })
+
+describe('#1236 crear un habitual desde su sección', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('muestra «+ Nuevo habitual» también con el Hub de pedidos activo y abre el panel', async () => {
+    vi.stubEnv('NEXT_PUBLIC_PEDIDOS_V2', 'true')
+    fetchMock.mockImplementation(async () => json({ success: true, hoy: '2026-10-30', preview: [] }))
+    render(<RecurrentesClient initialRecurrentes={[]} />)
+    expect(screen.getByText('Crea el primero con + Nuevo habitual.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '+ Nuevo habitual' }))
+    expect(screen.getByRole('dialog', { name: 'Nuevo habitual' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('al guardar cierra el panel, avisa la primera entrega y resalta la fila nueva', async () => {
+    const nuevo: Recurrente = { ...persona, id: 'nuevo', activo: true, clienteId: 'c9', cliente: { id: 'c9', nombre: 'Rosa', telefono: '3200000000' } }
+    let guardadoEnServidor = false
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/api/clientes')) {
+        return json({ success: true, clientes: [{ id: 'c9', nombre: 'Rosa', telefono: '3200000000', direccion: 'Cll 1' }] })
+      }
+      if (url === '/api/recurrentes' && init?.method === 'POST') {
+        guardadoEnServidor = true
+        return json({ success: true, recurrente: { id: 'nuevo' } }, 201)
+      }
+      if (String(url).startsWith('/api/recurrentes?incluirInactivos')) {
+        return json({ success: true, recurrentes: guardadoEnServidor ? [tienda, nuevo] : [tienda], leidoAt: '2026-10-30T15:00:00.000Z' })
+      }
+      return json({ success: true, hoy: '2026-10-30', preview: [] })
+    })
+    render(<RecurrentesClient initialRecurrentes={[tienda]} />)
+    fireEvent.click(screen.getByRole('button', { name: '+ Nuevo habitual' }))
+    fireEvent.change(screen.getByLabelText(/para quién/i), { target: { value: 'rosa' } })
+    fireEvent.click(await screen.findByRole('button', { name: /elegir rosa/i }))
+    const mas = screen.getByRole('button', { name: /aumentar paca de agua/i })
+    for (let i = 0; i < 3; i++) {
+      fireEvent.mouseDown(mas)
+      fireEvent.mouseUp(mas)
+    }
+    fireEvent.click(screen.getByRole('button', { name: /guardar habitual/i }))
+    expect(await screen.findByText(/Habitual de Rosa guardado\. Primera entrega:/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByTestId('habitual-nuevo')).toHaveAttribute('data-recien-guardado', 'true'),
+    )
+  })
+})
