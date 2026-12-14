@@ -1008,6 +1008,11 @@ model Nomina {
   metodoPago      MetodoPago?
   pagoFueraDeCaja Boolean     @default(false)
 
+  // #1029 HU-06: entregado − total al pagar en efectivo (redondeo a $100). Cuenta en el saldo del trabajador solo si PAGADA.
+  ajusteRedondeo   Decimal   @default(0) @db.Decimal(10, 2)
+  // #1029 HU-06: instante en que se registró el pago (ordena los ajustes junto con los pagos de comisión). NULL en las anteriores.
+  pagoRegistradoAt DateTime? @db.Timestamptz()
+
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
 

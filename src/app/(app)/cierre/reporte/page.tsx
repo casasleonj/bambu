@@ -8,6 +8,7 @@ import { DENOMINACIONES } from '@/components/arqueo-caja'
 import type { CierreData } from '../cierre-client/types'
 import { FechasPagosComision } from '../cierre-client/fechas-pagos-comision'
 import { getTodayString } from '@/lib/dates'
+import { descripcionCobro, etiquetaMetodoCobro, horaCobro, quienRecibio } from '@/components/cierre/cobros-post-cierre'
 
 const ORIGEN_LABELS: Record<string, string> = {
   PEDIDO: 'Pedido',
@@ -260,13 +261,37 @@ function ReporteContent() {
         </table>
       </section>
 
-      {data.postCierre && (data.postCierre.pedidos.length > 0 || data.postCierre.gastos.length > 0) && (
+      {data.postCierre && (data.postCierre.pedidos.length > 0 || data.postCierre.gastos.length > 0 || (data.postCierre.cobros?.filas.length ?? 0) > 0) && (
         <section className="mb-6 bg-amber-50 border border-amber-300 rounded-lg p-4">
-          <h3 className="text-lg font-bold border-b border-amber-300 pb-1 mb-3 text-amber-800">Ventas Nocturnas (post-cierre)</h3>
+          <h3 className="text-lg font-bold border-b border-amber-300 pb-1 mb-3 text-amber-800">Después del cierre</h3>
           <p className="text-sm text-amber-700 mb-3">
             Transacciones registradas después del cierre a las {data.horaCierre ? new Date(data.horaCierre).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : '—'}.
-            Este dinero se entregó junto con el cierre.
+            {/* #1222: antes decía «Este dinero se entregó junto con el cierre», sin que nadie lo hubiera confirmado. */}
+            {' '}No están incluidas en este cierre ni pasan a la caja de mañana. El efectivo se entrega al encargado del dinero.
           </p>
+
+          {(data.postCierre.cobros?.filas.length ?? 0) > 0 && (
+            <table className="w-full text-sm mb-3" data-testid="reporte-cobros-post-cierre">
+              <thead>
+                <tr className="border-b border-amber-300"><th className="text-left py-1">Hora</th><th className="text-left py-1">Qué fue</th><th className="text-right py-1">Monto</th><th className="text-left py-1 pl-2">Lo recibió</th></tr>
+              </thead>
+              <tbody>
+                {data.postCierre.cobros!.filas.map(c => (
+                  <tr key={c.pagoId ?? c.abonoId}>
+                    <td className="py-1">{horaCobro(c.registradoAt)}</td>
+                    <td className="py-1">{descripcionCobro(c)}</td>
+                    <td className="text-right">{formatMoney(c.monto)} {etiquetaMetodoCobro(c.metodo).toLowerCase()}</td>
+                    <td className="py-1 pl-2">{quienRecibio(c)}</td>
+                  </tr>
+                ))}
+                <tr className="border-t border-amber-300 font-bold">
+                  <td className="py-1" colSpan={2}>Efectivo después del cierre</td>
+                  <td className="text-right">{formatMoney(data.postCierre.cobros!.totales.efectivo)}</td>
+                  <td className="py-1 pl-2 font-normal">Digital {formatMoney(data.postCierre.cobros!.totales.digital)}</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
 
           {data.postCierre.pedidos.length > 0 && (
             <table className="w-full text-sm mb-3">

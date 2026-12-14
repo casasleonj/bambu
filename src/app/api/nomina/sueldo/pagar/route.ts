@@ -26,6 +26,11 @@ const PagarSueldoSchema = z.object({
   /** #673: día real obligatorio para pagos desde Cierre (#1029); se conserva la validación canónica de Nómina. */
   fechaPago: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha del pago debe ser AAAA-MM-DD').optional(),
   motivoFecha: z.string().max(500).optional(),
+  /** #1029 HU-06 parte 2: lo que mostró la pantalla; Nómina › Pagar lo recalcula y responde 409 (sin pagar) si cambió. */
+  saldoEsperado: z.coerce.number().min(-1_000).max(1_000).optional(),
+  entregadoEsperado: z.coerce.number().min(0).optional(),
+}).refine(d => (d.saldoEsperado === undefined) === (d.entregadoEsperado === undefined), {
+  message: 'saldoEsperado y entregadoEsperado van juntos', path: ['entregadoEsperado'],
 })
 
 const json = (url: string, method: string, body: unknown) =>
@@ -72,12 +77,23 @@ export async function POST(request: NextRequest) {
       json(`/api/nomina/${nominaId}`, 'PUT', {
         action: 'PAGAR', metodo, fueraDeCaja,
         fechaPago: parsed.data.fechaPago, motivoFecha: parsed.data.motivoFecha,
+        ...(parsed.data.entregadoEsperado === undefined ? {} : { saldoEsperado: parsed.data.saldoEsperado, entregadoEsperado: parsed.data.entregadoEsperado }),
       }),
       { params: Promise.resolve({ id: nominaId }) },
     )
-    const resultado = await pagada.json().catch(() => null) as { error?: { message?: string; code?: string } } | null
-    if (!pagada.ok) return apiError(resultado?.error?.message ?? 'No se pudo marcar la nómina como pagada', pagada.status, resultado?.error?.code ? { code: resultado.error.code } : undefined)
-    return apiSuccess({ nominaId, fecha, trabajadorId, metodo, fueraDeCaja }, 201)
+    const resultado = await pagada.json().catch(() => null) as {
+      entregado?: number; saldoRedondeo?: number | null
+      error?: { message?: string; code?: string; impacto?: { total: number; saldo: number; entregado: number } }
+    } | null
+    if (!pagada.ok) {
+      // #1029: si lo entregado cambió (409 SALDO_REDONDEO_CAMBIO) la nómina del día queda PENDIENTE y el reintento la reutiliza.
+      const extra = resultado?.error?.code ? { code: resultado.error.code, ...(resultado.error.impacto ? { impacto: resultado.error.impacto } : {}) } : undefined
+      return apiError(resultado?.error?.message ?? 'No se pudo marcar la nómina como pagada', pagada.status, extra)
+    }
+    return apiSuccess({
+      nominaId, fecha, trabajadorId, metodo, fueraDeCaja,
+      entregado: resultado?.entregado ?? null, saldoRedondeo: resultado?.saldoRedondeo ?? null,
+    }, 201)
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error pagando sueldo fijo:')
     return apiError('No se pudo pagar el sueldo', 500)
