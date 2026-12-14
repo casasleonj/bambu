@@ -4,6 +4,9 @@
 // La pantalla y el PDF dibujan este mismo modelo, así que tienen el mismo orden, las mismas cifras y la misma fecha.
 // Aquí no se consulta la base ni se recalcula nada del día: solo se presenta lo que quedó guardado al cerrar.
 // Formato: el Reporte Jefes aprobado por el PO (3 páginas: caja, ventas y cartera, operación e inventario).
+// #1222 fase 2: página 04 «Después del cierre», solo si quien llama pasa la lectura en vivo de esos cobros.
+
+import type { CobroPostCierre, CobrosPostCierre } from '@/lib/cobros-post-cierre'
 
 /** Conteos que se piden antes de cerrar (decisión del PO en #1183). `null` en sueltas = no se informaron. */
 export interface ConteosReporteJefes {
@@ -123,7 +126,7 @@ export type BloqueReporte =
   | { tipo: 'nota'; texto: string }
 
 export interface SeccionReporte {
-  numero: '01' | '02' | '03'
+  numero: '01' | '02' | '03' | '04'
   titulo: string
   subtitulo: string
   bloques: BloqueReporte[]
@@ -568,18 +571,68 @@ function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosRepo
   return { numero: '03', titulo: 'Operación e inventario', subtitulo: '03 · Producción, existencias y comisiones', bloques }
 }
 
-/** Arma el Reporte Jefes del cierre guardado. No consulta nada ni recalcula el día. */
-export function construirReporteJefes(c: CierreGuardadoParaReporte): ReporteJefes {
+const TIPO_POST: Record<CobroPostCierre['tipo'], string> = {
+  COBRO_ANTERIOR: 'Cobro',
+  VENTA_NUEVA: 'Venta',
+  ABONO_CARTERA: 'Abono a factura',
+  SALDO_A_FAVOR: 'Sobrante a saldo a favor',
+}
+
+/**
+ * #1222 fase 2: lo que entró después del cierre, en vivo. No es parte del corte guardado ni lo cambia: el
+ * PDF y la pantalla lo muestran tal como está al momento de generarlos. Sin cobros, la sección no aparece.
+ */
+function seccionDespuesDelCierre(cobros: CobrosPostCierre, hora: string | null): SeccionReporte | null {
+  if (cobros.filas.length === 0) return null
+  const estado = (f: CobroPostCierre): string => {
+    if (f.entrega) return `Entregado a ${f.entrega.encargado} ${horaBogota(new Date(f.entrega.at))}`
+    if (!f.esEfectivo) return f.metodo === 'BONO' ? 'Bono, no es dinero' : 'Digital'
+    if (f.neto <= 0) return 'Corregido'
+    return 'Por entregar'
+  }
+  const filas: FilaReporte[] = cobros.filas.map((f) => ({
+    celdas: [
+      `${TIPO_POST[f.tipo]}${f.pedidoNumero != null ? ` #${f.pedidoNumero}` : ''} · ${f.cliente}`,
+      `${pesos(f.monto)} ${(METODO[f.metodo] ?? f.metodo).toLowerCase()}`,
+      `${f.responsable} · ${horaBogota(new Date(f.registradoAt))}`,
+      estado(f),
+    ],
+  }))
+  const t = cobros.totales
+  filas.push({ celdas: ['Efectivo después del cierre', pesos(t.efectivo), `Entregado ${pesos(t.entregado)}`, `Por entregar ${pesos(t.porEntregar)}`], estilo: 'total' })
+  const bloques: BloqueReporte[] = [{ tipo: 'tabla', columnas: ['Qué fue', 'Monto', 'Lo tiene', 'Entrega'], filas }]
+  for (const r of t.porEntregarPorResponsable) {
+    bloques.push({ tipo: 'destacado', etiqueta: `Por entregar · ${r.responsable}`, valor: pesos(r.total), detalle: `${r.cantidad} ${r.cantidad === 1 ? 'cobro' : 'cobros'}` })
+  }
+  if (t.digital > 0) bloques.push({ tipo: 'nota', texto: `Digital ${pesos(t.digital)}: llega a la cuenta, no se entrega en efectivo.` })
+  bloques.push({ tipo: 'nota', texto: 'Muestra lo que hay al momento de generar el reporte.' })
+  return {
+    numero: '04',
+    titulo: 'Después del cierre',
+    // La hora ya termina en «p. m.»: no se agrega otro punto.
+    subtitulo: hora ? `04 · Lo que entró después de las ${hora} No cambia el cierre.` : '04 · Lo que entró después del cierre. No cambia el cierre.',
+    bloques,
+  }
+}
+
+/**
+ * Arma el Reporte Jefes del cierre guardado. No consulta nada ni recalcula el día. `postCierre` (#1222) es la
+ * lectura en vivo de lo que entró después; si llega, agrega la sección 04 sin tocar las otras tres.
+ */
+export function construirReporteJefes(c: CierreGuardadoParaReporte, postCierre?: CobrosPostCierre | null): ReporteJefes {
+
   const r = obj(c.reporte)
   const datos = leerDatosGuardados(r)
   const hora = c.horaCierre ?? c.createdAt
+  const horaTexto = hora ? horaBogota(hora) : null
+  const despues = postCierre ? seccionDespuesDelCierre(postCierre, horaTexto) : null
   return {
     fecha: c.fecha,
     fechaLarga: fechaLargaReporte(c.fecha),
-    horaCierre: hora ? horaBogota(hora) : null,
+    horaCierre: horaTexto,
     archivo: `Reporte-Jefes-${c.fecha}.pdf`,
     conConteos: datos !== null,
-    secciones: [seccionCaja(c, r), seccionVentas(c, r, datos), seccionOperacion(c, r, datos)],
+    secciones: [seccionCaja(c, r), seccionVentas(c, r, datos), seccionOperacion(c, r, datos), ...(despues ? [despues] : [])],
   }
 }
 

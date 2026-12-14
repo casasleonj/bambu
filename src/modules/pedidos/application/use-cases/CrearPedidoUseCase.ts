@@ -49,6 +49,7 @@ import { diaBogota } from '@/lib/gestion-admin-fecha'
 import { todayStringBogota } from '@/lib/dates'
 import { EntregaOficinaError } from '../../domain/services/entrega-oficina.errors'
 import { resolverRegaloPedido } from '../services/regalo-pedido.service'
+import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 export class CrearPedidoUseCase {
   constructor(
@@ -479,6 +480,8 @@ export class CrearPedidoUseCase {
         const metodosConfirmacion = await leerMetodosRequierenConfirmacion(
           tx as unknown as Parameters<typeof leerMetodosRequierenConfirmacion>[0],
         )
+        // #1222 fase 2: la base registra en cada Pago quién creó el pedido con el cobro.
+        await fijarUsuarioDeCambio(tx, input.createdById)
         await this.pagoRepo.createMany(saved.id.get(), pagosNormalizados, tx, metodosConfirmacion)
       }
 
