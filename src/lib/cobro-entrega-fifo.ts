@@ -28,8 +28,11 @@ export interface CobroEntregaFifoInput {
   pagos: LineaCobroFiado[]
   offlineId?: string | null
   extrasPago: ExtrasPago
-  /** #1224: quién registra el cobro. La ruta guarda el embarque y el repartidor en cada abono y en el sobrante. */
-  origen?: 'ENTREGA_OFICINA' | 'ENTREGA_RUTA'
+  /**
+   * #1224: quién registra el cobro. La ruta y el cierre del embarque guardan el embarque y el repartidor en cada abono
+   * y en el sobrante (el dinero lo recibió el repartidor en esa misión).
+   */
+  origen?: 'ENTREGA_OFICINA' | 'ENTREGA_RUTA' | 'CIERRE_EMBARQUE'
   usuarioId?: string
 }
 
@@ -73,9 +76,10 @@ export async function aplicarCobroEntregaFifo(tx: Prisma.TransactionClient, inpu
   const auditoriaId = idResultadoFiado(`entrega:${input.offlineId ?? randomUUID()}`)
   const origen = input.origen ?? 'ENTREGA_OFICINA'
   const embarqueId = input.extrasPago.embarqueId ?? null
+  const capturaEnMision = origen !== 'ENTREGA_OFICINA'
   const saldoFavorAcreditado = await acreditarSobranteSaldoFavor(tx, { clienteId, fondos, offlineId: input.offlineId,
     auditoriaId, usuarioId: input.usuarioId, esConsumidorFinal: false,
-    ...(origen === 'ENTREGA_RUTA' ? { captura: { embarqueId, recibidoPorId: input.extrasPago.recibidoPorId } } : {}) })
+    ...(capturaEnMision ? { captura: { embarqueId, recibidoPorId: input.extrasPago.recibidoPorId } } : {}) })
   const montoRecibidoCentavos = input.pagos.reduce((s, p) => s + Math.round(p.monto * 100), 0)
   const sobranteCentavos = fondos.reduce((s, f) => s + f.restante, 0)
   const saldoPedidoTras = (Math.max(0, input.saldoPedidoCentavos) - alPedidoCentavos) / 100
@@ -90,7 +94,7 @@ export async function aplicarCobroEntregaFifo(tx: Prisma.TransactionClient, inpu
       confirmacion: f.aplicado > 0 ? datosConfirmacionInicial(f.metodo, prep.metodosPorConfirmar).confirmacion : null })) }
   await logAudit({ id: auditoriaId, entidad: 'Pedido', registroId: clienteId, accion: 'UPDATE', usuarioId: input.usuarioId,
     datos: { operacion: 'COBRO_FIADO_V2', origen, pedidoEntregadoId: pedidoId,
-      ...(origen === 'ENTREGA_RUTA' ? { embarqueId, recibidoPorId: input.extrasPago.recibidoPorId } : {}),
+      ...(capturaEnMision ? { embarqueId, recibidoPorId: input.extrasPago.recibidoPorId } : {}),
       huella: huellaCobroFiado({ clienteId, pedidoId, pagos: input.pagos, offlineId: input.offlineId ?? null }), resultado,
       monto: montoRecibidoCentavos / 100, pagos: input.pagos, pagosAplicados, saldoFavorAcreditado } }, tx)
 
