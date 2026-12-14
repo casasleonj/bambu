@@ -1217,6 +1217,9 @@ const PagarFiadoBaseSchema = z.object({
   // #597: cobro de UN solo pedido del día (desde la lista de Pedidos). Sin él, el cobro
   // sigue siendo el de Fiados: reparte entre toda la deuda entregada del cliente.
   pedidoId: z.string().min(1).optional(),
+  // #1039: grupo de deuda que se cobra: un negocio del cliente, o null para lo pedido sin negocio. Ausente (cobros
+  // guardados antes del cambio) el reparto sigue siendo entre toda la deuda del titular.
+  negocioId: z.string().min(1).max(200).nullable().optional(),
   // Offline-first: dedup por batchId (compartido por todos los Pagos del batch)
   offlineId: z.string().min(1).max(200).optional(),
   versionDeuda: z.string().regex(/^[a-f0-9]{64}$/).optional(),

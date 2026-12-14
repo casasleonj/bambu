@@ -19,9 +19,9 @@ const universo = [ped('p1', 1, 30000, actores([A])), ped('p2', 2, 20000, actores
 
 describe('filtro «Entregado por» (#614)', () => {
   it('A: 1 cliente, 2 pedidos, $70.000; B: 1/1/$20.000; Todos: 1/3/$90.000', () => {
-    expect(resumenFiados(filasFiados(universo, 'todos', 'tA'))).toEqual({ total: 70000, clientes: 1, pedidos: 2 })
-    expect(resumenFiados(filasFiados(universo, 'todos', 'tB'))).toEqual({ total: 20000, clientes: 1, pedidos: 1 })
-    expect(resumenFiados(filasFiados(universo, 'todos', ''))).toEqual({ total: 90000, clientes: 1, pedidos: 3 })
+    expect(resumenFiados(filasFiados(universo, 'todos', 'tA'))).toEqual({ total: 70000, deudas: 1, clientes: 1, pedidos: 2 })
+    expect(resumenFiados(filasFiados(universo, 'todos', 'tB'))).toEqual({ total: 20000, deudas: 1, clientes: 1, pedidos: 1 })
+    expect(resumenFiados(filasFiados(universo, 'todos', ''))).toEqual({ total: 90000, deudas: 1, clientes: 1, pedidos: 3 })
   })
   it('pedido compartido sale en cada persona una sola vez y no se suma entre filtros', () => {
     const u = [ped('p1', 1, 30000, actores([A, B]))]

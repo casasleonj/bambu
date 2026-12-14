@@ -4,7 +4,7 @@ import { OperacionList } from '../operacion-list'
 import type { Pedido } from '../../pedidos-client/types'
 
 const p = (extra: Partial<Pedido> = {}): Pedido => ({
-  id: 'p1', numero: 932, clienteId: 'cliente-a', nombreCli: 'Cliente de prueba', telefonoCli: '300',
+  id: 'p1', numero: 932, clienteId: 'cliente-a', negocioId: 'neg-a', nombreCli: 'Cliente de prueba', telefonoCli: '300',
   zonaCli: '', barrioCli: 'San José', tipo: 'DOMICILIO', canal: 'DOMICILIO',
   estado: 'PENDIENTE', origen: 'PEDIDO', estadoEntrega: 'PENDIENTE', estadoPago: 'PAGADO',
   items: [{ producto: 'PACA_AGUA', cantPedido: 3, cantEntrega: 0, precio: 3000, subtotal: 9000 }],
@@ -38,8 +38,9 @@ describe('#932 badge de otros cobros pendientes del cliente', () => {
     expect(badge.textContent).toContain('Otros pedidos de Tienda A con cobro pendiente')
     expect(badge.textContent).toContain('Total pendiente de Tienda A')
     expect(badge.textContent).not.toContain('titular')
-    expect(within(badge).getByRole("link", { name: "Ver fiados del cliente", hidden: true }))
-      .toHaveAttribute("href", "/pedidos?tab=fiados&fiadosCliente=cliente-a")
+    // #1039: el enlace abre en Fiados solo la fila del negocio del pedido.
+    expect(within(badge).getByRole("link", { name: "Ver fiados de Tienda A", hidden: true }))
+      .toHaveAttribute("href", "/pedidos?tab=fiados&fiadosCliente=cliente-a&fiadosNegocio=neg-a")
     expect(badge.textContent).toContain('no unidades individuales impagas')
     fireEvent.click(within(badge).getByText('Cobro pendiente'))
     expect(onOpen).not.toHaveBeenCalled()
