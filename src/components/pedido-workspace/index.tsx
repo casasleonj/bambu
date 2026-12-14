@@ -17,6 +17,8 @@ import type { NegocioPreseleccionado } from '@/lib/cliente-coincidencia'
 import { PedidoPricingSummary } from '@/components/pedido-form-unified/pedido-pricing-summary'
 import { PedidoRiskSignals } from './pedido-risk-signals'
 import { PedidoCreditoPanel } from './pedido-credito-panel'
+import { CobroFiadosReparto, CobroFiadosConflicto } from './cobro-fiados-reparto'
+import { fechaCortaFiado } from './cobro-aviso'
 import { useExcepcionCredito } from './use-excepcion-credito'
 import { PedidoProposal } from './pedido-proposal'
 import { PedidoReview } from './pedido-review'
@@ -289,6 +291,19 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   } = useClienteSearch(searchTerm, clientes)
 
   const calc = state.preview?.calculation
+  // #1243: si entre dos vistas previas la deuda del mismo cliente bajó, otro usuario le cobró mientras se armaba el pedido.
+  const [conflictoReparto, setConflictoReparto] = useState(false)
+  const repartoVisto = useRef<{ clienteId: string; deudaAntes: number; version: string } | null>(null)
+  useEffect(() => {
+    const r = state.preview?.repartoFiados
+    const clienteId = state.draft.clienteId ?? ''
+    if (!r) return
+    const previo = repartoVisto.current
+    if (previo && previo.clienteId === clienteId && previo.version !== r.version && r.deudaAntes < previo.deudaAntes) setConflictoReparto(true)
+    if (previo && previo.clienteId !== clienteId) setConflictoReparto(false)
+    repartoVisto.current = { clienteId, deudaAntes: r.deudaAntes, version: r.version }
+  }, [state.preview, state.draft.clienteId])
+  const repartoRef = useRef<HTMLDivElement | null>(null)
   // #1082: avisos de riesgo a mostrar; los últimos conocidos del mismo comprador mientras no hay preview vigente.
   const riesgoMostrado = state.preview ?? state.riesgoVisual
   const pagadoBorrador = state.draft.pagos.reduce((s, p) => s + (p.monto || 0), 0)
@@ -625,7 +640,17 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     : null
   // #1088: sin conexión no se guarda una venta sin cliente que quedaría con saldo.
   const anonimaConSaldoOffline = sinConexion && !modoEdicion && ventaAnonimaConSaldo(state.draft, totalLocal ?? totalEstimado)
+  // #1243: el pago abona primero los fiados más antiguos del cliente (solo al crear, con conexión y si el cliente debe).
+  const repartoFiados = !modoEdicion && !sinConexion ? state.preview?.repartoFiados : undefined
+  const nombreClienteReparto = clienteSeleccionado
+    ? [clienteSeleccionado.nombre, clienteSeleccionado.apellido].filter(Boolean).join(' ')
+    : ''
+  const repartidorReparto = ventaEnRuta ? (ventaEnRuta.repartidores.find((r) => r.id === vendidoPorId)?.nombre ?? null) : null
+  const entregaDespuesReparto = calc?.estadoEntregaProyectado === 'PENDIENTE'
+    ? textoEntregaDespues(state.draft.programacionFecha ?? null, todayStringBogota())
+    : null
   const commitEnabled = !precioDesactualizado && !anonimaConSaldoOffline && violacionesMinimo.length === 0 && canCommit(state, accionCommit)
+    && !conflictoReparto
     && (state.phase === 'PREVIEW_READY' || (sinConexion && state.phase === 'DRAFTING'))
     && !faltaCompradorParaDespues
     && !compradorSinResolver
@@ -1036,7 +1061,19 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           onSetPagos={(pagos) => dispatch({ type: 'SET_PAGOS', pagos })}
           recibido={recibidoEfectivo}
           onRecibidoChange={setRecibidoEfectivo}
-        />
+          saldoTrasReparto={repartoFiados ? repartoFiados.saldoPedido : undefined}
+        >
+          {conflictoReparto && repartoFiados && (
+            <CobroFiadosConflicto clienteNombre={nombreClienteReparto}
+              onVer={() => { setConflictoReparto(false); repartoRef.current?.scrollIntoView({ block: 'center' }) }} />
+          )}
+          {repartoFiados && (
+            <div ref={repartoRef}>
+              <CobroFiadosReparto reparto={repartoFiados} clienteNombre={nombreClienteReparto}
+                entregaDespues={entregaDespuesReparto} repartidorNombre={repartidorReparto} />
+            </div>
+          )}
+        </WorkspaceDinero>
       )}
 
       {entregaPosterior && (
@@ -1072,6 +1109,9 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       {sinConexion && (
         <p role="status" data-testid="workspace-offline-aviso" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Sin conexión: el pedido se guarda en este equipo y se envía solo al reconectar. El total, los precios especiales y los límites de crédito se confirman al sincronizar.
+          {tieneComprador && state.draft.pagos.some((p) => p.monto > 0) && (
+            <> Si el cliente debe otros pedidos, el reparto entre los fiados lo hace el servidor al sincronizar; el aviso final dirá a qué pedidos fue.</>
+          )}
         </p>
       )}
 
@@ -1142,4 +1182,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       />
     </div>
   )
+}
+
+/** #1243: «entrega mañana», «entrega 18 dic» o «por entregar» para el pedido nuevo que aún no se entrega. */
+function textoEntregaDespues(fecha: string | null, hoy: string): string {
+  if (!fecha) return 'por entregar'
+  const manana = new Date(`${hoy}T12:00:00-05:00`)
+  manana.setUTCDate(manana.getUTCDate() + 1)
+  if (fecha === manana.toISOString().slice(0, 10)) return 'entrega mañana'
+  if (fecha === hoy) return 'entrega hoy'
+  return `entrega ${fechaCortaFiado(`${fecha}T12:00:00-05:00`)}`
 }

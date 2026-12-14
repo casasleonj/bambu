@@ -501,7 +501,9 @@ export async function POST(request: NextRequest) {
     // FIX M4-OFFLINE: devolver 200 + deduped=true cuando el pedido ya existía
     // (reintento offline). Antes siempre devolvía 201, rompiendo el contrato
     // offline-first con los hooks que esperan 200 para dedup.
-    return apiSuccess({ pedido: result.pedido, deduped: result.deduped, ...(ubicacionGuardada ? { ubicacionGuardada } : {}) }, result.deduped ? 200 : 201)
+    return apiSuccess({ pedido: result.pedido, deduped: result.deduped, ...(ubicacionGuardada ? { ubicacionGuardada } : {}),
+      // #1243: reparto del dinero recibido entre fiados anteriores y este pedido (aviso «Venta guardada»).
+      ...(result.cobroFiadosAnteriores ? { cobroFiadosAnteriores: result.cobroFiadosAnteriores } : {}) }, result.deduped ? 200 : 201)
   } catch (error) {
     if (error instanceof Error && error.message === 'PRECIO_CAMBIO_CONFIRMACION') {
       return apiError('El precio cambió antes de guardar. Revisa el total actualizado e inténtalo de nuevo.', 409, { code: 'PRECIO_CAMBIO_CONFIRMACION' })

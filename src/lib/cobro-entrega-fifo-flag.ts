@@ -8,3 +8,8 @@ export const cobroEntregaFifoActivo = (): boolean => process.env.COBRO_ENTREGA_F
  *  guarda el embarque y quién recibió el dinero. Decisión del PO del 13-dic-2026. `COBRO_RUTA_FIFO=false` lo apaga y
  *  el cobro vuelve a ir entero al pedido que se entrega (camino anterior). */
 export const cobroRutaFifoActivo = (): boolean => process.env.COBRO_RUTA_FIFO !== 'false'
+
+/** #1243: el dinero que se recibe al CREAR un pedido también paga primero el fiado más antiguo del cliente (decisión
+ *  del PO del 14-dic-2026, «Si también»), incluido el pedido a domicilio pagado por adelantado. `COBRO_CREACION_FIFO=false`
+ *  lo apaga y el pago vuelve a ir entero al pedido nuevo (camino anterior). Lo ya registrado no cambia. */
+export const cobroCreacionFifoActivo = (): boolean => process.env.COBRO_CREACION_FIFO !== 'false'

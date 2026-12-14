@@ -28,6 +28,8 @@ import { resolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { createPreviewCoordsResolver } from '@/lib/geo/preview-coords-resolver'
 import { getConfigInt } from '@/lib/config'
 import { buscarVentaRepetida, VENTA_REPETIDA_CONFIG_KEY, VENTA_REPETIDA_VENTANA_SEG_DEFAULT } from '@/lib/venta-repetida'
+import { prepararCobroFiado } from '@/lib/fiados-cobro-server'
+import { cobroCreacionFifoActivo } from '@/lib/cobro-entrega-fifo-flag'
 
 const txManager = new PrismaTransactionManager()
 const pedidoRepo = new PrismaPedidoRepository()
@@ -107,6 +109,12 @@ export const previewPedidoUseCase = new PreviewPedidoUseCase({
   buscarVentaRepetida: async (q) => {
     const ventanaSeg = await getConfigInt(VENTA_REPETIDA_CONFIG_KEY, VENTA_REPETIDA_VENTANA_SEG_DEFAULT)
     return buscarVentaRepetida({ ...q, ventanaSeg })
+  },
+  // #1243: mismas deudas que lee el servidor al guardar (exigibles, orden fecha y número).
+  leerFiadosReparto: async (clienteId) => {
+    if (!cobroCreacionFifoActivo()) return null
+    const prep = await prepararCobroFiado(clienteId)
+    return prep ? { deudas: prep.pedidos, version: prep.version } : null
   },
 })
 
