@@ -22,6 +22,7 @@ import { compressImage } from '@/lib/image-compress'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
 import { DireccionIndicator } from '@/components/direccion-indicator'
 import { EntregaCobroSheet, type PedidoParaEntregar } from './entrega-cobro-sheet'
+import type { DeudasRuta } from '@/lib/cobro-entrega'
 import { numeroVisibleEmbarque } from '@/lib/embarque-numero'
 import { useAhora } from '@/hooks/use-ahora'
 import { ordenarPorFranja, textoTiempoRestante } from '@/lib/pedidos-franja'
@@ -94,11 +95,13 @@ interface RepartidorClientProps {
   userRole?: string
   /** La config oculta precios al repartidor: no cobra desde su pantalla. */
   preciosOcultos?: boolean
+  /** #1224: otras deudas de cada cliente, por pedido, cargadas al abrir la ruta. */
+  deudasRuta?: Record<string, DeudasRuta>
 }
 
 const METODOS_PAGO = ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'] as const
 
-export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRole, preciosOcultos = false }: RepartidorClientProps) {
+export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRole, preciosOcultos = false, deudasRuta = {} }: RepartidorClientProps) {
   const [showVentaLibre, setShowVentaLibre] = useState(false)
   // #836 F2b: reloj para ordenar por tiempo restante hasta la hora acordada (se refresca cada minuto).
   const ahora = useAhora()
@@ -740,6 +743,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
                           nombre: pedido.nombreNegocioCli || [pedido.nombreCli, pedido.apellidoCli].filter(Boolean).join(' '),
                           saldo: Number(pedido.saldo),
                           promesaPagoFecha: pedido.promesaPagoFecha ?? null,
+                          deudas: deudasRuta[pedido.id] ?? null,
                           items: pedido.items.map(i => ({ producto: i.producto, cantPedido: i.cantPedido, cantEntrega: i.cantEntrega,
                             cantRegaloPedido: i.cantRegaloPedido, cantRegaloEntrega: i.cantRegaloEntrega })),
                         })}
@@ -761,7 +765,8 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
       {embarque && (
         <EntregaCobroSheet
           pedido={entregando}
-          embarque={{ id: embarque.id, estado: embarque.estado ?? '' }}
+          embarque={{ id: embarque.id, estado: embarque.estado ?? '', numero: numeroVisibleEmbarque(embarque) }}
+          recibidoPor={trabajador.nombre}
           preciosOcultos={preciosOcultos}
           onClose={() => setEntregando(null)}
           onDone={({ pedidoId, offline }) => {

@@ -30,7 +30,7 @@ import { todayStringBogota } from '@/lib/dates'
 import { diaBogota, validarFechaHechoOficina } from '@/lib/gestion-admin-fecha'
 import { RegaloPedidoError } from '../services/regalo-pedido.service'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
-import { cobroEntregaFifoActivo } from '@/lib/cobro-entrega-fifo-flag'
+import { cobroEntregaFifoActivo, cobroRutaFifoActivo } from '@/lib/cobro-entrega-fifo-flag'
 import { aplicarCobroEntregaFifo, type CobroEntregaFifoResultado } from '@/lib/cobro-entrega-fifo'
 import type { RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 
@@ -38,11 +38,19 @@ import type { RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 const tieneCobro = (input: EntregarPedidoInput): boolean => (input.pagos ?? []).some((p) => p.monto > 0)
 
 /**
- * #1203: solo la entrega que registra la oficina, con dinero y sin BONO (el BONO consume saldo a favor por su camino
- * propio). La entrega del repartidor nunca reparte: su cobro va al pedido y se concilia en la oficina.
+ * #1224: entrega del repartidor en ruta: sin la oficina, dentro de un embarque y sin retiro del cliente. El dinero lo
+ * recibió el trabajador del embarque; cada Pago lo dice (`recibidoPorId`) además del embarque de captura.
+ */
+const esCobroRuta = (input: EntregarPedidoInput): boolean =>
+  !input.oficina && !input.clienteRetiro && Boolean(input.embarqueId)
+
+/**
+ * #1203: la entrega que registra la oficina, con dinero y sin BONO (el BONO consume saldo a favor por su camino
+ * propio). #1224: también la del repartidor en ruta (decisión del PO del 13-dic-2026), con su propia bandera.
  */
 const cobroRepartible = (input: EntregarPedidoInput): boolean =>
-  Boolean(input.oficina) && cobroEntregaFifoActivo() && tieneCobro(input) && !(input.pagos ?? []).some((p) => p.metodo === 'BONO')
+  (input.oficina ? cobroEntregaFifoActivo() : esCobroRuta(input) && cobroRutaFifoActivo()) &&
+  tieneCobro(input) && !(input.pagos ?? []).some((p) => p.metodo === 'BONO')
 
 export class EntregarPedidoUseCase {
   constructor(
@@ -239,19 +247,32 @@ export class EntregarPedidoUseCase {
       // fiado») y a este pedido solo llega su parte, nunca más que su saldo; lo que sobra queda como saldo a favor.
       // Sin otras deudas `aplicarCobroEntregaFifo` no escribe nada y devuelve null: el camino de siempre.
       let pagosPedido = input.pagos ?? []
+      // #1224: en ruta, quien recibió el dinero es el trabajador del embarque de captura (nunca un dato del cliente).
+      const extrasRuta = esCobroRuta(input) && pagosPedido.length > 0
+        ? { recibidoPorId: await this.trabajadorDelEmbarque(tx, input.embarqueId as string), ocurridoAt: null }
+        : undefined
+      const extrasPago = oficina
+        ? {
+            recibidoPorId: oficina.recibioDinero === 'REPARTIDOR' ? (repartidorOficinaId ?? null) : null,
+            // La fecha del hecho solo se guarda si difiere del registro (#402).
+            ocurridoAt: diaBogota(oficina.fechaEntrega) !== todayStringBogota() ? oficina.fechaEntrega : null,
+          }
+        : extrasRuta
+      // Saldo de este pedido con la entrega aplicada y antes del cobro: si el repartidor recibe al menos esto, la deuda
+      // total del cliente no crece aunque el dinero pague primero fiados más antiguos (#1224, regla antifraude #318).
+      const saldoAntesDelCobroCentavos = pedido.saldo.cents
       let cobroFifo: CobroEntregaFifoResultado | null = null
-      if (oficina && clienteFifo && pedido.clienteId === clienteFifo && pagosPedido.length > 0) {
+      if (clienteFifo && pedido.clienteId === clienteFifo && pagosPedido.length > 0) {
         cobroFifo = await aplicarCobroEntregaFifo(tx, {
           clienteId: clienteFifo,
           pedidoId: input.pedidoId,
           pedidoNumero: pedido.numero,
-          saldoPedidoCentavos: pedido.saldo.cents,
+          saldoPedidoCentavos: saldoAntesDelCobroCentavos,
           pagos: pagosPedido,
           offlineId: input.offlineId ?? null,
-          extrasPago: {
-            recibidoPorId: oficina.recibioDinero === 'REPARTIDOR' ? (repartidorOficinaId ?? null) : null,
-            ocurridoAt: diaBogota(oficina.fechaEntrega) !== todayStringBogota() ? oficina.fechaEntrega : null,
-          },
+          extrasPago: oficina ? (extrasPago as { recibidoPorId: string | null; ocurridoAt: Date | null })
+            : { recibidoPorId: extrasRuta?.recibidoPorId ?? null, ocurridoAt: null, embarqueId: input.embarqueId ?? null },
+          origen: oficina ? 'ENTREGA_OFICINA' : 'ENTREGA_RUTA',
           usuarioId: input.actorId,
         })
         if (cobroFifo) pagosPedido = cobroFifo.pagosPedido as typeof pagosPedido
@@ -277,13 +298,7 @@ export class EntregarPedidoUseCase {
           tx,
           metodosConfirmacion,
           input.embarqueId ?? null,
-          oficina
-            ? {
-                recibidoPorId: oficina.recibioDinero === 'REPARTIDOR' ? (repartidorOficinaId ?? null) : null,
-                // La fecha del hecho solo se guarda si difiere del registro (#402).
-                ocurridoAt: diaBogota(oficina.fechaEntrega) !== todayStringBogota() ? oficina.fechaEntrega : null,
-              }
-            : undefined,
+          extrasPago,
         )
       }
 
@@ -295,8 +310,12 @@ export class EntregarPedidoUseCase {
       // el saldo ya resultante y ANTES de persistir: si falla, el rollback deja el
       // pedido sin entregar y sin cobro. Aplica a toda porción entregada sin pagar y a
       // deudores reales (la venta anónima no puede dejar saldo en absoluto).
+      // #1224: con reparto en ruta, si lo recibido cubre el saldo de este pedido la deuda total no crece (el dinero pagó
+      // fiados más antiguos) y la entrega se acepta aunque este pedido quede con el saldo heredado.
+      const deudaTotalNoCrece = cobroFifo !== null && cobroFifo.montoRecibidoCentavos >= saldoAntesDelCobroCentavos
       if (
         input.exigirDeudaAceptada &&
+        !deudaTotalNoCrece &&
         !input.clienteRetiro &&
         (exigiblesActivos() ? pedido.items.reduce((t, i) => t + i.subtotalEntregado.cents, 0) > pedido.totalPagado.cents : pedido.estadoEntrega.get() === 'ENTREGADO') &&
         pedido.saldo.cents > 0
@@ -469,6 +488,12 @@ export class EntregarPedidoUseCase {
    * decide dentro del lock del pedido, con datos frescos. Devuelve el repartidor
    * responsable (nuevo o el ya fijado en el pedido).
    */
+  /** #1224: trabajador del embarque de captura = quien recibió el dinero en ruta. `null` si el embarque no tiene. */
+  private async trabajadorDelEmbarque(tx: TransactionClient, embarqueId: string): Promise<string | null> {
+    const embarque = await tx.embarque.findUnique({ where: { id: embarqueId }, select: { trabajadorId: true } })
+    return embarque?.trabajadorId ?? null
+  }
+
   private async validarEntregaOficina(
     tx: TransactionClient,
     pedido: Pedido,

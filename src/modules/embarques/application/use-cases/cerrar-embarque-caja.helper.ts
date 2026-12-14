@@ -2,13 +2,17 @@ import type { CierreEmbarqueService } from '../../domain/services/cierre-embarqu
 
 type PagoRow = { metodo: string; monto: number | { toNumber: () => number } }
 
+type FindMany = {
+  findMany: (args: {
+    where: Record<string, unknown>
+    select: Record<string, boolean>
+  }) => Promise<unknown[]>
+}
+
 type TxOrPrisma = {
-  pago: {
-    findMany: (args: {
-      where: Record<string, unknown>
-      select: Record<string, boolean>
-    }) => Promise<unknown[]>
-  }
+  pago: FindMany
+  /** #1224: sobrantes del cobro en ruta acreditados como saldo a favor. */
+  ingresoSaldoFavor: FindMany
 }
 
 /**
@@ -23,6 +27,7 @@ type TxOrPrisma = {
  *    la misión = $0. (No hay anulación parcial de pedidos, así que excluir por
  *    estado es exacto.)
  *  - `embarqueOrigenId` **ya NO participa** — una sola fuente de verdad.
+ *  - #1224: más los `IngresoSaldoFavor` capturados en `E` (sobrante de un cobro en ruta que el repartidor recibió).
  */
 export async function coleccionarPagosDeMision(
   client: TxOrPrisma,
@@ -35,7 +40,13 @@ export async function coleccionarPagosDeMision(
     },
     select: { metodo: true, monto: true },
   })
-  return (rows as PagoRow[]).map((pg) => ({
+  // #1224: lo que sobró de un cobro en ruta quedó como saldo a favor del cliente, pero el repartidor sí recibió ese
+  // dinero en esta misión: entra en su caja igual que un Pago (sin esto el cuadre mostraría un faltante falso).
+  const sobrantes = await client.ingresoSaldoFavor.findMany({
+    where: { embarqueId },
+    select: { metodo: true, monto: true },
+  })
+  return ([...rows, ...sobrantes] as PagoRow[]).map((pg) => ({
     metodo: pg.metodo,
     monto: typeof pg.monto === 'number' ? pg.monto : pg.monto.toNumber(),
   }))
