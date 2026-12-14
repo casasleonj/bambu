@@ -6,6 +6,7 @@ import {
   totalUnidades,
   ajustarPrimeraEntrega,
   primeraEntregaMinima,
+  primeraEntregaPermitida,
   destinoSinDireccion,
   payloadHabitual,
 } from '../nuevo-habitual-logica'
@@ -97,5 +98,26 @@ describe('payloadHabitual', () => {
     const conNegocio = payloadHabitual({ ...base, destino: negocio, horaPreferida: '08:30', notas: 'Puerta de atrás' })
     expect(conNegocio).toMatchObject({ negocioId: 'n1', horaPreferida: '08:30', notas: 'Puerta de atrás' })
     expect(conNegocio).not.toHaveProperty('clienteId')
+  })
+})
+
+// QA en navegador de Ernei (14-dic-2026, .qa/pr-1240.md paso 7): tecleando la
+// fecha de hoy el panel guardaba; el mínimo solo lo ponía el selector.
+describe('#1236 la primera entrega no puede ser antes de mañana', () => {
+  const lunes10am = new Date('2026-12-14T15:00:00Z') // lunes 14-dic, 10 a. m. Bogotá
+  it('rechaza hoy y días pasados; acepta mañana y después', () => {
+    expect(primeraEntregaPermitida('2026-12-14', lunes10am)).toBe(false)
+    expect(primeraEntregaPermitida('2026-12-01', lunes10am)).toBe(false)
+    expect(primeraEntregaPermitida('2026-12-15', lunes10am)).toBe(true)
+    expect(primeraEntregaPermitida('2027-01-04', lunes10am)).toBe(true)
+  })
+  it('si mañana es domingo, elegir ese domingo vale (pasa al lunes) pero hoy sábado no', () => {
+    const sabado = new Date('2026-12-19T15:00:00Z')
+    expect(primeraEntregaPermitida('2026-12-20', sabado)).toBe(true)
+    expect(primeraEntregaPermitida('2026-12-19', sabado)).toBe(false)
+  })
+  it('fecha vacía o mal formada no se permite', () => {
+    expect(primeraEntregaPermitida('', lunes10am)).toBe(false)
+    expect(primeraEntregaPermitida('14/12/2026', lunes10am)).toBe(false)
   })
 })

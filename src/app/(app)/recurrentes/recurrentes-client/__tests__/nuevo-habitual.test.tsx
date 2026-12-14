@@ -129,4 +129,15 @@ describe('Nuevo habitual (#1236)', () => {
     fireEvent.change(screen.getByLabelText(/primera entrega/i), { target: { value: '2026-12-20' } })
     expect(screen.getByText(/es domingo/i).textContent).toMatch(/lunes 21/i)
   })
+
+  it('con la fecha de hoy tecleada no deja guardar y avisa desde cuándo (QA paso 7)', async () => {
+    render(<NuevoHabitual recurrentes={[]} onCerrar={vi.fn()} onGuardado={vi.fn()} />)
+    await elegir(/elegir pedro ruiz/i)
+    sumar(3)
+    fireEvent.change(screen.getByLabelText(/primera entrega/i), { target: { value: '2026-12-14' } })
+    expect(screen.getByRole('button', { name: /guardar habitual/i })).toBeDisabled()
+    expect(screen.getByText(/la primera entrega es desde mañana, martes 15 de diciembre/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /guardar habitual/i }))
+    expect(fetchMock.mock.calls.some(([u, i]) => u === '/api/recurrentes' && i?.method === 'POST')).toBe(false)
+  })
 })
