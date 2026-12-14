@@ -3,7 +3,6 @@
   "framework": "nextjs",
   "fluid": true,
   "crons": [
-    { "path": "/api/cron/alertas-batch", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/generar-recurrentes", "schedule": "0 11 * * *" }
   ],
   "rewrites": [
