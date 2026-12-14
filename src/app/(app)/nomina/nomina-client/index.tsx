@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react'
 import { HistorialComisiones } from './historial-comisiones'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
@@ -14,7 +14,15 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { EmptyState } from '@/components/empty-state'
 import { Modal } from '@/components/modal'
+import { BloqueRedondeo, leerVistaRedondeo, leyendaSaldoQueda, type VistaRedondeo } from '@/components/redondeo-pago'
 import type { Nomina, Trabajador } from './types'
+
+type MedioPago = 'EFECTIVO' | 'NEQUI' | 'TRANSFERENCIA' | 'DAVIPLATA' | 'FUERA_DE_CAJA'
+const NOMBRE_MEDIO: Record<MedioPago, string> = {
+  EFECTIVO: 'Efectivo de la caja', NEQUI: 'Nequi', TRANSFERENCIA: 'Transferencia', DAVIPLATA: 'Daviplata', FUERA_DE_CAJA: 'Por fuera de la caja',
+}
+/** #1029 HU-06 parte 2: cuenta del redondeo para la ventana «Confirmar pago» (la calcula el servidor; el pago la vuelve a comprobar). */
+type PreviaPago = { estado: 'cargando' } | { estado: 'error' } | { estado: 'ok'; neto: number; redondeo: VistaRedondeo }
 
 type EstadoFilter = 'TODAS' | 'PENDIENTE' | 'PAGADA' | 'ANULADA'
 type SortOption = 'fecha-desc' | 'fecha-asc' | 'nombre' | 'total-desc'
@@ -96,7 +104,10 @@ function Liquidaciones() {
   const [payingId, setPayingId] = useState<string | null>(null)
   const [confirmPayNomina, setConfirmPayNomina] = useState<Nomina | null>(null)
   // #641: con qué se paga. Solo «EFECTIVO» baja el efectivo de la caja del cierre.
-  const [medioPago, setMedioPago] = useState<'EFECTIVO' | 'NEQUI' | 'TRANSFERENCIA' | 'DAVIPLATA' | 'FUERA_DE_CAJA'>('EFECTIVO')
+  const [medioPago, setMedioPago] = useState<MedioPago>('EFECTIVO')
+  const [previaPago, setPreviaPago] = useState<PreviaPago>({ estado: 'cargando' })
+  const [errorPago, setErrorPago] = useState<string | null>(null)
+  const pedidoPrevia = useRef(0)
   const [confirmAnularNomina, setConfirmAnularNomina] = useState<Nomina | null>(null)
 
   const fetchData = async () => {
@@ -171,32 +182,61 @@ function Liquidaciones() {
     setSubmitting(false)
   }
 
+  const cargarPreviaPago = useCallback(async (nom: Nomina, medio: MedioPago) => {
+    const n = ++pedidoPrevia.current
+    setPreviaPago({ estado: 'cargando' })
+    try {
+      const metodo = medio === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medio
+      const res = await fetch(`/api/nomina/redondeo?nominaId=${encodeURIComponent(nom.id)}&metodo=${metodo}`)
+      const cuerpo = await res.json().catch(() => null) as { neto?: unknown; redondeo?: unknown } | null
+      const redondeo = leerVistaRedondeo(cuerpo?.redondeo)
+      if (n !== pedidoPrevia.current) return
+      setPreviaPago(res.ok && redondeo && typeof cuerpo?.neto === 'number' ? { estado: 'ok', neto: cuerpo.neto, redondeo } : { estado: 'error' })
+    } catch {
+      if (n === pedidoPrevia.current) setPreviaPago({ estado: 'error' })
+    }
+  }, [])
+
   const executePay = async (nom: Nomina) => {
-    if (!canManage) return
+    if (!canManage || previaPago.estado !== 'ok') return
+    const vista = previaPago.redondeo
+    const medio = medioPago
     setPayingId(nom.id)
-    setConfirmPayNomina(null)
+    setErrorPago(null)
     try {
       const res = await fetch(`/api/nomina/${nom.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'PAGAR',
-          metodo: medioPago === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medioPago,
-          fueraDeCaja: medioPago === 'FUERA_DE_CAJA',
+          metodo: medio === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medio,
+          fueraDeCaja: medio === 'FUERA_DE_CAJA',
+          // #1029 HU-06: lo que mostró la ventana; si cambió, el servidor responde 409 sin pagar.
+          saldoEsperado: vista.saldoAnterior, entregadoEsperado: vista.entregado,
         }),
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => null) as { entregado?: number; saldoRedondeo?: number | null; error?: { message?: string; code?: string; impacto?: { entregado?: number } } } | null
       if (res.ok) {
-        toast.success(medioPago === 'EFECTIVO' ? 'Nómina pagada — se registró el egreso en caja' : 'Nómina pagada — no baja el efectivo de la caja')
+        const entregado = typeof data?.entregado === 'number' ? data.entregado : vista.entregado
+        const leyenda = typeof data?.saldoRedondeo === 'number' ? leyendaSaldoQueda(data.saldoRedondeo) : null
+        const como = medio === 'EFECTIVO' ? 'en efectivo; se registró el egreso en caja' : medio === 'FUERA_DE_CAJA' ? 'en efectivo por fuera de la caja' : `por ${NOMBRE_MEDIO[medio]}; no baja el efectivo de la caja`
+        toast.success(`Nómina pagada: ${formatCurrency(entregado)} ${como} a ${nom.trabajador?.nombre ?? 'el trabajador'}.${leyenda ? ` ${leyenda}.` : ''}`)
+        setConfirmPayNomina(null)
         setDetalles(null)
         setSelectedNomina(null)
         fetchData()
+      } else if (res.status === 409 && data?.error?.code === 'SALDO_REDONDEO_CAMBIO') {
+        const nuevo = data.error.impacto?.entregado
+        setErrorPago(`El saldo de redondeo de ${nom.trabajador?.nombre ?? 'este trabajador'} cambió mientras mirabas la pantalla (se registró otro pago). No se pagó nada.${typeof nuevo === 'number' ? ` Ahora se entregan ${formatCurrency(nuevo)}.` : ''} Revisa las cifras nuevas.`)
+        void cargarPreviaPago(nom, medio)
       } else {
-        toast.error(data.error?.message || 'Error pagando nómina')
+        toast.error(data?.error?.message || 'Error pagando nómina')
+        setConfirmPayNomina(null)
+        fetchData()
       }
     } catch (e) {
       console.error(e)
-      toast.error('Error pagando nómina')
+      setErrorPago('No se pudo comprobar el resultado del pago. Consulta la lista de Nómina antes de volver a registrarlo.')
     }
     setPayingId(null)
   }
@@ -229,7 +269,9 @@ function Liquidaciones() {
 
   const pagarNomina = (nom: Nomina) => {
     setMedioPago('EFECTIVO')
+    setErrorPago(null)
     setConfirmPayNomina(nom)
+    void cargarPreviaPago(nom, 'EFECTIVO')
   }
 
   const anularNomina = (nom: Nomina) => {
@@ -413,13 +455,13 @@ function Liquidaciones() {
       )}
 
       {canManage && confirmPayNomina && (
-        <Modal open={confirmPayNomina !== null} onClose={() => setConfirmPayNomina(null)} title="Confirmar pago">
+        <Modal open={confirmPayNomina !== null} onClose={() => { if (payingId !== confirmPayNomina.id) { setConfirmPayNomina(null); if (errorPago) fetchData() } }} title="Confirmar pago">
           <div className="space-y-5">
             <div><h2 className="text-xl font-bold">Confirmar pago</h2><p className="text-muted-foreground mt-1">¿Marcar como pagada la siguiente nómina?</p></div>
             <div className="bg-muted rounded-lg p-4 space-y-2">
               <div className="flex justify-between gap-3 text-sm"><span className="shrink-0 text-muted-foreground">Trabajador</span><span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">{confirmPayNomina.trabajador?.nombre}</span></div>
               <div className="flex justify-between gap-3 text-sm"><span className="shrink-0 text-muted-foreground">Período</span><span className="text-right">{mostrarInstanteBogota(confirmPayNomina.fechaInicio)} — {mostrarInstanteBogota(confirmPayNomina.fechaFin)}</span></div>
-              <div className="flex justify-between gap-3 text-sm"><span className="text-muted-foreground">Total a pagar</span><span className="font-bold text-lg">{formatCOP(Number(confirmPayNomina.total))}</span></div>
+              <div className="flex justify-between gap-3 text-sm"><span className="text-muted-foreground">Total de la nómina</span><span className="font-bold text-lg">{formatCOP(Number(confirmPayNomina.total))}</span></div>
             </div>
             <div>
               <label htmlFor="nomina-medio-pago" className="text-sm font-medium">¿Con qué se paga?</label>
@@ -428,7 +470,8 @@ function Liquidaciones() {
                 data-testid="nomina-medio-pago"
                 className="mt-1 w-full h-10 rounded-md border border-input bg-background px-3 py-2"
                 value={medioPago}
-                onChange={(e) => setMedioPago(e.target.value as typeof medioPago)}
+                disabled={payingId === confirmPayNomina.id}
+                onChange={(e) => { const m = e.target.value as MedioPago; setMedioPago(m); setErrorPago(null); void cargarPreviaPago(confirmPayNomina, m) }}
               >
                 <option value="EFECTIVO">Efectivo de la caja</option>
                 <option value="NEQUI">Nequi</option>
@@ -437,14 +480,24 @@ function Liquidaciones() {
                 <option value="FUERA_DE_CAJA">Por fuera de la caja</option>
               </select>
             </div>
+            {previaPago.estado === 'cargando' && <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600" data-testid="nomina-redondeo-cargando">Calculando saldo de redondeo…</p>}
+            {previaPago.estado === 'error' && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="nomina-redondeo-error">
+              No se pudo calcular el saldo de redondeo. No se pagó nada.
+              <button type="button" className="ml-2 font-semibold underline" onClick={() => { void cargarPreviaPago(confirmPayNomina, medioPago) }}>Reintentar</button>
+            </div>}
+            {previaPago.estado === 'ok' && <BloqueRedondeo r={previaPago.redondeo} neto={previaPago.neto} etiquetaNeto="Total de la nómina"
+              medio={NOMBRE_MEDIO[medioPago]} registro="La nómina" fueraDeCaja={medioPago === 'FUERA_DE_CAJA'} />}
             <p className="text-sm text-muted-foreground" data-testid="nomina-medio-efecto">
               {medioPago === 'EFECTIVO'
-                ? 'Se registrará un egreso en la caja del cierre.'
+                ? `Se registrará un egreso${previaPago.estado === 'ok' ? ` de ${formatCOP(previaPago.redondeo.entregado)}` : ''} en la caja del cierre.`
                 : 'Queda pagada en la nómina y no baja el efectivo de la caja.'}
             </p>
-            <div className="flex gap-2 justify-end pt-2">
-              <Button variant="outline" onClick={() => setConfirmPayNomina(null)}>Cancelar</Button>
-              <Button onClick={() => executePay(confirmPayNomina)} disabled={payingId === confirmPayNomina.id}>{payingId === confirmPayNomina.id ? 'Procesando...' : 'Sí, pagar'}</Button>
+            {errorPago && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="nomina-pago-error">{errorPago}</p>}
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+              <Button variant="outline" disabled={payingId === confirmPayNomina.id} onClick={() => { setConfirmPayNomina(null); if (errorPago) fetchData() }}>Cancelar</Button>
+              <Button onClick={() => executePay(confirmPayNomina)} disabled={payingId === confirmPayNomina.id || previaPago.estado !== 'ok'} data-testid="nomina-confirmar-pago">
+                {payingId === confirmPayNomina.id ? 'Procesando...' : previaPago.estado === 'ok' ? `Sí, pagar ${formatCOP(previaPago.redondeo.entregado)}` : 'Sí, pagar…'}
+              </Button>
             </div>
           </div>
         </Modal>
@@ -576,6 +629,7 @@ function Liquidaciones() {
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 lg:block lg:shrink-0 lg:border-0 lg:pt-0 lg:text-right">
                           <div className="font-bold text-lg [overflow-wrap:anywhere]">{formatCOP(Number(nom.total))}</div>
+                          {nom.estado === 'PAGADA' && nom.redondeo && <ChipsRedondeo r={nom.redondeo} total={Number(nom.total)} />}
                           {canManage && nom.estado === 'PENDIENTE' && (
                             <div className="flex flex-wrap gap-1 lg:mt-1">
                               <Button size="sm" variant="outline" className="text-xs h-11 px-2 py-0 sm:h-8 lg:h-6" onClick={(e) => { e.stopPropagation(); pagarNomina(nom); }} disabled={payingId === nom.id}>💵 Pagar</Button>
@@ -627,4 +681,23 @@ export default function NominaPage() {
     </nav>
     {vista === 'comisiones' ? <HistorialComisiones key={session.user.id} /> : <Liquidaciones key={`${session.user.id}:${role}`} />}
   </div>
+}
+
+/** #1029 HU-06 parte 2: en una nómina pagada con redondeo, lo entregado y cómo quedó el saldo del trabajador. */
+function ChipsRedondeo({ r, total }: { r: NonNullable<Nomina['redondeo']>; total: number }) {
+  const entregadoDistinto = Math.round(r.entregado * 100) !== Math.round(total * 100)
+  const antes = Math.round(r.antes * 100)
+  const despues = Math.round(r.despues * 100)
+  if (!entregadoDistinto && antes === 0 && despues === 0) return null
+  return (
+    <div className="flex flex-wrap gap-1 lg:mt-1 lg:flex-col lg:items-end" data-testid="nomina-redondeo-chips">
+      {entregadoDistinto && <span className="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800">Entregado {formatCurrency(r.entregado)}</span>}
+      {antes !== 0 && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${antes > 0 ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'}`}>
+        {antes > 0 ? `+${formatCurrency(r.antes)} del pago anterior` : `−${formatCurrency(-r.antes)} del pago anterior`}
+      </span>}
+      {despues !== 0 && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${despues > 0 ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'}`}>
+        {despues > 0 ? `+${formatCurrency(r.despues)} para su próximo pago` : `−${formatCurrency(-r.despues)} para su próximo pago`}
+      </span>}
+    </div>
+  )
 }

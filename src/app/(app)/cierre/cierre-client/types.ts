@@ -207,7 +207,7 @@ export interface CierreData {
   }
 
   // #644: sueldos fijos con fecha de pago cumplida y sin pagar
-  sueldosQueTocan?: { trabajadorId: string; nombre: string; rol: string; fecha: string; monto: number; fueraDeCaja: boolean }[]
+  sueldosQueTocan?: { trabajadorId: string; nombre: string; rol: string; fecha: string; monto: number; fueraDeCaja: boolean; /** #1029: saldo de redondeo (positivo: a su favor). Ausente en respuestas antiguas. */ saldoRedondeo?: number }[]
 
   // Cierre
   netoCaja: number
@@ -266,5 +266,7 @@ export interface CierreData {
     }[]
     /** Anotados tras el cierre, con fecha efectiva anterior. Informativo, nunca efectivo adicional. */
     gastosRetroactivos?: import('@/lib/cierre-gastos-retroactivos').GastoRetroactivoDelCierre[]
+    /** #1222: cobros registrados después del cierre, cada uno una vez (misma regla de la caja). */
+    cobros?: import('@/lib/cobros-post-cierre').CobrosPostCierre
   } | null
 }
