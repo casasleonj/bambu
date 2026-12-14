@@ -15,6 +15,7 @@ import { comisionDiaConEstado, comisionSelladoresDia } from '@/lib/comision-paga
 import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
 import { centavosComision, construirEvidenciaComision, evidenciaReparto, evidenciaProduccion } from '@/lib/comision-evidencia'
+import { calcularEntregaRedondeo, entregadoPagoCentavos, saldoRedondeoTrabajadorCentavos } from '@/lib/redondeo-pago'
 
 /**
  * POST /api/nomina/dia/pagar — el ADMIN/CONTADOR marca que le pagó al repartidor la comisión
@@ -22,6 +23,10 @@ import { centavosComision, construirEvidenciaComision, evidenciaReparto, evidenc
  * menos lo ya pagado. `montoEsperado` (opcional) detecta una pantalla desactualizada: si no
  * coincide, responde 409 con las cifras vigentes y no paga nada. `offlineId` hace idempotente
  * el reintento y el doble toque.
+ *
+ * #1029 HU-06: el efectivo se entrega redondeado a la centena y la diferencia pasa al siguiente pago del trabajador
+ * (`ajusteRedondeo`). La pantalla manda `saldoEsperado` y `entregadoEsperado`; si el servidor calcula otra cosa, 409 sin pagar.
+ * Sin esos campos (cliente anterior) el pago es exacto y no toca el saldo, como antes.
  */
 
 const PagarComisionSchema = z.object({
@@ -38,6 +43,11 @@ const PagarComisionSchema = z.object({
   // #645: REPARTO = comisión del repartidor por entregas; PRODUCCION = comisión del sellador por lo producido. Sin indicarlo se
   // busca primero como repartidor y luego como sellador (clientes anteriores).
   concepto: z.enum(['REPARTO', 'PRODUCCION']).optional(),
+  // #1029 HU-06: saldo de redondeo que mostró la pantalla (positivo: a favor del trabajador) y lo que dijo que se entrega.
+  saldoEsperado: z.coerce.number().min(-1_000).max(1_000).optional(),
+  entregadoEsperado: z.coerce.number().min(0).optional(),
+}).refine(d => (d.saldoEsperado === undefined) === (d.entregadoEsperado === undefined), {
+  message: 'saldoEsperado y entregadoEsperado van juntos', path: ['entregadoEsperado'],
 })
 
 class PagoComisionError extends Error {
@@ -66,7 +76,7 @@ export async function POST(request: NextRequest) {
   }
   const parsed = PagarComisionSchema.safeParse(body)
   if (!parsed.success) return apiError(formatZodError(parsed.error), 400)
-  const { trabajadorId, fecha, fechaPagoReal, offlineId, montoEsperado, descuentoEsperado, metodo, concepto: conceptoPedido } = parsed.data
+  const { trabajadorId, fecha, fechaPagoReal, offlineId, montoEsperado, descuentoEsperado, metodo, concepto: conceptoPedido, saldoEsperado, entregadoEsperado } = parsed.data
 
   const dia = startOfDayBogota(fecha)
   if (Number.isNaN(dia.getTime())) return apiError('Fecha inválida', 400)
@@ -86,10 +96,11 @@ export async function POST(request: NextRequest) {
           || previo.metodo !== metodo
           || (conceptoPedido !== undefined && previo.concepto !== conceptoPedido)
           || (fechaPagoReal !== undefined && (!previo.fechaPagoReal || dayInBogota(previo.fechaPagoReal) !== fechaPagoReal))
-          || (montoEsperado !== undefined && Math.round(Number(previo.monto) * 100) !== Math.round(montoEsperado * 100))) {
+          || (montoEsperado !== undefined && Math.round(Number(previo.monto) * 100) !== Math.round(montoEsperado * 100))
+          || (entregadoEsperado !== undefined && entregadoPagoCentavos(previo) !== Math.round(entregadoEsperado * 100))) {
           throw new PagoComisionError(409, 'Esa clave de reintento ya se usó para otro pago', 'OFFLINE_ID_EN_USO')
         }
-        return { pago: previo, deduped: true as const }
+        return { pago: previo, deduped: true as const, saldoRedondeoCentavos: await saldoRedondeoTrabajadorCentavos(tx, trabajadorId) }
       }
 
       if (!fechaPagoReal) throw new PagoComisionError(422, 'Indica el día en que se entregó el dinero. Si el formulario es anterior, actualiza la aplicación.', 'FECHA_PAGO_REQUERIDA')
@@ -139,8 +150,19 @@ export async function POST(request: NextRequest) {
       if (descuentoEsperado !== undefined && Math.round(descuentoEsperado * 100) !== descuento.descuentoCentavos) {
         throw new PagoComisionError(409, 'El descuento de deudas cambió mientras mirabas la pantalla. Revisa los valores nuevos', 'DESCUENTO_CAMBIO', { descuento: descuento.descuentoCentavos / 100, pendiente: fila.pendiente })
       }
+      // #1029 HU-06: saldo de redondeo leído bajo el mismo candado por trabajador que las deudas (ordena los pagos que lo mueven).
+      const saldoAnteriorCentavos = await saldoRedondeoTrabajadorCentavos(tx, trabajadorId)
+      const entrega = entregadoEsperado === undefined ? null : calcularEntregaRedondeo({
+        netoCentavos: centavosComision(fila.pendiente) - descuento.descuentoCentavos, saldoAnteriorCentavos, metodo,
+      })
+      if (entrega && (Math.round((saldoEsperado ?? 0) * 100) !== saldoAnteriorCentavos || Math.round((entregadoEsperado ?? 0) * 100) !== entrega.entregadoCentavos)) {
+        throw new PagoComisionError(409, 'El saldo del redondeo cambió mientras mirabas la pantalla. Revisa lo que se entrega', 'SALDO_REDONDEO_CAMBIO', {
+          saldo: saldoAnteriorCentavos / 100, entregado: entrega.entregadoCentavos / 100, pendiente: fila.pendiente,
+        })
+      }
+      const ajusteCentavos = entrega?.ajusteCentavos ?? 0
       const pago = await tx.pagoComisionRepartidor.create({
-        data: { trabajadorId, fecha: dia, fechaPagoReal: diaPago, monto: fila.pendiente, descuentoDeuda: descuento.descuentoCentavos / 100, metodo, concepto, pagadoPorId: userId ?? null, offlineId },
+        data: { trabajadorId, fecha: dia, fechaPagoReal: diaPago, monto: fila.pendiente, descuentoDeuda: descuento.descuentoCentavos / 100, ajusteRedondeo: ajusteCentavos / 100, metodo, concepto, pagadoPorId: userId ?? null, offlineId },
       })
       if (descuento.deducciones.length > 0) await aplicarDeducciones(tx, { pagoComisionId: pago.id }, descuento.deducciones)
       // Una única evidencia por pago. Si no se puede guardar, la transacción completa revierte.
@@ -153,16 +175,21 @@ export async function POST(request: NextRequest) {
       await tx.pagoComisionEvidencia.create({ data: { pagoId: pago.id, datos: evidencia } })
       await logAudit({
         entidad: 'PagoComisionRepartidor', registroId: pago.id, accion: 'CREATE',
-        datos: { trabajadorId, fecha, fechaPagoReal, monto: Number(pago.monto), descuentoDeuda: Number(pago.descuentoDeuda), metodo: pago.metodo, concepto, registradoAt: pago.createdAt.toISOString(), evidenciaVersion: evidencia.version, evidenciaDesgloseCuadra: evidencia.desgloseCuadra },
+        datos: { trabajadorId, fecha, fechaPagoReal, monto: Number(pago.monto), descuentoDeuda: Number(pago.descuentoDeuda),
+          ajusteRedondeo: ajusteCentavos / 100, entregado: entregadoPagoCentavos(pago) / 100, saldoRedondeoAnterior: saldoAnteriorCentavos / 100,
+          saldoRedondeoQueda: (saldoAnteriorCentavos - ajusteCentavos) / 100, metodo: pago.metodo, concepto, registradoAt: pago.createdAt.toISOString(), evidenciaVersion: evidencia.version, evidenciaDesgloseCuadra: evidencia.desgloseCuadra },
         usuarioId: userId,
       }, tx)
-      return { pago, deduped: false as const }
+      return { pago, deduped: false as const, saldoRedondeoCentavos: saldoAnteriorCentavos - ajusteCentavos }
     }, 'nomina/dia/pagar')
 
     return apiSuccess({
-      pago: { id: resultado.pago.id, monto: Number(resultado.pago.monto), descuentoDeuda: Number(resultado.pago.descuentoDeuda), neto: Math.round((Number(resultado.pago.monto) - Number(resultado.pago.descuentoDeuda)) * 100) / 100, metodo: resultado.pago.metodo, fecha,
+      pago: { id: resultado.pago.id, monto: Number(resultado.pago.monto), descuentoDeuda: Number(resultado.pago.descuentoDeuda), neto: Math.round((Number(resultado.pago.monto) - Number(resultado.pago.descuentoDeuda)) * 100) / 100,
+        ajusteRedondeo: Number(resultado.pago.ajusteRedondeo), entregado: entregadoPagoCentavos(resultado.pago) / 100, metodo: resultado.pago.metodo, fecha,
         fechaPagoReal: resultado.pago.fechaPagoReal ? dayInBogota(resultado.pago.fechaPagoReal) : null,
         createdAt: resultado.pago.createdAt },
+      // Saldo de redondeo que le queda al trabajador ahora (positivo: a favor de él).
+      saldoRedondeo: resultado.saldoRedondeoCentavos / 100,
       deduped: resultado.deduped,
     }, resultado.deduped ? 200 : 201)
   } catch (error) {

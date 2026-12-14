@@ -19,8 +19,10 @@ import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cambiosPorProducto, clasificarErrorPreview, conciliar, pedidoEntregable, notaReduccionPendiente, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cambiosPorProducto, clasificarErrorPreview, conciliar, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
+import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
+import type { DeudasRuta } from '@/lib/cobro-entrega'
 import { CambiosRegistrados } from './cambios-registrados'
 import { pasoPedidosValido, pasoPedidosValidoV2, pasoVentasLibresValido, pasoFisicoValido, pasoConfirmarValido, type PasoValidez } from './wizard-gating'
 
@@ -69,6 +71,34 @@ export default function CerrarEmbarqueClient() {
       cancelled = true
     }
   }, [v2, embarqueId, sustVersion])
+  // #1224: lo que el repartidor ya recibió en la calle (hoja «Entregar») y lo que cada cliente debía de antes. Entra
+  // en «Debe entregar» para que la pantalla y la caja del servidor den lo mismo.
+  const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta> } | null>(null)
+  const [rutaEstado, setRutaEstado] = useState<'cargando' | 'ok' | 'error'>('cargando')
+  const [rutaVersion, setRutaVersion] = useState(0)
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/embarques/${embarqueId}/cerrar/recibido`, { credentials: 'include' })
+      .then((res) => (res.ok
+        ? (res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta> }>)
+        : Promise.reject(new Error(String(res.status)))))
+      .then((data) => {
+        if (cancelled) return
+        setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {} } : null)
+        setRutaEstado('ok')
+      })
+      .catch(() => {
+        if (!cancelled) setRutaEstado('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [embarqueId, rutaVersion])
+  const reintentarRuta = () => {
+    setRutaEstado('cargando')
+    setRutaVersion((n) => n + 1)
+  }
+  const efectivoEnRuta = ruta?.recibido.porMetodo.EFECTIVO ?? 0
   const reintentarSustituciones = () => {
     setSustEstado('cargando')
     setSustVersion((n) => n + 1)
@@ -361,7 +391,8 @@ export default function CerrarEmbarqueClient() {
   }, [embarque])
 
   const calcularEfectivoRecibido = useCallback((): number => {
-    let total = 0
+    // #1224: el efectivo que el repartidor ya recibió en la calle es parte de lo que debe entregar.
+    let total = efectivoEnRuta
     for (const cuadre of Object.values(cuadres)) {
       for (const pago of cuadre.pagos) {
         if (pago.metodo === 'EFECTIVO' && pago.monto > 0) total += pago.monto
@@ -373,7 +404,7 @@ export default function CerrarEmbarqueClient() {
       }
     }
     return total
-  }, [cuadres, ventasLibres])
+  }, [cuadres, ventasLibres, efectivoEnRuta])
 
   // ─── Cálculos del preview ───
   const calculos = useMemo(() => {
@@ -465,7 +496,7 @@ export default function CerrarEmbarqueClient() {
 
     const totalEntregadoUnidades = Object.values(entregado).reduce((s, v) => s + v, 0)
 
-    const pagosPorMetodo: Record<string, number> = {}
+    const pagosPorMetodo: Record<string, number> = { ...(ruta?.recibido.porMetodo ?? {}) }
     for (const cuadre of Object.values(cuadres)) {
       for (const pago of cuadre.pagos) {
         if (pago.monto > 0) pagosPorMetodo[pago.metodo] = (pagosPorMetodo[pago.metodo] || 0) + pago.monto
@@ -483,12 +514,13 @@ export default function CerrarEmbarqueClient() {
       totalDevueltas, totalCambios, totalRotas,
       discrepancias, totalDiscrepancia,
       totalCobrado, totalFiado, totalGastos,
+      totalRecibido: totalRecibidoConRuta(totalCobrado, ruta?.recibido.porMetodo),
       totalEfectivoRecibido, efectivoEsperado, debeEntregar, faltanteSobrante, faltanteEfectivo, generaraDeuda,
       totalEntregadoUnidades,
       pagosPorMetodo,
       noEntregados, parciales,
     }
-  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido])
+  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta])
 
   // A.3.4: shape del payload compartido entre el envío real y el preview
   // dry-run — evita que ambos diverjan por copy-paste.
@@ -684,7 +716,7 @@ export default function CerrarEmbarqueClient() {
     return error ? [`Venta ${i + 1}: ${error}`] : []
   })
   const pasoValidez: PasoValidez[] = [
-    v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres) : pasoPedidosValido(cuadres),
+    v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
     v2
       ? pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, precios)))
       : { valido: erroresFechaLegacy.length === 0, motivos: erroresFechaLegacy },
@@ -792,6 +824,10 @@ export default function CerrarEmbarqueClient() {
                     onAgregarPago={agregarPagoPedido}
                     onEliminarPago={eliminarPagoPedido}
                     onUpdatePago={updatePagoPedido}
+                    deudas={ruta?.deudas[pedido.id] ?? null}
+                    recibidoEnRuta={ruta?.recibido.porPedido[pedido.id] ?? null}
+                    repartidor={embarque.trabajador?.nombre ?? 'el repartidor'}
+                    embarqueNumero={embarque.numero}
                   />
                 )
               }
@@ -1035,7 +1071,7 @@ export default function CerrarEmbarqueClient() {
                 </div>
                 <div className="p-3 bg-blue-50 rounded-lg">
                   <p className="text-xs text-blue-600">Recibido</p>
-                  <p className="text-xl font-bold text-blue-700">{formatCurrency(calculos.totalCobrado)}</p>
+                  <p className="text-xl font-bold text-blue-700" data-testid="ingresos-recibido">{formatCurrency(calculos.totalRecibido)}</p>
                 </div>
                 <div className="p-3 bg-amber-50 rounded-lg">
                   <p className="text-xs text-amber-600">Fiado pendiente</p>
@@ -1074,6 +1110,17 @@ export default function CerrarEmbarqueClient() {
                   <span className="text-gray-600">Efectivo cobrado</span>
                   <span className="font-medium">{formatCurrency(calculos.totalEfectivoRecibido)}</span>
                 </div>
+                {efectivoEnRuta > 0 && (
+                  <p className="text-xs text-gray-500" data-testid="cuadre-efectivo-en-ruta">
+                    Incluye {formatCurrency(efectivoEnRuta)} que {embarque.trabajador?.nombre ?? 'el repartidor'} ya recibió en la calle y registró en su hoja.
+                  </p>
+                )}
+                {rutaEstado === 'error' && (
+                  <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900" data-testid="cuadre-ruta-error">
+                    No se pudo leer lo que el repartidor recibió en la calle: el efectivo cobrado puede salir menor. Al cerrar, el servidor lo suma igual.
+                    <button type="button" onClick={reintentarRuta} className="ml-2 min-h-11 font-medium underline">Reintentar</button>
+                  </div>
+                )}
                 <div className="flex justify-between py-1 text-red-600">
                   <span>(-) Gastos del embarque</span>
                   <span className="font-medium">- {formatCurrency(calculos.totalGastos)}</span>
@@ -1313,7 +1360,7 @@ export default function CerrarEmbarqueClient() {
           onClose={() => setShowConfirmModal(false)}
           onConfirm={handleCerrar}
           resumen={{
-            totalCobrado: calculos?.totalCobrado || 0,
+            totalCobrado: calculos?.totalRecibido || 0,
             totalFiado: calculos?.totalFiado || 0,
             totalGastos: calculos?.totalGastos || 0,
             noEntregados: calculos?.noEntregados || 0,

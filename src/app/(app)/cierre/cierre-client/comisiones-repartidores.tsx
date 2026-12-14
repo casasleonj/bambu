@@ -7,7 +7,8 @@ import type { ComisionRepartidor } from '@/lib/comision-repartidor-calculo'
 import { Button } from '@/components/ui/button'
 import { formatCurrency } from '@/lib/utils'
 import { todayStringBogota } from '@/lib/dates'
-import { ConfirmarPagoComision, type VistaDescuento } from './confirmar-pago-comision'
+import { calcularEntregaRedondeo } from '@/lib/redondeo-pago'
+import { ConfirmarPagoComision, leyendaSaldoQueda, type VistaDescuento, type VistaRedondeo } from './confirmar-pago-comision'
 import type { CierreData } from './types'
 
 // #630 F4B-2: en la lista de producción una fila puede traer con quién trabajó (equipo del sellador).
@@ -42,24 +43,50 @@ interface IntentoComision {
   metodo: MedioComision
   concepto: 'PRODUCCION' | 'REPARTO'
   offlineId: string
+  /** #1029 HU-06: saldo de redondeo y lo que se entrega según la pantalla; el servidor responde 409 si ya es otro. */
+  saldoEsperado: number
+  entregadoEsperado: number
 }
 
-function respuestaPago(valor: unknown): { monto: number; metodo: MedioComision; fechaPagoReal: string | null } | null {
+const num = (o: object, k: string): number | null => {
+  const v: unknown = (o as Record<string, unknown>)[k]
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+/** #1029 HU-06: la parte de redondeo de la vista previa; sin ella no se puede confirmar el pago. */
+function vistaRedondeo(valor: unknown): VistaRedondeo | null {
+  if (!valor || typeof valor !== 'object') return null
+  const redondea: unknown = (valor as Record<string, unknown>).redondea
+  const campos = ['saldoAnterior', 'objetivo', 'entregado', 'ajuste', 'saldoQueda'] as const
+  const leidos = campos.map((k) => num(valor, k))
+  if (typeof redondea !== 'boolean' || leidos.some((v) => v === null)) return null
+  const [saldoAnterior, objetivo, entregado, ajuste, saldoQueda] = leidos as number[]
+  return { redondea, saldoAnterior, objetivo, entregado, ajuste, saldoQueda }
+}
+
+/** Texto de un saldo de redondeo con su signo: «+$40» a favor del trabajador, «−$40» si él lo debe. */
+const conSigno = (v: number) => `${v > 0 ? '+' : '−'}${formatCurrency(Math.abs(v))}`
+const hayCentavos = (v: number | undefined) => v !== undefined && Math.round(v * 100) !== 0
+const chipSaldo = (favor: boolean) => `rounded-full px-2 py-0.5 text-[11px] font-bold ${favor ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-900'}`
+
+function respuestaPago(valor: unknown): { monto: number; metodo: MedioComision; fechaPagoReal: string | null; entregado: number | null; saldoRedondeo: number | null } | null {
   if (!valor || typeof valor !== 'object' || !('pago' in valor)) return null
   const p = valor.pago
   if (!p || typeof p !== 'object' || !('monto' in p) || typeof p.monto !== 'number' || !Number.isFinite(p.monto) || p.monto <= 0 || !('metodo' in p)
     || !MEDIOS_COMISION.some(m => m.valor === p.metodo) || !('fechaPagoReal' in p)
     || (p.fechaPagoReal !== null && typeof p.fechaPagoReal !== 'string')) return null
-  return { monto: p.monto, metodo: p.metodo as MedioComision, fechaPagoReal: p.fechaPagoReal }
+  return { monto: p.monto, metodo: p.metodo as MedioComision, fechaPagoReal: p.fechaPagoReal, entregado: num(p, 'entregado'), saldoRedondeo: num(valor, 'saldoRedondeo') }
 }
 
-function respuestaError(valor: unknown): { mensaje: string | null; codigo: string | null } {
-  const vacio = { mensaje: null, codigo: null }
+function respuestaError(valor: unknown): { mensaje: string | null; codigo: string | null; entregado: number | null } {
+  const vacio = { mensaje: null, codigo: null, entregado: null }
   if (!valor || typeof valor !== 'object' || !('error' in valor)) return vacio
   const e = valor.error
   if (!e || typeof e !== 'object') return vacio
+  const impacto = 'impacto' in e && e.impacto && typeof e.impacto === 'object' ? e.impacto : null
   return { mensaje: 'message' in e && typeof e.message === 'string' ? e.message : null,
-    codigo: 'code' in e && typeof e.code === 'string' ? e.code : null }
+    codigo: 'code' in e && typeof e.code === 'string' ? e.code : null,
+    entregado: impacto ? num(impacto, 'entregado') : null }
 }
 
 /** Quiénes se muestran: los que tienen comisión, algo pagado o algo por conciliar ese día. */
@@ -101,15 +128,18 @@ export function ComisionesRepartidores({
   const conceptoActual: IntentoComision['concepto'] = tipo === 'sellador' ? 'PRODUCCION' : 'REPARTO'
   const llaveDe = (id: string, trabajo = fecha, concepto = conceptoActual) => `${id}|${trabajo}|${concepto}`
 
-  const cargarDescuento = useCallback(async (trabajadorId: string, bruto: number) => {
+  const cargarDescuento = useCallback(async (trabajadorId: string, bruto: number, metodo: MedioComision) => {
     setVista({ estado: 'cargando', datos: null })
     try {
-      const res = await fetch(`/api/nomina/dia/descuento?trabajadorId=${encodeURIComponent(trabajadorId)}&bruto=${bruto}`)
+      const res = await fetch(`/api/nomina/dia/descuento?trabajadorId=${encodeURIComponent(trabajadorId)}&bruto=${bruto}&metodo=${metodo}`)
       const cuerpo: unknown = await res.json().catch(() => null)
       if (!res.ok || !cuerpo || typeof cuerpo !== 'object' || !('descuento' in cuerpo) || typeof cuerpo.descuento !== 'number' || !('neto' in cuerpo) || typeof cuerpo.neto !== 'number') {
         setVista({ estado: 'error', datos: null }); return
       }
-      setVista({ estado: 'ok', datos: cuerpo as VistaDescuento })
+      // #1029 HU-06: sin el saldo de redondeo no se sabe cuánto entregar; se trata como error y no deja confirmar.
+      const redondeo = vistaRedondeo('redondeo' in cuerpo ? cuerpo.redondeo : null)
+      if (!redondeo) { setVista({ estado: 'error', datos: null }); return }
+      setVista({ estado: 'ok', datos: { ...(cuerpo as VistaDescuento), redondeo } })
     } catch {
       setVista({ estado: 'error', datos: null })
     }
@@ -127,7 +157,7 @@ export function ComisionesRepartidores({
     setRevision({ r: intento ? { ...r, pendiente: intento.montoEsperado } : r,
       medio: intento?.metodo ?? medioDe(r.trabajadorId), fechaInicial: intento?.fechaPagoReal ?? todayStringBogota(),
       fechaTrabajo: fecha, concepto: conceptoActual, incierto: !!intento })
-    void cargarDescuento(r.trabajadorId, intento?.montoEsperado ?? r.pendiente)
+    void cargarDescuento(r.trabajadorId, intento?.montoEsperado ?? r.pendiente, intento?.metodo ?? medioDe(r.trabajadorId))
   }
 
   const confirmarPago = async (fechaPagoReal: string) => {
@@ -136,7 +166,7 @@ export function ComisionesRepartidores({
     const llave = llaveDe(r.trabajadorId, fechaTrabajo, concepto)
     const intento = claves.current.get(llave) ?? { trabajadorId: r.trabajadorId, fecha: fechaTrabajo, fechaPagoReal,
       offlineId: `cp-${crypto.randomUUID()}`, montoEsperado: r.pendiente, descuentoEsperado: vista.datos?.descuento ?? 0, metodo: medio,
-      concepto }
+      concepto, saldoEsperado: vista.datos?.redondeo?.saldoAnterior ?? 0, entregadoEsperado: vista.datos?.redondeo?.entregado ?? 0 }
     claves.current.set(llave, intento)
     setRevision(actual => actual ? { ...actual, incierto: true } : null)
     setPagando(r.trabajadorId)
@@ -150,16 +180,22 @@ export function ComisionesRepartidores({
       const cuerpo: unknown = await res.json().catch(() => null)
       if (res.ok) {
         const pago = respuestaPago(cuerpo)
-        if (!pago || pago.monto !== intento.montoEsperado || pago.metodo !== intento.metodo || pago.fechaPagoReal !== intento.fechaPagoReal) {
+        if (!pago || pago.monto !== intento.montoEsperado || pago.metodo !== intento.metodo || pago.fechaPagoReal !== intento.fechaPagoReal
+          || pago.entregado === null || Math.round(pago.entregado * 100) !== Math.round(intento.entregadoEsperado * 100)) {
           setErrorPago('No pudimos comprobar el resultado. Reintenta el mismo pago para consultarlo sin duplicarlo.')
           return
         }
         claves.current.delete(llave)
         setRevision(null)
         const desc = cuerpo && typeof cuerpo === 'object' && 'pago' in cuerpo && cuerpo.pago && typeof cuerpo.pago === 'object' && 'descuentoDeuda' in cuerpo.pago && typeof cuerpo.pago.descuentoDeuda === 'number' ? cuerpo.pago.descuentoDeuda : 0
-        toast.success(desc > 0
-          ? `Pago registrado: ${formatCurrency(pago.monto - desc)} a ${r.nombre} por ${etiquetaMedio(pago.metodo)} y ${formatCurrency(desc)} descontados de sus deudas.`
-          : `Pago registrado: ${formatCurrency(pago.monto)} a ${r.nombre} por ${etiquetaMedio(pago.metodo)}.`)
+        // #1029 HU-06: el mensaje dice lo entregado y qué pasa con la diferencia del redondeo, igual que la fila.
+        const comoSePago = pago.metodo === 'EFECTIVO' ? 'en efectivo' : `por ${etiquetaMedio(pago.metodo)}`
+        const leyenda = pago.saldoRedondeo !== null ? leyendaSaldoQueda(pago.saldoRedondeo) : null
+        toast.success([
+          `Pago registrado: ${formatCurrency(pago.entregado ?? pago.monto - desc)} ${comoSePago} a ${r.nombre}.`,
+          desc > 0 ? `${formatCurrency(desc)} descontados de sus deudas.` : '',
+          leyenda ? `${leyenda}.` : '',
+        ].filter(Boolean).join(' '))
         onPagado()
       } else {
         const error = respuestaError(cuerpo)
@@ -171,7 +207,13 @@ export function ComisionesRepartidores({
         // Una actualización a «cerrado» desmontaría el formulario y borraría su explicación.
         // Un pendiente cambiado sí necesita refrescar sus cifras, como antes.
         if (error.codigo === 'MONTO_CAMBIO') onPagado()
-        if (error.codigo === 'DESCUENTO_CAMBIO') void cargarDescuento(r.trabajadorId, intento.montoEsperado)
+        if (error.codigo === 'DESCUENTO_CAMBIO') void cargarDescuento(r.trabajadorId, intento.montoEsperado, intento.metodo)
+        if (error.codigo === 'SALDO_REDONDEO_CAMBIO') {
+          // Otro pago movió su saldo: no se pagó nada; se muestran las cifras nuevas y se refrescan las filas.
+          setErrorPago(`El saldo de ${r.nombre} cambió mientras mirabas la pantalla (se registró otro pago). No se pagó nada.${error.entregado !== null ? ` Ahora se entregan ${formatCurrency(error.entregado)}.` : ''}`)
+          void cargarDescuento(r.trabajadorId, intento.montoEsperado, intento.metodo)
+          onPagado()
+        }
       }
     } catch {
       setErrorPago('Sin respuesta de la conexión: no sabemos si se guardó. Reintenta el mismo pago; no se vuelve a descontar.')
@@ -185,6 +227,15 @@ export function ComisionesRepartidores({
     <div className="space-y-2" data-testid={esSellador ? 'comisiones-selladores' : 'comisiones-repartidores'}>
       {visibles.map((r) => {
         const porConciliar = !!r.revisiones?.length
+        // #1029 HU-06: lo que se entregaría hoy con el saldo de redondeo (sin deudas; la ventana muestra la cuenta exacta).
+        const saldo = r.redondeo?.saldoActual ?? 0
+        const previa = r.pendiente > 0 ? calcularEntregaRedondeo({ netoCentavos: Math.round(r.pendiente * 100), saldoAnteriorCentavos: Math.round(saldo * 100), metodo: medioDe(r.trabajadorId) }) : null
+        const aPagar = previa ? previa.entregadoCentavos / 100 : r.pendiente
+        const cuentaRedondeo = previa && (hayCentavos(saldo) || previa.entregadoCentavos !== previa.netoCentavos)
+          ? `Comisión ${formatCurrency(r.pendiente)}${hayCentavos(saldo) ? ` ${saldo > 0 ? '+' : '−'} ${formatCurrency(Math.abs(saldo))} ${saldo > 0 ? 'a su favor' : 'que debe'}` : ''}${previa.redondea ? `, redondeado a ${formatCurrency(aPagar)}` : `, exacto por ${etiquetaMedio(medioDe(r.trabajadorId))}`}`
+          : null
+        const ultimo = r.pagado > 0 ? r.redondeo?.ultimo ?? null : null
+        const entregadoDia = r.redondeo?.entregado
         return (
           <div key={r.trabajadorId} className="rounded-xl border border-slate-200 bg-white p-3" data-testid={`comision-${r.trabajadorId}`}>
             <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
@@ -199,13 +250,22 @@ export function ComisionesRepartidores({
               <div className="flex w-full flex-wrap items-center gap-1 pl-12 sm:w-auto sm:flex-col sm:items-end sm:pl-0">
                 {r.pagado > 0 && (
                   <span className="rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-800" data-testid="comision-pagado">
-                    Pagado {formatCurrency(r.pagado)}
+                    Pagado {formatCurrency(r.pagado)}{entregadoDia !== undefined && Math.round(entregadoDia * 100) !== Math.round(r.pagado * 100) ? ` · entregado ${formatCurrency(entregadoDia)}` : ''}
                   </span>
+                )}
+                {ultimo && hayCentavos(ultimo.antes) && (
+                  <span className={chipSaldo(ultimo.antes > 0)} data-testid="comision-saldo-aplicado">{conSigno(ultimo.antes)} del pago anterior</span>
+                )}
+                {ultimo && hayCentavos(ultimo.despues) && (
+                  <span className={chipSaldo(ultimo.despues > 0)} data-testid="comision-saldo-queda">{conSigno(ultimo.despues)} para su próximo pago</span>
                 )}
                 {r.pendiente > 0 && !porConciliar && (
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900" data-testid="comision-pendiente">
                     Pendiente {formatCurrency(r.pendiente)}
                   </span>
+                )}
+                {!ultimo && r.pendiente > 0 && hayCentavos(saldo) && (
+                  <span className={chipSaldo(saldo > 0)} data-testid="comision-saldo">{saldo > 0 ? `+${formatCurrency(saldo)} a su favor del pago anterior` : `−${formatCurrency(-saldo)} que debe del pago anterior`}</span>
                 )}
                 {porConciliar && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">⚠️ Por conciliar</span>}
               </div>
@@ -246,11 +306,13 @@ export function ComisionesRepartidores({
                     {MEDIOS_COMISION.map((m) => <option key={m.valor} value={m.valor}>{m.etiqueta}</option>)}
                   </select>
                   <Button size="sm" className="min-h-[44px] bg-green-600 hover:bg-green-700 sm:min-h-0" disabled={pagando === r.trabajadorId} onClick={() => pagar(r)} data-testid={`pagar-comision-${r.trabajadorId}`}>
-                    {pagando === r.trabajadorId ? 'Pagando…' : `Pagar ${formatCurrency(r.pendiente)}${medioDe(r.trabajadorId) === 'EFECTIVO' ? '' : ` por ${etiquetaMedio(medioDe(r.trabajadorId))}`}`}
+                    {pagando === r.trabajadorId ? 'Pagando…' : `Pagar ${formatCurrency(aPagar)}${medioDe(r.trabajadorId) === 'EFECTIVO' ? '' : ` por ${etiquetaMedio(medioDe(r.trabajadorId))}`}`}
                   </Button>
-                  <span className="text-[11px] text-slate-500" data-testid={`comision-aviso-medio-${r.trabajadorId}`}>
-                    {medioDe(r.trabajadorId) === 'EFECTIVO' ? 'Confirmarás de qué día salió el efectivo' : 'Solo el efectivo se resta de la caja del día'}
-                  </span>
+                  {cuentaRedondeo
+                    ? <span className="text-[11px] text-slate-500" data-testid={`comision-redondeo-${r.trabajadorId}`}>{cuentaRedondeo}</span>
+                    : <span className="text-[11px] text-slate-500" data-testid={`comision-aviso-medio-${r.trabajadorId}`}>
+                      {medioDe(r.trabajadorId) === 'EFECTIVO' ? 'Confirmarás de qué día salió el efectivo' : 'Solo el efectivo se resta de la caja del día'}
+                    </span>}
                 </div>
               </div>
             )}
@@ -265,7 +327,7 @@ export function ComisionesRepartidores({
       {revision && <ConfirmarPagoComision nombre={revision.r.nombre} monto={revision.r.pendiente} fechaTrabajo={revision.fechaTrabajo} porProduccion={revision.concepto === 'PRODUCCION'}
         medio={etiquetaMedio(revision.medio)} fechaInicial={revision.fechaInicial} ocupado={!!pagando}
         incierto={!pagando && revision.incierto} error={errorPago}
-        descuento={{ ...vista, onReintentar: () => void cargarDescuento(revision.r.trabajadorId, revision.r.pendiente) }}
+        descuento={{ ...vista, onReintentar: () => void cargarDescuento(revision.r.trabajadorId, revision.r.pendiente, revision.medio) }}
         onClose={() => { setRevision(null); if (errorPago) onPagado() }} onConfirmar={confirmarPago} />}
     </div>
   )
