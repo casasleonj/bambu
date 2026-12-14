@@ -50,6 +50,31 @@ export function calcularProxGeneracion(desde: Date, cadaNDias: number): Date {
   return bogotaDate
 }
 
+/**
+ * #1235 · Generación automática diaria: el cron solo genera los habituales
+ * cuya fecha (día de Bogotá) es hoy o ya pasó. El preview mira hasta dos días
+ * adelante para que la oficina vea lo que viene; el cron no adelanta pedidos.
+ */
+export function esDeHoyOAtrasada(proximaFecha: Date, hoy: Date = new Date()): boolean {
+  return formatDateISO(proximaFecha) <= formatDateISO(hoy)
+}
+
+/**
+ * #1235 · Antes de generar, el cron lleva a hoy las plantillas activas cuya
+ * fecha ya pasó (cron caído un día, plantilla reactivada sin fecha nueva).
+ * Así se genera UN pedido hoy y el ciclo sigue desde hoy, en lugar de crear
+ * un pedido atrasado por cada corrida hasta alcanzar el calendario.
+ * Devuelve cuántas plantillas se realinearon.
+ */
+export async function realinearRecurrentesAtrasadas(hoy: Date = new Date()): Promise<number> {
+  const inicioDeHoy = new Date(`${formatDateISO(hoy)}T00:00:00-05:00`)
+  const r = await prisma.plantillaRecurrente.updateMany({
+    where: { activo: true, proxGeneracion: { lt: inicioDeHoy } },
+    data: { proxGeneracion: inicioDeHoy },
+  })
+  return r.count
+}
+
 function productosToCantidades(p: ProductosMap, canal: string) {
   return {
     cPacaAgua: p.PACA_AGUA,
