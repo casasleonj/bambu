@@ -1,6 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { readFileSync } from 'fs'
-import { join } from 'path'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 
 const push = vi.fn()
@@ -84,25 +82,6 @@ describe('EstoSeRepite — "esto se repite" post-commit (F8-ii)', () => {
   })
 })
 
-describe('EstoSeRepite — wiring en pedidos-client (source-check)', () => {
-  const src = readFileSync(join(process.cwd(), 'src/app/(app)/pedidos/pedidos-client/index.tsx'), 'utf-8')
-
-  it('la propuesta se dispara DESPUÉS de crearPedido (post-commit), no en el mismo submit', () => {
-    const createBranch = src.slice(src.indexOf('const result = await crearPedido'), src.indexOf('const result = await crearPedido') + 1300)
-    expect(createBranch).toMatch(/if \(!result\) return/)
-    expect(createBranch).toMatch(/setProponerHabitual\(/)
-  })
-
-  it('solo Hub + contexto real + >=3 productos + ADMIN/ASISTENTE', () => {
-    const branch = src.slice(src.indexOf('F8-ii: "esto se repite"'), src.indexOf('F8-ii: "esto se repite"') + 700)
-    expect(branch).toMatch(/hubMode/)
-    expect(branch).toMatch(/CONSUMIDOR_FINAL/)
-    expect(branch).toMatch(/totalItems >= 3/)
-    expect(branch).toMatch(/ADMIN.*ASISTENTE/)
-  })
-
-  it('contexto Q4: negocioId → negocio, si no cliente', () => {
-    const branch = src.slice(src.indexOf('F8-ii: "esto se repite"'), src.indexOf('F8-ii: "esto se repite"') + 700)
-    expect(branch).toMatch(/data\.negocioId\s*\n?\s*\?\s*\{\s*tipo:\s*'negocio'/)
-  })
-})
+// #1236: pedidos-client ya no abre «Esto se repite» después de crear un pedido;
+// los habituales se crean desde su sección. El componente se conserva y su
+// ausencia en pedidos-client la cubre pedidos-client/__tests__/sin-modal-habitual-1236.test.ts.
