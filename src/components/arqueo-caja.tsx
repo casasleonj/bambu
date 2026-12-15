@@ -154,7 +154,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
         <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
         </svg>
-        <span className="text-lg font-medium text-gray-500">Contar Efectivo Físico</span>
+        <span className="text-lg font-medium text-gray-500">Contar el efectivo</span>
       </button>
     )
   }
@@ -351,7 +351,7 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
               <span className="font-medium">${efectivoEsperado.toLocaleString()}</span>
             </div>
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Total contado (físico)</span>
+              <span className="text-muted-foreground">Total contado</span>
               <span className="font-bold text-lg">${totalContado.toLocaleString()}</span>
             </div>
             <div className="flex justify-between text-lg font-bold border-t pt-2">

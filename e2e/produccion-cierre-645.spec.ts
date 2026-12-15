@@ -38,7 +38,7 @@ test.describe('Producción dentro del cierre (#645)', () => {
     expect((await respuesta).status()).toBe(201)
 
     await goto(page, '/cierre')
-    await expect(page.getByText('Stock Botellones')).toBeVisible({ timeout: 30000 })
+    await expect(page.getByRole('heading', { name: 'Botellones', exact: true })).toBeVisible({ timeout: 30000 })
     // Solo totales: sin lista, sin «Ver y corregir», sin «+ Agregar otra producción» y sin formulario.
     await expect(page.getByTestId('producciones-del-dia')).toHaveCount(0)
     await expect(page.getByText('Ver y corregir')).toHaveCount(0)

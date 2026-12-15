@@ -15,6 +15,8 @@ import ArqueoCaja, { type ArqueoData, DENOMINACIONES } from '@/components/arqueo
 import CierreHeader from '@/components/cierre/cierre-header'
 import { CierreEstadoConsulta, type ErrorConsultaCierre } from '@/components/cierre/cierre-estado-consulta'
 import { CierreKpiGrid, CierreDetalleVentas } from '@/components/cierre/cierre-kpi-grid'
+import { AyudaTermino } from '@/components/ui/ayuda-termino'
+import { etiquetaOrigen } from '@/lib/etiquetas-cierre'
 import CierreDesgloseCobros from '@/components/cierre/cierre-desglose-cobros'
 import { CobrosPostCierreLista } from '@/components/cierre/cobros-post-cierre'
 import { PorEntregarPorPersona } from '@/components/cierre/entrega-encargado-dialog'
@@ -303,13 +305,13 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       return
     }
     if (!baseLista) {
-      toast.error('No se puede cerrar: falta la base de caja de este día.')
+      toast.error('No se puede cerrar: falta el dinero con que empezó la caja este día.')
       return
     }
     // #688: lectura nueva justo antes de pedir la confirmación. Si la base cambió, no se confirma con números viejos.
     const fresca = await base.refrescar()
     if (fresca && fresca.estado !== 'ingresada') {
-      toast.error('No se puede cerrar: falta la base de caja de este día.')
+      toast.error('No se puede cerrar: falta el dinero con que empezó la caja este día.')
       return
     }
     if (fresca && fresca.valor !== baseDia) {
@@ -326,7 +328,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     // Use ref to avoid race condition with React state batching
     const currentArqueo = obtenerConfirmado()
     if (!currentArqueo) {
-      toast.error('No se puede cerrar: debes contar el efectivo físico antes de cerrar.')
+      toast.error('No se puede cerrar: cuenta el efectivo antes de cerrar.')
       return
     }
     const neto = calcularNetoCaja()
@@ -419,7 +421,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           if (cambio.botellon) setStockIniBotellon(cambio.botellon.ahora)
           setCambioStockInicial(cambio)
         } else {
-          toast.error(json.error?.message || 'Cambió el stock inicial de este día.')
+          toast.error(json.error?.message || 'Cambió el inventario con que empezó este día.')
         }
         const ctrl = new AbortController()
         await fetchCierre(fecha, ctrl.signal)
@@ -448,7 +450,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       } else if (res.status === 400 && json.error?.message?.includes('días sin cerrar')) {
         toast.error(json.error.message)
       } else {
-        toast.error(json.error?.message || 'Error al cerrar')
+        toast.error(json.error?.message || 'No se pudo cerrar el día. Revisa y vuelve a intentar.')
       }
     } catch {
       toast.error('No pudimos confirmar el resultado. Consulta el cierre antes de reintentar.')
@@ -522,7 +524,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         {modal}
         <div>
           <CierreHeader fecha={fecha} totalVentas={data.totalVentas} status={null} embarquesPendientes={0} paso={3} />
-          <p className="text-sm text-muted-foreground mt-1">Resumen y cierre de operaciones del día</p>
+          <p className="text-sm text-muted-foreground mt-1">Lo que quedó guardado al cerrar el día</p>
         </div>
 
         <div className="bg-green-50 border border-green-300 rounded-xl p-6">
@@ -618,20 +620,20 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           <div className="bg-amber-50 border border-amber-300 rounded-xl p-6">
             <div className="flex items-center gap-2 mb-4">
               <AlertTriangle className="w-5 h-5 text-amber-600" />
-              <h3 className="text-lg font-bold text-amber-800">Movimientos posteriores al cierre</h3>
+              <h3 className="text-lg font-bold text-amber-800">Lo que pasó después de cerrar<AyudaTermino texto="También se llama conciliación de movimientos posteriores al cierre." /></h3>
             </div>
             <p className="text-sm text-amber-700 mb-4">
-              Se detectaron operaciones posteriores al cierre. Sus cobros y gastos requieren conciliación: no se presupone que el dinero se entregó ni que salió en efectivo.
+              Alguien registró movimientos cuando el día ya estaba cerrado. Revisa con quien los registró: no damos por hecho que el dinero se entregó ni que salió de la caja.
             </p>
 
             {/* #1222: lo cobrado sale de los cobros (cada pago una vez), no del total pagado de los pedidos nuevos. */}
             <div className="grid grid-cols-2 gap-3 mb-4">
               <div className="bg-white rounded-lg p-3 border border-amber-200">
-                <div className="text-xs text-amber-700">Ventas post-cierre</div>
+                <div className="text-xs text-amber-700">Pedidos creados después de cerrar</div>
                 <div className="text-lg font-bold text-amber-900">{formatMoney(postVentas)}</div>
               </div>
               <div className="bg-white rounded-lg p-3 border border-amber-200">
-                <div className="text-xs text-amber-700">Gastos post-cierre</div>
+                <div className="text-xs text-amber-700">Gastos después de cerrar</div>
                 <div className="text-lg font-bold text-amber-900">{formatMoney(postGastos)}</div>
               </div>
             </div>
@@ -652,7 +654,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
                 <div className="space-y-1">
                   {post!.pedidos.map(p => (
                     <div key={p.id} className="flex justify-between text-sm bg-white rounded p-2 border border-amber-200">
-                      <span>#{p.numero} {p.cliente || '—'} <span className="text-xs text-muted-foreground">({p.origen})</span></span>
+                      <span>#{p.numero} {p.cliente || '—'} <span className="text-xs text-muted-foreground">({etiquetaOrigen(p.origen)})</span></span>
                       <span className="font-medium">{formatMoney(p.total)}</span>
                     </div>
                   ))}
@@ -676,7 +678,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
 
             <div className="mt-4 pt-3 border-t border-amber-300">
               <div className="flex justify-between text-base font-bold text-amber-900">
-                <span>Valor histórico del cierre (sin recalcular)</span>
+                <span>Dinero total del día al cerrar (con lo digital)</span>
                 <span>{formatMoney(Number(data.netoCaja || 0))}</span>
               </div>
             </div>
@@ -728,7 +730,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       detail: conteosListos ? 'Tubulares y reempaques escritos' : 'Escribe tubulares de agua, de hielo y reempaques de agua (sección 5)',
     },
     {
-      label: 'Stock cuadrado',
+      label: 'Inventario cuadrado',
       ok: esperadoAgua === stockFinAgua && esperadoHielo === stockFinHielo && esperadoBotellon === stockFinBotellon,
       optional: true,
       detail: (() => {
@@ -736,7 +738,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         const diffAgua = stockFinAgua - esperadoAgua
         const diffHielo = stockFinHielo - esperadoHielo
         const diffBotellon = stockFinBotellon - esperadoBotellon
-        if (diffAgua === 0 && diffHielo === 0 && diffBotellon === 0) return 'Stock de agua, hielo y botellones cuadrado'
+        if (diffAgua === 0 && diffHielo === 0 && diffBotellon === 0) return 'Inventario de agua, hielo y botellones cuadrado'
         const parts: string[] = []
         if (diffAgua !== 0) parts.push(`Agua: ${diffAgua > 0 ? '+' : ''}${diffAgua}`)
         if (diffHielo !== 0) parts.push(`Hielo: ${diffHielo > 0 ? '+' : ''}${diffHielo}`)
@@ -749,7 +751,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // Next step hint
   const getNextStep = () => {
     if (!baseLista) return { label: 'Ingresa la base de caja del día', section: 1 }
-    if (!arqueoConfirmado) return { label: 'Cuenta el efectivo físico', section: 4 }
+    if (!arqueoConfirmado) return { label: 'Cuenta el efectivo', section: 4 }
     if (statusCierre === 'INCOMPLETO') return { label: 'Cierra los embarques pendientes', section: 1 }
     if (!conteosListos) return { label: 'Escribe los conteos del Reporte Jefes', section: 5 }
     return { label: 'Listo para cerrar el día', section: 5 }
@@ -794,9 +796,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3">
           <AlertTriangle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
           <div>
-            <p className="font-semibold text-amber-900">Cerrando día atrasado</p>
+            <p className="font-semibold text-amber-900">Estás cerrando un día anterior</p>
             <p className="text-sm text-amber-800 mt-1">
-              Último cierre: <strong>{lastCierreDate}</strong>. Completá los datos y cerrá este día para poder iniciar el siguiente.
+              Último cierre: <strong>{lastCierreDate}</strong>. Completa los datos y cierra este día para poder seguir con el siguiente.
             </p>
           </div>
         </div>
@@ -873,7 +875,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           {/* Stock blocks */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <CierreStockBlock
-              label="Stock Agua"
+              label="Agua"
               icon={<Droplets className="w-5 h-5 text-blue-500" />}
               ini={stockIniAgua}
               prod={prodAgua}
@@ -887,7 +889,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               hrefConteoFinal={faltaConteoFinal && stockFinAgua === null ? hrefProduccionDelDia(fecha) : undefined}
             />
             <CierreStockBlock
-              label="Stock Hielo"
+              label="Hielo"
               icon={<Snowflake className="w-5 h-5 text-cyan-500" />}
               ini={stockIniHielo}
               prod={prodHielo}
@@ -901,7 +903,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               hrefConteoFinal={faltaConteoFinal && stockFinHielo === null ? hrefProduccionDelDia(fecha) : undefined}
             />
             <CierreStockBlock
-              label="Stock Botellones"
+              label="Botellones"
               icon={<span aria-hidden>🫙</span>}
               ini={stockIniBotellon}
               prod={prodBotellon}
@@ -1093,7 +1095,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             <h4 className="text-sm font-semibold mb-2">Al cerrar el día:</h4>
             <ul className="space-y-1 text-sm text-muted-foreground">
               <li>• No podrás editar pedidos, gastos ni embarques de este día</li>
-              <li>• No podrás modificar el arqueo de caja</li>
+              <li>• No podrás cambiar el conteo del efectivo<AyudaTermino texto="También se llama arqueo de caja." /></li>
               <li>• El reporte quedará almacenado como evidencia permanente</li>
             </ul>
           </div>

@@ -6,7 +6,7 @@ import { whereEmbarquesPendientesCierreDia } from '@/lib/cierre-dia-embarques'
 import { comisionesDelCierre } from '@/lib/comision-pagada'
 import { resumirAbonosDelDia } from '@/lib/cobro-cartera'
 import { leerAbonosDeudaDelDia } from '@/lib/abono-deuda-caja'
-import { resumirEntregadoCierre, resumirVentasCierre } from '@/lib/cierre-totales'
+import { entregadoPorOrigen, resumirEntregadoCierre, resumirVentasCierre } from '@/lib/cierre-totales'
 import { logger } from '@/lib/logger'
 import { detalleUnidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
 import { leerVentasEntregadasDiaPorPedido } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
@@ -18,7 +18,7 @@ import { leerFiadosDeEntregasDelDia } from '@/lib/cierre-fiados-por-entrega'
 import { resumirGastosPorMedio } from '@/lib/gastos-medios'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
-import { valorEntregadoPedidoCentavos, importesEntregaPedido } from '@/lib/valor-entregado-pedido'
+import { importesEntregaPedido } from '@/lib/valor-entregado-pedido'
 import { separarPorConfirmacion } from '@/lib/cierre-cobro-confirmado'
 
 type PagoMetodoMonto = { metodo: MetodoPago; monto: unknown }
@@ -335,15 +335,15 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const facturasPorCobrar = facturas.filter(f => f.estado === EstadoFactura.EMITIDA)
     const facturasAnuladas = facturas.filter(f => f.estado === EstadoFactura.ANULADA)
 
-    const porOrigen = new Map<string, { origen: string; centavos: number; count: number }>()
-    for (const p of pedidos) {
-      const fila = porOrigen.get(p.origen) ?? { origen: p.origen, centavos: 0, count: 0 }
-      fila.centavos += valorEntregadoPedidoCentavos(p)
-      fila.count++
-      porOrigen.set(p.origen, fila)
+    // #1029 HU-04 (maquetas aprobadas 15-dic): por tipo de venta se cuenta lo que SALIÓ hoy, con la
+    // misma base de «Entregado hoy», aunque el pedido se haya creado otro día.
+    const origenPorPedido = new Map<string, string>(pedidos.map(p => [p.id, p.origen]))
+    const faltanOrigen = [...valorEntregado.porPedidoCentavos.keys()].filter(id => !origenPorPedido.has(id))
+    if (faltanOrigen.length) {
+      for (const p of await prisma.pedido.findMany({ where: { id: { in: faltanOrigen } }, select: { id: true, origen: true } }))
+        origenPorPedido.set(p.id, p.origen)
     }
-    const ventasPorOrigen = [...porOrigen.values()].sort((a, b) => a.origen.localeCompare(b.origen))
-      .map(v => ({ origen: v.origen, total: v.centavos / 100, count: v.count }))
+    const ventasPorOrigen = entregadoPorOrigen(valorEntregado.porPedidoCentavos, origenPorPedido)
 
     const status = embarquesAbiertos.length > 0 ? 'INCOMPLETO' : 'COMPLETO'
 
@@ -466,8 +466,9 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         daviplata,
         bono,
 
-        // Ventas por origen
+        // #1029 HU-04: entregado hoy por tipo de venta (suma igual a «Entregado hoy»).
         ventasPorOrigen,
+        reglaVentasPorOrigen: 'ENTREGA' as const,
 
         // Facturas
         facturasEmitidas: facturas.length,

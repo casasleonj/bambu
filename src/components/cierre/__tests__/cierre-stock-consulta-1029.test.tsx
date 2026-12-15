@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import CierreStockBlock from '../cierre-stock-block'
 
 // Caso de la maqueta: había 50, producido reportado 400, vendido 330, pérdidas 10 → esperado 110; conteo oficial 110.
-const conProduccion = { label: 'Stock Agua', icon: <span />, ini: 50, prod: 400, vend: 330, perdidas: 10, fin: 110, hayProduccion: true }
+const conProduccion = { label: 'Agua', icon: <span />, ini: 50, prod: 400, vend: 330, perdidas: 10, fin: 110, hayProduccion: true }
 const campo = () => screen.getByRole('spinbutton')
 const escribir = (v: string) => fireEvent.change(campo(), { target: { value: v } })
 const valorDe = (etiqueta: string) => screen.getByTestId(`stock-${etiqueta}`)
@@ -73,7 +73,7 @@ describe('#1029 consulta con producción reportada', () => {
   })
 
   it('el bloque de botellones también permite la consulta y dice «Llenados»', () => {
-    render(<CierreStockBlock label="Stock Botellones" icon={<span />} ini={20} prod={8} vend={5} perdidas={0} fin={23} hayProduccion esBotellon />)
+    render(<CierreStockBlock label="Botellones" icon={<span />} ini={20} prod={8} vend={5} perdidas={0} fin={23} hayProduccion esBotellon />)
     escribir('25')
     expect(screen.getByText('Llenados')).toBeInTheDocument()
     expect(within(valorDe('producido')).getByText('10')).toBeInTheDocument()
@@ -82,7 +82,7 @@ describe('#1029 consulta con producción reportada', () => {
 })
 
 describe('#1029 sin producción reportada y sin «Ese día no se produjo»', () => {
-  const sinReporte = { label: 'Stock Agua', icon: <span />, ini: 50, prod: 0, vend: 330, perdidas: 10, fin: 0, hayProduccion: false }
+  const sinReporte = { label: 'Agua', icon: <span />, ini: 50, prod: 0, vend: 330, perdidas: 10, fin: 0, hayProduccion: false }
 
   // La pantalla no pasa onFinChange cuando el cierre exige la producción: el campo es solo consulta.
   it('el campo arranca vacío y solo es consulta: avisa que falta producción', () => {
@@ -108,11 +108,11 @@ describe('#1029 sin producción reportada y sin «Ese día no se produjo»', () 
 describe('#1029 con «Ese día no se produjo» marcado', () => {
   it('el campo es el conteo oficial, se guarda y muestra la diferencia en color', () => {
     const onFinChange = vi.fn()
-    const { rerender } = render(<CierreStockBlock label="Stock Agua" icon={<span />} ini={50} prod={0} vend={30} perdidas={0} fin={20} hayProduccion={false} sinProduccion onFinChange={onFinChange} />)
+    const { rerender } = render(<CierreStockBlock label="Agua" icon={<span />} ini={50} prod={0} vend={30} perdidas={0} fin={20} hayProduccion={false} sinProduccion onFinChange={onFinChange} />)
     expect(screen.getByText('Cuadrado')).toBeInTheDocument()
     escribir('15')
     expect(onFinChange).toHaveBeenCalledWith(15)
-    rerender(<CierreStockBlock label="Stock Agua" icon={<span />} ini={50} prod={0} vend={30} perdidas={0} fin={15} hayProduccion={false} sinProduccion onFinChange={onFinChange} />)
+    rerender(<CierreStockBlock label="Agua" icon={<span />} ini={50} prod={0} vend={30} perdidas={0} fin={15} hayProduccion={false} sinProduccion onFinChange={onFinChange} />)
     expect(screen.getByTestId('stock-diferencia')).toHaveTextContent('Diferencia: −5')
     expect(screen.queryByText('Consulta')).toBeNull()
   })

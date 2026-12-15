@@ -135,7 +135,7 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
       clave: 'fiadosAnteriores',
       etiqueta: 'Cobros de entregas anteriores',
       corta: 'De entregas anteriores',
-      ayuda: 'Se entregó otro día y el dinero entró hoy. Entró a la caja de hoy, pero la venta no es de hoy: es cobro de cartera.',
+      ayuda: 'Se entregó otro día y el dinero entró hoy. Entró a la caja de hoy, pero la venta no es de hoy: es el pago de un fiado o de un pedido de otro día.',
       parte: d.fiadosAnteriores,
     },
     { clave: 'abonos', etiqueta: 'Abonos y correcciones', parte: d.abonos },
@@ -254,7 +254,7 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
               derecha={`−${formatCurrency(c.monto)}`} />
           )} />
           <div className="mt-1 flex justify-between border-t-2 border-slate-200 pt-2 font-bold text-slate-800">
-            <span>Neto de abonos y correcciones</span><span className="tabular-nums">{netoAbonos < 0 ? '−' : '+'}{formatCurrency(Math.abs(netoAbonos))}</span>
+            <span>Abonos menos correcciones</span><span className="tabular-nums">{netoAbonos < 0 ? '−' : '+'}{formatCurrency(Math.abs(netoAbonos))}</span>
           </div>
         </Desplegable>
       )}
@@ -313,7 +313,7 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
         </Desplegable>
       )}
 
-      <Desplegable testid="cierre-fiados-del-dia" tono="gris" icono="🧑‍🤝‍🧑" titulo={diaAbierto ? 'Pasarán a Fiados al cerrar' : 'A quién se fió hoy'}
+      <Desplegable testid="cierre-fiados-del-dia" tono="gris" icono="🧑‍🤝‍🧑" titulo={diaAbierto ? 'Quedan como fiado al cerrar' : 'A quién se fió hoy'}
         ayuda={data.valorComercialPedidosDelDia === undefined ? 'Saldo conservado en este cierre histórico con su definición original.' : `Saldo actual de lo entregado en pedidos de esta fecha. La mercancía pendiente de entrega no se cobra como recibida.${diaAbierto ? ' Pasan a Fiados al cerrar el día; mientras tanto se cobran desde Pedidos.' : ''}`}
         resumen={fiados.length > 0 ? `${fiados.length} pedido${fiados.length === 1 ? '' : 's'} · ${formatCurrency(totalFiados)}` : 'Ninguno'}>
         {fiados.length === 0 ? (

@@ -133,6 +133,12 @@ export interface CierreData {
 
   // Origen
   ventasPorOrigen: VentaPorOrigen[]
+  /**
+   * #1029 HU-04: presente cuando `ventasPorOrigen` es lo entregado ese día por tipo de venta y
+   * suma igual a `totalVentas` (menos las correcciones de entregas anteriores). Ausente en cierres
+   * guardados antes: allí `ventasPorOrigen` son los pedidos creados ese día y se muestran como se guardaron.
+   */
+  reglaVentasPorOrigen?: 'ENTREGA'
 
   // Facturas
   facturasEmitidas: number
