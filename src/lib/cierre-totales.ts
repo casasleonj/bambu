@@ -46,3 +46,43 @@ export function resumirVentasCierre(
     totalVentas: (centavos(ventasDePedidosDelDia) - centavos(notasCreditoVentasAnteriores)) / 100,
   }
 }
+
+/**
+ * #885 / #1029 HU-01 · «Entregado hoy» (decisión del PO, 14-dic: «Lo entregado ese día»).
+ * Base: valor de lo que SALIÓ en el día (misma valoración que el Dashboard, #883), sea cual sea
+ * el día en que se creó el pedido. Se separa por origen del pedido solo para explicarlo.
+ * Notas de crédito: se restan únicamente las que corrigen una entrega de un día anterior
+ * (ese día ya se cerró y no se reabre). Una nota de algo que salió hoy ya bajó lo entregado
+ * (el pedido anulado no suma) y una de algo que nunca salió no tiene nada que corregir.
+ * Las notas de reducción comercial solo reducen unidades que no han salido (#451): no se restan.
+ */
+export function resumirEntregadoCierre(d: {
+  porPedidoCentavos: ReadonlyMap<string, number>
+  /** Pedidos creados en la fecha del cierre. */
+  pedidosDelDia: ReadonlySet<string>
+  notas: ReadonlyArray<{ pedidoId: string; monto: unknown; reduccionComercial: boolean }>
+  /** Pedidos con alguna entrega anterior al inicio del día. */
+  pedidosEntregadosAntes: ReadonlySet<string>
+}) {
+  let delDia = 0
+  let anteriores = 0
+  for (const [id, cents] of d.porPedidoCentavos) {
+    if (d.pedidosDelDia.has(id)) delDia += cents
+    else anteriores += cents
+  }
+  let totalNC = 0
+  let ncRestadas = 0
+  for (const n of d.notas) {
+    const cents = centavos(Number(n.monto))
+    totalNC += cents
+    if (!n.reduccionComercial && d.pedidosEntregadosAntes.has(n.pedidoId)) ncRestadas += cents
+  }
+  return {
+    entregadoPedidosDelDia: delDia / 100,
+    entregadoPedidosAnteriores: anteriores / 100,
+    totalNotasCredito: totalNC / 100,
+    notasCreditoEntregasAnteriores: ncRestadas / 100,
+    notasCreditoSinAjusteVentas: (totalNC - ncRestadas) / 100,
+    totalVentas: (delDia + anteriores - ncRestadas) / 100,
+  }
+}

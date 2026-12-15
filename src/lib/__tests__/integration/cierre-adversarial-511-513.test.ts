@@ -27,7 +27,7 @@ const mediodia = (dia: string) => new Date(`${dia}T12:00:00-05:00`)
 const request = (path: string, body: unknown) => new NextRequest(`http://localhost${path}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
-async function pedido(dia: string, total: number, opts: { anulado?: boolean; pagado?: number } = {}) {
+async function pedido(dia: string, total: number, opts: { anulado?: boolean; pagado?: number; entregadoAntes?: boolean } = {}) {
   const cliente = await testPrisma.cliente.create({
     data: { nombre: `Sintético ${randomUUID()}`, telefono: randomUUID(), direccion: 'Prueba', activo: true },
   })
@@ -38,6 +38,11 @@ async function pedido(dia: string, total: number, opts: { anulado?: boolean; pag
     estado, estadoEntrega: estado,
     estadoPago: opts.anulado ? 'ANULADO' : pagado >= total ? 'PAGADO' : pagado > 0 ? 'PARCIAL' : 'PENDIENTE',
     total, totalPagado: pagado, saldo: total - pagado,
+    // #885: «Entregado hoy» se valora con lo que salió ese día, así que el pedido lleva su línea
+    // entregada. Un anulado solo cuenta como entregado antes si se dice (entregadoAntes).
+    entregadoAt: !opts.anulado || opts.entregadoAntes ? mediodia(dia) : null,
+    items: { create: { producto: 'PACA_AGUA', cantPedido: total / 1000,
+      cantEntrega: opts.anulado ? 0 : total / 1000, precio: 1000, subtotal: total } },
   } })
   const factura = await testPrisma.factura.create({ data: {
     numero: `FAC-${randomUUID()}`, clienteId: cliente.id, pedidoId: p.id,
@@ -72,13 +77,27 @@ describe('auditoría adversarial del cierre #511 / #513', () => {
   })
 
   it('#511: una nota de crédito de un pedido anterior conserva su ajuste', async () => {
+    // #885: se resta porque ese pedido se entregó (y contó como entregado) el 9; si nunca salió, no se resta.
     const dia = '2026-03-11'
     await pedido(dia, 10000)
-    const anulado = await pedido('2026-03-09', 5000, { anulado: true })
+    const anulado = await pedido('2026-03-09', 5000, { anulado: true, entregadoAntes: true })
     await testPrisma.notaCredito.create({ data: {
       numero: `NC-${randomUUID()}`, pedidoId: anulado.p.id, monto: 5000, motivo: 'Prueba', fecha: mediodia(dia),
     } })
     expect((await leer(dia)).totalVentas).toBe(5000)
+  })
+
+  it('#885: la nota de crédito de un pedido anterior que nunca se entregó no resta de lo entregado hoy', async () => {
+    const dia = '2026-03-12'
+    await pedido(dia, 10000)
+    const anulado = await pedido('2026-03-08', 5000, { anulado: true })
+    await testPrisma.notaCredito.create({ data: {
+      numero: `NC-${randomUUID()}`, pedidoId: anulado.p.id, monto: 5000, motivo: 'Prueba', fecha: mediodia(dia),
+    } })
+    const cierre = await leer(dia)
+    expect(cierre.totalVentas).toBe(10000)
+    expect(cierre.totalNotasCredito).toBe(5000)
+    expect(cierre.notasCreditoEntregasAnteriores).toBe(0)
   })
 
   it('#513: un abono independiente de igual importe a un Pago reciente también cuenta', async () => {
