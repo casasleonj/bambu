@@ -10,14 +10,14 @@ describe('CierreEfectivoEsperado', () => {
     const bloque = screen.getByTestId('cierre-efectivo-esperado')
     expect(within(bloque).getByTestId('efectivo-debe-haber')).toHaveTextContent(/\$\s*151\.700/)
     expect(screen.getByTestId('cierre-pagos-digitales')).toHaveTextContent(/\$\s*240\.200/)
-    expect(bloque).not.toHaveTextContent('− Salarios')
+    expect(bloque).not.toHaveTextContent('− Sueldos')
   })
 
   it('muestra salarios y abonos en efectivo solo cuando existen, y oculta el aviso digital si no hubo', () => {
     render(<CierreEfectivoEsperado baseDia={10000} efectivoPagos={5000} cobroCarteraEfectivo={2000}
       totalGastos={1000} comisiones={500} salarios={300} pagosDigitales={0} />)
     expect(screen.getByText(/\+ Abonos en efectivo/)).toBeInTheDocument()
-    expect(screen.getByText(/− Salarios/)).toBeInTheDocument()
+    expect(screen.getByText(/− Sueldos/)).toBeInTheDocument()
     expect(screen.queryByTestId('cierre-pagos-digitales')).not.toBeInTheDocument()
     expect(efectivoEsperadoDelCierre({ baseDia: 10000, efectivoPagos: 5000, cobroCarteraEfectivo: 2000, totalGastos: 1000, comisiones: 500, salarios: 300 })).toBe(15200)
   })
