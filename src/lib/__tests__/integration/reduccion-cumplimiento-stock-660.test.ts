@@ -135,7 +135,10 @@ describe('#660 reducción y conservación física/financiera', () => {
     expect(await unidadesEntregadasDelDia(db, rango(ayer))).toEqual(ayerAntes)
     expect(await unidadesEntregadasDelDia(db, rango(fechaHoy()))).toEqual(hoyAntes)
     const nuevo = await construirResumenCierre(db, fechaHoy())
-    expect(nuevo.cierre.totalVentas).toBe(cierre.cierre.totalVentas - p.precio * 15)
+    // #885: «Entregado hoy» cuenta lo que salió. Las 15 reducidas nunca salieron, así que su nota
+    // de crédito no resta (antes restaba de las ventas de hoy un valor que nunca se contó).
+    expect(nuevo.cierre.totalVentas).toBe(cierre.cierre.totalVentas)
+    expect(nuevo.cierre.notasCreditoSinAjusteVentas).toBe(cierre.cierre.notasCreditoSinAjusteVentas + p.precio * 15)
     expect(nuevo.cierre.cobrado).toBe(cierre.cierre.cobrado)
   })
   it('un acumulado legacy mayor al canónico no inventa unidades ni marca entrega completa', async () => {

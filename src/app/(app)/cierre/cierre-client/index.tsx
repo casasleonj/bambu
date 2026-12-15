@@ -338,6 +338,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       diferencia: Math.round((currentArqueo.totalContado - debeHaber) * 100) / 100,
       ...(data?.desgloseCobros ? { cobrado: { efectivo: data.desgloseCobros.efectivo, digital: data.desgloseCobros.digital } } : {}),
       ...(data?.fiadosDelDia ? { fiado: { total: data.fiadosDelDia.reduce((t, f) => t + f.saldo, 0), pedidos: data.fiadosDelDia.length } } : {}),
+      ...(data?.reglaVentas === 'ENTREGA' ? { entregado: data.totalVentas } : {}),
     })
     if (!ok) { cierreSolicitadoRef.current = false; setCerrando(false); return }
     setCerrando(true)

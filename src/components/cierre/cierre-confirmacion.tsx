@@ -13,6 +13,8 @@ export interface ResumenConfirmacionCierre {
   /** #631: lo cobrado (efectivo y digital) y lo fiado del día, para que quien cierra los vea antes de confirmar. */
   cobrado?: { efectivo: number; digital: number }
   fiado?: { total: number; pedidos: number }
+  /** #885: «Entregado hoy», para ver las tres cifras antes de confirmar. */
+  entregado?: number
 }
 
 export function CierreConfirmacion({ resumen, onResolver }: {
@@ -53,8 +55,9 @@ export function CierreConfirmacion({ resumen, onResolver }: {
             <dt className="text-slate-500">{label}{label === 'Efectivo que debe haber' && <AyudaTermino texto="Solo billetes y monedas: la base con que empezó el día + lo cobrado en efectivo − gastos y comisiones pagadas. No incluye Nequi, transferencias ni lo fiado." />}</dt><dd className="font-semibold tabular-nums whitespace-nowrap">{value}</dd>
           </div>)}
         </dl>
-        {(resumen.cobrado || resumen.fiado) && (
+        {(resumen.cobrado || resumen.fiado || resumen.entregado !== undefined) && (
           <p data-testid="cierre-confirmacion-cobrado" className="mt-3 rounded-lg bg-blue-50 p-3 text-xs leading-relaxed text-blue-900">
+            {resumen.entregado !== undefined && <span data-testid="cierre-confirmacion-entregado">Entregado hoy: <b>{formatCurrency(resumen.entregado)}</b>. </span>}
             {resumen.cobrado && <>Cobrado hoy: <b>{formatCurrency(resumen.cobrado.efectivo + resumen.cobrado.digital)}</b> (efectivo {formatCurrency(resumen.cobrado.efectivo)}{resumen.cobrado.digital !== 0 ? <> · digital {formatCurrency(resumen.cobrado.digital)}</> : null}). </>}
             {resumen.fiado && (resumen.fiado.pedidos > 0
               ? <>Al cerrar, pasan a Fiados: <b>{formatCurrency(resumen.fiado.total)}</b> en {resumen.fiado.pedidos} pedido{resumen.fiado.pedidos === 1 ? '' : 's'}.</>
