@@ -74,3 +74,11 @@ F2 (migración segura, matching/backfill legacy) está especificada pero **no
 implementada** — ver `docs/territorio/ESPECIFICACION_F2.md` para el detalle
 clasificado (confirmado / implementado / obsoleto / reconciliado / propuesta /
 pendiente) y las brechas plan ↔ código registradas.
+
+## Gastos operativos · #755
+
+[ADR-GASTO-CORRECCION-CERRADA-001](ADR-GASTO-CORRECCION-CERRADA-001.md):
+correcciones documentadas de jornadas cerradas, originales y cierre conservados,
+proyección vigente compartida e idempotencia. Alcance/UI aprobados por el PO;
+[contrato y liberación](../gastos/correcciones-cerradas-755.md).
+La aplicación productiva del esquema y el merge requieren autorización propia.

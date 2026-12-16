@@ -477,10 +477,10 @@ export function DashboardClient({
             <Receipt aria-hidden="true" className="h-6 w-6 text-orange-600" />
           </p>
           <p className="text-3xl font-bold text-orange-600">
-            <MoneyDisplay value={totalGastos} userRole={userRole} />
+            <MoneyDisplay value={totalGastos} userRole={userRole} maximumFractionDigits={2} />
           </p>
           <p className="text-xs text-gray-500 mt-1">
-            Gastos registrados · no todos identifican su medio de salida
+            Gastos vigentes · no todos identifican su medio de salida
           </p>
         </div>
       </div>
@@ -966,7 +966,7 @@ export function DashboardClient({
             <div className="flex justify-between items-center py-2 border-b border-gray-100">
               <span className="text-gray-600">- Gastos</span>
               <span className="font-medium text-red-600">
-                <MoneyDisplay value={totalGastos} userRole={userRole} />
+                <MoneyDisplay value={totalGastos} userRole={userRole} maximumFractionDigits={2} />
               </span>
             </div>
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">

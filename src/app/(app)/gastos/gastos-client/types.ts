@@ -9,6 +9,9 @@ export interface Gasto {
   notas?: string | null
   version?: number
   anuladoAt?: string | null
+  montoOriginal?: number | string
+  revisionAjuste?: number
+  anuladoPorAjuste?: boolean
   montoAntesAnular?: number | null
 }
 

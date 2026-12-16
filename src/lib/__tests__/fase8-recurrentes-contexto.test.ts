@@ -7,7 +7,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { RecurrenteCreateSchema } from '@/app/api/recurrentes/route'
+import { RecurrenteCreateSchema } from '@/lib/recurrentes-create-schema'
 
 const navSrc = readFileSync(join(process.cwd(), 'src/app/(app)/nav-data.tsx'), 'utf-8')
 const recRoute = readFileSync(join(process.cwd(), 'src/app/api/recurrentes/route.ts'), 'utf-8')
@@ -63,7 +63,7 @@ describe('F8-0 — roles (Q1): ADMIN + ASISTENTE operan recurrencia', () => {
 })
 
 describe('F8-0 — contrato cliente/negocio (Q4): regla determinista única', () => {
-  const post = recRoute.slice(recRoute.indexOf('const RecurrenteCreateSchema'), recRoute.indexOf('export async function PUT'))
+  const post = readFileSync(join(process.cwd(), 'src/lib/recurrentes-create-schema.ts'), 'utf-8') + recRoute.slice(recRoute.indexOf('export async function POST'), recRoute.indexOf('export async function PUT'))
 
   it('el schema acepta clienteId Y negocioId opcionales, con refine XOR', () => {
     expect(post).toMatch(/clienteId:\s*z\.string\(\)\.min\(1\)\.optional\(\)/)

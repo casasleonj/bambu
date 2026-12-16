@@ -117,6 +117,7 @@ const TABLAS = [
   'PlantillaRecurrente',
   'Caso',
   'EmbarqueProducto',
+  'CorreccionGasto',
   'Gasto',
   'GpsTrack',
   'PedidoItem',
