@@ -1,3 +1,4 @@
+import { proyectarGasto, ultimasCorreccionesGastos } from './gastos-correcciones'
 import { Prisma, EstadoEntrega, EstadoFactura, MetodoPago } from '@prisma/client'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
 import { saldosRedondeoCentavos } from '@/lib/redondeo-pago'
@@ -320,7 +321,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       // #885: separa el pago por adelantado (producto que aún no sale) del cobro de lo entregado hoy.
       { entregadoHoyPorPedidoCentavos: valorEntregado.porPedidoCentavos, pedidosSinPrecio: valorEntregado.pedidosSinPrecio },
     )
-    const gastosDelDia = listarGastosDelDia(gastosLista)
+    const ajustesGastos = await ultimasCorreccionesGastos(prisma, { id: { in: gastosLista.map(g => g.id) } })
+    const gastosDelDia = listarGastosDelDia(gastosLista.map(g => proyectarGasto(g, ajustesGastos)))
     const gastosPorMedio = resumirGastosPorMedio(gastosDelDia)
     const categoriasGastos = new Map<string, { centavos: number; cantidad: number }>()
     for (const gasto of gastosDelDia) {

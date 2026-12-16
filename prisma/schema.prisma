@@ -232,6 +232,7 @@ enum ImportDecision {
 // ====================
 
 model User {
+  correccionesGastos CorreccionGasto[] @relation("CorreccionGastoAutor")
   fiadosTrasladoActor              FiadoTraslado[] @relation("FiadoTrasladoActor")
   fiadosTrasladoAutor              FiadoTraslado[] @relation("FiadoTrasladoAutor")
   id                               String          @id @default(cuid())
@@ -2494,6 +2495,7 @@ model ProduccionItem {
 // ====================
 
 model Gasto {
+  correcciones CorreccionGasto[]
   id          String    @id @default(cuid())
   createdById String?
   createdBy   User?     @relation("GastoCreador", fields: [createdById], references: [id])
@@ -2536,6 +2538,34 @@ model Gasto {
   @@index([categoria, fecha])
   @@index([embarqueId])
   @@index([trabajadorId])
+}
+
+/// #755: corrección de un registro cerrado; no es un desembolso ni un reintegro.
+model CorreccionGasto {
+  id              String   @id @default(cuid())
+  gastoId         String
+  gasto           Gasto    @relation(fields: [gastoId], references: [id], onDelete: Restrict)
+  revision        Int
+  tipo            String   @db.VarChar(20)
+  montoAnterior   Decimal  @db.Decimal(10, 2)
+  montoNuevo      Decimal  @db.Decimal(10, 2)
+  metodoAnterior  MetodoPago?
+  metodoNuevo     MetodoPago?
+  anuladoAnterior Boolean
+  anuladoNuevo    Boolean
+  motivo          String   @db.VarChar(450)
+  evidencia       String   @db.VarChar(500)
+  autorizadoPorId String
+  autorizadoPor   User     @relation("CorreccionGastoAutor", fields: [autorizadoPorId], references: [id], onDelete: Restrict)
+  solicitudId     String   @unique
+  solicitudHuella String   @db.VarChar(64)
+  versionGasto    Int
+  huellaOriginal  String   @db.VarChar(64)
+  createdAt       DateTime @default(now()) @db.Timestamptz()
+
+  @@unique([gastoId, revision])
+  @@index([gastoId, createdAt])
+  @@index([createdAt])
 }
 
 // ====================

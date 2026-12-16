@@ -1,3 +1,4 @@
+import { sumarGastosVigentes } from '@/lib/gastos-correcciones'
 import { prisma } from '@/lib/prisma'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ReportesFilter } from './reportes-filter'
@@ -5,7 +6,7 @@ import { startOfDayBogota, endOfDayBogota, getTodayString, parseDateParam } from
 import { requirePagePermission } from '@/lib/auth-guard'
 
 function formatCOP(value: number): string {
-  return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0 }).format(value)
+  return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value)
 }
 
 export default async function ReportesPage({ searchParams }: { searchParams: Promise<{ start?: string; end?: string }> }) {
@@ -37,14 +38,14 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
       where: { pedido: { fecha: dateRange } },
       _sum: { monto: true },
     }),
-    prisma.gasto.aggregate({ where: { fecha: dateRange }, _sum: { monto: true } }),
+    prisma.$transaction(tx => sumarGastosVigentes(tx, { fecha: dateRange }), { isolationLevel: 'RepeatableRead' }),
   ])
 
   const stats = {
     pedidos: pedidosCount,
     ventas: Number(ventasAgg._sum.total ?? 0),
     cobros: Number(pagosAgg._sum.monto ?? 0), // Solo pagos a pedidos del período
-    gastos: Number(gastosAgg._sum.monto ?? 0),
+    gastos: gastosAgg.toNumber(),
     facturasPendientes,
     facturasPendientesTotal: Number(facturasSaldoAgg._sum.saldo ?? 0),
   }
@@ -56,7 +57,7 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
     <div className="p-4 space-y-4">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Reportes</h1>
-        <p className="text-sm text-muted-foreground mt-1">Resumen de ventas, cobros y gastos</p>
+        <p className="text-sm text-muted-foreground mt-1">Resumen vigente de ventas, cobros y gastos</p>
       </div>
 
       <ReportesFilter start={start} end={end} />
@@ -78,7 +79,7 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
             </div>
             <div className="text-center">
               <div className="text-3xl font-bold text-red-600">{formatCOP(stats.gastos)}</div>
-              <div className="text-sm text-muted-foreground mt-1">Gastos</div>
+              <div className="text-sm text-muted-foreground mt-1">Gastos vigentes</div>
             </div>
           </div>
         </CardContent>
