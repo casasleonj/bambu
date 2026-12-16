@@ -7,10 +7,12 @@ type Db = Parameters<typeof resolverStockInicial>[0]
 function fakeDb(
   cierre: { stockFinAgua: number; stockFinHielo: number; stockFinBotellon?: number | null } | null,
   configs: Array<{ clave: string; valor: string }>,
+  ajustes: Array<{ datos: string }> = [],
 ): Db {
   return {
     // Cierre de hoy: la consulta sin fecha lo toma tal cual (no hay días intermedios sin cierre, #630 F2-C).
-    cierreDia: { findFirst: async () => (cierre ? { fecha: dateRangeForDay(todayInBogota()).gte, ...cierre } : null) },
+    cierreDia: { findFirst: async () => (cierre ? { id: 'cierre-qa', fecha: dateRangeForDay(todayInBogota()).gte, ...cierre } : null) },
+    historial: { findMany: async () => ajustes },
     config: { findMany: async () => configs },
   } as unknown as Db
 }
@@ -31,6 +33,29 @@ describe('resolverStockInicial (#545)', () => {
   it('con cierre previo manda su stock final y la Config se ignora', async () => {
     const db = fakeDb({ stockFinAgua: 254, stockFinHielo: 5 }, [{ clave: 'STOCK_INI_AGUA', valor: '281' }])
     expect(await resolverStockInicial(db)).toEqual({ stockIniAgua: 254, stockIniHielo: 5, stockIniBotellon: 0 })
+  })
+
+  it('un ajuste auditado conserva 122 al cierre y arrastra solo 120', async () => {
+    const cierre = { stockFinAgua: 122, stockFinHielo: 14, stockFinBotellon: 0 }
+    const datos = JSON.stringify({ aguaEnCierre: 122, aguaVendidaPoscierre: 2 })
+    const db = fakeDb(cierre, [], [{ datos }])
+    const antesDe = dateRangeForDay(todayInBogota()).lt
+    const esperado = { stockIniAgua: 120, stockIniHielo: 14, stockIniBotellon: 0 }
+    expect(await resolverStockInicial(db, antesDe)).toEqual(esperado)
+    expect(await resolverStockInicial(db, antesDe)).toEqual(esperado)
+    expect(cierre.stockFinAgua).toBe(122)
+  })
+
+  it('no consume el arrastre si el cierre no coincide con lo auditado', async () => {
+    const datos = JSON.stringify({ aguaEnCierre: 122, aguaVendidaPoscierre: 2 })
+    const db = fakeDb({ stockFinAgua: 254, stockFinHielo: 14 }, [], [{ datos }])
+    await expect(resolverStockInicial(db)).rejects.toThrow('CORRECCION_INVENTARIO_CIERRE_INVALIDA')
+  })
+
+  it('no aplica dos veces ajustes duplicados', async () => {
+    const datos = JSON.stringify({ aguaEnCierre: 122, aguaVendidaPoscierre: 2 })
+    const db = fakeDb({ stockFinAgua: 122, stockFinHielo: 14 }, [], [{ datos }, { datos }])
+    await expect(resolverStockInicial(db)).rejects.toThrow('CORRECCION_INVENTARIO_CIERRE_DUPLICADA')
   })
 
   it('botellones (#618): el cierre previo manda; sin su conteo se usa Config STOCK_INI_BOTELLON', async () => {
