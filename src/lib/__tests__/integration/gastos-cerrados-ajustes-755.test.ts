@@ -6,6 +6,7 @@ import { startOfDayInBogota } from '@/lib/date-helpers'
 import * as audit from '@/lib/audit'
 import { registrarCorreccionGasto, sumarGastosVigentes, leerEstadoCorreccionGasto } from '@/lib/gastos-correcciones'
 import { PrismaGastosRepository } from '@/modules/dashboard/infrastructure/operaciones.repository'
+import { construirReporteJefes, cierreGuardadoDesdeFila } from '@/lib/reporte-jefes'
 const actor = { id: '', role: 'ADMIN' }
 vi.mock('@/lib/auth-check', () => ({
   requireAuth: vi.fn(async () => ({ user: actor })),
@@ -44,9 +45,12 @@ describe('#755 ajustes de gastos cerrados · PostgreSQL sintético', () => {
 
   it('corrige el registro sin editar original, snapshot ni crear dinero para hoy', async () => {
     const g = await gasto(), c = await cerrado(g.id)
+    const reporteAntes = construirReporteJefes(cierreGuardadoDesdeFila(c, DIA))
     const res = await req(g.id, payload()); expect(res.status).toBe(201)
     expect(await db.gasto.findUniqueOrThrow({ where: { id: g.id } })).toEqual(g)
     expect(await db.cierreDia.findUniqueOrThrow({ where: { id: c.id } })).toEqual(c)
+    const cierreDespues = await db.cierreDia.findUniqueOrThrow({ where: { id: c.id } })
+    expect(construirReporteJefes(cierreGuardadoDesdeFila(cierreDespues, DIA))).toEqual(reporteAntes)
     expect((await total()).toFixed(2)).toBe('20000.00')
     expect(await db.gasto.count()).toBe(1)
     const h = await db.historial.findFirstOrThrow({ where: { entidad: 'CorreccionGasto' } })
