@@ -24,7 +24,7 @@ Original operativo verificable: importe positivo, sin anulación previa, no pers
 
 ## Lectores e invariantes
 
-`resumenGastosVigentes` suma el original más el delta de la última revisión de cada gasto. No suma todas las revisiones. `proyectarGasto` conserva el original identificable y expone revisión/estado vigentes. Los llamadores que combinan consultas usan RepeatableRead. El número de registros mantiene gastos originales, incluidos los anulados; no cuenta correcciones como gastos nuevos.
+`resumenGastosVigentes` suma el original más el delta de la última revisión de cada gasto. No suma todas las revisiones. `proyectarGasto` conserva el original identificable y expone revisión/estado vigentes. Los llamadores que combinan consultas usan RepeatableRead. El número de registros mantiene gastos originales, incluidos los anulados; no cuenta correcciones como gastos nuevos. Los filtros de cada consumidor se conservan: Gastos solicita origen OPERATIVO y excluye personal/Embarques; un indicador que incluya esos otros egresos puede tener otro total. La conciliación exige la misma fecha, origen y filtro; compartir proyección no equipara universos diferentes.
 
 GET Cierre cerrado añade hasta 50 novedades más recientes y su cantidad total; cada una enlaza con el historial paginado del original. Los totales guardados y el PDF original se conservan. El resto se consulta desde el historial del gasto. No es una conciliación física ni una certificación automática de diferencia explicada.
 
