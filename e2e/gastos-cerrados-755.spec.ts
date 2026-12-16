@@ -59,7 +59,16 @@ test.describe('Gastos cerrados · #755', () => {
     expect(lista.montoTotal).toBe(20000.57)
     expect(Number(lista.data.find((g: { id: string }) => g.id === f.gasto.id).monto)).toBe(20000.57)
     await goto(page, `/reportes?start=${f.dia}&end=${f.dia}`)
-    await expect(page.getByText(/^\$\s*20\.000,57$/).first()).toBeVisible()
+    const importeReporte = page.getByText(/^\$\s*20\.000,57$/).first()
+    await expect(importeReporte).toBeVisible()
+    await page.setViewportSize({ width: 320, height: 844 })
+    expect(await importeReporte.evaluate(el => {
+      const contenedor = el.parentElement?.getBoundingClientRect()
+      const rango = document.createRange()
+      rango.selectNodeContents(el)
+      const texto = rango.getBoundingClientRect()
+      return Boolean(contenedor && texto.left >= contenedor.left && texto.right <= contenedor.right)
+    })).toBe(true)
     await goto(page, '/cierre?fecha=' + f.dia)
     const novedades = page.getByTestId('cierre-ajustes-gastos')
     await expect(novedades).toBeVisible()
@@ -115,5 +124,44 @@ test.describe('Gastos cerrados · #755', () => {
     await expect(panel.getByText('Corrección sintética para consultar', { exact: false })).toBeVisible()
     expect((await apiPost(page, `/api/gastos/${f.gasto.id}/ajustes`, {})).status()).toBe(403)
     expect(await db.correccionGasto.count({ where: { gastoId: f.gasto.id } })).toBe(1)
+  })
+
+  test('medio → anulación del duplicado → corregir la anulación, sin tocar el original', async ({ page }) => {
+    const f = await preparar()
+    await loginAs(page, 'admin')
+    await goto(page, '/gastos?openGasto=' + f.gasto.id)
+    const pasos = [
+      { tipo: 'MEDIO', monto: 30000, medio: 'NEQUI', anulado: false },
+      { tipo: 'ANULAR', monto: 0, medio: 'NEQUI', anulado: true },
+      { tipo: 'IMPORTE', monto: 25000.55, medio: 'NEQUI', anulado: false },
+    ] as const
+    for (const [indice, paso] of pasos.entries()) {
+      const panel = page.getByTestId('gasto-ajustes')
+      await panel.getByRole('button', { name: 'Registrar ajuste', exact: true }).click()
+      await panel.getByLabel('¿Qué necesitas corregir?').selectOption(paso.tipo)
+      if (paso.tipo === 'MEDIO') await panel.getByLabel('Medio realmente usado ese día').selectOption(paso.medio)
+      if (paso.tipo === 'IMPORTE') await panel.getByLabel('Importe realmente desembolsado ese día').fill(String(paso.monto))
+      await panel.getByLabel('Referencia del comprobante o registro válido').fill(`Evidencia sintética de revisión ${indice + 1}`)
+      await panel.getByLabel('Motivo de la corrección').fill('Corrección respaldada para probar el ciclo completo del registro.')
+      await panel.getByRole('checkbox').check()
+      await panel.getByRole('button', { name: 'Revisar ajuste', exact: true }).click()
+      const [respuesta] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/ajustes') && r.request().method() === 'POST'),
+        panel.getByRole('button', { name: 'Registrar ajuste', exact: true }).click(),
+      ])
+      expect(respuesta.status()).toBe(201)
+      await expect(panel.getByRole('button', { name: 'Registrar ajuste', exact: true })).toBeVisible()
+      await page.reload()
+      await expect(page.getByTestId('gasto-ajustes').getByRole('heading', { name: 'Registro vigente' })).toBeVisible()
+      const consulta = await (await apiGet(page, `/api/gastos/${f.gasto.id}/ajustes`)).json()
+      expect(Number(consulta.vigente.monto)).toBe(paso.monto)
+      expect(consulta.vigente.metodoPago).toBe(paso.medio)
+      expect(consulta.vigente.anuladoPorAjuste).toBe(paso.anulado)
+      expect(consulta.total).toBe(indice + 1)
+      const lista = await (await apiGet(page, `/api/gastos?fecha=${f.dia}&origen=OPERATIVO`)).json()
+      expect(lista.montoTotal).toBe(paso.monto)
+    }
+    expect(await db.gasto.findUnique({ where: { id: f.gasto.id } })).toEqual(f.gasto)
+    expect(await db.cierreDia.findUnique({ where: { id: f.cierre.id } })).toEqual(f.cierre)
   })
 })

@@ -77,8 +77,8 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
               <div className="text-3xl font-bold text-green-600">{formatCOP(stats.cobros)}</div>
               <div className="text-sm text-muted-foreground mt-1">Cobros</div>
             </div>
-            <div className="text-center">
-              <div className="text-3xl font-bold text-red-600">{formatCOP(stats.gastos)}</div>
+            <div className="text-center" style={{ containerType: 'inline-size' }}>
+              <div className="whitespace-nowrap font-bold tabular-nums text-red-600" style={{ fontSize: formatCOP(stats.gastos).length > 12 ? 'clamp(10px, 9cqw, 30px)' : 'clamp(10px, 12cqw, 30px)' }}>{formatCOP(stats.gastos)}</div>
               <div className="text-sm text-muted-foreground mt-1">Gastos vigentes</div>
             </div>
           </div>
