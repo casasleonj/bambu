@@ -62,7 +62,9 @@ test.describe('Gastos cerrados · #755', () => {
     const importeReporte = page.getByText(/^\$\s*20\.000,57$/).first()
     await expect(importeReporte).toBeVisible()
     await page.setViewportSize({ width: 320, height: 844 })
-    expect(await importeReporte.evaluate(el => {
+    // MainContent anima su margen durante 300 ms al cruzar el breakpoint.
+    // Esperar el resultado observable, sin medir un fotograma intermedio.
+    await expect.poll(() => importeReporte.evaluate(el => {
       const contenedor = el.parentElement?.getBoundingClientRect()
       const rango = document.createRange()
       rango.selectNodeContents(el)
