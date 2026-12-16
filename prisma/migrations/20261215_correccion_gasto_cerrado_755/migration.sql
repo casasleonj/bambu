@@ -32,6 +32,15 @@ DO $$ BEGIN
 END $$;
 -- Solo el servidor de aplicación: no exponer evidencia personal por PostgREST.
 ALTER TABLE "CorreccionGasto" ENABLE ROW LEVEL SECURITY;
+-- Revoca los privilegios por defecto del schema público; RLS no aplica a TRUNCATE.
+REVOKE ALL PRIVILEGES ON TABLE "CorreccionGasto" FROM PUBLIC;
+DO $revoca_roles$
+DECLARE rol text;
+BEGIN
+ FOR rol IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated') LOOP
+   EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE "CorreccionGasto" FROM %I', rol);
+ END LOOP;
+END $revoca_roles$;
 CREATE OR REPLACE FUNCTION "correccion_gasto_inmutable_755"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'Las correcciones de gastos son inmutables; registre una nueva revisión'; END;
 $$;
