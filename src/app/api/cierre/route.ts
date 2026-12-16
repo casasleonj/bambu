@@ -1,3 +1,4 @@
+import { leerNovedadesGastosCierre } from '@/lib/gastos-correcciones'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -156,6 +157,10 @@ export async function GET(request: NextRequest) {
         }
       }
 
+      const lectorAjustes = authResult.user.id && ['ADMIN', 'CONTADOR'].includes(authResult.user.role ?? '')
+        ? await prisma.user.findUnique({ where: { id: authResult.user.id }, select: { rol: true, activo: true } }) : null
+      const correccionesGastos = lectorAjustes?.activo && ['ADMIN', 'CONTADOR'].includes(lectorAjustes.rol)
+        ? await leerNovedadesGastosCierre(prisma, startOfDay, endOfDay, cierreExistente.horaCierre ?? cierreExistente.createdAt) : undefined
       // Lectura adicional identificada: nunca reemplaza columnas ni JSON del cierre consolidado.
       const pagosComisionActuales = await leerPagosComisionCaja(prisma, startOfDay, endOfDay)
       const comisionGuardada = Number(cierreExistente.comisiones)
@@ -184,6 +189,7 @@ export async function GET(request: NextRequest) {
           fecha: fechaStr,
           postCierre,
           conciliacionComisiones,
+          correccionesGastos,
           horaCierre: cierreExistente.horaCierre?.toISOString() ?? null,
           netoCaja: Number(cierreExistente.netoCaja || 0),
           // #1183: el Reporte Jefes sale del mismo corte guardado que el PDF (misma función, sin recalcular).

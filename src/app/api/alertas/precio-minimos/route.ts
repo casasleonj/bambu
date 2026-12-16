@@ -15,20 +15,10 @@
  */
 
 import { NextRequest } from 'next/server'
-import { revalidateTag, unstable_cache } from 'next/cache'
 import { requireAuth } from '@/lib/auth-check'
 import { apiSuccess, apiError } from '@/lib/api-response'
-import { getPrecioMinimos } from '@/lib/pricing'
+import { cachedGetPrecioMinimos } from '@/lib/precio-minimos-cache'
 import { logger } from '@/lib/logger'
-
-const CACHE_TAG = 'alertas-precio-minimos'
-const CACHE_TTL = 60
-
-const cachedGetPrecioMinimos = unstable_cache(
-  async () => getPrecioMinimos(),
-  ['alertas-precio-minimos-get'],
-  { revalidate: CACHE_TTL, tags: [CACHE_TAG] },
-)
 
 export async function GET(_request: NextRequest) {
   const authResult = await requireAuth()
@@ -41,12 +31,4 @@ export async function GET(_request: NextRequest) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error fetching precio-minimos:')
     return apiError('Error cargando precio-minimos', 500)
   }
-}
-
-/**
- * Invalidate cache despues de que el admin actualice precioMinimo
- * via PATCH /api/precios. Llamar desde ese endpoint.
- */
-export function revalidatePrecioMinimosCache(): void {
-  revalidateTag(CACHE_TAG, 'max')
 }
