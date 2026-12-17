@@ -66,7 +66,7 @@ CREATE TRIGGER trg_fiado_reasignacion_inmutable_865
 -- pero la API pública y los roles de lectura no pueden escribir.
 ALTER TABLE public."FiadoReasignacion" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public."FiadoReasignacion" FROM PUBLIC;
-DO $ BEGIN
+DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
     REVOKE ALL ON TABLE public."FiadoReasignacion" FROM anon;
   END IF;
@@ -89,5 +89,5 @@ DO $ BEGIN
     DROP POLICY IF EXISTS reasignacion_865_lectura ON public."FiadoReasignacion";
     CREATE POLICY reasignacion_865_lectura ON public."FiadoReasignacion" FOR SELECT TO app_read USING (true);
   END IF;
-END $;
+END $$;
 COMMIT;
