@@ -1,7 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, act } from '@testing-library/react'
+import { render as renderTesting, act } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { SessionProvider } from 'next-auth/react'
 import { RealtimeProvider, useRealtime } from '@/components/realtime-provider'
 import { ConnectivityIndicator } from '@/components/connectivity-indicator'
+
+function render(ui: ReactNode) {
+  return renderTesting(
+    <SessionProvider session={{ user: { id: 'sintetico759-admin', role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' }} refetchOnWindowFocus={false}>
+      {ui}
+    </SessionProvider>,
+  )
+}
 
 const instances: MockEventSource[] = []
 
