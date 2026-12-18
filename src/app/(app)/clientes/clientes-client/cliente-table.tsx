@@ -32,6 +32,7 @@ interface ClienteTableProps {
   onPageChange: (page: number) => void
   fetchError: string | null
   onRetry: () => void
+  onReviewPending?: (cliente: Cliente) => void
   onCreateClick: () => void
   onViewCliente: (id: string) => void
   onPrefetchCliente?: (id: string) => void
@@ -65,6 +66,7 @@ export const ClienteTable = React.memo(function ClienteTable({
   fetchError,
   onRetry,
   onCreateClick,
+  onReviewPending,
   onViewCliente,
   onPrefetchCliente,
   onViewNegocio,
@@ -555,12 +557,13 @@ export const ClienteTable = React.memo(function ClienteTable({
                     </div>
                     <div className="md:col-span-9 flex items-center">
                       <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-                        <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
+                        {!cliente._syncError && <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
                           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                        </svg>
-                        Sin conexión — guardado en el celular, se creará al recuperar la señal
+                        </svg>}
+                        {cliente._syncError ? 'Requiere revisión — no se creó la ficha' : 'Sin conexión — pendiente de confirmación del servidor'}
                       </span>
+                      {cliente._syncError && <button type="button" className="ml-2 text-sm font-semibold underline text-amber-900" onClick={() => onReviewPending?.(cliente)}>Revisar borrador</button>}
                     </div>
                   </div>
                 )

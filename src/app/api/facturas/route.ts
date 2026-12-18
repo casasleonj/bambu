@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -30,6 +31,8 @@ export async function GET(request: NextRequest) {
   const pagination = getPaginationParams(searchParams)
 
   try {
+    const clienteSolicitado = searchParams.get('clienteId')
+    if (clienteSolicitado) searchParams.set('clienteId', await clienteIdDeLectura(prisma, clienteSolicitado))
     const filtros = parseFacturasFiltros(searchParams)
     const { sort, dir } = parseFacturasOrden(searchParams)
     const baseWhere = buildFacturasBaseWhere(filtros)

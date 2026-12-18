@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -22,7 +23,7 @@ function getDesdeDate(meses: string | null): Date | undefined {
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const { id } = await params
+  const { id: solicitado } = await params
   // #696: el saldo a favor del cliente lo ven los mismos roles que su endpoint propio.
   const veSaldoFavor = !(await requireRole([ROLES.ADMIN, ROLES.ASISTENTE, ROLES.CONTADOR], authResult) instanceof Response)
 
@@ -34,6 +35,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const fechaFilter = desde ? { gte: desde } : undefined
 
   try {
+    const id = await clienteIdDeLectura(prisma, solicitado)
+    const originales = await prisma.clienteUnificacion.findMany({ where: { destinoId: id }, select: { origenId: true } })
+    const idsHistoricos = [id, ...originales.map(a => a.origenId)]
     const [pedidos, facturas, casos, notasCredito, auditoria, embarques, correcciones] = await Promise.all([
       prisma.pedido.findMany({
         where: { clienteId: id, ...(fechaFilter ? { fecha: fechaFilter } : {}) },
@@ -78,7 +82,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         include: { pedido: { select: { numero: true } }, factura: { select: { numero: true } } },
       }),
       prisma.historial.findMany({
-        where: { entidad: 'Cliente', registroId: id, ...(fechaFilter ? { fecha: fechaFilter } : {}) },
+        where: { entidad: 'Cliente', registroId: { in: idsHistoricos }, ...(fechaFilter ? { fecha: fechaFilter } : {}) },
         orderBy: { fecha: 'desc' },
         take: 200,
       }),

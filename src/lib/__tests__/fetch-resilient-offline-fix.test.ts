@@ -10,9 +10,11 @@ const mockRequestQueueAdd = vi.fn().mockResolvedValue(undefined)
 const mockRequestQueueCount = vi.fn().mockResolvedValue(0)
 vi.mock('@/lib/db/offline', () => ({
   offlineDb: {
+    transaction: async (...args: unknown[]) => (args[args.length - 1] as () => Promise<void>)(),
     requestQueue: {
       add: (...args: unknown[]) => mockRequestQueueAdd(...args),
       count: () => mockRequestQueueCount(),
+      where: () => ({ equals: () => ({ first: async () => undefined }) }),
     },
   },
 }))

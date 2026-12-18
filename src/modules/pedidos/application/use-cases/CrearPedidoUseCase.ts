@@ -1,3 +1,4 @@
+import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * CrearPedidoUseCase.
  *
@@ -126,9 +127,8 @@ export class CrearPedidoUseCase {
 
       if (input.clienteNuevo) {
         const existente = await this.clienteRepo.findByTelefono(input.clienteNuevo.telefono, tx)
-        if (existente) {
-          clienteId = existente.id
-        } else {
+        if (existente) throw new TelefonoClienteOcupadoError()
+        {
           const nuevo = await this.clienteRepo.create({
             nombre: input.clienteNuevo.nombre,
             apellido: input.clienteNuevo.apellido,
@@ -565,14 +565,11 @@ export class CrearPedidoUseCase {
   ): Promise<{ lat: number; lng: number } | null> {
     if (input.canal !== 'DOMICILIO') return null
 
-    // id efectivo del cliente: el explícito, o el dedup por teléfono si es
-    // un cliente nuevo (mismo dedup que hace `execute` dentro del lock).
+    // Solo una ficha seleccionada explícitamente aporta una ubicación.
+    // Un teléfono coincidente no autoriza reutilizar la dirección ajena.
     let clienteIdEfectivo: string | undefined
     if (input.clienteId && !isConsumidorFinalCanonical(input.clienteId)) {
       clienteIdEfectivo = input.clienteId
-    } else if (input.clienteNuevo) {
-      const dedupe = await this.clienteRepo.findByTelefono(input.clienteNuevo.telefono)
-      clienteIdEfectivo = dedupe?.id
     }
 
     const [clientePre, negocioPre] = await Promise.all([

@@ -49,6 +49,20 @@ describe('ClienteForm — placeholder límite fiados', () => {
     vi.unstubAllGlobals()
   })
 
+  it('#759: el teléfono ocupado es inválido para guardar y enlaza su explicación accesible, sin acusar formato incorrecto', async () => {
+    render(<ClienteForm {...baseProps} inline
+      formData={{ ...baseProps.formData, nombre: 'Cliente sintético', telefono: '573007596001' }}
+      formError="Ese teléfono ya está registrado. Corrígelo o consulta la ficha existente."
+      telefonoOcupado={{ existente: { id: 'existente-sintetico', nombre: 'Ficha sintética', activo: true } }} />)
+    const telefono = screen.getByRole('textbox', { name: /Teléfono/ })
+    fireEvent.blur(telefono)
+    expect(telefono).toHaveAttribute('aria-invalid', 'true')
+    expect(telefono).toHaveAttribute('aria-describedby', screen.getByRole('alert').id)
+    expect(screen.queryByText('Teléfono inválido')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Consultar ficha de Ficha sintética/ })).toHaveAttribute('href', '/clientes?openCliente=existente-sintetico')
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+  })
+
   it('muestra el placeholder con el límite global cuando se proporciona', async () => {
     render(<ClienteForm {...baseProps} inline limiteGlobalFiados={5} />)
     await waitFor(() => {
