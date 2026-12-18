@@ -233,6 +233,8 @@ enum ImportDecision {
 
 model User {
   correccionesGastos CorreccionGasto[] @relation("CorreccionGastoAutor")
+  fiadoReasignacionesActor FiadoReasignacion[] @relation("FiadoReasignacionActor")
+  fiadoReasignacionesAutor FiadoReasignacion[] @relation("FiadoReasignacionAutor")
   fiadosTrasladoActor              FiadoTraslado[] @relation("FiadoTrasladoActor")
   fiadosTrasladoAutor              FiadoTraslado[] @relation("FiadoTrasladoAutor")
   id                               String          @id @default(cuid())
@@ -3022,6 +3024,8 @@ model CasoEvento {
 // ====================
 
 model DeudaTrabajador {
+  fiadoReasignacionesSalida FiadoReasignacion[] @relation("FiadoReasignacionOrigen")
+  fiadoReasignacionEntrada FiadoReasignacion? @relation("FiadoReasignacionDestino")
   fiadoTraslado FiadoTraslado?
   id            String         @id @default(cuid())
   createdById   String?
@@ -3682,6 +3686,7 @@ model NegocioHorario {
 }
 
 model FiadoTraslado {
+  reasignaciones FiadoReasignacion[]
   id           String             @id @default(cuid())
   pedidoId     String             @unique
   pedido       Pedido             @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
@@ -3734,4 +3739,33 @@ model EntregaEncargadoItem {
   monto     Decimal          @db.Decimal(10, 2)
 
   @@index([entregaId])
+}
+
+
+// #865: una salida de saldo pendiente, no un abono. Cada destino es un nuevo
+// tramo de la misma obligación; las FK compuestas y guardas viven en la migración.
+model FiadoReasignacion {
+  id             String          @id @default(cuid())
+  trasladoId     String
+  traslado       FiadoTraslado   @relation(fields: [trasladoId], references: [id], onDelete: Restrict)
+  pedidoId       String
+  origenId       String
+  origen         DeudaTrabajador @relation("FiadoReasignacionOrigen", fields: [origenId], references: [id], onDelete: Restrict)
+  destinoId      String          @unique
+  destino        DeudaTrabajador @relation("FiadoReasignacionDestino", fields: [destinoId], references: [id], onDelete: Restrict)
+  origenWorkerId String
+  destinoWorkerId String
+  actorId        String
+  actor          User            @relation("FiadoReasignacionActor", fields: [actorId], references: [id], onDelete: Restrict)
+  authorizerId   String
+  autorizador    User            @relation("FiadoReasignacionAutor", fields: [authorizerId], references: [id], onDelete: Restrict)
+  autorizacionRef String
+  motivo         String
+  requestKey     String          @unique
+  fingerprint    String
+  monto          Decimal         @db.Decimal(10, 2)
+  createdAt      DateTime        @default(now()) @db.Timestamptz()
+
+  @@index([trasladoId])
+  @@index([origenId])
 }

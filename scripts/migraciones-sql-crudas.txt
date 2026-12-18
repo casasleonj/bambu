@@ -80,3 +80,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #755: historial de gastos cerrados inmutable, restricciones y RLS.
 20261215_correccion_gasto_cerrado_755
+
+# #865: reasignaciones por tramos, aditiva e inactiva.
+20261216_fiado_reasignacion_865_additive
