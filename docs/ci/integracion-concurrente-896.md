@@ -202,3 +202,8 @@ Distinguir validar un mismo árbol de ejecutar otra certificación sobre otro SH
 - [Selector sombra #896](./selector-impacto-sombra.md)
 
 **Estado final de este documento:** DIAGNÓSTICO + PROPUESTA. No se ha cambiado la semántica del producto ni los gates.
+
+**C2 (piloto, no cambio de política):** la rama de ensayo del
+[build compartido](./piloto-build-compartido-896.md) añade una opción manual,
+desactivada por defecto y separada de despliegues. No es una medición A/B ni
+prueba todavía de que el flujo productivo pueda cambiar.

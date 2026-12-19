@@ -134,3 +134,11 @@ restricción de push/promoción es una acción de administración separada;
 - **Excepciones conservadoras:** cambios en tests, CI, infraestructura, Prisma, dependencias, renames/symlinks/modos, diff incierto o rutas fuera del allowlist corren full **también en borrador**. En esos casos salir de borrador puede repetir full (siguiente optimización requeriría reutilización verificable del candidato exacto, todavía no implementada).
 - **Rollout:** el workflow propone `BAMBU_CI_896_DRAFT_PILOT` activo por defecto; valor exacto `false` deshabilita el diferimiento como interruptor de emergencia, pero deja el evento de certificación (podría repetir CI completo). No activar ni mergear esta versión hasta protección, pruebas adversariales y QA de Actions con PR draft→ready, sincronizaciones y `main` actualizado. `CI impact shadow` no repite cálculo por transición sin cambios.
 - **Control de aceptación:** confirmar CI gate requerido en GitHub, run de borrador con E2E deliberadamente saltados y gate NO verde, run tras `ready_for_review` con E2E exigibles en verde, y que un nuevo commit invalida la certificación anterior. Registrar mediciones reales de ahorro. No equiparar pruebas de política locales con pruebas reales del pipeline. No modificar flags ni pruebas del producto.
+
+## Piloto manual de build compartido (#896)
+
+`reuse_e2e_build` está apagado por defecto y solo afecta a una corrida
+manual de CI. No cambia los checks requeridos de PR, el gate de release ni
+el flujo de producción. Cuando se activa, el gate de esa corrida exige
+también el build compartido, los ocho shards y el Hub V2 independiente.
+Ver [alcance, guardas, verificación A/B y rollback](./piloto-build-compartido-896.md).
