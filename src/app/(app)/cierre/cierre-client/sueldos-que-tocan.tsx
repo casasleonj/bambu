@@ -108,8 +108,10 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
         if (res.status === 409 && (cuerpo?.error?.code === 'SUELDO_NO_PENDIENTE' || /ya está pagada|ya estaba/i.test(mensaje))) {
           // #1264: «ya pagada» no prueba que este intento escribió la nota; se refresca y se muestra el registro
           // real en Nómina. El modal queda abierto con el aviso (la nota visible no es prueba de lo guardado).
+          // El mensaje del servidor se sigue avisando con toast (contrato existente de la pantalla).
           setIncierto(true)
           setError('Esta nómina ya estaba registrada como pagada. Se actualizó la pantalla con el registro guardado; revisa allí la observación que quedó. No se registró otro pago.')
+          toast.error(mensaje)
           onPagado()
           return
         }
