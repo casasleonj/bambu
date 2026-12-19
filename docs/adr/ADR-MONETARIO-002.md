@@ -1,7 +1,5 @@
 # ADR-MONETARIO-002 — Corrección de precio, reducción comercial y saldo a favor en el cierre (addendum a ADR-MONETARIO-001)
 
-> **Vigencia de entrega:** las menciones de DDL productivo «antes del merge» describen el orden de liberación de este cambio, no un requisito para PR hacia `dev`. En `dev` solo se valida SQL real con esquema previo y datos sintéticos. En un lote autorizado `dev → main` rige la [guía de migraciones vigente](../deploy-migraciones.md); cualquier expansión anticipada exige autorización explícita separada y verificación de compatibilidad. Esta nota no autoriza ejecutar DDL ni cambia el contrato de negocio.
-
 - Estado: **IMPLEMENTADO** (revisado 2026-11-08, #711). §1 (corrección de precio) → `ADR-CIERRE-004`; §2 (reducción comercial, #451) → `ADR-REDUCCION-COMERCIAL-001` (permiso específico por usuario en vez de «solo ADMIN», y nota de crédito sí); «pagó de más» → el excedente se acredita a `Cliente.saldoFavor`, ver `ADR-SALDO-FAVOR-EXCEDENTE-001` (#533). La primera versión de §1 y §2 rechazaba ese caso; ya no. Pendiente de decisión del PO: nota de crédito en la corrección de precio a la baja (#713).
 - Fecha: 2026-10-24
 - Fuente: #326, #445, #451; decisiones del PO del 2026-10-23 (precio con recálculo; crédito con excepción autorizada; venta al paso con pago completo) y del 2026-10-24 (ver «Decisiones del PO»)

@@ -121,7 +121,7 @@ Reglas operativas, para agentes y para quien revise su trabajo:
 ### 8. MERGE A `dev` (no publica)
 - Exigir aprobación de integración, CI del candidato vigente, revisión y QA aplicables. Para ramas cortas se permite squash; no confundir autorización de integración con autorización de despliegue.
 - Si cambia Prisma: aplicar el **SQL candidato** sobre el esquema anterior y datos sintéticos en una base aislada. Probar conservación de datos, nuevas operaciones y reintento según el contrato. `db push` del candidato antes del SQL invalida esta verificación.
-- Ningún PR hacia `dev` aplica migraciones ni requiere credenciales de producción.
+- Ningún PR hacia `dev` aplica migraciones ni requiere credenciales de producción ([flujo de integración #1266](https://github.com/casasleonj/bambu/pull/1266)). No reinterpretar por ello ningún requisito específico de migración productiva de un ADR o plan aprobado: conservar su secuencia, compatibilidad y autorización aparte. Si una mención anterior a «merge» no identifica la rama o las reglas discrepan, resolver el alcance con evidencia y el PO antes de liberar; nunca convertir una nota editorial en permiso de DDL.
 
 ### 9. POST-MERGE EN `dev`
 - Verificar el SHA integrado desde un worktree dedicado, sin cambiar de rama en un checkout compartido. Registrar HEAD/base y árbol del candidato efectivamente probado por CI/QA, además del SHA y árbol integrados en `dev` (`git rev-parse "<SHA>^{tree}"`). Si CI probó el merge sintético, su árbol es el que se compara, no el HEAD de trabajo. Si los árboles difieren o falta el árbol probado, no heredar el verde: revalidar el SHA integrado, documentar la diferencia y verificar que preserva el alcance aprobado antes de cerrar o liberar.

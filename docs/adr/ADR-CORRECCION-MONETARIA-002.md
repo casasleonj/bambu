@@ -1,7 +1,5 @@
 # ADR-CORRECCION-MONETARIA-002 — Corregir un `Pago` que no tiene `Abono` (incremento de ADR-CORRECCION-MONETARIA-001)
 
-> **Vigencia de entrega:** las menciones de DDL productivo «antes del merge» describen el orden de liberación de este cambio, no un requisito para PR hacia `dev`. En `dev` solo se valida SQL real con esquema previo y datos sintéticos. En un lote autorizado `dev → main` rige la [guía de migraciones vigente](../deploy-migraciones.md); cualquier expansión anticipada exige autorización explícita separada y verificación de compatibilidad. Esta nota no autoriza ejecutar DDL ni cambia el contrato de negocio.
-
 - Estado: **ACEPTADO por el PO el 17-nov-2026** (respuesta «Ok» a «¿apruebas la maqueta y el ADR para empezar el paso 1?»). **No autoriza migración en producción**: la fase 2b sigue pendiente de autorización expresa.
 - Fecha: 2026-11-17
 - Origen: issue #796 (auditoría `docs/agentes/investigacion/2026-11-17-796-auditoria-pago-abono-als.md`, hallazgos F1–F8).
