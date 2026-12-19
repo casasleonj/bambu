@@ -69,10 +69,12 @@ export function PagosPersonal({ data, fecha, puedePagar, puedePagarSueldos, diaC
         puedeCorregir={puedeCorregirFecha} onCorregido={onPagado} />
 
       {r.repartidores.length > 0 && (
-        <ComisionesRepartidores fecha={fecha} repartidores={r.repartidores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false} />
+        <ComisionesRepartidores fecha={fecha} repartidores={r.repartidores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false}
+          observaciones={data?.observacionesComision ?? []} />
       )}
       {r.selladores.length > 0 && (
-        <ComisionesRepartidores tipo="sellador" fecha={fecha} repartidores={r.selladores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false} />
+        <ComisionesRepartidores tipo="sellador" fecha={fecha} repartidores={r.selladores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false}
+          observaciones={data?.observacionesComision ?? []} />
       )}
       {r.sueldos.length > 0 && (
         <SueldosQueTocan sueldos={r.sueldos} puedePagar={puedePagarSueldos} diaCerrado={diaCerrado} onPagado={onPagado} />

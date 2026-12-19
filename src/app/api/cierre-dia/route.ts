@@ -26,6 +26,17 @@ export async function GET(request: NextRequest) {
       where,
       orderBy: { fecha: 'desc' },
       take: 30,
+      // #1264: esta ruta solo requiere sesión; nunca devuelve la observación del cierre ni el JSON `reporte`.
+      select: {
+        id: true, fecha: true, numPedidos: true, totalVentas: true, totalVentaRapida: true, totalPedido: true,
+        totalVentaLibre: true, fiadoVentaRapida: true, fiadoPedido: true, fiadoVentaLibre: true,
+        aguaVendida: true, hieloVendido: true, botellonVendido: true, bolsaAguaVendida: true, bolsaHieloVendida: true,
+        cobrado: true, fiado: true, efectivo: true, nequi: true, daviplata: true, transferencia: true, bono: true,
+        baseDia: true, comisiones: true, salarios: true, gastos: true,
+        stockIniAgua: true, prodAgua: true, stockFinAgua: true, stockIniHielo: true, prodHielo: true, stockFinHielo: true,
+        stockIniBotellon: true, prodBotellon: true, stockFinBotellon: true,
+        netoCaja: true, necesitaValidacion: true, cerradoPor: true, horaCierre: true, createdAt: true,
+      },
     })
 
     return apiSuccess({ cierres })

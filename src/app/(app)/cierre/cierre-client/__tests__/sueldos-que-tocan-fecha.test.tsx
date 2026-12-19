@@ -130,13 +130,17 @@ describe('SueldosQueTocan — fecha efectiva obligatoria', () => {
     resolver(ok())
     await waitFor(() => expect(onPagado).toHaveBeenCalled())
   })
-  it('si no hay respuesta no afirma que el pago fracasó', async () => {
+  it('si no hay respuesta no afirma que el pago fracasó y conserva el texto', async () => {
     servidor(async () => { throw new Error('offline') })
     montar()
     await abrir()
     fecha('2026-11-04')
+    fireEvent.change(screen.getByTestId(`sueldo-observacion-${ID}`), { target: { value: '  Nota sin respuesta  ' } })
     fireEvent.click(confirmar())
-    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo comprobar el resultado del pago')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No sabemos si el pago se registró')
+    // #1264: el modal sigue abierto, el texto tecleado se conserva y la observación queda en solo lectura.
+    expect(screen.getByTestId(`sueldo-observacion-${ID}`)).toHaveValue('  Nota sin respuesta  ')
+    expect(screen.getByTestId(`sueldo-observacion-${ID}`)).toBeDisabled()
   })
   it('sin permiso o con día cerrado no ofrece Pagar', () => {
     const { unmount } = render(<SueldosQueTocan sueldos={[trabajador]} puedePagar={false} diaCerrado={false} onPagado={vi.fn()} />)

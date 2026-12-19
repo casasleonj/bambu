@@ -45,6 +45,9 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
   const [medios, setMedios] = useState<Record<string, Medio>>({})
   const [revision, setRevision] = useState<{ sueldo: Sueldo; medio: Medio } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // #1264: en sueldo no hay clave de reintento: tras un envío incierto, la observación queda en solo lectura
+  // y el reintento puede responder «ya pagada»; se refresca y se muestra el registro real.
+  const [incierto, setIncierto] = useState(false)
   const [previa, setPrevia] = useState<Previa>({ estado: 'cargando', datos: null })
   const enCurso = useRef(false)
   const pedido = useRef(0)
@@ -69,7 +72,7 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
     }
   }, [])
 
-  const confirmar = async (fechaPago: string, motivoFecha: string) => {
+  const confirmar = async (fechaPago: string, motivoFecha: string, observacion: string) => {
     if (!revision || enCurso.current || !puedePagar || diaCerrado) return
     const vista = previa.estado === 'ok' ? previa.datos?.redondeo : undefined
     if (!vista) return
@@ -86,6 +89,7 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
           metodo: medio === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medio,
           fueraDeCaja: medio === 'FUERA_DE_CAJA',
           fechaPago, ...(motivoFecha ? { motivoFecha } : {}),
+          ...(observacion.trim() ? { observacion: observacion.trim() } : {}),
           saldoEsperado: vista.saldoAnterior, entregadoEsperado: vista.entregado,
         }),
       })
@@ -95,11 +99,20 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
         const leyenda = typeof cuerpo?.saldoRedondeo === 'number' ? leyendaSaldoQueda(cuerpo.saldoRedondeo) : null
         const como = medio === 'EFECTIVO' ? `en efectivo. Resta de la caja del ${fechaLegible(fechaPago)}` : medio === 'FUERA_DE_CAJA' ? 'en efectivo por fuera de la caja' : `por ${ETIQUETAS[medio]}`
         toast.success(`Sueldo pagado a ${s.nombre}: ${formatCurrency(entregado)} ${como}.${leyenda ? ` ${leyenda}.` : ''}`)
+        setIncierto(false)
         setRevision(null)
         onPagado()
       } else {
         const cuerpo = await res.json().catch(() => null) as { error?: { message?: string; code?: string; impacto?: { entregado?: number } } } | null
         const mensaje = cuerpo?.error?.message ?? 'No se pudo pagar el sueldo'
+        if (res.status === 409 && (cuerpo?.error?.code === 'SUELDO_NO_PENDIENTE' || /ya está pagada|ya estaba/i.test(mensaje))) {
+          // #1264: «ya pagada» no prueba que este intento escribió la nota; se refresca y se muestra el registro
+          // real en Nómina. El modal queda abierto con el aviso (la nota visible no es prueba de lo guardado).
+          setIncierto(true)
+          setError('Esta nómina ya estaba registrada como pagada. Se actualizó la pantalla con el registro guardado; revisa allí la observación que quedó. No se registró otro pago.')
+          onPagado()
+          return
+        }
         if (res.status === 409 && cuerpo?.error?.code === 'SALDO_REDONDEO_CAMBIO') {
           const nuevo = cuerpo.error.impacto?.entregado
           setError(`Lo que se entrega a ${s.nombre} cambió mientras mirabas la pantalla (saldo de redondeo o descuentos de la nómina). No se pagó nada.${typeof nuevo === 'number' ? ` Ahora se entregan ${formatCurrency(nuevo)}.` : ''} Revisa las cifras nuevas.`)
@@ -107,12 +120,20 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
           return
         }
         if (res.status === 400 || res.status === 422) { setError(mensaje); return }
+        if (res.status >= 500) {
+          // #1264: se conserva el modal y el texto; la nota pasa a solo lectura.
+          setIncierto(true)
+          setError('No sabemos si el pago se registró. Reintenta desde aquí; si ya estaba pagado, te mostraremos el registro guardado tal como quedó.')
+          return
+        }
         toast.error(mensaje)
         setRevision(null)
         onPagado()
       }
     } catch {
-      setError('No se pudo comprobar el resultado del pago. Consulta Nómina antes de volver a registrarlo.')
+      // #1264: sin respuesta, no se sabe si se guardó: se conserva el texto y la nota queda en solo lectura.
+      setIncierto(true)
+      setError('No sabemos si el pago se registró. Reintenta desde aquí; si ya estaba pagado, te mostraremos el registro guardado tal como quedó.')
     } finally {
       enCurso.current = false
       setPagando(false)
@@ -154,7 +175,7 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
               >
                 {(Object.keys(ETIQUETAS) as Medio[]).map((m) => <option key={m} value={m}>{ETIQUETAS[m]}</option>)}
               </select>
-              <Button size="sm" className="bg-green-600 hover:bg-green-700" disabled={pagando} onClick={() => { setError(null); setRevision({ sueldo: s, medio: medioDe(s) }); void cargarPrevia(s, medioDe(s)) }} data-testid={`pagar-sueldo-${s.trabajadorId}`}>
+              <Button size="sm" className="bg-green-600 hover:bg-green-700" disabled={pagando} onClick={() => { setError(null); setIncierto(false); setRevision({ sueldo: s, medio: medioDe(s) }); void cargarPrevia(s, medioDe(s)) }} data-testid={`pagar-sueldo-${s.trabajadorId}`}>
                 {pagando && revision?.sueldo === s ? 'Pagando…' : `Pagar ${formatCurrency(entregaDeFila(s, medioDe(s)) ?? s.monto)}`}
               </Button>
               <span className="text-[11px] text-slate-500" data-testid={`sueldo-explica-${s.trabajadorId}`}>{explicacionFila(s, medioDe(s))}</span>
@@ -166,9 +187,9 @@ export function SueldosQueTocan({ sueldos, puedePagar, diaCerrado, onPagado }: {
       {revision && puedePagar && !diaCerrado && <ConfirmarPagoSueldo
         key={llave(revision.sueldo)} id={`${revision.sueldo.trabajadorId}-${revision.sueldo.fecha}`}
         nombre={revision.sueldo.nombre} monto={revision.sueldo.monto} fechaTrabajo={revision.sueldo.fecha}
-        medio={ETIQUETAS[revision.medio]} fechaInicial="" ocupado={pagando} error={error}
+        medio={ETIQUETAS[revision.medio]} fechaInicial="" ocupado={pagando} error={error} incierto={incierto}
         descuento={{ ...previa, onReintentar: () => { void cargarPrevia(revision.sueldo, revision.medio) } }}
-        onClose={() => { setRevision(null); setError(null); if (error) onPagado() }} onConfirmar={confirmar}
+        onClose={() => { setRevision(null); setError(null); setIncierto(false); if (error) onPagado() }} onConfirmar={confirmar}
       />}
     </div>
   )

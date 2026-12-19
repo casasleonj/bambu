@@ -10,6 +10,7 @@ import { todayStringBogota } from '@/lib/dates'
 import { calcularEntregaRedondeo } from '@/lib/redondeo-pago'
 import { ConfirmarPagoComision, leyendaSaldoQueda, type VistaDescuento, type VistaRedondeo } from './confirmar-pago-comision'
 import type { CierreData } from './types'
+import type { ObservacionPagoCierre } from '@/lib/observacion-pago'
 
 // #630 F4B-2: en la lista de producción una fila puede traer con quién trabajó (equipo del sellador).
 type Repartidor = NonNullable<CierreData['comisionesAuto']>['repartidores'][number] & { equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }
@@ -46,6 +47,8 @@ interface IntentoComision {
   /** #1029 HU-06: saldo de redondeo y lo que se entrega según la pantalla; el servidor responde 409 si ya es otro. */
   saldoEsperado: number
   entregadoEsperado: number
+  /** #1264: observación interna del intento; se reenvía idéntica al reintentar. */
+  observacion: string
 }
 
 const num = (o: object, k: string): number | null => {
@@ -106,9 +109,12 @@ export function ComisionesRepartidores({
   onPagado,
   tipo = 'repartidor',
   mostrarAviso = true,
+  observaciones = {},
 }: {
   fecha: string
   repartidores: Repartidor[]
+  /** #1264: observaciones internas de los pagos del día, lectura aparte del servidor (solo ADMIN/CONTADOR y día abierto). */
+  observaciones?: ObservacionPagoCierre[]
   puedePagar: boolean
   diaCerrado: boolean
   onPagado: () => void
@@ -118,7 +124,7 @@ export function ComisionesRepartidores({
   mostrarAviso?: boolean
 }) {
   const [pagando, setPagando] = useState<string | null>(null)
-  const [revision, setRevision] = useState<{ r: Repartidor; medio: MedioComision; fechaInicial: string; fechaTrabajo: string; concepto: IntentoComision['concepto']; incierto: boolean } | null>(null)
+  const [revision, setRevision] = useState<{ r: Repartidor; medio: MedioComision; fechaInicial: string; fechaTrabajo: string; concepto: IntentoComision['concepto']; incierto: boolean; observacionInicial?: string } | null>(null)
   const [errorPago, setErrorPago] = useState<string | null>(null)
   const [vista, setVista] = useState<{ estado: 'cargando' | 'ok' | 'error'; datos: VistaDescuento | null }>({ estado: 'cargando', datos: null })
   const [medios, setMedios] = useState<Record<string, MedioComision>>({})
@@ -156,17 +162,19 @@ export function ComisionesRepartidores({
     setErrorPago(null)
     setRevision({ r: intento ? { ...r, pendiente: intento.montoEsperado } : r,
       medio: intento?.metodo ?? medioDe(r.trabajadorId), fechaInicial: intento?.fechaPagoReal ?? todayStringBogota(),
-      fechaTrabajo: fecha, concepto: conceptoActual, incierto: !!intento })
+      fechaTrabajo: fecha, concepto: conceptoActual, incierto: !!intento, observacionInicial: intento?.observacion ?? '' })
     void cargarDescuento(r.trabajadorId, intento?.montoEsperado ?? r.pendiente, intento?.metodo ?? medioDe(r.trabajadorId))
   }
 
-  const confirmarPago = async (fechaPagoReal: string) => {
+  const confirmarPago = async (fechaPagoReal: string, observacion = '') => {
     if (!revision || pagando) return
     const { r, medio, fechaTrabajo, concepto } = revision
     const llave = llaveDe(r.trabajadorId, fechaTrabajo, concepto)
     const intento = claves.current.get(llave) ?? { trabajadorId: r.trabajadorId, fecha: fechaTrabajo, fechaPagoReal,
       offlineId: `cp-${crypto.randomUUID()}`, montoEsperado: r.pendiente, descuentoEsperado: vista.datos?.descuento ?? 0, metodo: medio,
-      concepto, saldoEsperado: vista.datos?.redondeo?.saldoAnterior ?? 0, entregadoEsperado: vista.datos?.redondeo?.entregado ?? 0 }
+      concepto, saldoEsperado: vista.datos?.redondeo?.saldoAnterior ?? 0, entregadoEsperado: vista.datos?.redondeo?.entregado ?? 0,
+      // #1264: la nota se teclea una vez y queda en el intento; el reintento manda la misma.
+      observacion: observacion.trim() }
     claves.current.set(llave, intento)
     setRevision(actual => actual ? { ...actual, incierto: true } : null)
     setPagando(r.trabajadorId)
@@ -253,6 +261,7 @@ export function ComisionesRepartidores({
                     Pagado {formatCurrency(r.pagado)}{entregadoDia !== undefined && Math.round(entregadoDia * 100) !== Math.round(r.pagado * 100) ? ` · entregado ${formatCurrency(entregadoDia)}` : ''}
                   </span>
                 )}
+
                 {ultimo && hayCentavos(ultimo.antes) && (
                   <span className={chipSaldo(ultimo.antes > 0)} data-testid="comision-saldo-aplicado">{conSigno(ultimo.antes)} del pago anterior</span>
                 )}
@@ -270,6 +279,15 @@ export function ComisionesRepartidores({
                 {porConciliar && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">⚠️ Por conciliar</span>}
               </div>
             </div>
+            {(() => {
+              // #1264: la nota de un pago del día se lee desde su fila, solo con el día abierto y con permiso de lectura.
+              const nota = observaciones.find((o) => o.trabajadorId === r.trabajadorId && o.concepto === conceptoActual && o.observacion.trim().length > 0)
+              if (!nota || diaCerrado) return null
+              return <details className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm" data-testid={`comision-observacion-${r.trabajadorId}`}>
+                <summary className="cursor-pointer py-1 font-semibold text-blue-700">Ver observación</summary>
+                <p className="mt-1 whitespace-pre-wrap break-words"><strong>Observación del pago:</strong> {nota.observacion}</p>
+              </details>
+            })()}
             {r.tarifas && r.fuentes && r.revisiones && <ComisionRepartidorDetalle calculo={r as ComisionRepartidor} />}
             {porConciliar && r.pendiente > 0 && (
               <p className="mt-2 text-xs text-red-800" data-testid="comision-pendiente">Pendiente identificado {formatCurrency(r.pendiente)}. Un administrador debe revisar las entregas antes de pagar.</p>
@@ -326,7 +344,7 @@ export function ComisionesRepartidores({
       )}
       {revision && <ConfirmarPagoComision nombre={revision.r.nombre} monto={revision.r.pendiente} fechaTrabajo={revision.fechaTrabajo} porProduccion={revision.concepto === 'PRODUCCION'}
         medio={etiquetaMedio(revision.medio)} fechaInicial={revision.fechaInicial} ocupado={!!pagando}
-        incierto={!pagando && revision.incierto} error={errorPago}
+        incierto={!pagando && revision.incierto} error={errorPago} observacionInicial={revision.observacionInicial}
         descuento={{ ...vista, onReintentar: () => void cargarDescuento(revision.r.trabajadorId, revision.r.pendiente, revision.medio) }}
         onClose={() => { setRevision(null); if (errorPago) onPagado() }} onConfirmar={confirmarPago} />}
     </div>

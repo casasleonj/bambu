@@ -1,0 +1,36 @@
+// #1264: observación interna opcional de un pago (comisión o sueldo) o del cierre del día.
+// Texto plano, hasta 500 caracteres, espacios en los extremos ignorados; vacío o solo espacios = sin nota.
+// Se escribe una sola vez (al pagar / al cerrar) y no tiene endpoint de edición. Nunca sale en PDF, Reporte Jefes,
+// mensajes al cliente, notificaciones, toasts, chips ni avisos; en Historial (auditoría) solo queda `observacionPresente`.
+
+import { z } from 'zod'
+
+export const OBSERVACION_MAX = 500
+
+/** Recorta y convierte vacío/espacios en `null` (sin nota). No lanza: el tope lo valida el esquema. */
+export function normalizarObservacion(valor: string | null | undefined): string | null {
+  if (typeof valor !== 'string') return null
+  const recortado = valor.trim()
+  return recortado.length === 0 ? null : recortado
+}
+
+/**
+ * Campo de entrada Zod: opcional. Recorta, vacío/espacios → `null` y exige ≤500 tras recortar.
+ * Distingue «el cliente no mandó el campo» (`undefined`, p. ej. un reintento de un cliente anterior de comisión)
+ * de «lo mandó vacío» (`null`). Donde no se necesita esa distinción, `normalizarObservacion` ya deja `null`.
+ */
+export const ObservacionOpcionalSchema = z
+  .string()
+  .optional()
+  .transform((v) => (v === undefined ? undefined : normalizarObservacion(v)))
+  .refine((v) => v === undefined || v === null || v.length <= OBSERVACION_MAX, {
+    message: `La observación no puede superar ${OBSERVACION_MAX} caracteres`,
+  })
+
+/** #1264: observación de un pago de comisión tal como la expone GET /api/cierre (día abierto, ADMIN/CONTADOR). */
+export interface ObservacionPagoCierre {
+  pagoId: string
+  trabajadorId: string
+  concepto: string
+  observacion: string
+}

@@ -125,6 +125,13 @@ export interface CierreData {
   abonosDelDia?: { abonos: AbonoDelDia[]; correcciones: CorreccionDelDia[] }
   /** #631: ¿quien consulta puede confirmar pagos digitales? Si no, quién los confirma. */
   confirmaPagos?: { puede: boolean; nombre: string | null }
+  /** #1264: observaciones internas de pagos de comisión del día (pagoId -> texto). Solo ADMIN/CONTADOR y día abierto.
+   *  Lectura aparte: no viaja en `PagoComisionCaja` ni en `comisionesAuto`, que alimentan el imprimible. */
+  observacionesComision?: { pagoId: string; trabajadorId: string; concepto: string; observacion: string }[]
+  /** #1264: observaciones internas de nóminas pagadas del día (solo efectivo dentro de caja). Solo ADMIN/CONTADOR. */
+  observacionesNomina?: { nominaId: string; observacion: string }[]
+  /** #1264: observación general del cierre (solo al consultar esa fecha; solo ADMIN/CONTADOR). */
+  observacion?: string | null
 
   // Métodos
   efectivo: number
