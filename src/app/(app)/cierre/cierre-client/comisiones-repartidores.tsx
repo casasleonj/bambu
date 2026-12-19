@@ -109,7 +109,7 @@ export function ComisionesRepartidores({
   onPagado,
   tipo = 'repartidor',
   mostrarAviso = true,
-  observaciones = {},
+  observaciones = [],
 }: {
   fecha: string
   repartidores: Repartidor[]

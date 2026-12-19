@@ -27,6 +27,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre, whereFechaPagoComision } from '@/lib/comision-pagada'
+import { gastosSinReferencia, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
   // #1264: la observación general (y las referencias/notas de pago) solo se sirven a ADMIN/CONTADOR.
-  const leeNotas = ['ADMIN', 'CONTADOR'].includes((authResult.user as { role?: string } | undefined)?.role ?? '')
+  const leeNotas = puedeLeerObservaciones((authResult.user as { role?: string } | undefined)?.role)
   try {
     const fechaParam = request.nextUrl.searchParams.get('fecha')
     const fechaStr = fechaParam || getTodayString()
@@ -222,7 +223,7 @@ export async function GET(request: NextRequest) {
       ? resumen.cierre
       : {
           ...resumen.cierre,
-          gastosDelDia: resumen.cierre.gastosDelDia?.map((g) => ({ ...g, nominaId: undefined })),
+          gastosDelDia: resumen.cierre.gastosDelDia ? gastosSinReferencia(resumen.cierre.gastosDelDia) : undefined,
         }
     let observacionesComision: { pagoId: string; trabajadorId: string; concepto: string; observacion: string }[] = []
     let observacionesNomina: { nominaId: string; observacion: string }[] = []
@@ -394,7 +395,7 @@ export async function POST(request: NextRequest) {
         // `reporte`. Se conserva `gastosDelDia` tal como lo lee el Reporte Jefes, solo sin la referencia nueva.
         const resumenParaReporte = {
           ...resumen,
-          gastosDelDia: resumen.gastosDelDia.map((gasto) => ({ ...gasto, nominaId: undefined })),
+          gastosDelDia: gastosSinReferencia(resumen.gastosDelDia),
         }
         const reporteData = {
           ...resumenParaReporte, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,

@@ -34,3 +34,15 @@ export interface ObservacionPagoCierre {
   concepto: string
   observacion: string
 }
+
+/** Roles que pueden leer observaciones y referencias de pago (mismo permiso que Cierre/Nómina). */
+export const ROLES_LEEN_OBSERVACIONES = ['ADMIN', 'CONTADOR'] as const
+
+export function puedeLeerObservaciones(role: string | null | undefined): boolean {
+  return typeof role === 'string' && (ROLES_LEEN_OBSERVACIONES as readonly string[]).includes(role)
+}
+
+/** Copia el desglose de gastos sin la referencia `nominaId` (para roles sin permiso o para el snapshot `reporte`). */
+export function gastosSinReferencia<T extends { nominaId?: string | null }>(gastos: readonly T[]): T[] {
+  return gastos.map((g) => ({ ...g, nominaId: undefined }))
+}
