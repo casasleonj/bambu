@@ -109,7 +109,7 @@ Cómo comprobarlo en 1 minuto
 
 Reglas:
 
-- **El link debe abrir desde el equipo o celular del PO**, con el acceso autorizado e instrucciones mínimas. Priorizar HTTPS privado y base sintética; no exigir un preview público ni disparar uno para cada PR. Si no hay enlace verificado, declarar la limitación: el QA local ejecutado conserva su evidencia, pero la prueba del PO sigue pendiente cuando aplica.
+- **El link debe abrir desde el equipo o celular del PO**, con el acceso autorizado e instrucciones mínimas. Priorizar HTTPS privado y base sintética; no exigir un preview público ni disparar uno para cada PR. Si no hay enlace verificado, declarar la limitación: el QA local ejecutado conserva su evidencia, pero si aplica la prueba del PO, el gate global queda `PENDIENTE` y no se presenta como `PASÓ` para publicar.
 - Nada de nombres de archivo, tablas, endpoints ni hashes. Si el PO pide detalle
   técnico, entonces sí.
 - Un ejemplo cotidiano con números o nombres reconocibles del negocio (pedido,

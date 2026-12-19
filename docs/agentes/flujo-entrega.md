@@ -124,9 +124,9 @@ Reglas operativas, para agentes y para quien revise su trabajo:
 
 ## Liberación de lote `dev → main`
 
-1. Preparar un PR de `dev` a `main` con alcance, migraciones, flags, SHA del candidato y evidencias. Probar el lote en QA en base aislada, incluida transición de esquema si aplica. Si entra otro cambio al lote, revisar y revalidar el nuevo candidato.
+1. Preparar un PR de `dev` a `main` con alcance, migraciones, flags, SHA del candidato y evidencias. Probar el lote en QA en base aislada, incluida transición de esquema si aplica. Registrar HEAD de `dev`, base de `main` y SHA/árbol de la fusión de prueba. Antes de fusionar, volver a comparar esos datos; después verificar que el árbol del merge corresponde a lo probado. Si entra otro cambio al lote, revisar y revalidar el nuevo candidato.
 2. Exigir aprobación explícita de publicación, CI y QA aplicables, y confirmar que `main` es la rama de producción. Usar **merge commit**, conservar `dev` y no hacer squash del lote ni borrarla: mantener la relación de ancestros para el próximo PR. No hacer push directo ni usar `vercel --prod` como flujo normal.
-3. **Si hay migraciones:** no fusionar hasta comprobar que Vercel bloqueará la promoción hasta el `Production migration gate` del mismo SHA; si ese control aún no está confirmado, no publicar por el camino automático. Cualquier excepción de expansión previa requiere autorización específica, compatibilidad con la versión anterior y verificación del SQL y su registro. Ver [guía de migraciones](../deploy-migraciones.md). No asumir que un CI verde ordena migración y despliegue.
+3. **Si hay migraciones:** no fusionar hasta comprobar que Vercel bloqueará la promoción hasta el `Production migration gate` del mismo SHA; si ese control no está confirmado, no publicar el lote ni por la interfaz ni manualmente. Una expansión previa autorizada debe ser compatible con la versión anterior, probada y con su registro verificado; no sustituye el control de publicación. Ver [guía de migraciones](../deploy-migraciones.md). No asumir que un CI verde ordena migración y despliegue.
 4. Confirmar el SHA activo en Vercel, migración aplicable, smoke de producción y monitoreo. Un revert del código no revierte datos ni DDL. Reportar «integrado en dev», «fusionado a main» y «publicado y verificado» por separado.
 
 ## Política de tamaño y contexto
