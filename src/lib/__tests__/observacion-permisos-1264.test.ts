@@ -3,10 +3,10 @@
 // real (rol no autorizado no recibe `observacion`, notas de pago ni `nominaId`; `POST /api/cierre` 201 sin
 // `observacion`; `GET /api/nomina` con/403; comisiones lista/detalle; `reporte` JSON sin `nominaId` ni notas) es la
 // matriz de QA; estas pruebas fijan la forma del código y la lógica pura.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { gastosSinReferencia, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
 
 const fuente = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf-8')
 
@@ -19,6 +19,25 @@ describe('#1264 · helpers puros de permiso y proyección', () => {
     expect(puedeLeerObservaciones('SELLADOR')).toBe(false)
     expect(puedeLeerObservaciones(undefined)).toBe(false)
     expect(puedeLeerObservaciones('')).toBe(false)
+  })
+
+  it('solicita exclusivamente los IDs canónicos y mantiene dos notas del mismo trabajador como pagos distintos', async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      { id: 'pago-b', observacion: 'Pago de otra jornada' },
+      { id: 'pago-a', observacion: 'Pago de esta jornada' },
+      { id: 'pago-vacio', observacion: '  ' },
+    ])
+    const prisma = { pagoComisionRepartidor: { findMany } as unknown as Parameters<typeof leerObservacionesComisionCaja>[0]['pagoComisionRepartidor'] }
+    expect(await leerObservacionesComisionCaja(prisma, [{ id: 'pago-a' }, { id: 'pago-b' }, { id: 'pago-a' }, { id: 'pago-vacio' }])).toEqual([
+      { pagoId: 'pago-b', observacion: 'Pago de otra jornada' },
+      { pagoId: 'pago-a', observacion: 'Pago de esta jornada' },
+    ])
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['pago-a', 'pago-b', 'pago-vacio'] }, observacion: { not: null } },
+      select: { id: true, observacion: true },
+    })
+    expect(await leerObservacionesComisionCaja(prisma, [])).toEqual([])
+    expect(findMany).toHaveBeenCalledTimes(1)
   })
 
   it('gastosSinReferencia quita `nominaId` sin alterar el resto de la fila', () => {
@@ -71,7 +90,10 @@ describe('#1264 · GET /api/cierre filtra por rol en ambas ramas (sin 403 nuevo)
     const comision = fuente('src/lib/comision-pagada.ts')
     expect(comision).not.toMatch(/observacion/)
     // La lectura de comisión en `GET /api/cierre` se hace en una consulta aparte.
-    expect(src).toMatch(/observacionesComision: \{ pagoId: string; trabajadorId: string; concepto: string; observacion: string \}\[\]/)
+    expect(src).toMatch(/leeNotas \? await leerObservacionesComisionCaja\(prisma, pagosComisionActuales\.pagos\)/)
+    expect(src).toMatch(/leeNotas \? await leerObservacionesComisionCaja\(prisma, resumen\.cierre\.comisionesAuto\?\.pagosCaja \?\? \[\]\)/)
+    expect(fuente('src/app/(app)/cierre/reporte/page.tsx')).not.toMatch(/observacionesComision/)
+    expect(fuente('src/app/api/cierre/reporte-jefes/pdf/route.ts')).not.toMatch(/leerObservacionesComisionCaja/)
   })
 })
 

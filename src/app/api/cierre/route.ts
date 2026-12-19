@@ -26,8 +26,8 @@ import { exigirBaseVigente, BaseFaltanteError, BaseCambioError } from '@/lib/bas
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
-import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre, whereFechaPagoComision } from '@/lib/comision-pagada'
-import { gastosSinReferencia, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
+import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -166,6 +166,7 @@ export async function GET(request: NextRequest) {
         ? await leerNovedadesGastosCierre(prisma, startOfDay, endOfDay, cierreExistente.horaCierre ?? cierreExistente.createdAt) : undefined
       // Lectura adicional identificada: nunca reemplaza columnas ni JSON del cierre consolidado.
       const pagosComisionActuales = await leerPagosComisionCaja(prisma, startOfDay, endOfDay)
+      const notasComisionCaja = leeNotas ? await leerObservacionesComisionCaja(prisma, pagosComisionActuales.pagos) : undefined
       const comisionGuardada = Number(cierreExistente.comisiones)
       const conciliacionComisiones = {
         original: comisionGuardada, actual: pagosComisionActuales.efectivo,
@@ -192,6 +193,7 @@ export async function GET(request: NextRequest) {
           fecha: fechaStr,
           postCierre,
           conciliacionComisiones,
+          observacionesComision: notasComisionCaja,
           correccionesGastos,
           horaCierre: cierreExistente.horaCierre?.toISOString() ?? null,
           netoCaja: Number(cierreExistente.netoCaja || 0),
@@ -225,15 +227,9 @@ export async function GET(request: NextRequest) {
           ...resumen.cierre,
           gastosDelDia: resumen.cierre.gastosDelDia ? gastosSinReferencia(resumen.cierre.gastosDelDia) : undefined,
         }
-    let observacionesComision: { pagoId: string; trabajadorId: string; concepto: string; observacion: string }[] = []
+    const observacionesComision = leeNotas ? await leerObservacionesComisionCaja(prisma, resumen.cierre.comisionesAuto?.pagosCaja ?? []) : undefined
     let observacionesNomina: { nominaId: string; observacion: string }[] = []
     if (leeNotas) {
-      const pagos = await prisma.pagoComisionRepartidor.findMany({
-        where: { AND: [whereFechaPagoComision(startOfDay, endOfDay), { observacion: { not: null } }] },
-        select: { id: true, trabajadorId: true, concepto: true, observacion: true },
-      })
-      observacionesComision = pagos.filter((p) => (p.observacion ?? '').length > 0)
-        .map((p) => ({ pagoId: p.id, trabajadorId: p.trabajadorId, concepto: p.concepto, observacion: p.observacion ?? '' }))
       const idsNomina = (resumen.cierre.gastosDelDia ?? []).map((g) => g.nominaId).filter((v): v is string => !!v)
       const nominas = idsNomina.length ? await prisma.nomina.findMany({
         where: { id: { in: idsNomina }, observacion: { not: null } }, select: { id: true, observacion: true },

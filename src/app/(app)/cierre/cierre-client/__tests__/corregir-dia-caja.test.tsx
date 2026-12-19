@@ -178,6 +178,22 @@ describe('FechasPagosComision — quién ve qué (#834)', () => {
     expect(screen.queryByTestId('pago-corregir-dia-abrir-p1')).toBeNull()
   })
 
+  it('asocia la nota a un pago específico incluso con dos jornadas del mismo trabajador y el mismo día de caja', () => {
+    const pagos = [pago, { ...pago, id: 'p2', fechaTrabajo: '2026-11-14' }]
+    const observaciones = [
+      { pagoId: 'p2', observacion: 'Nota de la jornada anterior' },
+      { pagoId: 'fuera-de-esta-caja', observacion: 'Nota que no corresponde' },
+      { pagoId: 'p1', observacion: 'Nota de la jornada principal' },
+    ]
+    const { rerender } = render(<FechasPagosComision {...props} pagos={pagos} observaciones={observaciones} />)
+    expect(screen.getByTestId('comision-observacion-pago-p1')).toHaveTextContent('Nota de la jornada principal')
+    expect(screen.getByTestId('comision-observacion-pago-p2')).toHaveTextContent('Nota de la jornada anterior')
+    expect(screen.queryByText('Nota que no corresponde')).toBeNull()
+    rerender(<FechasPagosComision {...props} pagos={pagos} abierto />)
+    expect(screen.queryByText('Nota de la jornada principal')).toBeNull()
+    expect(screen.queryByText('Nota de la jornada anterior')).toBeNull()
+  })
+
   it('un pago ya corregido muestra quién, cuándo y por qué, a todos', () => {
     const corregido: PagoComisionCaja = { ...pago, correccion: { por: 'Admin Ejemplo', at: '2026-11-17T14:00:00.000Z', motivo: 'Se entregó el domingo', anterior: '2026-11-13', nueva: '2026-11-15' } }
     render(<FechasPagosComision {...props} pagos={[corregido]} />)

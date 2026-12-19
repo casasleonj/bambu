@@ -64,17 +64,15 @@ export function PagosPersonal({ data, fecha, puedePagar, puedePagarSueldos, diaC
         </div>
       </div>}
 
-      <FechasPagosComision pagos={pagosCaja} efectivo={conciliacion?.actual ?? data?.comisionesAuto?.pagadoRepartidores ?? 0}
+      <FechasPagosComision pagos={pagosCaja} observaciones={data?.observacionesComision} efectivo={conciliacion?.actual ?? data?.comisionesAuto?.pagadoRepartidores ?? 0}
         sinFechaVerificada={conciliacion?.sinFechaVerificada ?? data?.comisionesAuto?.pagosSinFechaVerificada ?? 0} conciliacion={conciliacion}
         puedeCorregir={puedeCorregirFecha} onCorregido={onPagado} />
 
       {r.repartidores.length > 0 && (
-        <ComisionesRepartidores fecha={fecha} repartidores={r.repartidores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false}
-          observaciones={data?.observacionesComision ?? []} />
+        <ComisionesRepartidores fecha={fecha} repartidores={r.repartidores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false} />
       )}
       {r.selladores.length > 0 && (
-        <ComisionesRepartidores tipo="sellador" fecha={fecha} repartidores={r.selladores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false}
-          observaciones={data?.observacionesComision ?? []} />
+        <ComisionesRepartidores tipo="sellador" fecha={fecha} repartidores={r.selladores} puedePagar={puedePagar} diaCerrado={diaCerrado} onPagado={onPagado} mostrarAviso={false} />
       )}
       {r.sueldos.length > 0 && (
         <SueldosQueTocan sueldos={r.sueldos} puedePagar={puedePagarSueldos} diaCerrado={diaCerrado} onPagado={onPagado} />

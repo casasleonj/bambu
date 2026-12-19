@@ -554,7 +554,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         )}
 
         <CierreKpiGrid data={data} onReintentarFiado={reintentarFiado} />
-        {data.conciliacionComisiones && <FechasPagosComision pagos={data.conciliacionComisiones.pagosCaja}
+        {data.conciliacionComisiones && <FechasPagosComision pagos={data.conciliacionComisiones.pagosCaja} observaciones={data.observacionesComision}
           efectivo={data.conciliacionComisiones.actual} sinFechaVerificada={data.conciliacionComisiones.sinFechaVerificada}
           conciliacion={data.conciliacionComisiones}
           // #834: un ADMIN corrige el día real también aquí, en un día ya cerrado; el cierre guardado no cambia.

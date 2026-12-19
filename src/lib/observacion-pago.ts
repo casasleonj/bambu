@@ -4,6 +4,7 @@
 // mensajes al cliente, notificaciones, toasts, chips ni avisos; en Historial (auditoría) solo queda `observacionPresente`.
 
 import { z } from 'zod'
+import type { Prisma } from '@prisma/client'
 
 export const OBSERVACION_MAX = 500
 
@@ -27,12 +28,24 @@ export const ObservacionOpcionalSchema = z
     message: `La observación no puede superar ${OBSERVACION_MAX} caracteres`,
   })
 
-/** #1264: observación de un pago de comisión tal como la expone GET /api/cierre (día abierto, ADMIN/CONTADOR). */
+/** #1264: nota interna, separada de las proyecciones del cierre y del PDF. */
 export interface ObservacionPagoCierre {
   pagoId: string
-  trabajadorId: string
-  concepto: string
   observacion: string
+}
+
+/** Solo los pagos canónicos ya atribuidos a esta fecha de caja, nunca por trabajador ni por concepto. */
+export async function leerObservacionesComisionCaja(
+  tx: Pick<Prisma.TransactionClient, 'pagoComisionRepartidor'>,
+  pagos: readonly { id: string }[],
+): Promise<ObservacionPagoCierre[]> {
+  const ids = [...new Set(pagos.map((p) => p.id))]
+  if (!ids.length) return []
+  const filas = await tx.pagoComisionRepartidor.findMany({
+    where: { id: { in: ids }, observacion: { not: null } },
+    select: { id: true, observacion: true },
+  })
+  return filas.flatMap((p) => p.observacion?.trim() ? [{ pagoId: p.id, observacion: p.observacion }] : [])
 }
 
 /** Roles que pueden leer observaciones y referencias de pago (mismo permiso que Cierre/Nómina). */

@@ -10,7 +10,6 @@ import { todayStringBogota } from '@/lib/dates'
 import { calcularEntregaRedondeo } from '@/lib/redondeo-pago'
 import { ConfirmarPagoComision, leyendaSaldoQueda, type VistaDescuento, type VistaRedondeo } from './confirmar-pago-comision'
 import type { CierreData } from './types'
-import type { ObservacionPagoCierre } from '@/lib/observacion-pago'
 
 // #630 F4B-2: en la lista de producción una fila puede traer con quién trabajó (equipo del sellador).
 type Repartidor = NonNullable<CierreData['comisionesAuto']>['repartidores'][number] & { equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }
@@ -109,12 +108,9 @@ export function ComisionesRepartidores({
   onPagado,
   tipo = 'repartidor',
   mostrarAviso = true,
-  observaciones = [],
 }: {
   fecha: string
   repartidores: Repartidor[]
-  /** #1264: observaciones internas de los pagos del día, lectura aparte del servidor (solo ADMIN/CONTADOR y día abierto). */
-  observaciones?: ObservacionPagoCierre[]
   puedePagar: boolean
   diaCerrado: boolean
   onPagado: () => void
@@ -279,15 +275,6 @@ export function ComisionesRepartidores({
                 {porConciliar && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">⚠️ Por conciliar</span>}
               </div>
             </div>
-            {(() => {
-              // #1264: la nota de un pago del día se lee desde su fila, solo con el día abierto y con permiso de lectura.
-              const nota = observaciones.find((o) => o.trabajadorId === r.trabajadorId && o.concepto === conceptoActual && o.observacion.trim().length > 0)
-              if (!nota || diaCerrado) return null
-              return <details className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm" data-testid={`comision-observacion-${r.trabajadorId}`}>
-                <summary className="cursor-pointer py-1 font-semibold text-blue-700">Ver observación</summary>
-                <p className="mt-1 whitespace-pre-wrap break-words"><strong>Observación del pago:</strong> {nota.observacion}</p>
-              </details>
-            })()}
             {r.tarifas && r.fuentes && r.revisiones && <ComisionRepartidorDetalle calculo={r as ComisionRepartidor} />}
             {porConciliar && r.pendiente > 0 && (
               <p className="mt-2 text-xs text-red-800" data-testid="comision-pendiente">Pendiente identificado {formatCurrency(r.pendiente)}. Un administrador debe revisar las entregas antes de pagar.</p>
