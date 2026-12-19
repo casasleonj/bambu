@@ -147,6 +147,23 @@ test('workflow progresivo preserva transición, gate estable y cancelación sepa
   assert.doesNotMatch(shadow, /types: \[[^\]]*ready_for_review/)
 })
 
+test('el piloto usa el intento del productor exitoso y nunca busca otro run', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8')
+  const producer = workflow.split('  e2e-shared-build:\n')[1]?.split('  e2e:\n')[0] ?? ''
+  const matrix = workflow.split('  e2e:\n')[1]?.split('  e2e-hub:\n')[0] ?? ''
+  const download = matrix.split("      - name: Download this run's standalone build (pilot)\n")[1]?.split('      - name:')[0] ?? ''
+  assert.match(producer, /attempt: \$\{\{ steps\.provenance\.outputs\.attempt \}\}/)
+  assert.match(producer, /artifact-name --producer-attempt "\$GITHUB_RUN_ATTEMPT"/)
+  assert.match(producer, /name: \$\{\{ steps\.provenance\.outputs\.name \}\}/)
+  assert.match(matrix, /needs\.e2e-shared-build\.result == 'success'/)
+  assert.equal((matrix.match(/BUILD_PRODUCER_ATTEMPT: \$\{\{ needs\.e2e-shared-build\.outputs\.attempt \}\}/g) ?? []).length, 2)
+  assert.match(matrix, /artifact-name --producer-attempt "\$BUILD_PRODUCER_ATTEMPT"/)
+  assert.match(matrix, /--producer-attempt "\$BUILD_PRODUCER_ATTEMPT"/)
+  assert.match(download, /name: \$\{\{ steps\.shared-build\.outputs\.name \}\}/)
+  assert.doesNotMatch(download, /run-id:|repository:|github-token:|run_attempt/)
+  assert.match(matrix, /Build application[^\n]*\n        if: github\.event_name != 'workflow_dispatch' \|\| !inputs\.reuse_e2e_build/)
+})
+
 test('activar por defecto solo difiere borradores aptos; desactivar restaura full', () => {
   for (const action of ['opened', 'synchronize', 'reopened']) {
     assert.equal(planCI({ ...pr, action, fastDraft: 'true' }).draft_deferred, 'true')

@@ -52,6 +52,57 @@ class ArtifactTest(unittest.TestCase):
         actual = {p.relative_to(self.restored): p.read_bytes() for p in self.restored.rglob("*") if p.is_file()}
         self.assertEqual(actual, expected)
 
+    def test_artifact_lookup_binds_to_recorded_producer_attempt(self):
+        env = {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}
+        original = f"e2e-shared-123-1-{'a' * 40}"
+        self.assertEqual(pkg.artifact_name(env, "1"), original)
+        retry_env = env | {"GITHUB_RUN_ATTEMPT": "2"}
+        self.assertEqual(pkg.artifact_name(retry_env, "1"), original)
+        self.assertEqual(pkg.artifact_name(retry_env, "2"), f"e2e-shared-123-2-{'a' * 40}")
+
+    def test_artifact_lookup_refuses_no_producer_or_invalid_attempt(self):
+        env = {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
+        for invalid in (None, "", "0", "01", " 1", "1\n", "١", "x", "1" * 11):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "identity"):
+                pkg.artifact_name(env, invalid)
+        with self.assertRaisesRegex(ValueError, "newer"):
+            pkg.artifact_name(env, "3")
+        for patch in ({"GITHUB_RUN_ID": "0"}, {"GITHUB_SHA": "z" * 40}, {"GITHUB_RUN_ATTEMPT": "0"}):
+            with self.subTest(patch=patch), self.assertRaisesRegex(ValueError, "invalid"):
+                pkg.artifact_name(env | patch, "1")
+
+    def test_selective_retry_restores_original_producer_but_never_a_different_run(self):
+        candidate = "a" * 40
+        env = {
+            "GITHUB_SHA": candidate,
+            "GITHUB_RUN_ID": "123",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_REPOSITORY": "example/synthetic",
+            "GITHUB_WORKFLOW_REF": "example/synthetic/.github/workflows/ci.yml@refs/heads/test",
+            "ImageOS": "ubuntu24",
+        }
+        lock = b"synthetic lock"
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(pkg.Path, "read_bytes", return_value=lock), \
+                mock.patch.object(pkg.subprocess, "check_output", side_effect=[candidate, "v22.23.0", lock]):
+            producer = pkg.identity("1")
+        pkg.pack(self.build, self.artifact, producer)
+
+        def consumer(run_id, producer_attempt, **changes):
+            runner_env = env | {"GITHUB_RUN_ATTEMPT": "2", "GITHUB_RUN_ID": run_id} | changes
+            with mock.patch.dict(os.environ, runner_env, clear=True), \
+                    mock.patch.object(pkg.Path, "read_bytes", return_value=lock), \
+                    mock.patch.object(pkg.subprocess, "check_output", side_effect=[candidate, "v22.23.0", lock]):
+                return pkg.identity(producer_attempt)
+
+        for incompatible in (consumer("999", "1"), consumer("123", "2"),
+                             consumer("123", "1", NEXT_PUBLIC_PEDIDOS_V2="true")):
+            with self.assertRaisesRegex(ValueError, "identity"):
+                pkg.unpack(self.artifact, self.restored, incompatible)
+            self.assertFalse(self.restored.exists())
+        pkg.unpack(self.artifact, self.restored, consumer("123", "1"))
+        self.assertTrue((self.restored / "server.js").is_file())
+
     def test_identity_mismatch_is_fail_closed(self):
         self.pack()
         for key, val in (

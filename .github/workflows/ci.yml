@@ -456,6 +456,7 @@ jobs:
       NEXT_PUBLIC_PEDIDOS_V2: ${{ inputs.pedidos_v2 && 'true' || '' }}
     outputs:
       node: ${{ steps.runtime.outputs.version }}
+      attempt: ${{ steps.provenance.outputs.attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -495,9 +496,14 @@ jobs:
           mkdir -p .next/standalone/.next
           cp -a .next/static .next/standalone/.next/
           python3 scripts/ci/e2e-build-artifact.py pack --artifact "$RUNNER_TEMP/e2e-shared"
+      - name: Identificar el artefacto y el intento del productor
+        id: provenance
+        run: |
+          name="$(python3 scripts/ci/e2e-build-artifact.py artifact-name --producer-attempt "$GITHUB_RUN_ATTEMPT")"
+          printf 'name=%s\nattempt=%s\n' "$name" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: e2e-shared-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          name: ${{ steps.provenance.outputs.name }}
           path: |
             ${{ runner.temp }}/e2e-shared/manifest.json
             ${{ runner.temp }}/e2e-shared/standalone.tar.gz
@@ -594,16 +600,30 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
+      - name: Resolver el artefacto del productor exitoso (pilot)
+        id: shared-build
+        if: github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
+        env:
+          BUILD_PRODUCER_ATTEMPT: ${{ needs.e2e-shared-build.outputs.attempt }}
+        run: |
+          # Rerun de un shard: Actions conserva outputs del productor si no se reejecutó.
+          name="$(python3 scripts/ci/e2e-build-artifact.py artifact-name --producer-attempt "$BUILD_PRODUCER_ATTEMPT")"
+          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+
       - name: Download this run's standalone build (pilot)
         if: github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
         uses: actions/download-artifact@v4
         with:
-          name: e2e-shared-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          name: ${{ steps.shared-build.outputs.name }}
           path: ${{ runner.temp }}/e2e-shared
 
       - name: Validate and unpack build into shard (pilot)
         if: github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
-        run: python3 scripts/ci/e2e-build-artifact.py unpack --artifact "$RUNNER_TEMP/e2e-shared"
+        env:
+          BUILD_PRODUCER_ATTEMPT: ${{ needs.e2e-shared-build.outputs.attempt }}
+        run: >-
+          python3 scripts/ci/e2e-build-artifact.py unpack
+          --artifact "$RUNNER_TEMP/e2e-shared" --producer-attempt "$BUILD_PRODUCER_ATTEMPT"
 
       - name: Build application (E2E runs against a production build)
         if: github.event_name != 'workflow_dispatch' || !inputs.reuse_e2e_build

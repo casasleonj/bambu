@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package/verify a synthetic standalone build for one CI run attempt."""
+"""Package/verify a synthetic standalone build bound to its producer attempt."""
 import argparse
 import base64
 import binascii
@@ -136,14 +136,28 @@ def check(ok, why):
         raise ValueError(why)
 
 
-def identity():
-    env = os.environ
+def run_identity(env, producer_attempt):
     candidate = env["GITHUB_SHA"]
+    run, current = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
     check(re.fullmatch(r"[0-9a-f]{40}", candidate), "invalid GitHub checkout SHA")
+    check(re.fullmatch(r"[1-9][0-9]{0,19}", run) and
+          re.fullmatch(r"[1-9][0-9]{0,9}", current) and
+          re.fullmatch(r"[1-9][0-9]{0,9}", producer_attempt or ""),
+          "invalid run or producer attempt identity")
+    check(int(producer_attempt) <= int(current), "producer attempt is newer than the consumer")
+    return run, producer_attempt, candidate
+
+
+def artifact_name(env, producer_attempt):
+    run, attempt, candidate = run_identity(env, producer_attempt)
+    return f"e2e-shared-{run}-{attempt}-{candidate}"
+
+
+def identity(producer_attempt):
+    env = os.environ
+    run, attempt, candidate = run_identity(env, producer_attempt)
     check(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == candidate,
           "checkout does not match GitHub SHA")
-    run, attempt = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
-    check(run.isdecimal() and attempt.isdecimal(), "invalid run identity")
     flag = env.get("NEXT_PUBLIC_PEDIDOS_V2", "")
     check(flag in ("", "true"), "unexpected Next build profile")
     node = subprocess.check_output(["node", "-p", "process.version"], text=True).strip()
@@ -336,15 +350,24 @@ def unpack(out, root, metadata):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("direction", choices=["pack", "unpack"])
-    parser.add_argument("--artifact", type=Path, required=True)
+    parser.add_argument("direction", choices=["pack", "unpack", "artifact-name"])
+    parser.add_argument("--artifact", type=Path)
+    parser.add_argument("--producer-attempt")
     parser.add_argument("--standalone", type=Path, default=Path(".next/standalone"))
     args = parser.parse_args()
+    if args.direction != "artifact-name" and args.artifact is None:
+        parser.error("--artifact is required for pack or unpack")
+    if args.direction != "pack" and args.producer_attempt is None:
+        parser.error("--producer-attempt is required for unpack or artifact-name")
+    if args.direction == "pack" and args.producer_attempt is not None:
+        parser.error("pack always binds the current producer attempt")
     try:
         if args.direction == "pack":
-            pack(args.standalone, args.artifact, identity())
+            pack(args.standalone, args.artifact, identity(os.environ["GITHUB_RUN_ATTEMPT"]))
+        elif args.direction == "unpack":
+            unpack(args.artifact, args.standalone, identity(args.producer_attempt))
         else:
-            unpack(args.artifact, args.standalone, identity())
+            print(artifact_name(os.environ, args.producer_attempt))
     except (ValueError, KeyError, OSError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Shared E2E build refused: {error}\n")
 
