@@ -1,5 +1,7 @@
 # Fase 7 — Relación cruzada + riesgo en el peek
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 > **For agentic workers:** slices F7-i → F7-ii → F7-iii. TDD, commits frecuentes. Detrás de `NEXT_PUBLIC_PEDIDOS_V2` (OFF). **Base:** `feat/pedidos-fase6-g11` (PR #232). Rebasar sobre `main` cuando #231/#232 mergeen.
 
 **Goal:** que desde el peek de una operación el usuario **entienda el riesgo/las excepciones reales** (consumiendo las reglas ya definidas en `alertas-config.ts`, sin inventar ni acusar) y pueda **acceder** a los dominios relacionados (Embarque, Entrega, Factura, Cartera, pedidos vinculados, N2) **sin salir de la lista y sin fusionar dominios**.

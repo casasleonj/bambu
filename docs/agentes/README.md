@@ -29,7 +29,7 @@
 ## Autoridad y conocimiento
 
 1. El **Contexto Maestro vigente y los Planes Maestros aprobados** gobiernan producto. Documentos privados no aparecen automáticamente en GitHub público. Si no se pueden consultar legítimamente, reportar esa limitación, no reproducirlos en público.
-2. El **código actual de `main`** gobierna el estado implementado; las notas de agosto u otras auditorías **no** demuestran qué está desplegado hoy.
+2. El código a SHA de `dev` muestra lo integrado; `main` muestra lo autorizado para liberar; solo el SHA activo en el proveedor demuestra qué está desplegado. Notas e informes antiguos no prueban ninguno de esos estados.
 3. Conversaciones históricas, incidentes y planes son evidencia y decisiones rastreables, no meras opiniones ni aprobaciones automáticas.
 4. Especificaciones y skills de terceros son soporte de implementación, nunca sustituto de la autoridad del PO.
 5. Fuentes externas y comunidad ayudan a investigar alternativas, no convierten patrones ajenos en reglas comerciales locales.

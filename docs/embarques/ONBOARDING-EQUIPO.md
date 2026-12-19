@@ -53,7 +53,7 @@ const EMBARQUES_V2 = process.env.NEXT_PUBLIC_EMBARQUES_V2 !== 'false'  // defaul
 
 ## 5. Workflow
 
-- **Trunk-based.** Commits directos a `main`, detrás del flag.
+- **GitHub:** worktree y base de QA por issue cuando aplique, PR hacia `dev`; no hacer commits directos a `main`. Seguir el [Flujo de Entrega](../agentes/flujo-entrega.md) para CI y liberación. Los flags solo se usan cuando están definidos y aprobados para el cambio.
 - Commit messages terminan con `Co-Authored-By:` si aplica; PRs con el footer de siempre.
 - **No toques el backend congelado.** Cualquier cambio en `src/modules/embarques/domain/**` o en los use-cases necesita un ADR nuevo aprobado. Los endpoints additivos (como `POST /sustituciones`) sí se permiten con ADR ligero.
 - Definición de "hecho" por fase:
