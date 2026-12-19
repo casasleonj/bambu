@@ -129,11 +129,51 @@ Reglas operativas, para agentes y para quien revise su trabajo:
 - Verificar el SHA integrado desde un worktree dedicado, sin cambiar de rama en un checkout compartido.
 - Revisar CI y repetir smoke/integración/E2E críticos según impacto. Si cambió el esquema, preparar o migrar el entorno de QA antes de iniciar ese build. Si falla, detener y corregir en `dev`; no enviar el lote a producción.
 
+- Una rama temporal puede quedar lista para cerrar aquí; borrarla es una operación aparte. Ver [limpieza segura](#limpieza-segura-de-ramas-de-trabajo).
+
 ### 10. CREAR LA SIGUIENTE RAMA
 - Partir del `origin/dev` actualizado después de integrar sus dependencias. No apilar ramas silenciosamente.
 
 ### 11. INICIAR SIGUIENTE FASE
 - vuelve al paso 0
+
+## Limpieza segura de ramas de trabajo
+
+**No borrar `dev`, `main` ni otras ramas protegidas o permanentes.** El cierre de un issue, la antigüedad de la rama y el silencio de un grupo no autorizan borrarla. No activar el borrado automático ni hacer limpieza masiva: GitHub no conoce las reservas ni los worktrees de Hermes.
+
+### Cuándo se puede borrar
+
+Una rama temporal es candidata solo cuando su PR ya está **fusionado a `dev`**, el paso 9 está certificado y el HEAD remoto es **exactamente el SHA de origen certificado** del PR, no un commit posterior. No hace falta esperar el lote a `main`. Con squash, verificar en GitHub el PR, su HEAD certificado y el commit integrado presente en `dev`; el HEAD original puede no ser ancestro de `dev`. No usar `git branch --merged` ni una etiqueta o un CI antiguo como veredicto. Si el PR se cerró sin fusionar, solo conservar o archivar el trabajo; cualquier descarte requiere una decisión separada que identifique qué se perdería.
+
+### Cómo saber si alguien la está usando
+
+1. **GitHub:** listar **todos** los PRs abiertos, incluidos borradores, y comprobar referencias como origen (`head`) **o base** (`base`), identificando repositorio y nombre de rama. Un PR apilado cuenta aunque el PR padre esté cerrado. El listado del repositorio no descarta dependencias abiertas en otros repositorios o forks: si el equipo registra alguno, verificarlo allí; si la búsqueda o la confirmación es incompleta, conservar la rama. Si existe una dependencia, no borrar ni permitir que GitHub cambie la base automáticamente: primero hay que resolverla, cambiar la base de forma explícita y repetir su validación.
+2. **Coordinación y Hermes:** en el **tablero J → Coordinación** (o `python3 coordinacion.py estado` desde el tablero), revisar fichas, reservas, cola e historial por issue y rama. En Hermes, abrir todos los grupos vinculados y contrastar los últimos mensajes, asignaciones, validaciones, reintentos y trabajos pendientes de Dev, QA y Reviewer. Una pausa, una reserva vencida o un grupo que no está ejecutando **no** equivalen a liberación. El responsable y los grupos vinculados deben confirmar expresamente que no queda trabajo ni dependencia; registrar quién, cuándo y qué SHA libera. Si falta acceso, una máquina está fuera de línea o no se sabe quién es el dueño, conservar la rama.
+3. **Copias de trabajo:** en cada clon registrado (Dev, QA, Reviewer y equipos personales o adicionales usados por el grupo), ejecutar `git worktree list --porcelain`. En cada worktree relevante comprobar `git status --porcelain=v1 --untracked-files=all`, el SHA de `git rev-parse HEAD` y si está en la rama o usa su trabajo en modo separado (`detached HEAD`). Comparar el HEAD local y las refs de trabajo con la punta remota verificada (`git log --oneline <SHA-remoto>..<SHA-local>`), y consultar `git stash list` y los candidatos pendientes reportados por el grupo. Si hay edits sin guardar, archivos sin seguimiento, commits exclusivos/no publicados, un candidato sin entregar, un stash relacionado o un worktree que aún depende de la rama, no borrar. La salida de un solo clon no cubre otros dispositivos.
+
+Para revisar GitHub desde un clon autorizado, confirmar primero que `git remote get-url origin` corresponde a `casasleonj/bambu` (`rama` es el nombre literal, sin `refs/heads/`), estos comandos **solo leen**. Se espera cero PRs y exactamente un SHA remoto; si falla un comando o la lista es incompleta, el chequeo no pasó:
+
+```bash
+set -o pipefail
+repo=casasleonj/bambu
+rama='fix/123-descripcion'
+git ls-remote --exit-code --heads origin "refs/heads/$rama"
+gh api --paginate "repos/$repo/pulls?state=open&per_page=100" |
+  jq -s --arg repo "$repo" --arg rama "$rama" '
+    add | .[] | select(
+      ((.head.repo.full_name // "" | ascii_downcase) == $repo and .head.ref == $rama)
+      or ((.base.repo.full_name // "" | ascii_downcase) == $repo and .base.ref == $rama))
+    | {number, draft, url: .html_url, head: .head.label, base: .base.label}'
+```
+
+### Cierre y protección contra carreras
+
+- Registrar issue/PR, SHA de la punta, commit integrado, enlace al CI postmerge, inventario de copias revisadas y la liberación del responsable/grupos. Confirmar un respaldo de recuperación que conserve y permita recuperar ese SHA exacto incluso después del borrado (referencia retenida o bundle verificado y accesible al equipo); anotar dónde se guarda. Guardar el SHA solo no retiene el objeto.
+- El coordinador registra una **reserva exclusiva de limpieza** en el tablero o, si el tablero no tiene ese estado, un bloqueo explícito en la ficha y en los grupos afectados. No asignar, apilar ni hacer push a esa rama mientras dure. Justo antes de borrar, repetir los chequeos de GitHub (ambos lados) y coordinación y volver a leer el SHA remoto. La reserva coordina a las personas; la comprobación condicional del SHA protege contra un push concurrente. Ninguna detecta por sí sola todo uso local.
+- El borrado remoto se hace **solo con autorización explícita para la rama y SHA revisados**, sin bypass y como operación de una sola ref. Si el SHA, un PR, la reserva o el estado cambian, abortar y volver a revisar; nunca usar `--force` ni repetir con una expectativa nueva sin verificar. Tras un borrado autorizado, verificar que la ref ya no existe, conservar el registro y liberar la reserva. La limpieza local es aparte y no debe forzar cambios en copias ajenas.
+- El operador autorizado debe usar la opción explícita `--force-with-lease=refs/heads/<rama>:<SHA-validado>` sobre el destino de borrado único `:refs/heads/<rama>`. No usar el lease implícito basado en el último fetch ni el botón de borrado si no permiten exigir el SHA validado.
+
+Referencias: [GitHub: lo que sucede con PRs dependientes al borrar una rama](https://docs.github.com/en/pull-requests/how-tos/commit-changes/managing-branches-within-your-repository#deleting-a-branch), [Git: inventario de worktrees](https://git-scm.com/docs/git-worktree), [Git: operación condicional con `--force-with-lease=<refname>:<expect>`](https://git-scm.com/docs/git-push).
 
 ## Liberación de lote `dev → main`
 

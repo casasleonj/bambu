@@ -52,3 +52,9 @@ Para Claude Code, `.claude/rules/*.md` usa `paths:` para indicar cuándo recuper
 El [snapshot original de seis partes](fuente-original/) conserva **todo el `AGENTS.md` anterior**, incluyendo el protocolo viejo que tenía el conflicto #704. Es **evidencia histórica** y no debe ser leído como autoridad paralela a las guías canónicas. El verificador CI exige identidad byte-a-byte de su concatenación respecto al blob Git `4182d57064c7f89c2eea39e86d1e0b469179bb06`.
 
 Separar **contenido preservado** de **conducta realmente probada**: la equivalencia de bytes del snapshot no prueba que un agente haya cargado una referencia. La auditoría de activación continúa explícita.
+
+### Comprobación de contexto en Hermes
+
+- Antes de aceptar un resultado de Hermes, fija el checkout aislado y su SHA. Distingue el directorio de contexto del agente del directorio en el que ejecutó una herramienta. Trabajar en un subdirectorio solo con comandos no acredita que el agente cargó su regla local al iniciar.
+- En [Hermes v1.0.7, cargador local](https://github.com/NousResearch/hermes-agent/blob/v1.0.7/agent/prompt_builder.py#L1679-L1710), la búsqueda de `AGENTS.md` sigue la cadena raíz → directorio de contexto, no todos los subdirectorios. `.hermes.md` / `HERMES.md` pueden tomar prioridad y `AGENTS.override.md` puede sustituir el archivo de su directorio. Revisar la procedencia del contexto; si el proceso es remoto/aislado, no inferir que cargó el checkout local.
+- Si el agente no cargó una regla aplicable al archivo de trabajo, debe leerla explícitamente antes de actuar y registrarla como lectura dirigida, no como descubrimiento automático. Evidencia mínima: SHA, directorio efectivo, reglas que entraron y decisión ante un caso sin respuesta sugerida. Ver un archivo en disco no certifica conducta ni cumplimiento.
