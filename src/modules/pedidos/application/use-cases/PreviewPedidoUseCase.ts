@@ -24,12 +24,14 @@ import {
   ubicacionEntregaValida,
 } from '../../domain/services/entrega-politica.service'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { lineaSinCambio } from '@/lib/pedido-edicion-items'
 import { calcularAlertasCliente } from '@/lib/alertas-detector'
 import { draftToPedidoBase, pedidoEntityToPedidoBase } from './pedido-to-pedido-base'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import type { PreviewLinkResolver } from '@/lib/geo/preview-coords-resolver'
 import type { PedidoItem, RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 import { RegaloPedidoError, resolverRegaloPedido } from '../services/regalo-pedido.service'
+import { CODIGO_PRECIO_NO_RESUELTO, mensajePrecioNoResuelto, productosSinPrecio } from '../../domain/services/precio-no-resuelto.service'
 
 export class ClienteNotFoundError extends Error {
   constructor(id: string) { super(`CLIENTE_NOT_FOUND: ${id}`); this.name = 'ClienteNotFoundError' }
@@ -56,6 +58,16 @@ export interface PreviewPedidoDeps {
    * romper fixtures parciales; sin él, el preview simplemente no avisa.
    */
   buscarVentaRepetida?: (q: { clienteId: string; items: Array<{ producto: string; cantidad: number }>; total: number; offlineId?: string }) => Promise<{ id: string; numero: number; haceSegundos: number } | null>
+  /** #1245: nombre visible de cada producto para el aviso «no tiene precio». Sin él se usa el código. */
+  nombresProductos?: (codigos: string[]) => Promise<Record<string, string>>
+}
+
+/** #1245: la misma regla de «línea sin cambio» que usan el formulario y `ActualizarPedidoUseCase`. */
+function lineaEdicionSinCambio(previo: PedidoItem | undefined, cantidad: number, precioManual: number | undefined): boolean {
+  return lineaSinCambio(
+    previo ? { cantidad: previo.cantPedido, precio: previo.precio.toDecimal(), precioOrigen: previo.precioOrigen } : undefined,
+    { cantidad, precioManual },
+  )
 }
 
 /** Id sintético de un cliente nuevo que aún no existe (solo vive en el preview, nunca se persiste). */
@@ -384,6 +396,17 @@ export class PreviewPedidoUseCase {
         code: 'ENTREGA_COMPLEMENTARIA',
         message: 'Puedes continuar. Agregar ' + entrega.faltaComplementario.join(' y ') + ' puede facilitar la entrega.',
       })
+    }
+
+    // #1245: misma regla que el guardado. Al editar solo cuentan las líneas que cambian: una línea
+    // vieja intacta no se vuelve a cobrar con el precio de hoy, así que no bloquea.
+    const sinPrecio = productosSinPrecio(resueltos
+      .filter(r => !esEdicion || !lineaEdicionSinCambio(itemsExistentes.find(previo => previo.producto === r.producto), r.cantidad, input.items.find(i => i.producto === r.producto)?.precioManual))
+      .map(r => ({ codigo: r.producto, cantidad: r.cantidad, precio: r.precio })))
+    if (sinPrecio.length > 0) {
+      canCreate = false
+      const nombres = this.deps.nombresProductos ? await this.deps.nombresProductos(sinPrecio) : {}
+      warnings.push({ code: CODIGO_PRECIO_NO_RESUELTO, field: 'items', message: mensajePrecioNoResuelto(sinPrecio, nombres, 'pedido') })
     }
 
     if (tienePrecioManual) {

@@ -8,6 +8,8 @@ import { withAdvisoryLock, acquireAdvisoryLockTx } from '@/lib/locks'
 import { getNextNumero } from '@/lib/sequence'
 import { resolverPreciosPedido, validarPreciosMinimos, type Canal, type ProductCode } from '@/lib/pricing'
 import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
+import { exigirPreciosResueltos } from '@/modules/pedidos/domain/services/precio-no-resuelto.service'
+import { mapPrecioNoResueltoError } from '@/modules/pedidos/presentation/precio-no-resuelto-http'
 import type { MetodoPago } from '@prisma/client'
 import { calcularEstadoPago, puedeFiar } from '@/lib/pedido-utils'
 import { normalizarPagos } from '@/modules/pedidos/domain/services/pagos-calculator.service'
@@ -279,6 +281,10 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // #1245: una unidad cobrada nunca se guarda a $0 porque su producto no tiene precio. Va
+      // DESPUÉS del dedup: el reenvío de una venta ya guardada devuelve la guardada.
+      exigirPreciosResueltos(preciosResueltos.map(pr => ({ codigo: pr.codigo, cantidad: pr.cantidad, precio: pr.precio })))
+
       // 7b. Suficiencia del destino de la entrega posterior (D3/D4) — MISMA
       // política y autoridad que Preview/Crear/Actualizar. Va DESPUÉS del
       // dedup por offlineId (un reintento de algo ya creado no se rechaza) y
@@ -493,6 +499,8 @@ export async function POST(request: NextRequest) {
       if (error instanceof PrecioBajoMinimoError) {
         return apiError('Hay precios por debajo del mínimo de venta. Corrige el precio para guardar la venta.', 422, { code: 'PRECIO_BAJO_MINIMO', violaciones: error.violaciones })
       }
+      const sinPrecio = await mapPrecioNoResueltoError(error, 'venta')
+      if (sinPrecio) return apiError(sinPrecio.message, sinPrecio.status, { code: sinPrecio.code, productos: sinPrecio.productos })
       if (error.message === 'ENTREGA_INSUFICIENTE') {
         return apiError('Necesitamos información para localizar el domicilio: una dirección escrita o una ubicación.', 422, { code: 'ENTREGA_INSUFICIENTE' })
       }
