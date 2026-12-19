@@ -128,6 +128,8 @@ test('CLI real publica outputs y no concede verde a borrador diferido', () => {
 test('workflow progresivo preserva transición, gate estable y cancelación separada', () => {
   const fs = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8')
   assert.match(fs, /types: \[opened, synchronize, reopened, ready_for_review\]/)
+  assert.match(fs, /push:\n    branches:\n      - main\n      - dev\n/)
+  assert.match(fs, /pull_request:\n    branches:\n      - main\n      - dev\n/)
   assert.match(fs, /CI_FAST_DRAFT: \$\{\{ vars\.BAMBU_CI_896_DRAFT_PILOT != 'false' && 'true' \|\| 'false' \}\}/)
   assert.equal((fs.match(/CI_FAST_DRAFT: /g) ?? []).length, 2)
   assert.match(fs, /CI_DRAFT: \$\{\{ github\.event\.pull_request\.draft \}\}/)

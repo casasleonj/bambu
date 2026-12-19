@@ -1,5 +1,7 @@
 # Instrucciones de Merge — Migración 1FN por Fases
 
+> **Documento histórico de la migración 1FN. No ejecutar los comandos de esta página.** Para trabajo nuevo y despliegues, seguir [el flujo vigente `dev → main`](docs/agentes/flujo-entrega.md).
+
 ## Estado de las ramas
 
 Hay **4 ramas efímeras** ya pusheadas a `origin`, una por PR. Cada rama representa un merge por fase:

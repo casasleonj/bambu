@@ -1,5 +1,7 @@
 # Fase 4b — Pedido Hub: peek/detalle contextual + command menu · Implementation Plan
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development o superpowers:executing-plans, tarea por tarea. Steps con checkbox (`- [ ]`).
 
 **Goal:** Reemplazar el modal de detalle legacy (`max-w-md`, se abre encima de la lista) por el **peek contextual** del blueprint: se abre **al lado** de la lista (desktop) o como **bottom sheet** (mobile), sin navegar; `↑/↓` recorren operaciones; carga por capas (capa 1 instantánea, capa 2 un fetch, capa 3 bajo demanda). Añadir el **command menu** contextual. Todo dentro de `NEXT_PUBLIC_PEDIDOS_V2`.
