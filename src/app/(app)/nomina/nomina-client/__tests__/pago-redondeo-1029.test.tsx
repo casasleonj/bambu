@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NominaPage from '../index'
 import type { Nomina } from '../types'
+import { getTodayString } from '@/lib/dates'
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { id: 'admin-sintetico', role: 'ADMIN' } }, status: 'authenticated' }) }))
 const toastOk = vi.fn()
@@ -53,7 +54,10 @@ async function abrirPago() {
   render(<NominaPage />)
   await screen.findByRole('button', { name: nomina.trabajador.nombre })
   fireEvent.click(screen.getByRole('button', { name: /Pagar/ }))
-  return screen.getByRole('dialog')
+  const modal = screen.getByRole('dialog')
+  // #1264: la fecha efectiva es obligatoria (vacía al abrir); el pago de hoy se registra con la fecha de hoy.
+  fireEvent.change(within(modal).getByTestId('nomina-fecha-pago'), { target: { value: getTodayString() } })
+  return modal
 }
 
 describe('#1029 HU-06 parte 2 — Nómina › Pagar con redondeo', () => {
@@ -64,11 +68,11 @@ describe('#1029 HU-06 parte 2 — Nómina › Pagar con redondeo', () => {
     expect(await within(modal).findByTestId('redondeo-entregado')).toHaveTextContent('345.300')
     expect(texto(within(modal).getByTestId('redondeo-cuenta'))).toContain('A su favor del pago anterior+ $ 20')
     expect(texto(within(modal).getByTestId('redondeo-leyenda'))).toBe('Se pagaron $ 30 de más; se descuentan de su próximo pago')
-    expect(texto(within(modal).getByTestId('nomina-medio-efecto'))).toBe('Se registrará un egreso de $ 345.300 en la caja del cierre.')
+    expect(texto(within(modal).getByTestId('nomina-medio-efecto'))).toBe(`Se registrará un egreso de $ 345.300 en la caja del cierre del ${getTodayString()}.`)
     expect(texto(within(modal).getByTestId('nomina-confirmar-pago'))).toBe('Sí, pagar $ 345.300')
     fireEvent.click(within(modal).getByTestId('nomina-confirmar-pago'))
     await waitFor(() => expect(toastOk).toHaveBeenCalled())
-    expect(JSON.parse(String(pagos()[0][1]?.body))).toEqual({ action: 'PAGAR', metodo: 'EFECTIVO', fueraDeCaja: false, saldoEsperado: 20, entregadoEsperado: 345300 })
+    expect(JSON.parse(String(pagos()[0][1]?.body))).toEqual({ action: 'PAGAR', metodo: 'EFECTIVO', fueraDeCaja: false, fechaPago: getTodayString(), saldoEsperado: 20, entregadoEsperado: 345300 })
     const aviso = String(toastOk.mock.calls[0][0]).replace(/\s/g, ' ')
     expect(aviso).toContain('Nómina pagada: $ 345.300 en efectivo')
     expect(aviso).toContain('Se pagaron $ 30 de más; se descuentan de su próximo pago')

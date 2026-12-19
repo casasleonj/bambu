@@ -267,6 +267,8 @@ export interface GastoParaLista {
   embarqueId?: string | null
   trabajadorId?: string | null
   esPagoPersonal?: boolean
+  /** #1264: referencia explícita y nullable al pago de Nómina que originó el egreso (solo efectivo dentro de caja). */
+  nominaId?: string | null
 }
 
 export interface GastoDelDia {
@@ -283,6 +285,8 @@ export interface GastoDelDia {
   /** Los cierres históricos anteriores carecen de esta garantía. */
   registroConfiable?: boolean
   origen?: 'NOMINA' | 'EMBARQUES' | 'GASTOS'
+  /** #1264: referencia explícita al pago de Nómina que originó este gasto (solo efectivo dentro de caja). */
+  nominaId?: string | null
 }
 
 /** #646: los gastos del día uno por uno; su suma es «Gastos» del cierre. */
@@ -293,6 +297,7 @@ export function listarGastosDelDia(gastos: readonly GastoParaLista[]): GastoDelD
     descripcion: g.descripcion,
     monto: Number(g.monto),
     ...(g.metodoPago !== undefined ? { metodoPago: g.metodoPago } : {}),
+    ...(g.nominaId ? { nominaId: g.nominaId } : {}),
     fecha: g.fecha.toISOString(),
     registro: g.createdBy ? (g.createdBy.nombre.trim() || g.createdBy.username) : null,
     responsable: g.responsable?.trim() || null,

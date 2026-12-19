@@ -46,6 +46,8 @@ interface IntentoComision {
   /** #1029 HU-06: saldo de redondeo y lo que se entrega según la pantalla; el servidor responde 409 si ya es otro. */
   saldoEsperado: number
   entregadoEsperado: number
+  /** #1264: observación interna del intento; se reenvía idéntica al reintentar. */
+  observacion: string
 }
 
 const num = (o: object, k: string): number | null => {
@@ -118,7 +120,7 @@ export function ComisionesRepartidores({
   mostrarAviso?: boolean
 }) {
   const [pagando, setPagando] = useState<string | null>(null)
-  const [revision, setRevision] = useState<{ r: Repartidor; medio: MedioComision; fechaInicial: string; fechaTrabajo: string; concepto: IntentoComision['concepto']; incierto: boolean } | null>(null)
+  const [revision, setRevision] = useState<{ r: Repartidor; medio: MedioComision; fechaInicial: string; fechaTrabajo: string; concepto: IntentoComision['concepto']; incierto: boolean; observacionInicial?: string } | null>(null)
   const [errorPago, setErrorPago] = useState<string | null>(null)
   const [vista, setVista] = useState<{ estado: 'cargando' | 'ok' | 'error'; datos: VistaDescuento | null }>({ estado: 'cargando', datos: null })
   const [medios, setMedios] = useState<Record<string, MedioComision>>({})
@@ -156,17 +158,19 @@ export function ComisionesRepartidores({
     setErrorPago(null)
     setRevision({ r: intento ? { ...r, pendiente: intento.montoEsperado } : r,
       medio: intento?.metodo ?? medioDe(r.trabajadorId), fechaInicial: intento?.fechaPagoReal ?? todayStringBogota(),
-      fechaTrabajo: fecha, concepto: conceptoActual, incierto: !!intento })
+      fechaTrabajo: fecha, concepto: conceptoActual, incierto: !!intento, observacionInicial: intento?.observacion ?? '' })
     void cargarDescuento(r.trabajadorId, intento?.montoEsperado ?? r.pendiente, intento?.metodo ?? medioDe(r.trabajadorId))
   }
 
-  const confirmarPago = async (fechaPagoReal: string) => {
+  const confirmarPago = async (fechaPagoReal: string, observacion = '') => {
     if (!revision || pagando) return
     const { r, medio, fechaTrabajo, concepto } = revision
     const llave = llaveDe(r.trabajadorId, fechaTrabajo, concepto)
     const intento = claves.current.get(llave) ?? { trabajadorId: r.trabajadorId, fecha: fechaTrabajo, fechaPagoReal,
       offlineId: `cp-${crypto.randomUUID()}`, montoEsperado: r.pendiente, descuentoEsperado: vista.datos?.descuento ?? 0, metodo: medio,
-      concepto, saldoEsperado: vista.datos?.redondeo?.saldoAnterior ?? 0, entregadoEsperado: vista.datos?.redondeo?.entregado ?? 0 }
+      concepto, saldoEsperado: vista.datos?.redondeo?.saldoAnterior ?? 0, entregadoEsperado: vista.datos?.redondeo?.entregado ?? 0,
+      // #1264: la nota se teclea una vez y queda en el intento; el reintento manda la misma.
+      observacion: observacion.trim() }
     claves.current.set(llave, intento)
     setRevision(actual => actual ? { ...actual, incierto: true } : null)
     setPagando(r.trabajadorId)
@@ -253,6 +257,7 @@ export function ComisionesRepartidores({
                     Pagado {formatCurrency(r.pagado)}{entregadoDia !== undefined && Math.round(entregadoDia * 100) !== Math.round(r.pagado * 100) ? ` · entregado ${formatCurrency(entregadoDia)}` : ''}
                   </span>
                 )}
+
                 {ultimo && hayCentavos(ultimo.antes) && (
                   <span className={chipSaldo(ultimo.antes > 0)} data-testid="comision-saldo-aplicado">{conSigno(ultimo.antes)} del pago anterior</span>
                 )}
@@ -326,7 +331,7 @@ export function ComisionesRepartidores({
       )}
       {revision && <ConfirmarPagoComision nombre={revision.r.nombre} monto={revision.r.pendiente} fechaTrabajo={revision.fechaTrabajo} porProduccion={revision.concepto === 'PRODUCCION'}
         medio={etiquetaMedio(revision.medio)} fechaInicial={revision.fechaInicial} ocupado={!!pagando}
-        incierto={!pagando && revision.incierto} error={errorPago}
+        incierto={!pagando && revision.incierto} error={errorPago} observacionInicial={revision.observacionInicial}
         descuento={{ ...vista, onReintentar: () => void cargarDescuento(revision.r.trabajadorId, revision.r.pendiente, revision.medio) }}
         onClose={() => { setRevision(null); if (errorPago) onPagado() }} onConfirmar={confirmarPago} />}
     </div>

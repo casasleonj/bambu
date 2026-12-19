@@ -64,7 +64,7 @@ export function PagosPersonal({ data, fecha, puedePagar, puedePagarSueldos, diaC
         </div>
       </div>}
 
-      <FechasPagosComision pagos={pagosCaja} efectivo={conciliacion?.actual ?? data?.comisionesAuto?.pagadoRepartidores ?? 0}
+      <FechasPagosComision pagos={pagosCaja} observaciones={data?.observacionesComision} efectivo={conciliacion?.actual ?? data?.comisionesAuto?.pagadoRepartidores ?? 0}
         sinFechaVerificada={conciliacion?.sinFechaVerificada ?? data?.comisionesAuto?.pagosSinFechaVerificada ?? 0} conciliacion={conciliacion}
         puedeCorregir={puedeCorregirFecha} onCorregido={onPagado} />
 
