@@ -60,7 +60,15 @@ function headingEstatico(ts, source) {
       !/^text-(?:xl|[2-4]xl) font-(?:semibold|bold) text-(?:slate|gray)-[789]00$/.test(props[0].initializer.text)) return null
   let p = element.parent
   while (ts.isJsxElement(p) || ts.isParenthesizedExpression(p)) {
-    if (ts.isJsxElement(p) && !/^(div|section|main)$/.test(p.openingElement.tagName.getText(file))) return null
+    if (ts.isJsxElement(p)) {
+      const wrapper = p.openingElement
+      if (!/^(div|section|main)$/.test(wrapper.tagName.getText(file))) return null
+      const properties = wrapper.attributes.properties
+      if (properties.length > 1 || properties.some(a =>
+        !ts.isJsxAttribute(a) || a.name.getText(file) !== 'className' ||
+        !a.initializer || !ts.isStringLiteral(a.initializer) ||
+        !/^[a-zA-Z0-9 :\/-]+$/.test(a.initializer.text))) return null
+    }
     p = p.parent
   }
   // No fragments, custom wrappers, ternaries, short-circuit, array/maps or portals.
