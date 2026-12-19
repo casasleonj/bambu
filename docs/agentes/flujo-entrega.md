@@ -108,9 +108,7 @@ Piloto y evidencia: [línea base y criterios #1023](../ci/serializacion-integrac
 
 ### 7.1 Evidencia de ejecución, no de intención
 
-Un «verde» no es un hecho verificable: es un autoinforme. La medición externa lo confirma — 75,8 % de los fallos de agentes de código se reportaron como éxito (Advani, 2026, 1.879 trayectorias), y entre revisiones incompletas el 80,4 % afirmó cobertura completa u omitió el hueco (OverclaimBench, 2026). Delegar a subagentes sube la cobertura pero **no** la honestidad: 50,3 % de las revisiones delegadas e incompletas siguió sobreafirmando. Los LLM-as-judge no lo detectan (AUROC 0,54–0,65, donde 0,5 es azar).
-
-> **Estado de estas cifras: SIN FUENTE VERIFICABLE.** Se citan de memoria de una búsqueda web anterior, sin URL, DOI ni identificador archivado, y sin reproducción local. Trátalas como contexto no verificado, no como medición. La regla que sigue se sostiene por sí sola —un autoinforme no es evidencia— y no depende de ellas. Si se quieren conservar, hay que añadir la referencia completa.
+Un «verde» sin ejecución trazable es un autoinforme. Verifica el alcance, el candidato y el resultado de la prueba antes de usarlo para una decisión.
 
 Reglas operativas, para agentes y para quien revise su trabajo:
 
@@ -126,7 +124,7 @@ Reglas operativas, para agentes y para quien revise su trabajo:
 - Ningún PR hacia `dev` aplica migraciones ni requiere credenciales de producción.
 
 ### 9. POST-MERGE EN `dev`
-- Verificar el SHA integrado desde un worktree dedicado, sin cambiar de rama en un checkout compartido.
+- Verificar el SHA integrado desde un worktree dedicado, sin cambiar de rama en un checkout compartido. Registrar HEAD/base y árbol del candidato efectivamente probado por CI/QA, además del SHA y árbol integrados en `dev` (`git rev-parse "<SHA>^{tree}"`). Si CI probó el merge sintético, su árbol es el que se compara, no el HEAD de trabajo. Si los árboles difieren o falta el árbol probado, no heredar el verde: revalidar el SHA integrado, documentar la diferencia y verificar que preserva el alcance aprobado antes de cerrar o liberar.
 - Revisar CI y repetir smoke/integración/E2E críticos según impacto. Si cambió el esquema, preparar o migrar el entorno de QA antes de iniciar ese build. Si falla, detener y corregir en `dev`; no enviar el lote a producción.
 
 - Una rama temporal puede quedar lista para cerrar aquí; borrarla es una operación aparte. Ver [limpieza segura](#limpieza-segura-de-ramas-de-trabajo).
@@ -143,15 +141,15 @@ Reglas operativas, para agentes y para quien revise su trabajo:
 
 ### Cuándo se puede borrar
 
-Una rama temporal es candidata solo cuando su PR ya está **fusionado a `dev`**, el paso 9 está certificado y el HEAD remoto es **exactamente el SHA de origen certificado** del PR, no un commit posterior. No hace falta esperar el lote a `main`. Con squash, verificar en GitHub el PR, su HEAD certificado y el commit integrado presente en `dev`; el HEAD original puede no ser ancestro de `dev`. No usar `git branch --merged` ni una etiqueta o un CI antiguo como veredicto. Si el PR se cerró sin fusionar, solo conservar o archivar el trabajo; cualquier descarte requiere una decisión separada que identifique qué se perdería.
+Una rama temporal es candidata solo cuando su PR ya está **fusionado a `dev`**, el paso 9 está certificado y el HEAD remoto es **exactamente el SHA de origen certificado** del PR, no un commit posterior. No hace falta esperar el lote a `main`. Con squash, verificar en GitHub el PR, su HEAD certificado y el commit integrado presente en `dev`; el HEAD original puede no ser ancestro de `dev`. La presencia del squash no acredita equivalencia del árbol: exigir la evidencia del paso 9. No usar `git branch --merged` ni una etiqueta o un CI antiguo como veredicto. Si el PR se cerró sin fusionar, solo conservar o archivar el trabajo; cualquier descarte requiere una decisión separada que identifique qué se perdería.
 
 ### Cómo saber si alguien la está usando
 
-1. **GitHub:** listar **todos** los PRs abiertos, incluidos borradores, y comprobar referencias como origen (`head`) **o base** (`base`), identificando repositorio y nombre de rama. Un PR apilado cuenta aunque el PR padre esté cerrado. El listado del repositorio no descarta dependencias abiertas en otros repositorios o forks: si el equipo registra alguno, verificarlo allí; si la búsqueda o la confirmación es incompleta, conservar la rama. Si existe una dependencia, no borrar ni permitir que GitHub cambie la base automáticamente: primero hay que resolverla, cambiar la base de forma explícita y repetir su validación.
+1. **GitHub:** listar **todos** los PRs abiertos, incluidos borradores, y comprobar referencias como origen (`head`) **o base** (`base`), identificando repositorio y nombre de rama. Un PR apilado cuenta aunque el PR padre esté cerrado. El listado del repositorio no descarta dependencias abiertas en otros repositorios o forks: si el equipo registra alguno, verificarlo allí; si la búsqueda o la confirmación es incompleta, conservar la rama. Contrastar también las dependencias registradas y sus cambios de base recientes: un PR ya retargeteado no aparece bajo el nombre anterior. Si existe una dependencia, no borrar ni permitir que GitHub cambie la base automáticamente: primero hay que resolverla, cambiar la base de forma explícita y repetir su validación.
 2. **Coordinación y Hermes:** en el **tablero J → Coordinación** (o `python3 coordinacion.py estado` desde el tablero), revisar fichas, reservas, cola e historial por issue y rama. En Hermes, abrir todos los grupos vinculados y contrastar los últimos mensajes, asignaciones, validaciones, reintentos y trabajos pendientes de Dev, QA y Reviewer. Una pausa, una reserva vencida o un grupo que no está ejecutando **no** equivalen a liberación. El responsable y los grupos vinculados deben confirmar expresamente que no queda trabajo ni dependencia; registrar quién, cuándo y qué SHA libera. Si falta acceso, una máquina está fuera de línea o no se sabe quién es el dueño, conservar la rama.
 3. **Copias de trabajo:** en cada clon registrado (Dev, QA, Reviewer y equipos personales o adicionales usados por el grupo), ejecutar `git worktree list --porcelain`. En cada worktree relevante comprobar `git status --porcelain=v1 --untracked-files=all`, el SHA de `git rev-parse HEAD` y si está en la rama o usa su trabajo en modo separado (`detached HEAD`). Comparar el HEAD local y las refs de trabajo con la punta remota verificada (`git log --oneline <SHA-remoto>..<SHA-local>`), y consultar `git stash list` y los candidatos pendientes reportados por el grupo. Si hay edits sin guardar, archivos sin seguimiento, commits exclusivos/no publicados, un candidato sin entregar, un stash relacionado o un worktree que aún depende de la rama, no borrar. La salida de un solo clon no cubre otros dispositivos.
 
-Para revisar GitHub desde un clon autorizado, confirmar primero que `git remote get-url origin` corresponde a `casasleonj/bambu` (`rama` es el nombre literal, sin `refs/heads/`), estos comandos **solo leen**. Se espera cero PRs y exactamente un SHA remoto; si falla un comando o la lista es incompleta, el chequeo no pasó:
+Para revisar GitHub desde un clon autorizado, confirmar primero que `git remote get-url origin` corresponde a `casasleonj/bambu` (`rama` es el nombre literal, sin `refs/heads/`), ejecutar el bloque en Bash; estos comandos **solo leen**. Se espera cero PRs y exactamente un SHA remoto; si un comando devuelve estado distinto de cero, la lista es incompleta o no se ejecutó en Bash, el chequeo no pasó:
 
 ```bash
 set -o pipefail
