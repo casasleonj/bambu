@@ -10,6 +10,8 @@
 
 **PROPUESTA NO IMPLEMENTADA:** [#896](https://github.com/casasleonj/bambu/issues/896) analiza reducción de CI repetido y PRs concurrentes. Ver [plan de integración concurrente](./integracion-concurrente-896.md). Ningún cambio de este documento habilita merges sin checks, reemplaza el ruleset ni certifica el despliegue en Vercel.
 
+**Piloto de costo, no cambio de política:** medir en #896 un build reutilizable por perfil exacto dentro de la misma ejecución (ocho shards compatibles y un Hub separado). Conservar PostgreSQL, Redis, fixtures y resultados independientes por shard. La equivalencia exige mismo árbol, SHA candidato, lockfile, plataforma y flags, incluidos los públicos embebidos al compilar. No incluir `.env` ni secretos en artefactos. Comparar tiempo p50/p95, minutos de runner, tamaño y tiempo de transferencia, reintentos y cobertura. No reutilizar checks entre PR y postmerge ni activar cola de merge con base en este piloto.
+
 ---
 
 
