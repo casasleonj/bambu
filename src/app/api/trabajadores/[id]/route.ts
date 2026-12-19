@@ -10,6 +10,7 @@ import { publishRealtimeEvent } from '@/lib/realtime'
 import { logger } from '@/lib/logger'
 import { datosPagoTrabajador } from '@/lib/trabajadores-auditoria'
 import { todayInBogota } from '@/lib/date-helpers'
+import { resolverTarifaProduccion } from '@/lib/produccion-tarifa'
 import {
   aplicarRepreciadas, cambiaTarifa, esVigenciaTarifa, evaluarTarifaHoyEnDb,
   type ImpactoTarifaHoy, type ProduccionRepreciada, type VigenciaTarifa,
@@ -123,7 +124,18 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         // La tarifa evaluada debe ser la que quedó guardada; si no, el recálculo de hoy no correspondería.
         throw new Error('TARIFA_GUARDADA_DISTINTA_A_LA_EVALUADA')
       }
-      if (vigencia === 'HOY') await aplicarRepreciadas(tx, repreciadas)
+      if (vigencia === 'HOY') {
+        // Si la base no tiene el trigger que entiende la marca (migración sin aplicar), la versión quedaría para mañana y el
+        // recálculo de hoy no coincidiría con lo que resuelve después la producción: se revierte todo.
+        const vigente = await resolverTarifaProduccion(tx, id, todayInBogota(), { comPacaAgua: 0, comPacaHielo: 0, comBotellon: 0 })
+        if (vigente.origen !== 'VERSION' || vigente.fechaVigencia !== todayInBogota()
+          || Math.round(vigente.comPacaAgua * 100) !== Math.round(Number(guardado.comPacaAgua) * 100)
+          || Math.round(vigente.comPacaHielo * 100) !== Math.round(Number(guardado.comPacaHielo) * 100)
+          || Math.round(vigente.comBotellon * 100) !== Math.round(Number(guardado.comBotellon) * 100)) {
+          throw new Error('VIGENCIA_HOY_NO_REGISTRADA')
+        }
+        await aplicarRepreciadas(tx, repreciadas)
+      }
       const antes = datosPagoTrabajador(actual), despues = datosPagoTrabajador(guardado)
       await logAudit({
         entidad: 'Trabajador', registroId: id, accion: 'UPDATE',
