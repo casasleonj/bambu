@@ -1,51 +1,29 @@
 ---
 name: research-codex
-description: "Enruta research a ChatGPT/Codex: ideas, funcionalidades, adversariales, comparaciones y documentación. No implementa."
+description: "Investiga en solo lectura con cualquier agente autorizado. Contrasta código, fuentes, alternativas y adversariales. No implementa."
 metadata:
-  display_name: "Research con ChatGPT/Codex"
-  version: "1.0.0"
+  display_name: "Investigación en solo lectura"
+  version: "1.1.0"
 ---
 
-# Research con ChatGPT · enrutamiento obligatorio
+# Investigación en solo lectura
 
-Reparto de roles heredado del Contexto Maestro v3.0 (§4.2) y vigente en este
-repositorio: **el criterio y el desarrollo conceptual son de ChatGPT; la
-implementación es de Claude Code/OpenCode; la decisión de negocio es del PO.**
-`AGENTS.md` §3 exige R1+R2 antes del código, pero no decía quién investiga: esto
-lo cierra.
+El nombre `research-codex` sigue por compatibilidad. El método del [protocolo #704](../../../docs/agentes/protocolo-investigacion.md) aplica sin obligar a una herramienta: Hermes, Codex CLI, Claude Code u OpenCode pueden investigar si están autorizados, verifican las fuentes y no escriben código. El PO decide producto y negocio. Para implementación o QA se conservan los roles y aprobaciones del repositorio.
 
-## Tabla de enrutamiento (sin ambigüedad)
+## Cómo se ejecuta
 
-| Tarea | Agente | Vía |
-|---|---|---|
-| Idea nueva, desarrollo conceptual | **ChatGPT** | `codex exec` |
-| Funcionalidad por diseñar (alcance, opciones, riesgos) | **ChatGPT** | `codex exec` |
-| Investigación técnica (documentación, versiones, precedentes) | **ChatGPT**, con verificación local | `codex exec` + fuentes |
-| Casos adversariales y casos no contemplados | **ChatGPT** | `codex exec` |
-| Comparación de alternativas (librerías, patrones, enfoques) | **ChatGPT** | `codex exec` |
-| Documentación que exija criterio | **ChatGPT** para el contenido | `codex exec` |
-| Implementar, corregir, refactorizar, tests | Claude Code / OpenCode | `/jl`, Claude |
-| QA en navegador como usuario | Claude Code + agent-browser | `/qa` |
-| Decisión de producto, negocio, UI/UX | **PO** | escalar, no resolver |
+1. Identificar issue, SHA y alcance. Recuperar decisiones, código y pruebas antes de investigar opciones nuevas.
+2. Elegir un agente con acceso de solo lectura y fuentes primarias. Si Codex CLI no está disponible, usar otro agente autorizado; no saltarse el sandbox ni sustituir trazas por afirmaciones.
+3. Cuando el trabajo puede terminar en código de producto, ejecutar las tres iteraciones R1 + R2 del protocolo #704. Cada vuelta registra fuentes, refutación, cambios materiales y lo no verificado. R3 requiere la aprobación aplicable.
+4. Registrar herramienta y modelo reales, evidencia de cada ronda y el siguiente paso. Si algo no se pudo comprobar, marcarlo `NO VERIFICADO`. Una opinión del modelo no cuenta como fuente.
 
-Regla de desempate: si la tarea **escribiría código de producto**, no es research,
-aunque empiece como investigación. Va a R3 con aprobación.
-
-## Cómo se invoca
+Ejemplo **opcional** con Codex CLI dentro de un repositorio:
 
 ```sh
-codex exec --sandbox read-only --skip-git-repo-check "<pregunta>"
+codex exec --sandbox read-only "<pregunta>"
 ```
 
-- `--sandbox read-only`: research no escribe. Si el sandbox del host no permite
-  namespaces (`bwrap: No permissions to create a new namespace`), usar
-  `--sandbox danger-full-access` **y** confirmar con `git status` que no se tocó
-  nada: el proceso es la barrera, no el sandbox.
-- `--skip-git-repo-check` solo fuera de un repo; dentro, omitirlo.
-- El encabezado de `codex exec` imprime `model:` y `provider:`. **Declararlos en la
-  respuesta**: es la prueba de qué modelo contestó, no una suposición.
-- Con prompts largos, pasar el material por archivo o por `git diff` en el propio
-  prompt; no pegar credenciales ni datos de clientes.
+Con otro agente, aplicar la restricción equivalente de solo lectura. No enviar credenciales ni datos de clientes a herramientas externas.
 
 ## Qué es investigar aquí (no es inventar)
 
@@ -83,8 +61,8 @@ barato que pueda hacer el trabajo, y se sube solo cuando hay una señal concreta
 | Trabajo | Escalón | Motivo |
 |---|---|---|
 | Extraer, ordenar, resumir fuentes, clasificar | más barato disponible, effort alto | volumen alto, juicio bajo |
-| Comparar alternativas, refutar, redactar conclusión | `gpt-6.1-sol` + `medium` | equilibrio documentado |
-| Fuentes contradictorias, adversariales finos, diseño entrelazado | `sol` + `high` | sube solo con señal |
+| Comparar alternativas, refutar, redactar conclusión | modelo autorizado con capacidad suficiente, esfuerzo medio | menor coste que preserve el criterio |
+| Fuentes contradictorias, adversariales finos, diseño entrelazado | modelo autorizado, esfuerzo alto cuando haga falta | subir solo con señal |
 | `xhigh` / `max` / modelo tope de gama | **requiere preguntar al PO** | coste alto, retorno decreciente |
 
 **Señales que justifican subir** (una basta, y se dice cuál):
@@ -108,8 +86,7 @@ Recomiendo C; si falla, B.
 Esperar la respuesta. No decidir por cuenta propia un gasto alto, y no usar el
 modelo caro «por si acaso» ni para todo el flujo.
 
-- Se fija por invocación: `-c model_reasoning_effort="medium"`; comprobar el
-  encabezado `model:` / `reasoning effort:` que imprime cada run.
+- Registrar el modelo y el esfuerzo efectivos con la evidencia que ofrezca la herramienta; no inferirlos del texto de la respuesta.
 - Cachear el contexto y no repetir la misma investigación ahorra más que bajar un
   nivel: el coste real depende del contexto y las herramientas, no solo del effort.
 - El ahorro se mide, no se promete: si no hay medición, se dice `sin medir`.
@@ -152,8 +129,7 @@ Antes de escribir un procedimiento nuevo, comprobar si ya existe:
 | QA en navegador | `.agents/skills/qa-navegador/` |
 | Comunicación con el PO, ejemplos cotidianos | `jl/references/comunicacion-usuario.md` |
 
-Esta skill **solo** añade el enrutamiento a ChatGPT, la exigencia de fuentes y la
-elección de modelo/effort. Si algo ya está resuelto arriba, se enlaza y no se
+Esta skill **solo** añade el enrutamiento independiente de proveedor, la exigencia de fuentes y la elección de modelo/esfuerzo. Si algo ya está resuelto arriba, se enlaza y no se
 reescribe: duplicar reglas las desincroniza y gasta contexto en cada lectura.
 
 ## Qué debe devolver una investigación
@@ -170,9 +146,9 @@ reescribe: duplicar reglas las desincroniza y gasta contexto en cada lectura.
 
 - Investigar **no autoriza** escribir código ni ejecutar R3 (`AGENTS.md` §3).
 - Una respuesta de otro LLM **no es prueba** por sí misma (`AGENTS.md` §1.4): las
-  afirmaciones sobre el repo se verifican contra `main` a SHA, y las de terceros
+  afirmaciones sobre el repo se verifican contra el SHA acordado (`dev` para integración, `main`/SHA activo para producción), y las de terceros
   contra documentación oficial.
-- Codex no decide producto ni negocio; si la pregunta es de negocio, se escala al
+- Ningún agente decide producto ni negocio; si la pregunta es de negocio, se escala al
   PO en vez de resolverla.
 - No se registran secretos, datos de clientes ni credenciales en el prompt ni en
   el Issue resultante.

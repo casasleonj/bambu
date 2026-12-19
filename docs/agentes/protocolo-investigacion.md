@@ -2,6 +2,10 @@
 
 **VIGENTE cuando se integre el cambio que lo aprueba.** Reemplaza solamente las cláusulas contradictorias del protocolo antiguo en `AGENTS.md` (líneas 1–5 y 667–704) y `.opencode/prompts/protocolo.txt`. Fuente preservada sin alteraciones en `fuente-original/00-entrada.md` y `fuente-original/04-protocolo-anterior.md`. Decisión solicitada por el PO al pedir resolver #704; no es autorización de implementar cualquier issue, tocar producción ni aprobar maquetas.
 
+## Herramienta y evidencia
+
+El método no depende de Codex CLI ni de un proveedor. Usar un agente autorizado con acceso de solo lectura al SHA acordado y a las fuentes pertinentes. Si una vía no está disponible, cambiar a otra autorizada sin relajar los controles. Registrar responsable, herramienta/modelo efectivos, enlaces y versión de las fuentes, evidencia de cada ronda y lo que no se verificó. Si no se puede comprobar una fuente o el código necesario, declarar la limitación; no inventar trazas ni iniciar R3 cuando faltan evidencias exigidas.
+
 ## Separación precisa: diseño ≠ implementación
 
 Antes de **escribir código de producto o ejecutar una migración**, realizar **tres iteraciones de investigación y planificación (R1 → R2)**. La «R3» antigua incluía implementar, lo que hacía imposible realizar tres ciclos *completos* antes de escribir código. Por tanto, **R3 se ejecuta solo después de concluir las tres iteraciones de diseño y de contar con la aprobación expresa del plan o fase aplicable**.

@@ -1,35 +1,13 @@
 ---
-description: Research con ChatGPT/Codex antes de decidir (ideas, funcionalidades, adversariales, comparaciones)
+description: Investigación de solo lectura antes de decidir (ideas, funcionalidades, adversariales, comparaciones)
 argument-hint: "[pregunta o issue a investigar]"
 ---
 
-Investiga lo siguiente con ChatGPT vía Codex CLI, siguiendo
-`.agents/skills/research-codex/SKILL.md`:
+Investiga `$ARGUMENTS` siguiendo `.agents/skills/research-codex/SKILL.md` y el protocolo #704.
 
-$ARGUMENTS
+1. Recupera primero las decisiones, el issue, el código y las pruebas del SHA acordado. No reinvestigues lo ya resuelto sin evidencia nueva.
+2. Usa cualquier agente autorizado con acceso de solo lectura. Codex CLI es opcional: si falla o está limitado, usa otra vía autorizada sin relajar el sandbox. Si no puedes verificar el código o una fuente, regístralo como NO VERIFICADO.
+3. Para cambios potenciales de producto, aplica las tres rondas R1+R2 sin escribir código; compara alternativas, fuentes oficiales de la versión instalada y escenarios adversariales. Registra el aporte de cada ronda, herramienta/modelo efectivos, evidencia, limitaciones y siguiente paso.
+4. Contrasta con el SHA de la rama pertinente: `dev` para integración, `main`/SHA activo para producción. No trates la respuesta de un modelo como prueba.
 
-Procedimiento:
-
-1. Reformula la pregunta y explicita los supuestos antes de invocar nada. Si la
-   tarea escribiría código de producto, detente: esto es R3 y requiere aprobación,
-   no research.
-2. Recupera primero lo que ya está decidido en el repo (`AGENTS.md`,
-   `docs/agentes/`, issues relacionados). No investigues de cero lo que ya está
-   resuelto; cita la decisión previa si existe.
-3. Invoca Codex en solo lectura:
-
-       codex exec --sandbox read-only --skip-git-repo-check "<pregunta + contexto mínimo>"
-
-   Si falla con `bwrap: No permissions to create a new namespace`, reintenta con
-   `--sandbox danger-full-access` y verifica después con `git status` que no se
-   tocó ningún archivo.
-4. Devuelve: pregunta reformulada, opciones con trade-offs, casos adversariales,
-   casos no contemplados, evidencia con versión cuando aplique, qué no se puede
-   afirmar, y siguiente paso propuesto.
-5. Declara el modelo real que contestó, leyendo el encabezado `model:` /
-   `provider:` que imprime Codex. No lo supongas.
-6. Contrasta lo que la respuesta afirme sobre el repo contra `main` a SHA. Una
-   respuesta de otro LLM no es prueba por sí misma.
-
-No implementes nada en este comando. Si la investigación concluye que hay que
-cambiar código, el siguiente paso es presentar el plan y esperar aprobación.
+No implementes nada aquí. R3 va después de las rondas y la aprobación aplicable.

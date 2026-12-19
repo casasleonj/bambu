@@ -19,7 +19,7 @@
 
 ## 3. Investigación obligatoria · decisión PO #704
 
-**Quién investiga:** ChatGPT vía Codex CLI (`.agents/skills/research-codex/SKILL.md`). Ideas, funcionalidades por diseñar, investigaciones, casos adversariales, casos no contemplados, comparaciones y documentación con criterio se enrutan ahí; implementar y corregir es de Claude Code/OpenCode, y decidir producto o negocio es del PO. La vía es `codex exec --sandbox read-only`; declarar el modelo real que contestó.
+**Quién investiga:** un agente autorizado (Hermes, Codex, Claude Code u OpenCode, entre otros) en **solo lectura**, siguiendo la [skill de investigación](.agents/skills/research-codex/SKILL.md). Codex CLI es opcional: si no está disponible o alcanza su límite, continuar con otra vía autorizada que pueda verificar el SHA, consultar fuentes primarias y dejar evidencia reproducible. Registrar herramienta y modelo efectivos, y lo que no se pudo comprobar. El PO conserva las decisiones de negocio; investigar no autoriza implementar.
 
 Para trabajo que pudiera terminar escribiendo **código de producto**, primero ejecutar **tres iteraciones de R1 (descubrimiento) + R2 (contraste, refutación y plan)**, cada una incorporando lo aprendido. **R3 es implementación y verificación posterior a aprobación expresa del plan/fase**, no parte de una iteración que debiera ocurrir antes del código. En modo `INVESTIGAR` o consulta sin autorización de implementación **no ejecutar R3**. No exigir tres aprobaciones intermedias idénticas ni repetir web arbitrariamente: tercera R2 presenta convergencia, escenarios y aprobaciones requeridas. Detalle y criterios: [protocolo-investigacion.md](docs/agentes/protocolo-investigacion.md).
 
