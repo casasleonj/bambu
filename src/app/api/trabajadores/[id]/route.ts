@@ -9,9 +9,19 @@ import { logAudit } from '@/lib/audit'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { logger } from '@/lib/logger'
 import { datosPagoTrabajador } from '@/lib/trabajadores-auditoria'
+import { todayInBogota } from '@/lib/date-helpers'
+import {
+  aplicarRepreciadas, cambiaTarifa, esVigenciaTarifa, evaluarTarifaHoyEnDb,
+  type ImpactoTarifaHoy, type ProduccionRepreciada, type VigenciaTarifa,
+} from '@/lib/tarifa-vigencia-hoy'
 
 class EdicionTrabajadorError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
+}
+
+/** El cambio de tarifa toca lo de hoy: la pantalla debe preguntar desde cuándo rige (o avisar que solo puede ser mañana). */
+class ConfirmarVigenciaTarifaError extends Error {
+  constructor(readonly impacto: ImpactoTarifaHoy) { super('CONFIRMAR_VIGENCIA_TARIFA') }
 }
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -50,7 +60,14 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   if (roleCheck instanceof Response) return roleCheck
   const { id } = await params
   try {
-    const body = await request.json()
+    const body: unknown = await request.json()
+    // Desde cuándo rige un cambio de tarifa o rol: 'HOY' o 'MANANA'. Sin el campo, rige hoy salvo que toque lo ya
+    // registrado hoy; en ese caso se pide confirmar (409). No es un dato del trabajador: no pasa por su esquema.
+    const vigenciaCruda = typeof body === 'object' && body !== null && 'vigenciaTarifa' in body ? (body as { vigenciaTarifa: unknown }).vigenciaTarifa : undefined
+    if (vigenciaCruda !== undefined && !esVigenciaTarifa(vigenciaCruda)) {
+      return apiError('Vigencia de tarifa inválida', 400, { formErrors: ['Vigencia de tarifa inválida'] })
+    }
+    const vigenciaPedida: VigenciaTarifa | null = esVigenciaTarifa(vigenciaCruda) ? vigenciaCruda : null
     const parsed = TrabajadorUpdateSchema.safeParse(body)
     if (!parsed.success) {
       return apiError('Datos invalidos', 400, { formErrors: [formatZodError(parsed.error)] })
@@ -77,16 +94,48 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       const cambioPlan = frecuencia !== actual.frecuenciaPago
         || dias.length !== actual.diasPago.length
         || dias.some((d, i) => d !== actual.diasPago[i])
+      // Cambio de tarifa o rol: por defecto rige desde hoy (decisión PO 2026-12-19). El historial lo registra el trigger
+      // `capturar_tarifa_trabajador_1010`, que lee la marca `bambu.tarifa_vigencia` de ESTA transacción.
+      const nuevo = { ...actual, ...data }
+      let vigencia: VigenciaTarifa | null = null
+      let repreciadas: ProduccionRepreciada[] = []
+      let impacto: ImpactoTarifaHoy | null = null
+      if (cambiaTarifa(actual, nuevo)) {
+        const dia = todayInBogota()
+        const evaluado = await evaluarTarifaHoyEnDb(tx, id, dia, {
+          comPacaAgua: Number(nuevo.comPacaAgua), comPacaHielo: Number(nuevo.comPacaHielo), comBotellon: Number(nuevo.comBotellon),
+        })
+        impacto = evaluado.impacto
+        if (vigenciaPedida === null && impacto.requiereConfirmacion) throw new ConfirmarVigenciaTarifaError(impacto)
+        if (vigenciaPedida === 'HOY' && !impacto.permiteHoy) throw new ConfirmarVigenciaTarifaError(impacto)
+        vigencia = vigenciaPedida ?? 'HOY'
+        if (vigencia === 'HOY') {
+          repreciadas = evaluado.repreciadas
+          await tx.$queryRaw`SELECT set_config('bambu.tarifa_vigencia', 'HOY', true)`
+        }
+      }
       const guardado = await tx.trabajador.update({ where: { id }, data: {
         ...data,
         telefono: raw.telefono === undefined ? undefined : data.telefono,
         ...(cambioPlan ? { frecuenciaDesde: data.frecuenciaPago ? new Date() : null } : {}),
       } })
+      if (vigencia !== null && cambiaTarifa(nuevo, guardado)) {
+        // La tarifa evaluada debe ser la que quedó guardada; si no, el recálculo de hoy no correspondería.
+        throw new Error('TARIFA_GUARDADA_DISTINTA_A_LA_EVALUADA')
+      }
+      if (vigencia === 'HOY') await aplicarRepreciadas(tx, repreciadas)
       const antes = datosPagoTrabajador(actual), despues = datosPagoTrabajador(guardado)
       await logAudit({
         entidad: 'Trabajador', registroId: id, accion: 'UPDATE',
         datos: { nombre: guardado.nombre, rol: guardado.rol, antes, despues,
-          vigenteDesde: JSON.stringify(antes) === JSON.stringify(despues) ? null : guardado.updatedAt.toISOString() },
+          vigenteDesde: JSON.stringify(antes) === JSON.stringify(despues) ? null : guardado.updatedAt.toISOString(),
+          ...(vigencia === null ? {} : {
+            vigenciaTarifa: vigencia,
+            produccionesRecalculadas: repreciadas.map((r) => {
+              const d = impacto?.producciones.find((x) => x.produccionId === r.produccionId)
+              return { produccionId: r.produccionId, antes: d?.antes ?? null, despues: r.comSellTotal }
+            }),
+          }) },
         usuarioId: (authResult.user as { id?: string } | undefined)?.id,
       }, tx)
       return guardado
@@ -97,6 +146,12 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     return apiSuccess({ trabajador })
   } catch (error) {
     if (error instanceof EdicionTrabajadorError) return apiError(error.message, error.status, { formErrors: [error.message] })
+    if (error instanceof ConfirmarVigenciaTarifaError) {
+      return apiError(
+        error.impacto.permiteHoy ? 'Confirma desde cuándo rige la tarifa nueva' : 'Este cambio solo puede regir desde mañana',
+        409, { code: 'CONFIRMAR_VIGENCIA_TARIFA', vigenciaTarifa: error.impacto },
+      )
+    }
     const msg = error instanceof Error ? error.message : 'Unknown'
     console.error('PUT trabajador error:', msg)
     return apiError('Error actualizando trabajador')
