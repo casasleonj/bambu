@@ -137,6 +137,7 @@ test('workflow progresivo preserva transición, gate estable y cancelación sepa
   assert.match(fs, /if: always\(\)\s*\n\s*needs: \[detect-changes, quality, e2e, e2e-hub, lint, integration, e2e-shared-build\]/)
   assert.match(fs, /scripts\/ci\/politica-ci\.mjs gate/)
   const productor = fs.split('  e2e-shared-build:\n')[1]?.split('  e2e:\n')[0] ?? ''
+  assert.match(productor, /name: 'Preparar build compartido E2E \(piloto #896\)'/)
   assert.match(productor, /if: >-\s*\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.reuse_e2e_build &&\s+github\.ref_type == 'branch' && github\.ref != 'refs\/heads\/main'/)
   assert.match(fs, /needs\.e2e-shared-build\.result == 'success'/)
   assert.match(fs, /needs\.e2e-shared-build\.result == 'skipped'/)

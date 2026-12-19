@@ -444,7 +444,7 @@ jobs:
   # Piloto manual #896: checkout y ambiente del perfil real, sin secretos de Actions,
   # credenciales persistidas ni servicios/fixtures. No aplica a PRs, pushes ni al Hub.
   e2e-shared-build:
-    name: Preparar build compartido E2E (piloto #896)
+    name: 'Preparar build compartido E2E (piloto #896)'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: detect-changes
