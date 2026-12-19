@@ -70,7 +70,7 @@ jobs:
   # extensión SÍ debe forzar E2E):
   #   - docs/**    → cualquier archivo bajo este directorio
   #   - AGENTS.md  → instrucciones del agente, revisado explícitamente
-  # Todo lo demás fuerza e2e_required=true SIN EXCEPCIÓN, incluida
+  # Todo lo demás fuerza e2e_required=true en el clasificador base, incluida
   # cualquier otra ruta .md en la raíz del repo no listada acá a mano
   # (README.md, CLAUDE.md, *_REPORT.md, plan-maestro-*.md, etc. — auditados
   # el 2026-09-13, sin referencias desde src/**/scripts/**/config, pero
@@ -78,7 +78,9 @@ jobs:
   # "clasificar explícitamente antes de incluir", no "incluir por defecto
   # porque parece inofensivo"). Si se agrega una nueva ruta puramente
   # documental, hay que sumarla a mano a ALLOWED_PREFIXES/ALLOWED_FILES más
-  # abajo — nunca reemplazar esto por un patrón `*.md` genérico.
+  # abajo — nunca reemplazar esto por un patrón `*.md` genérico. El piloto
+  # opt-in de encabezados solo ajusta el plan del PR listo a dev con prueba;
+  # no reclasifica como documentación ni se usa para certificar release.
   #
   # Este job SIEMPRE corre (sin `if:` a nivel de job), en todos los eventos
   # — incluido `schedule`. Corrección 2026-09-13: una versión anterior tenía
@@ -133,6 +135,7 @@ jobs:
       e2e_run: ${{ steps.plan.outputs.e2e_run }}
       draft_deferred: ${{ steps.plan.outputs.draft_deferred }}
       diff_ok: ${{ steps.classify.outputs.diff_ok }}
+      cosmetic_proof: ${{ steps.cosmetic.outputs.proof }}
 
     steps:
       - name: Checkout repository
@@ -187,7 +190,41 @@ jobs:
             echo 'diff_ok=false' >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Plan de ejecución (#896; piloto OFF por defecto)
+      # Opt-in separado y solo para PR interno listo que apunta a dev. El
+      # parser existente en package-lock se descarga solo si Git pasa el filtro.
+      - name: Probar encabezado cosmético (#896)
+        id: cosmetic
+        if: >-
+          !inputs.nightly_full && vars.BAMBU_CI_896_COSMETIC_PILOT == 'true' &&
+          github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+          !github.event.pull_request.draft &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          steps.classify.outputs.e2e_required == 'true' && steps.classify.outputs.diff_ok == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          args=("$BASE_SHA" "$HEAD_SHA" "$GITHUB_SHA")
+          if ! node scripts/ci/cambio-cosmetico.mjs preflight "${args[@]}"; then
+            echo 'CI cosmético no aplicable; plan normal.'
+            exit 0
+          fi
+          parser_dir=$(mktemp -d "$RUNNER_TEMP/cosmetic-parser.XXXXXX")
+          trap 'rm -rf "$parser_dir"' EXIT
+          tarball="$parser_dir/typescript.tgz"
+          expected='jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=='
+          if curl --proto '=https' --fail --silent --show-error --max-time 20 \
+              https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz -o "$tarball" &&
+             [ "$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)" = "$expected" ] &&
+             tar -xOf "$tarball" package/lib/typescript.js > "$parser_dir/typescript.cjs" &&
+             BAMBU_COSMETIC_TS="$parser_dir/typescript.cjs" node --test scripts/ci/__tests__/cambio-cosmetico.node.test.mjs &&
+             node scripts/ci/cambio-cosmetico.mjs prove "${args[@]}" "$parser_dir/typescript.cjs"; then
+            echo 'Prueba cosmética aprobada.'
+          else
+            echo 'Prueba cosmética no demostrada; plan normal.'
+          fi
+
+      - name: Plan de ejecución (#896)
         id: plan
         env:
           CI_EVENT: ${{ github.event_name }}
@@ -197,6 +234,10 @@ jobs:
           # El rollout solo debe llegar a main con el gate requerido y protección comprobada.
           CI_FAST_DRAFT: ${{ vars.BAMBU_CI_896_DRAFT_PILOT != 'false' && 'true' || 'false' }}
           CI_DIFF_OK: ${{ steps.classify.outputs.diff_ok }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_COSMETIC_ENABLED: ${{ vars.BAMBU_CI_896_COSMETIC_PILOT }}
+          CI_COSMETIC_PROOF: ${{ steps.cosmetic.outputs.proof }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           E2E_REQUIRED: ${{ steps.classify.outputs.e2e_required }}
           NIGHTLY_FULL: ${{ inputs.nightly_full }}
         run: node scripts/ci/politica-ci.mjs plan
@@ -923,6 +964,10 @@ jobs:
           # El rollout solo debe llegar a main con el gate requerido y protección comprobada.
           CI_FAST_DRAFT: ${{ vars.BAMBU_CI_896_DRAFT_PILOT != 'false' && 'true' || 'false' }}
           CI_DIFF_OK: ${{ needs.detect-changes.outputs.diff_ok }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_COSMETIC_ENABLED: ${{ vars.BAMBU_CI_896_COSMETIC_PILOT }}
+          CI_COSMETIC_PROOF: ${{ needs.detect-changes.outputs.cosmetic_proof }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           NIGHTLY_FULL: ${{ inputs.nightly_full }}
           E2E_REQUIRED: ${{ needs.detect-changes.outputs.e2e_required }}
           E2E_RUN: ${{ needs.detect-changes.outputs.e2e_run }}

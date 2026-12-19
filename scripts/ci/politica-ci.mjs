@@ -28,14 +28,22 @@ export function diffAptoBorrador(entradas) {
   })
 }
 
-export function planCI({ event, action, draft, fastDraft, required, diffOk }) {
+export function planCI({ event, action, draft, fastDraft, required, diffOk, nightlyFull, baseRef, cosmeticEnabled, cosmeticProof, sameRepo }) {
   if (!['true', 'false'].includes(required)) throw new Error('e2e_required inválido o ausente')
   if (required === 'false' && event !== 'pull_request') throw new Error('Solo un PR puede ser declarativo')
+  let cosmetico = false
+  if (cosmeticProof) {
+    cosmetico = cosmeticProof === 'passed' && cosmeticEnabled === 'true' && event === 'pull_request' &&
+      ['opened', 'synchronize', 'reopened', 'ready_for_review'].includes(action) &&
+      baseRef === 'dev' && draft === 'false' && sameRepo === 'true' && nightlyFull !== 'true' &&
+      required === 'true' && diffOk === 'true'
+    if (!cosmetico) throw new Error('Prueba cosmética incompatible con el contexto: no certifica merge')
+  }
   const candidato = required === 'true' && diffOk === 'true' && event === 'pull_request' && draft === 'true' &&
     ['opened', 'synchronize', 'reopened'].includes(action)
   const diferido = candidato && fastDraft === 'true'
   return {
-    e2e_run: String(required === 'true' && !diferido),
+    e2e_run: String(required === 'true' && !diferido && !cosmetico),
     draft_deferred: String(diferido),
     draft_candidate: String(candidato),
   }
@@ -80,7 +88,8 @@ export function revisarGate(contexto, resultados) {
 function contexto(env) {
   return { event: env.CI_EVENT, action: env.CI_ACTION, draft: env.CI_DRAFT,
     fastDraft: env.CI_FAST_DRAFT, required: env.E2E_REQUIRED, diffOk: env.CI_DIFF_OK,
-    nightlyFull: env.NIGHTLY_FULL }
+    nightlyFull: env.NIGHTLY_FULL, baseRef: env.CI_BASE_REF, cosmeticEnabled: env.CI_COSMETIC_ENABLED,
+    cosmeticProof: env.CI_COSMETIC_PROOF, sameRepo: env.CI_SAME_REPO }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -202,7 +202,7 @@ test('borrador: estructura dudosa sigue siendo no apta aunque la ruta sea de pro
   }
   assert.equal(diffAptoBorrador([f('src/a.ts'), null]), false)
 })
-test('al pasar a listo el E2E completo siempre corre, sea cual sea el diff', () => {
+test('al pasar a listo el plan normal no hereda el E2E diferido del borrador', () => {
   for (const diffOk of ['true', 'false']) {
     assert.deepEqual(planCI({ ...pr, action: 'ready_for_review', draft: 'false', diffOk }),
       { e2e_run: 'true', draft_deferred: 'false', draft_candidate: 'false' })
@@ -210,4 +210,20 @@ test('al pasar a listo el E2E completo siempre corre, sea cual sea el diff', () 
   // y un borrador apto difiere, mientras que uno que toca la maquinaria no.
   assert.equal(planCI({ ...pr, diffOk: 'true' }).draft_deferred, 'true')
   assert.equal(planCI({ ...pr, diffOk: 'false' }).draft_deferred, 'false')
+})
+
+test('prueba cosmética: solo PR interno listo de dev; exige el gate y rechaza prueba fuera de contexto', () => {
+  const ctx = { ...pr, draft: 'false', baseRef: 'dev', cosmeticEnabled: 'true', sameRepo: 'true', cosmeticProof: 'passed' }
+  assert.equal(planCI(ctx).e2e_run, 'false')
+  assert.equal(revisarGate(ctx, saltado).ok, true)
+  for (const key of ['detect', 'quality', 'integration', 'integrationOk']) {
+    assert.equal(revisarGate(ctx, { ...saltado, [key]: '' }).ok, false)
+  }
+  assert.equal(planCI({ ...ctx, cosmeticProof: '' }).e2e_run, 'true')
+  assert.equal(revisarGate({ ...ctx, cosmeticProof: '' }, saltado).ok, false)
+  for (const otra of [
+    { event: 'push' }, { event: 'schedule' }, { action: 'edited' }, { baseRef: 'main' }, { draft: 'true' },
+    { diffOk: 'false' }, { sameRepo: 'false' }, { cosmeticEnabled: '' }, { nightlyFull: 'true' },
+    { cosmeticProof: 'failure' }, { required: 'false' },
+  ]) assert.equal(revisarGate({ ...ctx, ...otra }, saltado).ok, false)
 })
