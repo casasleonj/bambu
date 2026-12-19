@@ -12,6 +12,7 @@ import { apiSuccess, apiError } from '@/lib/api-response'
 import { leerCatalogoRecurrentes } from '@/lib/recurrentes-catalogo'
 
 import { RecurrenteCreateSchema } from '@/lib/recurrentes-create-schema'
+import { resolverFechaEdicionHabitual } from '@/lib/recurrentes-fecha-edicion'
 
 const RecurrenteUpdateSchema = z.object({
   cadaNDias: z.coerce.number().int().min(1).optional(),
@@ -27,6 +28,8 @@ const RecurrenteUpdateSchema = z.object({
   saltos: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
   notas: z.string().max(500).optional().nullable(),
   activo: z.boolean().optional(),
+  fechaInicio: z.iso.date().optional(),
+  versionEsperada: z.iso.datetime().optional(),
 })
 
 // (productosToJson eliminado en Fase 3: los productos ahora viven en PlantillaProducto)
@@ -216,11 +219,24 @@ export async function PUT(request: NextRequest) {
     const existente = await prisma.plantillaRecurrente.findUnique({ where: { id } })
     if (!existente) return apiError('Plantilla no encontrada', 404)
 
+    if (parsed.data.versionEsperada && parsed.data.versionEsperada !== existente.updatedAt.toISOString()) {
+      return apiError('La plantilla cambió desde que la abriste. Recarga y vuelve a intentar.', 409)
+    }
+
     const data: Record<string, unknown> = {}
-    if (parsed.data.cadaNDias !== undefined) {
-      data.cadaNDias = parsed.data.cadaNDias
-      const base = existente.ultimaGeneracion ? new Date(existente.ultimaGeneracion) : new Date()
-      data.proxGeneracion = calcularProxGeneracion(base, parsed.data.cadaNDias)
+    const { cadaNDias, fechaInicio } = parsed.data
+    if (fechaInicio !== undefined) {
+      const nuevaFecha = resolverFechaEdicionHabitual(fechaInicio, existente.ultimaGeneracion)
+      if (!nuevaFecha) return apiError('Elige una fecha válida desde mañana (Bogotá) y posterior a la última generación.', 400)
+      data.proxGeneracion = nuevaFecha.fecha
+    }
+    if (cadaNDias !== undefined && cadaNDias !== existente.cadaNDias) {
+      data.cadaNDias = cadaNDias
+      // Una fecha elegida prevalece. Antes de la primera generación se conserva
+      // la fecha de inicio; la nueva frecuencia aplica a las siguientes entregas.
+      if (fechaInicio === undefined && (existente.ultimaGeneracion || !existente.proxGeneracion)) {
+        data.proxGeneracion = calcularProxGeneracion(existente.ultimaGeneracion ?? new Date(), cadaNDias)
+      }
     }
     if (parsed.data.canal) data.canal = parsed.data.canal
     if (parsed.data.horaPreferida !== undefined) data.horaPreferida = parsed.data.horaPreferida
@@ -283,7 +299,13 @@ export async function PUT(request: NextRequest) {
       entidad: 'PlantillaRecurrente',
       registroId: plantilla.id,
       accion: 'UPDATE',
-      datos: { cadaNDias: parsed.data.cadaNDias },
+      datos: {
+        cadaNDias,
+        ...(data.proxGeneracion ? {
+          proxGeneracionAnterior: existente.proxGeneracion?.toISOString() ?? null,
+          proxGeneracionNueva: plantilla.proxGeneracion?.toISOString() ?? null,
+        } : {}),
+      },
       usuarioId: (authResult.user as { id: string }).id,
     })
 
