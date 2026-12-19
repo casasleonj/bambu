@@ -1,5 +1,7 @@
 # Revisión integral del Pedido Hub — decisiones, paridad e integridad
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 - **Versión:** 1.1 — 2026-10-08. La v1.1 incorpora la respuesta del equipo ("Resolución integral del Hub de Pedidos"), la confirmación del negocio sobre las 57 operaciones y la contención ejecutada.
 - **Estado:** contención P0 **ejecutada**. El procedimiento de regularización histórica (§10) espera aprobación. Las correcciones de código siguen el plan §6.
 - **Actualización v1.2 — 2026-10-14:** este documento llega a `main` (antes vivía solo en la rama `claude/soak-status-67xd9k`, aunque `AGENTS.md` y el código lo citaban). El §12 registra qué del plan §6 ya está en `main` (#287) y agrega dos brechas nuevas (B-19, B-20) que la matriz del §4 había calificado ✅ por presencia de la pantalla. El cuerpo v1.1 (§0–§11) se conserva sin cambios, salvo las filas marcadas en la matriz del §4. Seguimiento: #345 (umbrella), #346, #347.

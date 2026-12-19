@@ -78,6 +78,7 @@ export function NuevoHabitual({
   const online = useOnlineStatus()
   const [busqueda, setBusqueda] = useState('')
   const [destino, setDestino] = useState<OpcionDestino | null>(null)
+  const [destinoDeProductos, setDestinoDeProductos] = useState<OpcionDestino | null>(null)
   const [productos, setProductos] = useState<ProductosHabitual>(PRODUCTOS_VACIOS)
   const [frecuencia, setFrecuencia] = useState('7')
   const [otroDias, setOtroDias] = useState('')
@@ -101,13 +102,15 @@ export function NuevoHabitual({
 
   const existente = destino ? habitualExistente(recurrentes, destino) : null
   const total = totalUnidades(productos)
+  const confirmarProductos = !!destino && !!destinoDeProductos && total > 0 &&
+    (destino.tipo !== destinoDeProductos.tipo || destino.id !== destinoDeProductos.id)
   const cadaNDias = frecuencia === 'otro' ? Number.parseInt(otroDias, 10) : Number(frecuencia)
   const cadaNDiasValido = Number.isInteger(cadaNDias) && cadaNDias >= 1 && cadaNDias <= 365
   const ajuste = primeraEntrega ? ajustarPrimeraEntrega(primeraEntrega) : null
   const fechaAntesDeMinima = !!primeraEntrega && !primeraEntregaPermitida(primeraEntrega)
   const guardando = estado.tipo === 'guardando'
   const puedeGuardar =
-    !!destino && !existente && total >= MINIMO_UNIDADES && cadaNDiasValido && !!ajuste && !fechaAntesDeMinima && online && !guardando
+    !!destino && !existente && !confirmarProductos && total >= MINIMO_UNIDADES && cadaNDiasValido && !!ajuste && !fechaAntesDeMinima && online && !guardando
 
   async function guardar() {
     if (!destino || !ajuste || !puedeGuardar) return
@@ -137,8 +140,15 @@ export function NuevoHabitual({
   }
 
   function elegir(o: OpcionDestino) {
+    if (!destinoDeProductos || total === 0) setDestinoDeProductos(o)
     setDestino(o)
     setEstado({ tipo: 'editando' })
+  }
+
+  function resolverProductos(conservar: boolean) {
+    if (!destino) return
+    if (!conservar) setProductos(PRODUCTOS_VACIOS)
+    setDestinoDeProductos(destino)
   }
 
   function cambiar() {
@@ -262,7 +272,26 @@ export function NuevoHabitual({
             </p>
           )}
 
-          {destino && !existente && (
+          {destino && !existente && confirmarProductos && (
+            <section aria-labelledby="confirmar-productos-habitual" className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-950">
+              <h3 id="confirmar-productos-habitual" className="font-semibold" role="status">
+                Cambiaste el destinatario a {destino.nombre}
+              </h3>
+              <p className="text-sm">
+                ¿Quieres conservar los productos y cantidades de {destinoDeProductos?.nombre} o empezar de cero?
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => resolverProductos(false)} className="min-h-11 rounded-lg bg-amber-900 px-4 text-sm font-semibold text-white">
+                  Empezar de cero
+                </button>
+                <button type="button" onClick={() => resolverProductos(true)} className="min-h-11 rounded-lg border border-amber-700 px-4 text-sm font-semibold">
+                  Conservar productos
+                </button>
+              </div>
+            </section>
+          )}
+
+          {destino && !existente && !confirmarProductos && (
             <>
               <section>
                 <p className="mb-2 text-sm font-medium text-stone-700">Productos por entrega</p>
