@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
@@ -29,7 +30,7 @@ export async function POST(
   const authResult = await requireRole(['ADMIN', 'ASISTENTE'])
   if (authResult instanceof Response) return authResult
 
-  const { id: clienteId } = await params
+  const { id: solicitado } = await params
 
   const raw: unknown = await request.json().catch(() => null)
   const parsed = BodySchema.safeParse(raw)
@@ -38,6 +39,7 @@ export async function POST(
   }
 
   try {
+    const clienteId = await clienteIdDeLectura(prisma, solicitado)
     const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { id: true } })
     if (!cliente) return apiError('Cliente no encontrado', 404)
 

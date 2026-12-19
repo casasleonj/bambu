@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -8,9 +9,10 @@ import type { ClienteStats, ProductoFavorito, EvolucionMensual, MetodoPagoStats 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const { id } = await params
+  const { id: solicitado } = await params
 
   try {
+    const id = await clienteIdDeLectura(prisma, solicitado)
     const ahora = new Date()
     const twoYearsAgo = new Date(ahora)
     twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2)

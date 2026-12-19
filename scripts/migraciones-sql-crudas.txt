@@ -83,3 +83,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #865: reasignaciones por tramos, aditiva e inactiva.
 20261216_fiado_reasignacion_865_additive
+
+# #759: teléfono único compatible con duplicados históricos y evidencia de unificación.
+20261218_cliente_telefono_unico_759
