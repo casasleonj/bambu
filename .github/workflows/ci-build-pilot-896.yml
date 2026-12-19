@@ -1,0 +1,240 @@
+name: Piloto 896 — build compartido E2E (sin despliegue)
+
+on:
+  push:
+    branches: [ci/896-piloto-build-compartido]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: piloto-896-${{ github.ref }}
+  cancel-in-progress: true
+
+# No secrets, bases reales ni Vercel. Datos y claves de prueba sin valor externo.
+env:
+  CI: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+  NEXT_PUBLIC_PEDIDOS_V2: ''
+  NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR: ''
+  TZ: America/Bogota
+  PLAYWRIGHT_TEST_BASE_URL: http://localhost:3001
+  DATABASE_URL: postgresql://bambu:bambu_dev@localhost:5432/bambu
+  DIRECT_URL: postgresql://bambu:bambu_dev@localhost:5432/bambu
+  REDIS_URL: redis://localhost:6379
+  AUTH_TRUST_HOST: 'true'
+  NEXTAUTH_SECRET: piloto-publico-896-solo-pruebas-sinteticas
+  PW_WORKERS: '1'
+
+jobs:
+  build-shared:
+    name: Candidato compartido (perfil legacy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install prisma generate
+      - name: Compilar y empaquetar standalone
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          npm run build
+          compile_seconds=$((SECONDS - start))
+          cp -a public .next/standalone/
+          mkdir -p .next/standalone/.next
+          cp -a .next/static .next/standalone/.next/
+          test -f .next/standalone/server.js
+          test -d .next/standalone/.next/static
+          test -d .next/standalone/public
+          out="$RUNNER_TEMP/piloto-build"
+          mkdir -p "$out"
+          (
+            git rev-parse HEAD
+            sha256sum package-lock.json
+            node --version
+            uname -m
+            getconf GNU_LIBC_VERSION
+            openssl version
+            printf 'image=%s\npedidos=%s\nventa=%s\n' "${ImageVersion:?falta ImageVersion}" "$NEXT_PUBLIC_PEDIDOS_V2" "$NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR"
+          ) > "$out/identity.txt"
+          tar -C .next/standalone -czf "$out/standalone.tar.gz" .
+          tar -tzf "$out/standalone.tar.gz" > "$out/paths.txt"
+          if grep -E '(^|/)(\.env($|\.)|\.git(/|$)|\.npmrc$|credentials\.json$|[^/]+\.(pem|p12|key)$)' "$out/paths.txt"; then
+            echo "No se publica el artefacto: contiene una ruta de configuración sensible." >&2
+            exit 1
+          fi
+          rm "$out/paths.txt"
+          (cd "$out" && sha256sum standalone.tar.gz > SHA256SUMS)
+          printf 'Build compartido: %s s; tar: %s bytes\n' "$compile_seconds" "$(stat -c%s "$out/standalone.tar.gz")" >> "$GITHUB_STEP_SUMMARY"
+      - name: Subir artefacto efímero
+        uses: actions/upload-artifact@v4
+        with:
+          name: piloto-896-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/piloto-build/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  probe:
+    name: Pruebas ${{ matrix.variant }} · ${{ matrix.spec }}
+    needs: build-shared
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [control, compartido]
+        spec: [auth, pwa-offline]
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+        env:
+          POSTGRES_USER: bambu
+          POSTGRES_PASSWORD: bambu_dev
+          POSTGRES_DB: bambu
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U bambu -d bambu"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install prisma generate
+      - name: Compilar control
+        if: matrix.variant == 'control'
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          npm run build
+          printf 'Build control: %s s\n' "$((SECONDS - start))" >> "$GITHUB_STEP_SUMMARY"
+          cp -a public .next/standalone/
+          mkdir -p .next/standalone/.next
+          cp -a .next/static .next/standalone/.next/
+      - name: Descargar build de esta ejecución
+        if: matrix.variant == 'compartido'
+        uses: actions/download-artifact@v4
+        with:
+          name: piloto-896-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/piloto-build
+      - name: Verificar identidad y ejecutar solo el build descargado
+        if: matrix.variant == 'compartido'
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/piloto-build"
+          (
+            git rev-parse HEAD
+            sha256sum package-lock.json
+            node --version
+            uname -m
+            getconf GNU_LIBC_VERSION
+            openssl version
+            printf 'image=%s\npedidos=%s\nventa=%s\n' "${ImageVersion:?falta ImageVersion}" "$NEXT_PUBLIC_PEDIDOS_V2" "$NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR"
+          ) > "$d/consumer.txt"
+          diff -u "$d/identity.txt" "$d/consumer.txt"
+          (cd "$d" && sha256sum --check SHA256SUMS)
+          mkdir -p .next/standalone
+          tar --no-same-owner -xzf "$d/standalone.tar.gz" -C .next/standalone
+          test -f .next/standalone/server.js
+          test -d .next/standalone/.next/static
+          test -d .next/standalone/public
+      - name: Preparar base sintética propia
+        run: |
+          set -euo pipefail
+          npx --no-install prisma db push
+          bash scripts/aplicar-migraciones-sql-crudas.sh
+          npx --no-install tsx prisma/seed-test.ts
+      - name: Instalar Chromium
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources
+          npx --no-install playwright install --with-deps chromium
+      - name: Probar mismo caso y guardar resultados
+        env:
+          SPEC: ${{ matrix.spec }}
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/pilot.json
+        run: npx --no-install playwright test "e2e/$SPEC.spec.ts" --project=chromium --workers=1 --reporter=line,json
+      - name: Resumen mínimo de prueba
+        if: always()
+        run: |
+          test -f "$RUNNER_TEMP/pilot.json"
+          node --input-type=module - "$RUNNER_TEMP/pilot.json" <<'JS'
+          import fs from 'node:fs'
+          const { suites, stats } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+          function flat(ss) {
+            return ss.flatMap(s => [...(s.specs || []).flatMap(sp => sp.tests.map(t => ({
+              id: sp.id, title: sp.titlePath || sp.title, project: t.projectName,
+              status: t.status, attempts: t.results.map(r => r.status)
+            }))), ...flat(s.suites || [])])
+          }
+          const cases = flat(suites).sort((a,b) => (a.id+a.project).localeCompare(b.id+b.project))
+          if (!cases.length) throw new Error('No se ejecutaron casos')
+          fs.writeFileSync(process.env.RUNNER_TEMP + '/veredicto.json', JSON.stringify({cases, stats}))
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultado-896-${{ matrix.variant }}-${{ matrix.spec }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veredicto.json
+          if-no-files-found: error
+          retention-days: 1
+
+  compare:
+    name: Comparar control vs compartido
+    if: always()
+    needs: [build-shared, probe]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: resultado-896-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/resultados
+      - name: Exigir mismos casos, estados y reintentos
+        env:
+          PROBE_RESULT: ${{ needs.probe.result }}
+          BUILD_RESULT: ${{ needs.build-shared.result }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import fs from 'node:fs'
+          assert.equal(process.env.BUILD_RESULT, 'success')
+          assert.equal(process.env.PROBE_RESULT, 'success')
+          const src = (variant, spec) => JSON.parse(fs.readFileSync(
+            process.env.RUNNER_TEMP + '/resultados/resultado-896-' + variant + '-' + spec +
+            '-' + process.env.ATTEMPT + '/veredicto.json'))
+          for (const spec of ['auth', 'pwa-offline']) {
+            const a = src('control', spec), b = src('compartido', spec)
+            assert.ok(a.cases.length && a.stats.expected, spec + ': sin pruebas aprobadas')
+            assert.deepEqual(b.cases, a.cases, spec + ': casos o reintentos difieren')
+            for (const z of [a,b]) {
+              assert.equal(z.stats.unexpected, 0)
+              assert.equal(z.stats.flaky, 0)
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              spec + ': ' + a.cases.length + ' casos, control ' + a.stats.duration +
+              ' ms, compartido ' + b.stats.duration + ' ms.\n')
+          }
+          JS
