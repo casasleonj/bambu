@@ -1024,12 +1024,11 @@ jobs:
   # cancelado o ausente NO cuenta como éxito (GitHub reporta `skipped` como
   # verde para checks requeridos; aquí se trata como falla, salvo el E2E de un
   # PR solo de documentación, que `detect-changes` omite a propósito).
-  # Exige: detect-changes, quality (tsc + unit) y e2e-hub en `success`, y el
-  # E2E de 8 turnos en `success` cuando `e2e_required == 'true'`.
-  # Lint sigue informativo en CI ordinario, pero integración se comprueba por
-  # resultado real del step y output suite_ok (no confundir continue-on-error con verde).
-  # NO está marcado como required en `main`: eso es decisión del PO (ver
-  # docs/ci/GATES.md).
+  # El gate aplica la política a cada evento, además de tipo/unit e integración
+  # real (suite_ok). E2E exigible debe terminar en success; el Hub bloquea en
+  # los escenarios definidos por la política (y en el piloto manual explícito).
+  # Lint sigue informativo en CI ordinario. Es el resumen requerido en dev/main
+  # según la configuración verificada en docs/ci/GATES.md.
   # ───────────────────────────────────────────────────────────────────────────
   ci-gate:
     name: CI gate (resumen)
