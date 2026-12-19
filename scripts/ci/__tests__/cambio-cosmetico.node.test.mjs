@@ -25,8 +25,10 @@ test('smoke: cambia solo un título estático h3 → h1, preserva contenido y es
 
 test('check sobre la pantalla 404 real: solo las etiquetas cambian', () => {
   const actual = readFileSync(new URL('../../../src/app/not-found.tsx', import.meta.url), 'utf8')
-  assert.ok(actual.includes(h(1)))
-  assert.deepEqual(probar(actual.replace(h(1), h(3)), actual), { anterior: 3, nuevo: 1 })
+  const level = [1, 2, 3, 4, 5, 6].find(n => actual.includes(h(n)))
+  assert.ok(level, 'la pantalla 404 tiene un encabezado estático apto')
+  const alternate = level === 1 ? 3 : 1
+  assert.deepEqual(probar(actual.replace(h(level), h(alternate)), actual), { anterior: alternate, nuevo: level })
 })
 
 test('rechaza mezcla de cambios y falsas coincidencias que no son un encabezado JSX', () => {
