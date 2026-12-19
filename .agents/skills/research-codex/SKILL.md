@@ -12,7 +12,7 @@ El nombre `research-codex` sigue por compatibilidad. El método del [protocolo #
 
 ## Cómo se ejecuta
 
-1. Identificar issue, SHA y alcance. Recuperar decisiones, código y pruebas antes de investigar opciones nuevas.
+1. Usar [JL en modo INVESTIGAR](../jl/SKILL.md): identificar issue, SHA y alcance, recuperar la ficha vigente, decisiones, código y pruebas. Cargar solo referencias pertinentes; no duplicar el flujo de JL.
 2. Elegir un agente con acceso de solo lectura y fuentes primarias. Si Codex CLI no está disponible, usar otro agente autorizado; no saltarse el sandbox ni sustituir trazas por afirmaciones.
 3. Cuando el trabajo puede terminar en código de producto, ejecutar las tres iteraciones R1 + R2 del protocolo #704. Cada vuelta registra fuentes, refutación, cambios materiales y lo no verificado. R3 requiere la aprobación aplicable.
 4. Registrar herramienta y modelo reales, evidencia de cada ronda y el siguiente paso. Si algo no se pudo comprobar, marcarlo `NO VERIFICADO`. Una opinión del modelo no cuenta como fuente.

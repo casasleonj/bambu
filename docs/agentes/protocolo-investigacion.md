@@ -6,6 +6,10 @@
 
 El método no depende de Codex CLI ni de un proveedor. Usar un agente autorizado con acceso de solo lectura al SHA acordado y a las fuentes pertinentes. Si una vía no está disponible, cambiar a otra autorizada sin relajar los controles. Registrar responsable, herramienta/modelo efectivos, enlaces y versión de las fuentes, evidencia de cada ronda y lo que no se verificó. Si no se puede comprobar una fuente o el código necesario, declarar la limitación; no inventar trazas ni iniciar R3 cuando faltan evidencias exigidas.
 
+## Aplicación con JL sin duplicar trabajo
+
+Usar **JL INVESTIGAR** como orquestador: recuperar la ficha y el último estado realmente demostrado, cargar solo referencias afectadas (REUSE, ESC, XMOD, DOC cuando corresponda) y reusar evidencia aplicable al SHA. Para una consulta informativa o una decisión vigente, responder con la evidencia y no inventar una investigación de producto. Para un cambio de producto siguen aplicando las tres iteraciones de diseño exigidas aquí; pueden ser breves y aprovechar el mismo expediente. Ante evidencia nueva, repetir solo la parte afectada. La convergencia de diseño de JL no equivale a pruebas ejecutadas ni anula el gate de R3.
+
 ## Separación precisa: diseño ≠ implementación
 
 Antes de **escribir código de producto o ejecutar una migración**, realizar **tres iteraciones de investigación y planificación (R1 → R2)**. La «R3» antigua incluía implementar, lo que hacía imposible realizar tres ciclos *completos* antes de escribir código. Por tanto, **R3 se ejecuta solo después de concluir las tres iteraciones de diseño y de contar con la aprobación expresa del plan o fase aplicable**.
