@@ -7,7 +7,7 @@ export const PARSER_VERSION = '5.9.3'
 const SHA = /^[a-f0-9]{40}$/
 const MAX_BYTES = 128 * 1024
 // Pilot allowlist by reviewed surface, not by extension. Other screens await evidence.
-const RUTAS = new Set(['src/app/(app)/sugerencias/sugerencias-client/index.tsx'])
+const RUTAS = new Set(['src/app/not-found.tsx'])
 const headTag = /^h[1-6]$/
 const decode = input => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input)
 
@@ -50,14 +50,14 @@ function headingEstatico(ts, source) {
   if (close.tagName.getText(file) !== open.tagName.text || element.children.length !== 1 ||
       !ts.isJsxText(element.children[0])) return null
   const content = element.children[0].getFullText(file)
-  if (!/^\p{L}[\p{L}\p{N} ,.!?¿¡:–-]{0,159}$/u.test(content)) return null
+  if (content !== '404') return null
 
   // Explicit size/weight/colors only. No spreads, id, roles, aria, data-*,
   // selectors, handlers, style, dynamic expressions, or class variants.
   const props = open.attributes.properties
   if (props.length !== 1 || !ts.isJsxAttribute(props[0]) || props[0].name.getText(file) !== 'className' ||
       !props[0].initializer || !ts.isStringLiteral(props[0].initializer) ||
-      !/^text-(?:xl|[2-4]xl) font-(?:semibold|bold) text-(?:slate|gray)-[789]00$/.test(props[0].initializer.text)) return null
+      props[0].initializer.text !== 'text-6xl font-bold text-blue-600') return null
   let p = element.parent
   while (ts.isJsxElement(p) || ts.isParenthesizedExpression(p)) {
     if (ts.isJsxElement(p)) {
@@ -67,7 +67,7 @@ function headingEstatico(ts, source) {
       if (properties.length > 1 || properties.some(a =>
         !ts.isJsxAttribute(a) || a.name.getText(file) !== 'className' ||
         !a.initializer || !ts.isStringLiteral(a.initializer) ||
-        !/^[a-zA-Z0-9 :\/-]+$/.test(a.initializer.text))) return null
+        !a.initializer.text.split(' ').every(token => token === 'min-h-[100dvh]' || /^[a-zA-Z0-9:\/-]+$/.test(token)))) return null
     }
     p = p.parent
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,9 +9,10 @@ import { evidenciaGit, probarEncabezado } from '../cambio-cosmetico.mjs'
 
 const { default: ts } = await import(process.env.BAMBU_COSMETIC_TS ?
   pathToFileURL(process.env.BAMBU_COSMETIC_TS).href : 'typescript')
-const ruta = 'src/app/(app)/sugerencias/sugerencias-client/index.tsx'
-const styles = 'text-2xl font-bold text-gray-800'
-const h = (nivel, props = `className="${styles}"`, text = 'Sugerencias de llamadas') =>
+const ruta = 'src/app/not-found.tsx'
+const rutaCritica = 'src/app/(app)/sugerencias/sugerencias-client/index.tsx'
+const styles = 'text-6xl font-bold text-blue-600'
+const h = (nivel, props = `className="${styles}"`, text = '404') =>
   `<h${nivel} ${props}>${text}</h${nivel}>`
 const pagina = node => `export default function P() { return (<div><div>${node}<p>Detalle</p></div></div>) }`
 const old = pagina(h(3)), next = pagina(h(1))
@@ -22,10 +23,16 @@ test('smoke: cambia solo un título estático h3 → h1, preserva contenido y es
   assert.equal(probarEncabezado({ ...ts, version: '9.0.0' }, old, next), null)
 })
 
+test('check sobre la pantalla 404 real: solo las etiquetas cambian', () => {
+  const actual = readFileSync(new URL('../../../src/app/not-found.tsx', import.meta.url), 'utf8')
+  assert.ok(actual.includes(h(1)))
+  assert.deepEqual(probar(actual.replace(h(1), h(3)), actual), { anterior: 3, nuevo: 1 })
+})
+
 test('rechaza mezcla de cambios y falsas coincidencias que no son un encabezado JSX', () => {
   for (const [a, b] of [
     [old, old], [old, next.replace('Detalle', 'Cuentas')], [old, next + '\n'],
-    [old, next.replace('llamadas', 'clientes')], [old, next.replace('gray', 'blue')],
+    [old, next.replace('404', '403')], [old, next.replace('blue', 'gray')],
     [old, next.replace('</h1>', '</h3>')],
     ...[
       n => `const msg = '${h(n)}'; export default function P() {return <p>Seguro</p>}`,
@@ -69,6 +76,7 @@ test('Git real: exige checkout de merge exacto, base alineada, archivo/mode solo
     git('config', 'user.email', 'ci@example.invalid')
     git('config', 'user.name', 'CI cosmético')
     save(ruta, old)
+    save(rutaCritica, old)
     const base = commit('base')
     save(ruta, next)
     const pr = commit('pr')
@@ -88,8 +96,10 @@ test('Git real: exige checkout de merge exacto, base alineada, archivo/mode solo
     const modo = git('rev-parse', 'HEAD')
     assert.equal(evidenciaGit(base, modo, merge(base, modo), dir), null)
     git('checkout', '--detach', base)
-    save('dashboard.tsx', next)
-    const otraBase = commit('base avanza')
+    save(rutaCritica, next)
+    const critica = commit('encabezado fuera del piloto')
+    assert.equal(evidenciaGit(base, critica, merge(base, critica), dir), null)
+    const otraBase = critica
     assert.equal(evidenciaGit(otraBase, pr, merge(otraBase, pr), dir), null)
   } finally {
     rmSync(dir, { recursive: true, force: true })
