@@ -43,7 +43,7 @@ export async function GET(request: NextRequest) {
       include: {
         trabajador: true, items: true,
         // #630 F4B-2: quién acompañó al sellador (para «con Ana y Luis» y para corregir el equipo).
-        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, comision: true, trabajador: { select: { nombre: true } } } },
+        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, montoPacaHielo: true, extraPacaHielo: true, comision: true, trabajador: { select: { nombre: true } } } },
       },
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).

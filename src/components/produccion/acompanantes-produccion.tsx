@@ -5,6 +5,8 @@
 // entubó) y, si la oficina le paga a cada uno, cuánto le paga por paca más un extra si hizo las dos cosas. Sin acompañantes
 // no se pregunta la forma de pago: todo es del sellador. La única regla: lo de los acompañantes no pasa del total del
 // equipo (la tarifa de pacas del sellador × pacas); al sellador le queda el resto. Los botellones no se reparten.
+// Refs #630 (maqueta del 19-dic): en «el sellador reparte» también se puede escribir el monto por paca de cada uno (opcional).
+// La oficina sigue pagándole todo al sellador; el monto solo sirve para mostrarle cuánto le toca a cada uno.
 
 import { useEffect, useEffectEvent, useState } from 'react'
 import { cn, formatCurrency } from '@/lib/utils'
@@ -17,7 +19,7 @@ export interface FilaAcompanante {
   trabajadorId: string
   empaco: boolean
   entubo: boolean
-  /** Pesos por paca que le paga la oficina (solo en forma OFICINA). */
+  /** Pesos por paca: en OFICINA lo paga la oficina; en SELLADOR es lo que le da el sellador (opcional, 0 = sin monto). */
   monto: number
   /** Extra por paca si hizo las dos tareas. */
   extra: number
@@ -28,7 +30,7 @@ export interface EquipoTurno { formaPago: FormaPagoTurno; filas: FilaAcompanante
 export const EQUIPO_VACIO: EquipoTurno = { formaPago: 'SELLADOR', filas: [] }
 
 interface Candidato { id: string; nombre: string; rol: string }
-interface UltimoMonto { montoPorPaca: number; extraPorPaca: number }
+interface UltimoMonto { montoPorPaca: number; extraPorPaca: number; fuente?: 'TURNO' | 'TARIFA' }
 interface RespuestaEquipos {
   equipos: { selladorId: string; formaPago: string; miembros: { trabajadorId: string; empaco: boolean; entubo: boolean; activo: boolean }[] }[]
   candidatos: Candidato[]
@@ -43,6 +45,8 @@ const nuevaClave = () => `a${Date.now().toString(36)}${(contador++).toString(36)
 
 const dosTareas = (f: FilaAcompanante) => f.empaco && f.entubo
 const porPaca = (f: FilaAcompanante) => f.monto + (dosTareas(f) ? f.extra : 0)
+/** En «el sellador reparte» una fila sin monto no entra al reparto (lo decide el sellador). */
+const conMonto = (f: FilaAcompanante) => porPaca(f) > 0
 
 /** Errores por fila (índice → texto). Vacío = se puede guardar. */
 export function erroresEquipo(equipo: EquipoTurno, selladorId: string): Record<number, string> {
@@ -63,11 +67,12 @@ export function erroresEquipo(equipo: EquipoTurno, selladorId: string): Record<n
 export function repartoEnPantalla(equipo: EquipoTurno, pacas: { agua: number; hielo: number }, tarifa: { comPacaAgua: number; comPacaHielo: number } | null) {
   const total = tarifa ? pacas.agua * tarifa.comPacaAgua + pacas.hielo * tarifa.comPacaHielo : null
   const unidades = pacas.agua + pacas.hielo
-  const partes = equipo.formaPago === 'OFICINA'
-    ? equipo.filas.filter((f) => f.trabajadorId && (f.empaco || f.entubo)).map((f) => ({ fila: f, valor: porPaca(f) * unidades }))
-    : []
+  const validas = equipo.filas.filter((f) => f.trabajadorId && (f.empaco || f.entubo))
+  // En SELLADOR solo entran las filas con monto: es el reparto que se le muestra al sellador, que tampoco pasa del total.
+  const partes = (equipo.formaPago === 'OFICINA' ? validas : validas.filter(conMonto)).map((f) => ({ fila: f, valor: porPaca(f) * unidades }))
+  const sinMonto = equipo.formaPago === 'OFICINA' ? [] : validas.filter((f) => !conMonto(f))
   const suma = partes.reduce((s, p) => s + p.valor, 0)
-  return { total, partes, suma, resto: total === null ? null : total - suma, pasa: total !== null && suma > total }
+  return { total, partes, sinMonto, suma, resto: total === null ? null : total - suma, pasa: total !== null && suma > total }
 }
 
 /** Lo que se envía a la API (`equipo`). Sin filas: el sellador solo. */
@@ -77,8 +82,8 @@ export function equipoParaEnviar(equipo: EquipoTurno) {
     formaPago: filas.length === 0 ? 'SELLADOR' as const : equipo.formaPago,
     participantes: filas.map((f) => ({
       trabajadorId: f.trabajadorId, empaco: f.empaco, entubo: f.entubo,
-      montoPorPaca: equipo.formaPago === 'OFICINA' ? f.monto : 0,
-      extraPorPaca: equipo.formaPago === 'OFICINA' && dosTareas(f) ? f.extra : 0,
+      montoPorPaca: f.monto,
+      extraPorPaca: dosTareas(f) ? f.extra : 0,
     })),
   }
 }
@@ -170,13 +175,43 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
     : filasValidas.length === 0 ? 'Solo el sellador'
     : oficina
       ? `🟣 Oficina paga: ${r.partes.map((p) => `${nombreDe(p.fila.trabajadorId)} ${formatCurrency(p.valor)}`).join(' · ')}${r.resto !== null ? ` · ${selladorNombre} ${formatCurrency(Math.max(0, r.resto))}` : ''}${r.pasa ? ' · se pasa del total' : ''}`
-      : `${filasValidas.map((f) => nombreDe(f.trabajadorId)).join(' y ')} · 🔵 ${selladorNombre} reparte`
+      : r.partes.length > 0
+        ? `🔵 ${selladorNombre} reparte: ${[...r.partes.map((p) => `${nombreDe(p.fila.trabajadorId)} ${formatCurrency(p.valor)}`), ...r.sinMonto.map((f) => `${nombreDe(f.trabajadorId)} lo decide él`)].join(' · ')}${r.resto !== null ? ` · ${selladorNombre} ${formatCurrency(Math.max(0, r.resto))}` : ''}${r.pasa ? ' · se pasa del total' : ''}`
+        : `${filasValidas.map((f) => nombreDe(f.trabajadorId)).join(' y ')} · 🔵 ${selladorNombre} reparte`
 
   const cajaReparto = unidades > 0 && filasValidas.length > 0 && r.total !== null && (
     <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3" data-testid="acomp-reparto">
       <div className="flex items-baseline justify-between gap-2 text-sm font-bold text-slate-800"><span>Total del equipo</span><span>{formatCurrency(r.total)}</span></div>
       <p className="text-[11px] text-slate-500">{pacas.agua} agua × {formatCurrency(tarifa?.comPacaAgua ?? 0)} + {pacas.hielo} hielo × {formatCurrency(tarifa?.comPacaHielo ?? 0)} (la tarifa de {selladorNombre}). Los botellones no se reparten.</p>
-      {!oficina ? (
+      {!oficina && r.partes.length > 0 ? (
+        <>
+          <div className="mt-2 flex h-2.5 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+            {r.partes.map((p, i) => <i key={p.fila.clave} className={COLORES[i % COLORES.length]} style={{ width: `${(p.valor / escala) * 100}%` }} />)}
+            <i className="bg-blue-400" style={{ width: `${(Math.max(0, r.resto ?? 0) / escala) * 100}%` }} />
+          </div>
+          <p className="mt-2 text-xs font-bold text-blue-900">🔵 La oficina le paga todo a {selladorNombre}. Esto es lo que él le da a cada uno:</p>
+          <ul className="mt-1 space-y-1 text-sm">
+            {r.partes.map((p, i) => (
+              <li key={p.fila.clave} className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0"><span aria-hidden className={cn('mr-1.5 inline-block h-2 w-2 rounded-full', COLORES[i % COLORES.length])} />{nombreDe(p.fila.trabajadorId)} <span className="text-[11px] text-slate-500">({porPaca(p.fila)} × {unidades})</span></span>
+                <b className="shrink-0">{formatCurrency(p.valor)}</b>
+              </li>
+            ))}
+            {r.sinMonto.map((f) => (
+              <li key={f.clave} className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0">{nombreDe(f.trabajadorId)}</span><span className="shrink-0 text-xs text-slate-500">lo decide {selladorNombre}</span>
+              </li>
+            ))}
+            <li className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0"><span aria-hidden className="mr-1.5 inline-block h-2 w-2 rounded-full bg-blue-400" />{selladorNombre} · sellador, lo que queda{r.sinMonto.length ? ' (menos lo que les dé a los que no tienen monto)' : ''}</span>
+              <b className="shrink-0" data-testid="acomp-resto">{formatCurrency(Math.max(0, r.resto ?? 0))}</b>
+            </li>
+          </ul>
+          <p className={cn('mt-2 text-xs font-semibold', r.pasa ? 'text-red-700' : 'text-green-700')} data-testid="acomp-chequeo">
+            {r.pasa ? '✖' : '✔'} Suman {formatCurrency(r.suma + Math.max(0, r.resto ?? 0))} de {formatCurrency(r.total)} del total del equipo
+          </p>
+        </>
+      ) : !oficina ? (
         <>
           <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-blue-400" aria-hidden />
           <div className="mt-1.5 flex items-baseline justify-between gap-2 text-sm"><span className="min-w-0">{selladorNombre} · todo el total</span><b className="shrink-0">{formatCurrency(r.total)}</b></div>
@@ -209,7 +244,7 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
     </div>
   )
 
-  const avisoExceso = oficina && r.pasa && r.total !== null && (
+  const avisoExceso = r.pasa && r.total !== null && (
     <p className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800" role="alert" data-testid="acomp-se-pasa">
       Las partes suman {formatCurrency(r.suma)} y el total del equipo es {formatCurrency(r.total)}: se pasa por {formatCurrency(r.suma - r.total)}. Baja los montos para guardar.
     </p>
@@ -296,15 +331,15 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
                       </button>
                     ))}
                   </div>
-                  {oficina && f.trabajadorId && (f.empaco || f.entubo) && (
-                    <div className="mt-2 rounded-xl border-2 border-violet-300 bg-violet-50 p-2" data-testid={`acomp-montos-${i}`}>
-                      <p className="text-xs font-bold text-violet-900">👇 Aquí se escribe el monto de {nombre}</p>
+                  {f.trabajadorId && (f.empaco || f.entubo) && (
+                    <div className={cn('mt-2 rounded-xl border-2 p-2', oficina ? 'border-violet-300 bg-violet-50' : 'border-blue-300 bg-blue-50')} data-testid={`acomp-montos-${i}`}>
+                      <p className={cn('text-xs font-bold', oficina ? 'text-violet-900' : 'text-blue-900')}>{oficina ? `👇 Aquí se escribe el monto de ${nombre}` : `👇 Cuánto le da ${selladorNombre} a ${nombre}`}{!oficina && <small className="ml-1 font-normal text-slate-500">opcional</small>}</p>
                       <label className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
-                        <span className="min-w-0">🟣 La oficina le paga, <b>por paca</b></span>
+                        <span className="min-w-0">{oficina ? '🟣 La oficina le paga' : `🔵 ${selladorNombre} le paga`}, <b>por paca</b></span>
                         <span className="flex items-center gap-1 text-base font-bold">$
                           <input type="number" min="0" inputMode="numeric" placeholder="0" value={f.monto || ''} disabled={disabled}
                             onChange={(e) => editarFila(i, { monto: pesos(e.target.value) })} data-testid={`acomp-monto-${i}`}
-                            className={cn('h-11 w-28 rounded-lg border bg-white px-2 text-right text-base font-bold', errores[i] && !f.monto ? 'border-red-300 bg-red-50' : 'border-violet-300')} />
+                            className={cn('h-11 w-28 rounded-lg border bg-white px-2 text-right text-base font-bold', errores[i] && !f.monto ? 'border-red-300 bg-red-50' : oficina ? 'border-violet-300' : 'border-blue-300')} />
                         </span>
                       </label>
                       {dosTareas(f) && (
@@ -313,16 +348,19 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
                           <span className="flex items-center gap-1 text-base font-bold">+ $
                             <input type="number" min="0" inputMode="numeric" placeholder="0" value={f.extra || ''} disabled={disabled}
                               onChange={(e) => editarFila(i, { extra: pesos(e.target.value) })} data-testid={`acomp-extra-${i}`}
-                              className="h-11 w-28 rounded-lg border border-violet-300 bg-white px-2 text-right text-base font-bold" />
+                              className={cn('h-11 w-28 rounded-lg border bg-white px-2 text-right text-base font-bold', oficina ? 'border-violet-300' : 'border-blue-300')} />
                           </span>
                         </label>
                       )}
                       {f.monto > 0 && (
-                        <p className="mt-1.5 text-xs font-semibold text-violet-900" data-testid={`acomp-cobra-${i}`}>
-                          {nombre} cobra {dosTareas(f) ? `(${f.monto} + ${f.extra})` : f.monto} × {unidades} pacas = {formatCurrency(porPaca(f) * unidades)}
+                        <p className={cn('mt-1.5 text-xs font-semibold', oficina ? 'text-violet-900' : 'text-blue-900')} data-testid={`acomp-cobra-${i}`}>
+                          {nombre} {oficina ? 'cobra' : 'recibe'} {dosTareas(f) ? `(${f.monto} + ${f.extra})` : f.monto} × {unidades} pacas = {formatCurrency(porPaca(f) * unidades)}
                         </p>
                       )}
-                      <p className="mt-1 text-[11px] text-slate-500">Lo decide el sellador en cada turno; se puede borrar y escribir otro. Sale escrito lo del último turno.</p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {oficina ? 'Lo decide el sellador en cada turno; se puede borrar y escribir otro.' : `Lo decide ${selladorNombre} en cada turno; si lo dejas vacío, lo decide él sin anotarlo.`}{' '}
+                        {datos?.ultimosMontos?.[f.trabajadorId]?.fuente === 'TARIFA' ? 'Si no hay turno anterior sale su tarifa de Trabajadores.' : 'Sale escrito lo del último turno.'}
+                      </p>
                     </div>
                   )}
                   {errores[i] && <p className="mt-1 text-xs font-semibold text-red-700" data-testid={`acomp-error-${i}`}>{errores[i]}</p>}

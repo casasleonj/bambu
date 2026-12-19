@@ -10,6 +10,7 @@ import { logger } from '@/lib/logger'
 import { formatZodError } from '@/lib/utils'
 import { ROLES_PRODUCCION, comisionaProduccion } from '@/lib/roles-produccion'
 import { resolverTarifaProduccion, TarifaNoInterpretableError } from '@/lib/produccion-tarifa'
+import { montosSugeridos, type MontoSugerido } from '@/lib/equipo-produccion'
 
 /**
  * #630 F4B-2: equipos de producción. La oficina arma cada equipo (sellador, quiénes lo acompañan y cómo se paga). Aquí NO
@@ -24,12 +25,15 @@ const EquipoGuardarSchema = z.object({
   miembros: z.array(MiembroSchema).max(10),
 }).strict().refine((e) => new Set(e.miembros.map((m) => m.trabajadorId)).size === e.miembros.length, { message: 'Hay un miembro repetido', path: ['miembros'] })
 
-interface UltimoMonto { montoPorPaca: number; extraPorPaca: number; montoPorPacaHielo: number; extraPorPacaHielo: number; fecha: string }
+type UltimoMonto = MontoSugerido
 
-/** Montos del último turno en que la oficina le pagó a cada ayudante de este sellador (solo referencia para sugerir). */
+/**
+ * Montos del último turno de este sellador en que cada ayudante tuvo monto por paca (en cualquier forma de pago: en «el
+ * sellador reparte» es el reparto informativo). Solo referencia para sugerir. Un turno guardado sin monto no cuenta.
+ */
 async function ultimosMontos(selladorId: string): Promise<Record<string, UltimoMonto>> {
   const filas = await prisma.produccionParticipante.findMany({
-    where: { produccion: { trabajadorId: selladorId, formaPago: 'OFICINA' } },
+    where: { produccion: { trabajadorId: selladorId }, OR: [{ montoPacaAgua: { gt: 0 } }, { montoPacaHielo: { gt: 0 } }] },
     orderBy: [{ produccion: { fecha: 'desc' } }, { createdAt: 'desc' }],
     take: 50,
     select: { trabajadorId: true, montoPacaAgua: true, extraPacaAgua: true, montoPacaHielo: true, extraPacaHielo: true, produccion: { select: { fecha: true } } },
@@ -40,7 +44,7 @@ async function ultimosMontos(selladorId: string): Promise<Record<string, UltimoM
     out[f.trabajadorId] = {
       montoPorPaca: Number(f.montoPacaAgua), extraPorPaca: Number(f.extraPacaAgua),
       montoPorPacaHielo: Number(f.montoPacaHielo), extraPorPacaHielo: Number(f.extraPacaHielo),
-      fecha: f.produccion.fecha.toISOString(),
+      fecha: f.produccion.fecha.toISOString(), fuente: 'TURNO',
     }
   }
   return out
@@ -73,7 +77,18 @@ export async function GET(request: NextRequest) {
         select: { id: true, nombre: true, rol: true },
       }),
     ])
-    const ultimos = selladorId ? await ultimosMontos(selladorId) : {}
+    // Con sellador: lo del último turno y, la primera vez, la tarifa de Trabajadores de empacadores y entubadores (sugerencia).
+    let ultimos: Record<string, UltimoMonto> = {}
+    if (selladorId) {
+      const [delTurno, tarifas] = await Promise.all([
+        ultimosMontos(selladorId),
+        prisma.trabajador.findMany({
+          where: { activo: true, rol: { in: ['EMPACADOR', 'ENTUBADOR'] } },
+          select: { id: true, rol: true, comPacaAgua: true, comPacaHielo: true },
+        }),
+      ])
+      ultimos = montosSugeridos(delTurno, tarifas)
+    }
     // Sin sellador (pantalla Equipos): lo del último turno de cada equipo, solo como información.
     const ultimosPorSellador: Record<string, Record<string, UltimoMonto>> = {}
     if (!selladorId) {
