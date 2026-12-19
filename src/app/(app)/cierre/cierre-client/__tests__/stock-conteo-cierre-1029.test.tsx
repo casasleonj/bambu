@@ -65,7 +65,7 @@ const montarCon = (cierre: unknown) => {
 beforeEach(() => vi.stubGlobal('fetch', fetchMock))
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-const bloqueAgua = () => screen.getByText('Stock Agua').closest('div.rounded-lg') as HTMLElement
+const bloqueAgua = () => screen.getByRole('heading', { name: 'Agua', level: 4 }).closest('div.rounded-lg') as HTMLElement
 const postCierre = () => fetchMock.mock.calls.filter(([u, o]) => u === '/api/cierre' && (o as RequestInit | undefined)?.method === 'POST')
 async function cerrarDia() {
   await llenarConteosReporte()
@@ -82,7 +82,7 @@ describe('#1029 caracterización: conteo final con producción reportada', () =>
   it('muestra el conteo oficial de la producción en el campo y la fórmula 50 + 400 − 330 − 10 = 110', async () => {
     montarCon(conProduccion)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     const bloque = bloqueAgua()
     expect(within(bloque).getByText('Cuadrado')).toBeInTheDocument()
     expect(within(bloque).getByRole('spinbutton')).toHaveValue(110)
@@ -91,7 +91,7 @@ describe('#1029 caracterización: conteo final con producción reportada', () =>
   it('una consulta (140) no viaja: al cerrar se envía el oficial 110 y lo producido reportado 400', async () => {
     montarCon(conProduccion)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     fireEvent.change(within(bloqueAgua()).getByRole('spinbutton'), { target: { value: '140' } })
     expect(within(bloqueAgua()).getByText('Consulta')).toBeInTheDocument()
     const body = await cerrarDia()
@@ -116,7 +116,7 @@ describe('#1029 caracterización: sin producción reportada', () => {
   it('avisa «Falta producción», muestra «—» en Producido y Debería haber y deja escribir el conteo', async () => {
     montarCon(sinProduccionReportada)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     const bloque = bloqueAgua()
     expect(within(bloque).getByTestId('stock-falta-produccion')).toBeInTheDocument()
     expect(within(bloque).getAllByText('—').length).toBeGreaterThanOrEqual(2)
@@ -129,7 +129,7 @@ describe('#1029 caracterización: sin producción reportada', () => {
     vi.setSystemTime(new Date(`${FECHA}T15:00:00-05:00`))
     montarCon(sinProduccionReportada)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     fireEvent.change(within(bloqueAgua()).getByRole('spinbutton'), { target: { value: '140' } })
     expect(within(bloqueAgua()).getByText('Consulta')).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
@@ -144,7 +144,7 @@ describe('#1029 caracterización: sin producción reportada', () => {
   it('un día fuera de la ventana de 30 días conserva el comportamiento anterior: se cierra y el número viaja como stockFinAgua', async () => {
     montarCon(sinProduccionReportada)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     fireEvent.change(within(bloqueAgua()).getByRole('spinbutton'), { target: { value: '140' } })
     const body = await cerrarDia()
     expect(body.stockFinAgua).toBe(140)
@@ -157,7 +157,7 @@ describe('#1029 caracterización: sin producción reportada', () => {
     vi.setSystemTime(new Date(`${FECHA}T15:00:00-05:00`))
     montarCon(sinProduccionReportada)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     fireEvent.click(await screen.findByTestId('sin-produccion'))
     fireEvent.change(within(bloqueAgua()).getByRole('spinbutton'), { target: { value: '120' } })
     expect(within(bloqueAgua()).queryByTestId('stock-falta-produccion')).toBeNull()
@@ -179,7 +179,7 @@ describe('#1207: producción sin conteo final', () => {
     vi.setSystemTime(new Date(`${FECHA}T15:00:00-05:00`))
     montarCon(sinConteoFinal)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     const bloque = bloqueAgua()
     expect(within(bloque).getByTestId('stock-falta-conteo-final')).toBeInTheDocument()
     // Nunca 0 en lugar del conteo que falta.
@@ -194,7 +194,7 @@ describe('#1207: producción sin conteo final', () => {
   it('el Inventario ya no lista producciones ni ofrece «Ver y corregir» o «+ Agregar otra producción»', async () => {
     montarCon(conProduccion)
     render(<CierreClient initialFecha={FECHA} />)
-    await screen.findByText('Stock Agua')
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
     expect(screen.queryByTestId('producciones-del-dia')).toBeNull()
     expect(screen.queryByText('Ver y corregir')).toBeNull()
     expect(screen.queryByTestId('agregar-produccion')).toBeNull()
