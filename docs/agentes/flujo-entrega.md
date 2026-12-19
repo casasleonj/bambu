@@ -6,9 +6,9 @@
 
 **Objetivo:** evitar acumular deuda de integración, reducir conflictos de rebase, mantener `main` estable, y minimizar el contexto innecesario que un agente debe procesar.
 
-**Regla de oro: una fase = una rama = un PR. Cada fase entra a `main` ANTES de empezar la siguiente. NUNCA apilar ramas silenciosamente** (fase N+1 ramificada de fase N sin mergear = deuda de integración + rebases con conflictos en código sensible).
+**Regla de oro: una fase = una rama = un PR. Cada fase entra a `dev` ANTES de empezar la siguiente. NUNCA apilar ramas silenciosamente** (fase N+1 ramificada de fase N sin mergear = deuda de integración + rebases con conflictos en código sensible).
 
-**Regla fundamental:** *una fase no se cierra cuando el código está terminado. Se cierra cuando está implementada, validada, integrada por PR + merge, y `main` ha sido verificado post-merge.*
+**Regla fundamental:** *una fase no se cierra cuando el código está terminado. Se cierra cuando está implementada, validada, integrada por PR + merge, y `dev` ha sido verificado post-merge.*
 
 Aplica DESPUÉS de la aprobación del plan tras las tres iteraciones R1+R2 del [protocolo vigente](protocolo-investigacion.md). Si existe un feature flag adecuado (`NEXT_PUBLIC_*` u otro), mantenerlo **OFF** durante la fase cuando corresponda, pero verificar que el cambio no produce efectos indirectos en servidor, jobs, migraciones, cargas o API. **OFF no demuestra por sí solo que el merge sea seguro.** El *flip* del flag a ON es su propia decisión, gated por soak period — no es parte de este flujo.
 
@@ -20,7 +20,7 @@ Aplica DESPUÉS de la aprobación del plan tras las tres iteraciones R1+R2 del [
 - aprobación explícita del equipo/PO (mensaje relatado por el usuario). Una fase no empieza con requisitos ambiguos.
 
 ### 1. IMPLEMENTAR FASE
-- **crear la rama desde el `main` más reciente y verificado** (paso 9/10 de la fase anterior)
+- **crear la rama desde el `dev` más reciente y verificado** (paso 9/10 de la fase anterior)
 - slices pequeños y coherentes · TDD cuando corresponda
 - cambios enfocados: nada no relacionado, ningún refactor oportunista que no pertenezca a la fase
 - commits coherentes y explicables · el doc de plan de la fase se actualiza como parte de "terminar"
@@ -36,13 +36,13 @@ Procedimiento completo: [.agents/skills/qa-navegador/SKILL.md](../../.agents/ski
 Comando: `/qa <issues o rutas> [entorno]`.
 
 - Recorrer la tarea completa como una persona: login real con el rol del caso → acción → efecto en la pantalla siguiente → recarga (persistencia) → camino adversarial (cancelar, filtro, rol sin permiso, campo vacío).
-- Entorno seguro por orden: local con datos sintéticos → preview del PR → producción **solo lectura**. Nunca guardar, pagar, entregar, cerrar caja ni disparar procesos en producción.
+- Entorno seguro por orden: local con datos sintéticos → QA aislado por HTTPS privado para el PO; preview de Vercel solo por excepción autorizada. Producción **solo lectura** no sustituye QA. Nunca guardar, pagar, entregar, cerrar caja ni disparar procesos en producción.
 - Escritorio y viewport móvil ~390×844 cuando el cambio afecte layout, overlays o botones. Lo visual solo se juzga con captura inspeccionada, nunca deducido del árbol de accesibilidad.
 - Evidencia en `.qa/pr-<N>.md` con el bloque `### QA en navegador`. Un hook `PreToolUse` rechaza `gh pr merge` sin estado `PASÓ` o `NO APLICA`; el bypass es solo explícito (`QA_GATE=off`).
 - `NO EJECUTADO` si no hay navegador operativo o entorno aislado: no se convierte en un falso PASÓ. Un defecto encontrado se registra con `/hallazgo` y bloquea el merge.
 
-### 4. SINCRONIZACIÓN OBLIGATORIA CON `main` (antes de abrir el PR)
-- `git fetch origin && git rebase origin/main`
+### 4. SINCRONIZACIÓN OBLIGATORIA CON `dev` (antes de abrir el PR)
+- `git fetch origin && git rebase origin/dev`
 - conflictos: identificar archivos → **entender la intención de ambos cambios** → resolver explícitamente → `git add` → `git rebase --continue`. **NUNCA** `ours`/`theirs` mecánico, en especial en lógica financiera, cálculos, persistencia, autorizaciones o reglas de negocio.
 - si hay que cancelar: `git rebase --abort`
 - si el rebase reescribe historia de una rama ya publicada: `git push --force-with-lease` (NUNCA `--force` salvo razón excepcional aprobada)
@@ -50,7 +50,7 @@ Comando: `/qa <issues o rutas> [entorno]`.
 - **el PR no se abre hasta que rebase + resolución + validación post-rebase estén completos**
 
 ### 5. ABRIR PR
-- base = `main` actualizado y validado (nunca otra rama de fase)
+- base = `dev` actualizado y validado (salvo stacks explícitos). Usar `Refs #N`; no cerrar un issue por integrarlo a `dev`.
 - contiene: objetivo · resumen de cambios · criterios de aceptación · dependencias · validaciones ejecutadas · limitaciones conocidas · info para QA
 - describir autoría y asistencia realmente utilizada. **Nunca atribuir a Claude Code, Codex u otro agente un trabajo que no realizó**; no imponer una firma falsa como requisito universal.
 
@@ -62,8 +62,8 @@ Comando: `/qa <issues o rutas> [entorno]`.
 
 1. **Un responsable de coordinación:** el PO, o una única persona/agente que designe expresamente para el piloto, concede y libera turnos. El registro autoritativo de concesiones, suspensiones y liberaciones se mantiene en comentarios del issue existente #896, enlazando el PR; las solicitudes y evidencias siguen en cada PR. No abrir otro backlog. Un comentario de solicitud, una etiqueta o la ausencia de turno visible no concede permiso de integración. Esta es coordinación cooperativa: no hay un bloqueo técnico frente a agentes que ignoren la regla, y la autoría de cuenta compartida no demuestra por sí sola quién actuó.
 2. **Solicitar estando listo para certificar:** implementación, decisiones, pruebas locales, revisión preliminar y QA exigibles preparados; no se exige CI final verde para solicitar el turno. Las aprobaciones de producto y los defectos conocidos se resuelven antes del turno. La revisión final dependiente de CI sigue siendo obligatoria en el paso 6. Registrar en el PR fecha de solicitud, responsable, HEAD, base conocida, evidencia y dependencias. Conceder por fecha de solicitud válida; desempatar por número de PR. Una urgencia cambia el orden solo con decisión explícita del PO y motivo. La hora de solicitud se conserva para medir la espera, aunque el PR permanezca en borrador.
-3. **Antes del CI final:** con turno concedido, recuperar `main`, actualizar la rama según el paso 4 y repetir las verificaciones afectadas. Registrar candidato HEAD/base y enlace del run en el registro de coordinación. Preparar los commits de código y evidencia antes de esa certificación; el número del PR puede requerir una apertura preliminar. Por eso la regla es «evidencia antes de la certificación final», no «`.qa/pr-N.md` antes del primer push». Un borrador que toque la maquinaria del gate o tenga estructura dudosa ejecuta CI completo con la política actual: no se promete evitar esa ejecución. No cambiar triggers ni flags para omitirla.
-4. **Conservar el candidato:** una vez certificado, actualizar estado y resultados mediante comentarios o el cuerpo del PR. Si cambia el árbol, repetir los checks aplicables; no conservar un verde previo por decisión manual. Antes de fusionar comprobar HEAD, base vigente y gates reales, además de autorización de merge. Si otro merge adelanta `main`, se detiene la integración y se actualiza/revalida: el turno no elimina esta necesidad ni autoriza un bypass.
+3. **Antes del CI final:** con turno concedido, recuperar `dev`, actualizar la rama según el paso 4 y repetir las verificaciones afectadas. Registrar candidato HEAD/base y enlace del run en el registro de coordinación. Preparar los commits de código y evidencia antes de esa certificación; el número del PR puede requerir una apertura preliminar. Por eso la regla es «evidencia antes de la certificación final», no «`.qa/pr-N.md` antes del primer push». Un borrador que toque la maquinaria del gate o tenga estructura dudosa ejecuta CI completo con la política actual: no se promete evitar esa ejecución. No cambiar triggers ni flags para omitirla.
+4. **Conservar el candidato:** una vez certificado, actualizar estado y resultados mediante comentarios o el cuerpo del PR. Si cambia el árbol, repetir los checks aplicables; no conservar un verde previo por decisión manual. Antes de fusionar comprobar HEAD, base vigente y gates reales, además de autorización de merge. Si otro merge adelanta `dev`, se detiene la integración y se actualiza/revalida: el turno no elimina esta necesidad ni autoriza un bypass.
 5. **Liberación explícita:** mantener un solo PR en certificación/integración hasta completar la verificación postmerge exigida por el paso 9, o suspender/cancelar expresamente antes de fusionar. Registrar PR, responsable, evento, HEAD/base, run/evidencia y resultado. Un fallo o espera de decisión libera el turno para trabajo preparado cuando el coordinador lo suspenda; el PR corregido vuelve a solicitar turno. No caducar ni apropiarse de un turno automáticamente por silencio o temporizador. La sustitución de coordinador y la revocación de una concesión deben quedar explícitas antes de conceder otra.
 6. **Medir sin ocultar esperas:** conservar creación→merge y último `ready_for_review`→merge, añadir solicitud→concesión→merge y registrar repeticiones con su causa verificable. Separar nuevo código/evidencia, cambio de base, reintento, fallo real y caso sin evidencia. No atribuir todas las cancelaciones a concurrencia. Los minutos de jobs no son tiempo de espera ni facturación. Mantener selector/reuso en sombra y builds actuales; cualquier A/B de build corresponde a una fase separada de #896 con aprobación y validación.
 
@@ -82,11 +82,11 @@ Piloto y evidencia: [línea base y criterios #1023](../ci/serializacion-integrac
   - El `ci-gate` solo acepta un job `skipped` si `e2e_required=false` lo justifica; un omitido sin esa condición es fallo explícito.
   - **Limitación conocida:** el E2E tampoco valida el comportamiento de un agente. Una skill declarativa pasa la auditoría de rutas, no demuestra que el agente se comporte bien. Eso es `QA AGENTE PENDIENTE`, y no se declara aprobado por un check estático.
 - **Regla de baseline E2E** (`Known Issues #20` — el job E2E está crónicamente rojo por infra):
-  - baseline = qué specs E2E fallan en `main` ANTES del PR (`gh run list --branch main --workflow CI -L 1` → el run)
+  - baseline = qué specs E2E fallan en el SHA de la rama base antes del PR (`dev` para integración, `main` para liberación); citar el run exacto
   - un fallo que ya está en el baseline **no** es regresión del PR — pero **tampoco** justifica ignorar fallos nuevos
-  - comparación explícita: `main` antes → baseline · PR → ¿aparecieron fallos nuevos? · fallos nuevos = regresión → **corregir**
+  - comparación explícita: rama base antes → baseline · PR → ¿aparecieron fallos nuevos? · fallos nuevos = regresión → **corregir**
   - un cambio de specs gated y sin fixtures compartidas **puede** tener otros efectos (config, imports, build); documentar por qué la suite afectada no puede experimentar regresión, y comparar cuando la evidencia o el riesgo lo requieran. La mera presencia de `test.skip` no equivale a una prueba.
-  - dejar constancia en el PR: "E2E: N fallos = baseline de main (run #…)" o "E2E: 1 regresión nueva en `foo.spec.ts`, corrigiendo"
+  - dejar constancia en el PR: "E2E: N fallos = baseline de la rama base (run #…)" o "E2E: 1 regresión nueva en `foo.spec.ts`, corrigiendo"
 
 ### 7. CORRECCIONES
 - si CI / review / QA detectan un problema atribuible al cambio: corregir → validar localmente → actualizar el PR → volver a 5
@@ -106,24 +106,27 @@ Reglas operativas, para agentes y para quien revise su trabajo:
 - **Contrastar el `git diff` real con lo que se dice haber tocado.** Es la comprobación de cobertura: si el archivo no está en el diff, el cambio no existe por mucho que el informe lo describa.
 - **Un fallo encontrado por otro (CI, revisor, usuario) obliga a corregir la causa y repetir toda la validación afectada**, no solo el punto señalado.
 
-### 8. MERGE
-- **aprobación requerida** (usuario/PO) + CI del paso 6 resuelto + QA satisfactorio cuando corresponda
-- una vez aprobado **y solo cuando todos los gates aplicables estén satisfechos**, el agente **puede** ejecutar `gh pr merge <N> --squash --delete-branch` si dispone de los permisos/autorización requeridos
-- no iniciar la siguiente fase solo porque el PR "está listo para merge" — la integración real ocurre cuando el cambio está **en `main`**
-- **PR con migración (`prisma/migrations/*`): aplicarla en producción ANTES de mergear** (el merge despliega el código a Vercel de inmediato; si el código lee columnas que la base no tiene, `/dashboard` y `/pedidos` caen — incidente del 2026-10-14, #350). Orden: migración aditiva e idempotente en Supabase → verificar con una consulta de solo lectura que existe → recién entonces merge. La migración debe ser compatible con el código anterior (solo agrega, nunca renombra ni borra) para poder aplicarse antes del despliegue.
+### 8. MERGE A `dev` (no publica)
+- Exigir aprobación de integración, CI del candidato vigente, revisión y QA aplicables. Para ramas cortas se permite squash; no confundir autorización de integración con autorización de despliegue.
+- Si cambia Prisma: aplicar el **SQL candidato** sobre el esquema anterior y datos sintéticos en una base aislada. Probar conservación de datos, nuevas operaciones y reintento según el contrato. `db push` del candidato antes del SQL invalida esta verificación.
+- Ningún PR hacia `dev` aplica migraciones ni requiere credenciales de producción.
 
-### 9. POST-MERGE INTEGRATION GATE
-- desde un **worktree dedicado**, NO desde el checkout compartido `/home/cristof/Documents/bambu_demo_multimodelo` (hay otras sesiones Claude ahí; un `git checkout main` las rompe)
-- `git fetch origin && git checkout main && git pull --ff-only origin main` (el `--ff-only` falla ruidosamente si `main` local divergió)
-- `npx tsc --noEmit` · `npx eslint .` · `npm run test` · smoke / integration / E2E crítico cuando corresponda
-- **confirmar `main` estable.** Solo entonces la fase está *integrada*. Si el gate falla (conflicto semántico que pasó el CI del PR): **activar de inmediato un plan de incidente/rollback compatible**, valorar `git revert` si no rompe migraciones, datos ni otros despliegues; no efectuar rollback destructivo automáticamente. Restaurar operación, verificar `main` y reabrir el trabajo.
+### 9. POST-MERGE EN `dev`
+- Verificar el SHA integrado desde un worktree dedicado, sin cambiar de rama en un checkout compartido.
+- Revisar CI y repetir smoke/integración/E2E críticos según impacto. Si cambió el esquema, preparar o migrar el entorno de QA antes de iniciar ese build. Si falla, detener y corregir en `dev`; no enviar el lote a producción.
 
 ### 10. CREAR LA SIGUIENTE RAMA
-- exclusivamente desde el `main` recién actualizado y verificado (paso 9): `git checkout main && git pull --ff-only origin main && git checkout -b feat/nueva-fase`
-- nunca sobre la rama de una fase anterior que ya debería estar integrada
+- Partir del `origin/dev` actualizado después de integrar sus dependencias. No apilar ramas silenciosamente.
 
 ### 11. INICIAR SIGUIENTE FASE
 - vuelve al paso 0
+
+## Liberación de lote `dev → main`
+
+1. Preparar un PR de `dev` a `main` con alcance, migraciones, flags, SHA del candidato y evidencias. Probar el lote en QA en base aislada, incluida transición de esquema si aplica. Si entra otro cambio al lote, revisar y revalidar el nuevo candidato.
+2. Exigir aprobación explícita de publicación, CI y QA aplicables, y confirmar que `main` es la rama de producción. Usar **merge commit**, conservar `dev` y no hacer squash del lote ni borrarla: mantener la relación de ancestros para el próximo PR. No hacer push directo ni usar `vercel --prod` como flujo normal.
+3. **Si hay migraciones:** no fusionar hasta comprobar que Vercel bloqueará la promoción hasta el `Production migration gate` del mismo SHA; si ese control aún no está confirmado, no publicar por el camino automático. Cualquier excepción de expansión previa requiere autorización específica, compatibilidad con la versión anterior y verificación del SQL y su registro. Ver [guía de migraciones](../deploy-migraciones.md). No asumir que un CI verde ordena migración y despliegue.
+4. Confirmar el SHA activo en Vercel, migración aplicable, smoke de producción y monitoreo. Un revert del código no revierte datos ni DDL. Reportar «integrado en dev», «fusionado a main» y «publicado y verificado» por separado.
 
 ## Política de tamaño y contexto
 
@@ -140,7 +143,7 @@ El objetivo **no** es maximizar el número de commits — es minimizar el trabaj
 
 ## Notas
 
-- **Squash-merge es el default del repo.** Con ramas de vida corta el squash deja de causar el problema de rebase (ya no hay commits compartidos entre ramas).
+- **Squash es la práctica para ramas cortas, no para liberar el lote `dev → main`.** Con ramas de vida corta el squash deja de causar el problema de rebase (ya no hay commits compartidos entre ramas).
 - Este flujo **no arregla** `Known Issues #20` (E2E flaky) — lo convive vía la regla de baseline del paso 6.
-- **Fase con migración Prisma:** ver `Known Issues #12` — en dev el schema se sincroniza con `db push` (NO `migrate deploy`); en prod Supabase la migración se aplica aparte (vía MCP). El SQL de cada migración nueva debe ser idempotente.
+- **Fase con migración Prisma:** separar bootstrap de QA, actualización de esquema y liberación según la [guía de migraciones](../deploy-migraciones.md).
 

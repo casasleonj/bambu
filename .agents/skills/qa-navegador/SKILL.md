@@ -17,8 +17,7 @@ una persona pueda completar la tarea, y un recorrido manual no acredita asercion
 
 - Tras implementar un issue o una corrección que toca interfaz, interacción o
   flujo de usuario: **antes** de pedir merge.
-- Antes de cualquier acción que despliegue a producción (merge a `main` despliega
-  en Vercel de inmediato).
+- Antes de liberar un lote a producción (`dev → main` puede iniciar un despliegue).
 - `NO APLICA` solo si el cambio no tiene efecto observable: documentación, deuda
   interna o backend puro. En ese caso, decirlo explícitamente y no emitir avisos
   de inicio/cierre de navegador.
@@ -32,7 +31,7 @@ local rompe un cálculo transversal.
 1. **Entorno autorizado.** Orden de preferencia:
    - local con datos sintéticos (`npm run dev` en `localhost:3001`, Postgres de
      `docker-compose.yml` en `127.0.0.1:5433`);
-   - preview de Vercel del PR, si existe y tiene base de pruebas;
+   - entorno de QA aislado y accesible para el PO (por ejemplo, HTTPS dentro de la red privada); preview de Vercel solo si se autorizó expresamente y apunta a una base de pruebas;
    - producción **solo lectura**, y solo si no hay alternativa: no guardar, no
      pagar, no entregar, no cerrar caja, no generar procesos.
 2. **Herramienta realmente disponible.** `command -v agent-browser` +
@@ -88,7 +87,7 @@ llano qué buscar. Sin eso, el PO no puede aprobar: no sabe qué mirar.
 Formato del mensaje de entrega (breve, sin jerga):
 
 ```
-🔗 Pruébalo aquí: <URL del preview del PR>
+🔗 Pruébalo aquí: <URL verificada del entorno aislado de QA>
 
 Qué cambió
 - <en qué pantalla> ahora <qué hace distinto> (antes: <qué pasaba>)
@@ -110,12 +109,7 @@ Cómo comprobarlo en 1 minuto
 
 Reglas:
 
-- **El link debe abrirse desde cualquier navegador, no solo en el equipo del PO.**
-  Se usa el preview público de Vercel del PR (`https://<proyecto>-git-<rama>-<hash>-<scope>.vercel.app`),
-  no `localhost` ni una IP de la LAN. Si Vercel tiene deployment protection activa
-  y el PO no puede entrar sin login de Vercel, decirlo explícitamente y dar la
-  alternativa (añadirlo como viewer, o un túnel). No inventar una URL: si no
-  existe preview, el estado es `NO EJECUTADO` y no hay aprobación posible.
+- **El link debe abrir desde el equipo o celular del PO**, con el acceso autorizado e instrucciones mínimas. Priorizar HTTPS privado y base sintética; no exigir un preview público ni disparar uno para cada PR. Si no hay enlace verificado, declarar la limitación: el QA local ejecutado conserva su evidencia, pero la prueba del PO sigue pendiente cuando aplica.
 - Nada de nombres de archivo, tablas, endpoints ni hashes. Si el PO pide detalle
   técnico, entonces sí.
 - Un ejemplo cotidiano con números o nombres reconocibles del negocio (pedido,

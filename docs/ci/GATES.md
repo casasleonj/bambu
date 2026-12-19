@@ -2,9 +2,9 @@
 
 ## Estado vigente verificado — 2026-11-22 (supersede afirmaciones de 08–09/11)
 
-**ESTADO TÉCNICO ACTUAL:** El ruleset de repositorio [«Protección main - CI obligatorio.»](https://github.com/casasleonj/bambu/rules/27807059), creado el 21/11, está activo sobre la rama predeterminada y exige el status `CI gate (resumen)` con `strict_required_status_checks_policy: true`. También impide borrado y actualizaciones no fast-forward, y exige PR. La API heredada `branches/main/protection` devuelve 403 a esta integración; **ese 403 no significa que no haya ruleset**. Verificado mediante la lectura de `repos/casasleonj/bambu/rulesets/27807059` el 22/11. **La tabla histórica «Qué existe hoy» de abajo describe únicamente la fotografía del 08/11 y NO la configuración vigente.**
+**Vigente para `dev` y `main`:** el [ruleset del repositorio](https://github.com/casasleonj/bambu/rules/27807059) exige PR y `CI gate (resumen)` estricto en ambas ramas; no exige un mínimo de revisores, por lo que la aprobación del responsable de liberar se comprueba aparte. El workflow de migraciones productivo y el `Production migration gate` se mantienen solo en `main`. No dar por conectada esa comprobación a Vercel sin verificar su configuración. [Flujo vigente](../agentes/flujo-entrega.md). Los apartados fechados de abajo son evidencia histórica, no instrucciones operativas.
 
-**HECHO:** `.github/workflows/ci.yml` conserva CI para `pull_request` y `push` a `main`, con ocho shards E2E y un job E2E Hub (V2 ON). Cada shard y el Hub ejecutan `npm run build` por separado en sus runners. El modo sombra `ci-impact-shadow.yml` no autoriza omitir gates. El resumen del CI actual exige resultado real de integración (`suite_ok=true`) aunque su job se configure como informativo, por lo que la tabla histórica de «lint, integration» tampoco es autoridad vigente.
+**HECHO:** `.github/workflows/ci.yml` conserva CI para `pull_request` y `push` a `dev` y `main` (una vez integrado y validado el cambio de CI), con ocho shards E2E y un job E2E Hub (V2 ON). Cada shard y el Hub ejecutan `npm run build` por separado en sus runners. El modo sombra `ci-impact-shadow.yml` no autoriza omitir gates. El resumen del CI actual exige resultado real de integración (`suite_ok=true`) aunque su job se configure como informativo, por lo que la tabla histórica de «lint, integration» tampoco es autoridad vigente.
 
 **BRECHA DOCUMENTAL CORREGIDA:** esta sección declara explícitamente la evidencia más reciente; se conservan intactos los antecedentes y decisiones anteriores con fecha para mantener trazabilidad.
 
@@ -60,7 +60,7 @@ La sesión de Claude **no puede escribir** la protección (GitHub responde 403 �
 2. Verificar con seguridad que `prisma migrate deploy` contra producción es correcto: si las migraciones posteriores a julio se aplicaron a mano (MCP) y no figuran en `_prisma_migrations`, el workflow intentaría reaplicarlas. Comparar `_prisma_migrations` con `prisma/migrations/` (consulta de solo lectura) y, si difieren, registrar con `prisma migrate resolve --applied <nombre>`.
 3. Entonces agregar a `vercel.json`: `"ignoreCommand": "node scripts/vercel-ignore-build.mjs"` (opcionalmente `GITHUB_TOKEN` de solo lectura en Vercel para no depender del límite anónimo de la API de GitHub).
 
-Hasta entonces sigue vigente la regla manual de AGENTS.md (Flujo de Entrega, paso 7): aplicar la migración en producción **antes** de fusionar.
+Nota vigente: para cualquier liberación con migraciones, seguir el [control de publicación del lote](../agentes/flujo-entrega.md#liberación-de-lote-dev--main). Este apartado queda como evidencia histórica.
 
 
 ## #896 — fase piloto: feedback de borrador y certificación (propuesto para esta rama)

@@ -1,53 +1,18 @@
-# Despliegue de migraciones — plan maestro de ledgers
+# Migraciones: QA aislado y liberación
 
-La migración `20260817_plan_maestro_ledgers` es **consolidada, completa e idempotente**: crea los enums, tablas, columnas, índices, FKs, CHECK constraints y secuencias del plan maestro (FASES 1–8 + FINAL).
+> El procedimiento manual de la migración histórica de ledgers se conserva como [registro histórico](https://github.com/casasleonj/bambu/blob/2c66ceaa4b470dca2134963c11c4cb2f4ad027b6/docs/deploy-migraciones.md). No ejecutarlo como flujo vigente.
 
-## Flujo real del repo
+## Integrar en `dev` no migra producción
 
-El proyecto usa `db push` como fuente de verdad (NO `migrate deploy`), documentado en AGENTS.md issue #12. Por eso:
+- Confirmar por separado conexión, base y SHA. Usar PostgreSQL descartable con datos sintéticos, sin credenciales reales ni conexión a producción. Para QA local, usar una conexión de loopback y verificar el nombre de la base antes de ejecutar SQL. No reutilizar una base mientras otra sesión la esté usando.
+- **Base nueva para CI:** `db push` más la lista autorizada de [SQL complementario](../scripts/migraciones-sql-crudas.txt) prepara una base sintética. No demuestra que la migración del PR actualice una base ya existente.
+- **Prueba de actualización:** levantar el esquema del SHA base (para un lote, usar el último esquema publicado), con solo el SQL complementario de esa base; sembrar registros anteriores. Aplicar a continuación **el SQL nuevo del candidato**, en orden de migración, con parada en el primer error (por ejemplo, `psql -X -v ON_ERROR_STOP=1` contra la conexión local verificada). No hacer antes `db push` del candidato. Verificar preservación, valores anteriores y nuevos, restricciones e índices; probar el reintento cuando el SQL se declara idempotente. No certificar el ledger de Prisma si solo se ejecutó SQL directamente. Para probar el ledger, preparar una línea base sintética ya conciliada y usar `prisma migrate deploy` allí.
+- No intentar reconstruir el historial completo con `migrate deploy` sobre una base vacía: hay antecedentes de inicializaciones duplicadas. No reparar ni reescribir migraciones históricas para hacer pasar esta prueba.
+- Registrar SHA base y SHA candidato, migraciones, entorno y resultado. Un fallo bloquea la integración o liberación afectada. No iniciar la app candidata contra una base persistente de QA que aún tenga el esquema anterior.
 
-1. `prisma db push` crea las **tablas/enums/columnas**.
-2. Las **migraciones SQL** (`prisma/migrations/*/migration.sql`) aportan lo que Prisma no genera: **CHECK constraints, secuencias, índices parciales y GRANTs**.
-3. `prisma migrate resolve --applied <nombre>` registra la migración en `_prisma_migrations` para tracking.
+## Liberar a producción
 
-## Pasos para producción (Supabase)
-
-```bash
-# 1. Sincronizar schema (crea tablas/enums/columnas) contra la DB de producción
-DATABASE_URL="postgresql://postgres:[password]@db.[ref].supabase.co:6543/postgres?pgbouncer=true" \
-DIRECT_URL="postgresql://postgres:[password]@db.[ref].supabase.co:5432/postgres" \
-npx prisma db push
-
-# 2. Aplicar CHECKs, secuencias, índices parciales y GRANTs (idempotente)
-psql "$DIRECT_URL" -f prisma/migrations/20260817_plan_maestro_ledgers/migration.sql
-
-# 3. Registrar la migración en _prisma_migrations (tracking)
-npx prisma migrate resolve --applied 20260817_plan_maestro_ledgers
-```
-
-## Notas
-
-- **Idempotente**: re-ejecutar el SQL es seguro (`IF NOT EXISTS` / `DO $$ IF NOT EXISTS`). Los GRANTs son condicionales (solo si el rol `app_write` existe; en Supabase el owner es `postgres` y no requiere GRANT).
-- **Secuencias**: `pedido_numero_seq` y `nota_credito_numero_seq` arrancan en `MAX(numero)+1`; el serial subyacente de `Pedido.numero` se sincroniza solo si hay datos (evita `setval(0)` fuera de rango).
-- **Duplicado `init` pre-existente**: el repo tiene `0_init` y `20260430061138_init` (ambas crean `EstadoPedido`). `migrate deploy` desde cero falla con "type already exists" — este es el issue #12 de AGENTS.md, **no** algo introducido por el plan maestro. El flujo correcto es `db push` + psql + `migrate resolve`.
-
-## Registrar cada migración aplicada (#409)
-
-Cada migración que se aplica en producción debe quedar **registrada** en `_prisma_migrations` en el mismo momento. Si no, `prisma migrate status` reporta deriva y un `migrate deploy` intentaría aplicarla de nuevo.
-
-- **Con la CLI** (requiere `DIRECT_URL` de producción): `npx prisma migrate resolve --applied <nombre>`.
-- **Por SQL** (cuando se aplica con el MCP de Supabase, sin CLI): el `checksum` es el sha256 del archivo, igual que el de `migrate resolve`. **Nunca** un texto fijo como `manual-apply-via-mcp`.
-
-```bash
-m=<nombre>   # p. ej. 20261024_pago_tres_fechas_regularizacion
-echo "INSERT INTO _prisma_migrations (id, checksum, finished_at, migration_name, started_at, applied_steps_count)
-SELECT '$(cat /proc/sys/kernel/random/uuid)', '$(sha256sum prisma/migrations/$m/migration.sql | cut -c1-64)', now(), '$m', now(), 1
-WHERE NOT EXISTS (SELECT 1 FROM _prisma_migrations WHERE migration_name = '$m' AND rolled_back_at IS NULL);"
-```
-
-Orden: aplicar la migración → verificar con una consulta de solo lectura que sus objetos existen → registrarla → recién entonces mergear el PR (AGENTS.md, Flujo de Entrega, paso 7).
-
-Comprobación: las filas con `rolled_back_at IS NULL` deben ser exactamente las carpetas de `prisma/migrations/` (sin `migration_lock.toml`). Al 2026-11-02 son 71 y 71.
+El [workflow productivo](../.github/workflows/migrate-deploy.yml) ejecuta `prisma migrate deploy`, solo en `main`, con preflight y acceso del entorno de producción. La [política de liberación](../.github/workflows/release-migration-gate.yml) certifica el SHA de `main`. La mera existencia de ese workflow no confirma que Vercel espere su resultado. Seguir el [control de publicación](agentes/flujo-entrega.md#liberación-de-lote-dev--main); ni `db push`, ni reasignar manualmente el ledger, ni usar credenciales productivas forman parte de QA.
 
 ## Recuperar una migración aplicada pero no registrada (#1017)
 
@@ -60,4 +25,4 @@ Comprobación: las filas con `rolled_back_at IS NULL` deben ser exactamente las 
 3. Si pasó, lanzar de nuevo con `registrar=true`: ejecuta `prisma migrate resolve --applied <nombre>` (checksum = sha256 del archivo, el mismo de `migrate deploy`) y concilia el ledger completo (`--postflight`).
 4. Reintentar ("Re-run failed jobs") los runs fallidos de `migrate-deploy` del SHA que se quiera liberar: `release-migration-gate` exige un run exitoso de ese SHA exacto.
 
-**Límite:** la lista de objetos la declara una persona; el código prueba que existen, no que el SQL se aplicó completo (p. ej. una migración sin transacción que falló a mitad). La aprobación del entorno `production` es el control humano. Si falta un objeto, el workflow se detiene: aplicar/corregir por el flujo normal y revisar con el PO.
+**Límite:** la lista de objetos la declara una persona; el código prueba que existen, no que el SQL se aplicó completo (p. ej. una migración sin transacción que falló a mitad). La aprobación del entorno `production` es el control humano. Si falta un objeto, el workflow se detiene: detener la publicación y revisar con el PO.
