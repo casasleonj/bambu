@@ -20,7 +20,8 @@ Aplica DESPUÉS de la aprobación del plan tras las tres iteraciones R1+R2 del [
 - aprobación explícita del equipo/PO (mensaje relatado por el usuario). Una fase no empieza con requisitos ambiguos.
 
 ### 1. IMPLEMENTAR FASE
-- **crear la rama desde el `dev` más reciente y verificado** (paso 9/10 de la fase anterior)
+- **Un worktree dedicado por issue activo**, con rama desde el `dev` más reciente y verificado. Si se ejecuta la app o sus pruebas con persistencia, usar **una base de QA separada por issue** con datos sintéticos, conexión explícita y, cuando aplique, Redis/colas aislados y puertos propios. No compartir bases ni procesos entre issues en paralelo. Cambios puramente documentales no necesitan base.
+- El lote integrado se prueba desde otro worktree/instancia con **una tercera base de QA** (distinta de las bases de issues y de producción).
 - slices pequeños y coherentes · TDD cuando corresponda
 - cambios enfocados: nada no relacionado, ningún refactor oportunista que no pertenezca a la fase
 - commits coherentes y explicables · el doc de plan de la fase se actualiza como parte de "terminar"
