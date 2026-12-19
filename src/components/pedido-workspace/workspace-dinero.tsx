@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { METODOS_PAGO } from '@/lib/metodos-pago'
 import { formatImportePedido as formatCurrency } from '@/lib/precio-formato'
 import type { DraftPago } from './types'
@@ -26,6 +26,13 @@ export interface WorkspaceDineroProps {
   /** «Recibido en efectivo» controlado por el padre (para el aviso de cobro, #828). Sin esto, estado interno. */
   recibido?: string
   onRecibidoChange?: (valor: string) => void
+  /**
+   * #1243: lo que el pedido nuevo queda debiendo cuando el pago abona primero fiados anteriores del cliente.
+   * Sin reparto queda `undefined` y el saldo es el de siempre.
+   */
+  saldoTrasReparto?: number
+  /** #1243: el recuadro del reparto entre fiados (va antes del resumen del saldo). */
+  children?: ReactNode
 }
 
 /**
@@ -45,7 +52,7 @@ export interface WorkspaceDineroProps {
  */
 export function WorkspaceDinero({
   total, saldoProyectado, pagos, pagoCompleto, totalEstimado = false, esAnonima, disabled, onPagarCompleto, onSetPagos,
-  recibido: recibidoControlado, onRecibidoChange,
+  recibido: recibidoControlado, onRecibidoChange, saldoTrasReparto, children,
 }: WorkspaceDineroProps) {
   const [recibidoInterno, setRecibidoInterno] = useState('')
   const [mixtoManual, setMixtoManual] = useState(false)
@@ -63,7 +70,7 @@ export function WorkspaceDinero({
   const recibidoNum = Number(recibido) || 0
   const cambio = recibidoNum - efectivoAplicado
   const metodosUsados = new Set(pagos.map((p) => p.metodo))
-  const saldo = saldoProyectado ?? (total != null ? Math.max(0, total - aplicado) : null)
+  const saldo = saldoTrasReparto ?? saldoProyectado ?? (total != null ? Math.max(0, total - aplicado) : null)
   const restante = total != null ? Math.max(0, total - aplicado) : 0
   const progreso = total != null && total > 0 ? Math.min(100, Math.round((aplicado / total) * 100)) : 0
 
@@ -303,6 +310,8 @@ export function WorkspaceDinero({
           </div>
         )
       )}
+
+      {children}
 
       <div
         className="h-2 overflow-hidden rounded-full bg-gray-200"
