@@ -1,6 +1,6 @@
 # Protocolo de investigación, aprobación y ejecución · decisión PO #704
 
-**VIGENTE cuando se integre el cambio que lo aprueba.** Reemplaza solamente las cláusulas contradictorias del protocolo antiguo en `AGENTS.md` (líneas 1–5 y 667–704) y `.opencode/prompts/protocolo.txt`. Fuente preservada sin alteraciones en `fuente-original/00-entrada.md` y `fuente-original/04-protocolo-anterior.md`. Decisión solicitada por el PO al pedir resolver #704; no es autorización de implementar cualquier issue, tocar producción ni aprobar maquetas.
+**Protocolo normativo de investigación en la rama que lo contiene.** Reemplaza solamente las cláusulas contradictorias del protocolo antiguo en `AGENTS.md` (líneas 1–5 y 667–704) y `.opencode/prompts/protocolo.txt`. Fuente preservada sin alteraciones en `fuente-original/00-entrada.md` y `fuente-original/04-protocolo-anterior.md`. Decisión solicitada por el PO al pedir resolver #704; no es autorización de implementar cualquier issue, tocar producción ni aprobar maquetas.
 
 ## Herramienta y evidencia
 

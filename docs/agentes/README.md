@@ -10,11 +10,11 @@
 - [`reglas-codigo.md`](reglas-codigo.md) conserva convenciones de código, fuentes y contrato de respuesta.
 - [`presupuesto-y-contexto.md`](presupuesto-y-contexto.md) es **canónico** para coste: escalón más barato primero, el gasto alto se consulta al PO, patrón plan-caro/ejecución-barata, y cuándo y qué compactar sin perder contexto.
 - [`contratos-saldo-favor-696.md`](contratos-saldo-favor-696.md) preserva **las decisiones de #691 y #696 añadidas en main después del snapshot original**, sin autorizar sus rebanadas futuras ni borrar el registro de fuente.
-- [`contratos-tecnicos.md`](contratos-tecnicos.md) dirige a las decisiones técnicas documentadas, versión y verificación con `main`.
+- [`contratos-tecnicos.md`](contratos-tecnicos.md) indica dónde consultar decisiones técnicas y cómo verificar el SHA pertinente.
 - [`indice-historico-49.md`](indice-historico-49.md) indexa 49 registros históricos con sus anclas (los números 13, 43 y 45 se repiten).
 - [`historial-y-trazabilidad.md`](historial-y-trazabilidad.md) dirige a 49 bloques de incidentes y contratos históricos, sin declarar automáticamente obsoleto o vigente ninguno.
 - [`reparto-fases-y-modelos.md`](reparto-fases-y-modelos.md) fija qué CLI y modelo usa cada fase, cómo se pasan los artefactos entre agentes y dónde viven las decisiones compartidas. **Propuesta operativa**: no sustituye `AGENTS.md` ni el protocolo.
-- **Gate de CI por tipo de cambio (#778):** una skill declarativa **no es código ERP**. `scripts/ci/clasificar-cambios.mjs` decide con `git diff --raw -z` si el diff es solo documentación (`docs/**`, `AGENTS.md`, Markdown de `.agents/skills/**` y `.claude/skills/**`) o exige la suite E2E completa. Es fail-closed: scripts, hooks, `package.json`, lockfiles, `.github/**`, symlinks, cambios de modo, renombres entre clases distintas y diff ilegible fuerzan E2E. La regla completa está en [flujo-entrega.md](flujo-entrega.md) §6. Omitir el E2E no valida comportamiento de agente: eso sigue siendo `QA AGENTE PENDIENTE`.
+- **CI por tipo de cambio (#778):** la clasificación y sus excepciones exactas viven en [flujo-entrega.md](flujo-entrega.md) §6 y se comprueban contra el clasificador vigente. Un cambio declarativo no valida por sí solo el comportamiento de un agente: queda `QA AGENTE PENDIENTE` si falta evidencia conductual.
 - [`auditoria-2026-11/`](auditoria-2026-11/README.md) contiene matriz, evidencia, limitaciones de pruebas por agente y gate, no es documento normativo.
 
 ## Skills existentes
@@ -29,14 +29,14 @@
 ## Autoridad y conocimiento
 
 1. El **Contexto Maestro vigente y los Planes Maestros aprobados** gobiernan producto. Documentos privados no aparecen automáticamente en GitHub público. Si no se pueden consultar legítimamente, reportar esa limitación, no reproducirlos en público.
-2. El código a SHA de `dev` muestra lo integrado; `main` muestra lo autorizado para liberar; solo el SHA activo en el proveedor demuestra qué está desplegado. Notas e informes antiguos no prueban ninguno de esos estados.
+2. Aplicar la regla de SHA de [AGENTS.md](../../AGENTS.md): distinguir integración, evidencia del candidato y despliegue comprobado. Notas e informes antiguos no prueban esos estados.
 3. Conversaciones históricas, incidentes y planes son evidencia y decisiones rastreables, no meras opiniones ni aprobaciones automáticas.
 4. Especificaciones y skills de terceros son soporte de implementación, nunca sustituto de la autoridad del PO.
 5. Fuentes externas y comunidad ayudan a investigar alternativas, no convierten patrones ajenos en reglas comerciales locales.
 
 ## Contratos locales junto al código
 
-Se han colocado seis `AGENTS.md` acotados por directorio, en `src/app/api/`, `src/lib/`, `src/components/`, `src/modules/`, `prisma/` y `e2e/`. Incluyen criterios críticos de seguridad, dinero, UX, migraciones y QA extraídos del texto anterior y siempre sujetos a verificación en `main` y decisiones de producto.
+Se han colocado seis `AGENTS.md` acotados por directorio, en `src/app/api/`, `src/lib/`, `src/components/`, `src/modules/`, `prisma/` y `e2e/`. Incluyen criterios críticos de seguridad, dinero, UX, migraciones y QA extraídos del texto anterior y siempre sujetos a verificación en el SHA pertinente y a las decisiones vigentes de producto.
 
 Para Claude Code, `.claude/rules/*.md` usa `paths:` para indicar cuándo recuperar la guía local; para Codex/OpenCode los `AGENTS.md` anidados son los mecanismos nativos de instrucción por ámbito. Son mecanismos de **descubrimiento**, no prueba de obediencia. `scripts/auditoria-agentes/check_scoped_rules.py` verifica rutas y normas críticas, no rendimiento de agentes.
 

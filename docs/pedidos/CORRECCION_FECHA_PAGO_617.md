@@ -1,5 +1,7 @@
 # Corrección de la fecha efectiva de un pago (#617)
 
+> **Vigencia de entrega:** las menciones de DDL productivo «antes del merge» describen el orden de liberación de este cambio, no un requisito para PR hacia `dev`. En `dev` solo se valida SQL real con esquema previo y datos sintéticos. En un lote autorizado `dev → main` rige la [guía de migraciones vigente](../deploy-migraciones.md); cualquier expansión anticipada exige autorización explícita separada y verificación de compatibilidad. Esta nota no autoriza ejecutar DDL ni cambia el contrato de negocio.
+
 Decisión del PO (2026-11-08) y maqueta aprobada. Sin cambios de dinero: ninguna cifra de caja, cierre ni saldo se mueve.
 
 ## Las tres fechas de un pago (#402)

@@ -1,5 +1,7 @@
 # ADR-SALDO-FAVOR-EXCEDENTE-001 — Excedente de una corrección de precio o reducción → saldo a favor
 
+> **Vigencia de entrega:** las menciones de DDL productivo «antes del merge» describen el orden de liberación de este cambio, no un requisito para PR hacia `dev`. En `dev` solo se valida SQL real con esquema previo y datos sintéticos. En un lote autorizado `dev → main` rige la [guía de migraciones vigente](../deploy-migraciones.md); cualquier expansión anticipada exige autorización explícita separada y verificación de compatibilidad. Esta nota no autoriza ejecutar DDL ni cambia el contrato de negocio.
+
 - Estado: **Aceptado** (PO 2026-11-01) — implementado en servidor; la pantalla sigue pendiente de maqueta
 - Fecha: 2026-11-01
 - Fuente: #533; ADR-MONETARIO-002 (decisión del PO del 2026-10-24: «pagó de más → saldo a favor»); `POLITICA_SALDO_FAVOR_Y_DIFERENCIAL_NEGATIVO_v1.0`; ADR-CORRECCION-MONETARIA-001

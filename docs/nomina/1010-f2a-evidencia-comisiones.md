@@ -1,5 +1,7 @@
 # #1010 F2A — Evidencia al registrar un pago diario de comisión
 
+> **Vigencia de entrega:** las menciones de DDL productivo «antes del merge» describen el orden de liberación de este cambio, no un requisito para PR hacia `dev`. En `dev` solo se valida SQL real con esquema previo y datos sintéticos. En un lote autorizado `dev → main` rige la [guía de migraciones vigente](../deploy-migraciones.md); cualquier expansión anticipada exige autorización explícita separada y verificación de compatibilidad. Esta nota no autoriza ejecutar DDL ni cambia el contrato de negocio.
+
 ## Alcance autorizado
 
 Preservar el cálculo que utilizó el servidor al registrar un pago nuevo, no cambiar la regla de cálculo ni la fecha de vigencia de tarifas. F2B, UI, reconstrucción de legado y liquidaciones de nómina del período quedan fuera.
