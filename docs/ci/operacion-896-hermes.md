@@ -11,7 +11,7 @@ Esta guía es para pruebas en `dev`. No autoriza liberar `main`, cambiar Vercel,
 ## Qué significa cada resultado
 
 - **Declarativo:** conserva la ruta actual. E2E y Hub pueden omitirse por la clasificación vigente; integración y calidad no se eximen.
-- **Cosmético elegible en el piloto:** un caso mínimo de presentación (por ejemplo, solo el nivel de un encabezado estático y explícitamente elegible). No significa «sin CI» ni «sin impacto de accesibilidad»: mantén la prueba focal, integración y calidad; comprueba jerarquía visible, pantalla y recarga. Cualquier diff mezclado, estructural, de código crítico o que el selector no pueda demostrar sigue en la ruta completa. No cambiar un workflow, un selector, pruebas, permisos, datos, migraciones o flags para obtener rápido.
+- **Cosmético elegible en el piloto:** En esta fase solo `src/app/not-found.tsx`: cambio exclusivo del nivel del encabezado estático de la pantalla 404, sin cambiar texto, estilo, padres ni otros bytes. El selector de impacto del ERP sigue conservador; Sugerencias y flujos de negocio no están autorizados. No significa «sin CI» ni «sin impacto de accesibilidad»: mantén la prueba focal, integración y calidad; comprueba jerarquía visible, pantalla y recarga. Cualquier diff mezclado, estructural, de código crítico o que el selector no pueda demostrar sigue en la ruta completa. No cambiar un workflow, un selector, pruebas, permisos, datos, migraciones o flags para obtener rápido.
 - **Completo:** PR no elegible, push a `dev`/`main`, release y regresión suplementaria se validan sin excepción cosmética. Los controles de migración y Vercel conservan el flujo vigente. «Hub ejecutado» no significa que su estatus sea requerido en todos los eventos; revisa el gate de ese evento.
 - **Borrador diferido:** solo feedback. No certificar merge con checks pospuestos; al pasarlo a listo rigen los controles del candidato exacto. No sustituir certificación con un CI nocturno ni compartir resultados entre PRs.
 
@@ -31,7 +31,7 @@ La compilación compartida se prueba manualmente desde una rama técnica verific
 gh workflow run ci.yml --repo casasleonj/bambu --ref <rama-tecnica-verificada> -f reuse_e2e_build=true
 ```
 
-Consultar [cómo GitHub selecciona la rama del run manual](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). Si Hermes carece de permiso de ejecución remota, entrega el comando y la evidencia local al operador; no amplíes permisos ni inventes un estado verde. Reejecutar sin activar la entrada restablece el build independiente.
+Consultar [cómo GitHub selecciona la rama del run manual](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). Si Hermes carece de permiso de ejecución remota, entrega el comando y la evidencia local al operador; no amplíes permisos ni inventes un estado verde. Reejecutar sin activar la entrada restablece el build independiente. Si hubo que reintentar un piloto con artefacto, iniciar una nueva corrida completa (productor y consumidores en el mismo intento), no relanzar solo un shard. `main` y los tags no son compatibles con el piloto.
 
 ## Evidencia requerida antes de activar
 
