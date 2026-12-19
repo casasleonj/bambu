@@ -79,6 +79,59 @@ describe('Nuevo habitual (#1236)', () => {
     expect(onGuardado).toHaveBeenCalledWith(expect.objectContaining({ id: 'nuevo', nombre: 'Pedro Ruiz', primeraEntrega: '2026-12-15' }))
   })
 
+  it('bloquea el guardado hasta confirmar que las cantidades se conservan para el negocio', async () => {
+    const onGuardado = vi.fn()
+    render(<NuevoHabitual recurrentes={[]} onCerrar={vi.fn()} onGuardado={onGuardado} />)
+    await elegir(/elegir pedro ruiz/i)
+    sumar(3)
+    fireEvent.change(screen.getByLabelText(/cantidad de paca de hielo/i), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+    await elegir(/elegir el negocio panadería pedro pan/i)
+
+    expect(screen.getByText(/cambiaste el destinatario a panadería pedro pan/i)).toBeInTheDocument()
+    const guardar = screen.getByRole('button', { name: /guardar habitual/i })
+    expect(guardar).toBeDisabled()
+    fireEvent.click(guardar)
+    expect(fetchMock.mock.calls.some(([u, i]) => u === '/api/recurrentes' && i?.method === 'POST')).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /conservar productos/i }))
+    fireEvent.click(screen.getByRole('button', { name: /guardar habitual/i }))
+    await waitFor(() => expect(onGuardado).toHaveBeenCalled())
+    const post = fetchMock.mock.calls.find(([u, i]) => u === '/api/recurrentes' && i?.method === 'POST')!
+    const body = JSON.parse(String(post[1].body))
+    expect(body).toMatchObject({ negocioId: 'n1', productos: { pacaAgua: 3, pacaHielo: 1 } })
+    expect(body).not.toHaveProperty('clienteId')
+  })
+
+  it('empezar de cero limpia cantidades y obliga a capturarlas de nuevo', async () => {
+    render(<NuevoHabitual recurrentes={[]} onCerrar={vi.fn()} onGuardado={vi.fn()} />)
+    await elegir(/elegir pedro ruiz/i)
+    sumar(3)
+    fireEvent.change(screen.getByLabelText(/cantidad de paca de hielo/i), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+    await elegir(/elegir el negocio panadería pedro pan/i)
+
+    fireEvent.click(screen.getByRole('button', { name: /empezar de cero/i }))
+    expect(screen.getByLabelText(/cantidad de paca de agua/i)).toHaveValue(0)
+    expect(screen.getByLabelText(/cantidad de paca de hielo/i)).toHaveValue(0)
+    expect(screen.getByRole('button', { name: /guardar habitual/i })).toBeDisabled()
+    sumar(3)
+    expect(screen.getByRole('button', { name: /guardar habitual/i })).toBeEnabled()
+  })
+
+  it('no pregunta si no hay cantidades o se vuelve al mismo destinatario', async () => {
+    render(<NuevoHabitual recurrentes={[]} onCerrar={vi.fn()} onGuardado={vi.fn()} />)
+    await elegir(/elegir pedro ruiz/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+    await elegir(/elegir el negocio panadería pedro pan/i)
+    expect(screen.queryByRole('button', { name: /conservar productos/i })).toBeNull()
+    sumar(3)
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+    await elegir(/elegir el negocio panadería pedro pan/i)
+    expect(screen.queryByRole('button', { name: /conservar productos/i })).toBeNull()
+    expect(screen.getByRole('button', { name: /guardar habitual/i })).toBeEnabled()
+  })
+
   it('con menos de 3 unidades no deja guardar', async () => {
     render(<NuevoHabitual recurrentes={[]} onCerrar={vi.fn()} onGuardado={vi.fn()} />)
     await elegir(/elegir pedro ruiz/i)
