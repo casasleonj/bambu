@@ -9,3 +9,9 @@ No es un cambio al CI obligatorio. Solo se dispara al actualizar la rama experim
 - Esta muestra prueba compatibilidad básica del artefacto. Para proponer cambio al CI obligatorio: mismo A/B con los 8 shards completos, más de una corrida, cobertura íntegra y comparación con el Hub y la integración. No asumir ahorro de factura de Vercel ni saltar CI postmerge.
 
 Referencias: [Next.js standalone](https://nextjs.org/docs/app/api-reference/config/next-config-js/output), [Playwright CI](https://playwright.dev/docs/ci), [artifacts de GitHub](https://github.com/actions/upload-artifact/tree/v4).
+
+## Resultado de la muestra y segunda fase
+
+[Corrida de muestra](https://github.com/casasleonj/bambu/actions/runs/50451762918): cinco casos Auth y dos PWA offline, equivalencia de resultados y reintentos; artefacto de 60,5 MB, 2 s de subida y 2–7 s de descarga por consumidor. Esta muestra de dos grupos resultó 66 s más cara en suma de segundos de runners en B (508 s) que A (442 s), excluyendo comparador común. No extrapolar ahorro a un lote de dos.
+
+La segunda corrida compara 8/8 shards legacy contra 8/8 del mismo commit. A comienza sin esperar al productor; B sí. Se conserva el mismo comando, workers, fixtures y servicios por shard. Comparar minutos sumados, tiempo hasta el último shard de cada brazo desde arranque, tamaño de artefacto, y los casos, sus estados y reintentos; el Hub se queda sin cambios y fuera de este ensayo. Un fallo o un flaky deja la equivalencia sin certificar; no habilita ningún bypass. Para reintentar, volver a ejecutar la corrida completa con sus artefactos de un solo intento.

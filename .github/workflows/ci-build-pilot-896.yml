@@ -1,4 +1,4 @@
-name: Piloto 896 — build compartido E2E (sin despliegue)
+name: Piloto 896 — build compartido E2E 8/8 (sin despliegue)
 
 on:
   push:
@@ -83,16 +83,14 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  probe:
-    name: Pruebas ${{ matrix.variant }} · ${{ matrix.spec }}
-    needs: build-shared
+  probe-control:
+    name: E2E control · shard ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        variant: [control, compartido]
-        spec: [auth, pwa-offline]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
@@ -121,7 +119,6 @@ jobs:
       - run: npm ci
       - run: npx --no-install prisma generate
       - name: Compilar control
-        if: matrix.variant == 'control'
         run: |
           set -euo pipefail
           start=$SECONDS
@@ -130,14 +127,88 @@ jobs:
           cp -a public .next/standalone/
           mkdir -p .next/standalone/.next
           cp -a .next/static .next/standalone/.next/
+      - name: Preparar base sintética propia
+        run: |
+          set -euo pipefail
+          npx --no-install prisma db push
+          bash scripts/aplicar-migraciones-sql-crudas.sh
+          npx --no-install tsx prisma/seed-test.ts
+      - name: Instalar Chromium
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources
+          npx --no-install playwright install --with-deps chromium
+      - name: Probar mismo caso y guardar resultados
+        env:
+          SHARD: ${{ matrix.shard }}
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/pilot.json
+        run: npx --no-install playwright test --shard="$SHARD/8" --workers=1 --reporter=line,json
+      - name: Resumen mínimo de prueba
+        if: always()
+        run: |
+          test -f "$RUNNER_TEMP/pilot.json"
+          node --input-type=module - "$RUNNER_TEMP/pilot.json" <<'JS'
+          import fs from 'node:fs'
+          const { suites, stats } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+          function flat(ss) {
+            return ss.flatMap(s => [...(s.specs || []).flatMap(sp => sp.tests.map(t => ({
+              id: sp.id, title: sp.titlePath || sp.title, project: t.projectName,
+              status: t.status, attempts: t.results.map(r => r.status)
+            }))), ...flat(s.suites || [])])
+          }
+          const cases = flat(suites).sort((a,b) => (a.id+a.project).localeCompare(b.id+b.project))
+          if (!cases.length) throw new Error('No se ejecutaron casos')
+          fs.writeFileSync(process.env.RUNNER_TEMP + '/veredicto.json', JSON.stringify({cases, stats}))
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultado-896-control-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veredicto.json
+          if-no-files-found: error
+          retention-days: 1
+
+  probe-compartido:
+    name: E2E compartido · shard ${{ matrix.shard }}/8
+    needs: build-shared
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+        env:
+          POSTGRES_USER: bambu
+          POSTGRES_PASSWORD: bambu_dev
+          POSTGRES_DB: bambu
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U bambu -d bambu"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: mirror.gcr.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install prisma generate
       - name: Descargar build de esta ejecución
-        if: matrix.variant == 'compartido'
         uses: actions/download-artifact@v4
         with:
           name: piloto-896-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/piloto-build
       - name: Verificar identidad y ejecutar solo el build descargado
-        if: matrix.variant == 'compartido'
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/piloto-build"
@@ -169,9 +240,9 @@ jobs:
           npx --no-install playwright install --with-deps chromium
       - name: Probar mismo caso y guardar resultados
         env:
-          SPEC: ${{ matrix.spec }}
+          SHARD: ${{ matrix.shard }}
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/pilot.json
-        run: npx --no-install playwright test "e2e/$SPEC.spec.ts" --project=chromium --workers=1 --reporter=line,json
+        run: npx --no-install playwright test --shard="$SHARD/8" --workers=1 --reporter=line,json
       - name: Resumen mínimo de prueba
         if: always()
         run: |
@@ -192,7 +263,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: resultado-896-${{ matrix.variant }}-${{ matrix.spec }}-${{ github.run_attempt }}
+          name: resultado-896-compartido-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/veredicto.json
           if-no-files-found: error
           retention-days: 1
@@ -200,7 +271,7 @@ jobs:
   compare:
     name: Comparar control vs compartido
     if: always()
-    needs: [build-shared, probe]
+    needs: [build-shared, probe-control, probe-compartido]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -213,7 +284,8 @@ jobs:
           path: ${{ runner.temp }}/resultados
       - name: Exigir mismos casos, estados y reintentos
         env:
-          PROBE_RESULT: ${{ needs.probe.result }}
+          CONTROL_RESULT: ${{ needs.probe-control.result }}
+          SHARED_RESULT: ${{ needs.probe-compartido.result }}
           BUILD_RESULT: ${{ needs.build-shared.result }}
           ATTEMPT: ${{ github.run_attempt }}
         run: |
@@ -221,11 +293,12 @@ jobs:
           import assert from 'node:assert/strict'
           import fs from 'node:fs'
           assert.equal(process.env.BUILD_RESULT, 'success')
-          assert.equal(process.env.PROBE_RESULT, 'success')
+          assert.equal(process.env.CONTROL_RESULT, 'success')
+          assert.equal(process.env.SHARED_RESULT, 'success')
           const src = (variant, spec) => JSON.parse(fs.readFileSync(
             process.env.RUNNER_TEMP + '/resultados/resultado-896-' + variant + '-' + spec +
             '-' + process.env.ATTEMPT + '/veredicto.json'))
-          for (const spec of ['auth', 'pwa-offline']) {
+          for (const spec of [1, 2, 3, 4, 5, 6, 7, 8]) {
             const a = src('control', spec), b = src('compartido', spec)
             assert.ok(a.cases.length && a.stats.expected, spec + ': sin pruebas aprobadas')
             assert.deepEqual(b.cases, a.cases, spec + ': casos o reintentos difieren')
@@ -234,7 +307,7 @@ jobs:
               assert.equal(z.stats.flaky, 0)
             }
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-              spec + ': ' + a.cases.length + ' casos, control ' + a.stats.duration +
+              'Shard ' + spec + ': ' + a.cases.length + ' casos, control ' + a.stats.duration +
               ' ms, compartido ' + b.stats.duration + ' ms.\n')
           }
           JS
