@@ -17,13 +17,22 @@ Vercel ni puede habilitar saltos entre corridas o releases.
   credenciales Git persistidas y con PostgreSQL/Redis de placebo en
   loopback cerrado. Si Next intenta leer durante el build, no tiene datos
   de ejecución. La lista explícita de rutas prerenderizadas solo admite
-  artefactos Serwist y páginas de error del framework.
+  artefactos Serwist, páginas de error del framework y exactamente
+  `/favicon.ico`. Ese icono no es una autorización general para otras rutas:
+  el cuerpo standalone debe coincidir byte por byte con `HEAD:src/app/favicon.ico`
+  y traer los metadatos estáticos esperados, antes de subirlo y al restaurarlo.
 - En el tar solo se aceptan el servidor standalone, sus dependencias de
   runtime, `.next/server`, manifiestos autorizados y `public`/`.next/static`.
   No cache, fuentes de entorno ni resultados de pruebas. Se rechazan
   traversal, enlaces (incluidos hardlinks de tar), archivos especiales,
   duplicados, dotenv, formatos de credenciales y canarios de build
   incrustados. Se comprueba SHA-256 y se publica con retención de un día.
+- Turbopack genera siete aliases privados bajo `.next/node_modules` para
+  dependencias concretas del build. **El TAR no contiene esos enlaces.**
+  El packer exige el juego exacto observado, destinos relativos e internos
+  dentro de `node_modules` y las referencias exactas en el servidor compilado.
+  Solo se reconstruyen esos aliases al terminar la verificación del TAR,
+  no los de un paquete nuevo, un nombre distinto ni un destino ausente.
 - Next genera claves de framework efímeras para los servidores localhost de
   este build, no credenciales de acceso a infraestructura. No se reescriben
   manifiestos de Next: su forma se valida y, si una clave local aparece fuera
