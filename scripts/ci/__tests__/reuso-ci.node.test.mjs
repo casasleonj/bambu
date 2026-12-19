@@ -21,3 +21,22 @@ test('PR artifacts are observation only, never permission to skip release',async
 test('no evidence or malformed job payload gives full; API exception is propagated for CLI fallback',async()=>{assert.equal((await decide([])).runFull,true);assert.equal((await decide([run],null)).runFull,true);await assert.rejects(decideNight(ctx,[run],async()=>{throw Error('unavailable')}))})
 test('unrecognized additional jobs invalidate the contract',()=>{assert.equal(verifyFull(run,[...suite(),{...ok,name:'New suite'}],ctx),false)})
 test('newer direct dispatch blocks reuse because its profile is unproven',async()=>{const direct={...run,id:101,created_at:stamp(2000),event:'workflow_dispatch'};assert.equal((await decide([run,direct],suite(direct))).runFull,true)})
+
+test('solo el build compartido manual omitido y de la misma ejecución conserva evidencia full', () => {
+  for (const path of [run.path, '.github/workflows/ci-nightly.yml']) {
+    const prefix = path === run.path ? '' : 'Regression full / '
+    const r = { ...run, path, event: prefix ? 'schedule' : 'push' }
+    const jobs = suite(r, prefix)
+    const opt = { status:'completed', conclusion:'skipped', name:prefix+'Preparar build compartido E2E (piloto #896)',
+      run_id:r.id, head_sha:r.head_sha, run_attempt:r.run_attempt, steps:null }
+    assert.equal(verifyFull(r, [...jobs, opt], ctx), true)
+    assert.equal(verifyFull(r, [...jobs, { ...opt, steps:[] }], ctx), true)
+    assert.equal(verifyFull(r, [...jobs, opt, opt], ctx), false)
+    for (const change of [
+      { status:'queued' }, { conclusion:'success' }, { conclusion:'failure' }, { conclusion:'cancelled' },
+      { run_id:r.id+1 }, { head_sha:'b'.repeat(40) }, { run_attempt:2 },
+      { steps:[{ status:'completed', conclusion:'success' }] }, { steps:'invalid' },
+      { name:prefix+'Build similar no reconocido' },
+    ]) assert.equal(verifyFull(r, [...jobs, { ...opt, ...change }], ctx), false)
+  }
+})

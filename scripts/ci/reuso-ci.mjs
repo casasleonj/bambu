@@ -6,6 +6,7 @@ export const MAX_AGE_MS = 24 * 60 * 60 * 1000
 const CI = '.github/workflows/ci.yml'
 const NIGHT = '.github/workflows/ci-nightly.yml'
 const PREFIX = 'Regression full / '
+const OPTIONAL_BUILD = 'Preparar build compartido E2E (piloto #896)'
 const CONTRACT = {
   'Detect change scope (docs-only vs. executable)': ['Unit tests of the classifier', 'Classify diff (declarative vs. requires E2E)'],
   'Type check + Tests': ['Type check', 'Unit tests'],
@@ -34,7 +35,19 @@ export function verifyFull(run, jobs, ctx, shadowPR = false) {
   if (!Array.isArray(jobs)) return false
   const prefix = run.path === NIGHT ? PREFIX : ''
   const fullJobs = prefix ? jobs.filter(j => j?.name?.startsWith(prefix)) : jobs
-  if (fullJobs.length !== Object.keys(CONTRACT).length) return false
+  // El build compartido es únicamente manual opt-in. Solo el job de ese nombre,
+  // omitido en la ejecución exacta, es compatible con una suite full ordinaria.
+  // Runs antiguos no lo tienen. Nunca ignorar un job adicional arbitrario.
+  const optionalBuild = fullJobs.filter(j => j?.name === prefix + OPTIONAL_BUILD)
+  if (optionalBuild.length > 1) return false
+  if (optionalBuild.length === 1) {
+    const job = optionalBuild[0]
+    if (job.status !== 'completed' || job.conclusion !== 'skipped' || job.run_id !== run.id ||
+        job.head_sha !== run.head_sha || job.run_attempt !== run.run_attempt ||
+        (job.steps != null && (!Array.isArray(job.steps) ||
+          job.steps.some(step => step?.status !== 'completed' || step.conclusion !== 'skipped')))) return false
+  }
+  if (fullJobs.length - optionalBuild.length !== Object.keys(CONTRACT).length) return false
   for (const [name, steps] of Object.entries(CONTRACT)) {
     const matches = jobs.filter(j => j?.name === prefix + name)
     if (matches.length !== 1 || !passed(matches[0])) return false
