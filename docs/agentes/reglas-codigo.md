@@ -18,7 +18,7 @@ Priorizar: decisiones de producto aprobadas recuperables; código y tests actual
 
 ## Backlog
 
-`GitHub Issues` es la autoridad de estado de tareas, [docs/BACKLOG.md](../../docs/BACKLOG.md) su índice. Antes de trabajar una tarea nueva, verificar si existe; usar Hallazgo cuando corresponda y no duplicar problemas históricos ni registrar secretos. Los PR se vinculan a Issues (`Closes #N` si realmente cierran, `Refs #N` si solo relacionan), con permisos y etiquetas coherentes. La presencia de un workflow NO prueba por sí sola que el check sea obligatorio para fusionar: verificar protección real.
+`GitHub Issues` es la autoridad de estado de tareas, [docs/BACKLOG.md](../../docs/BACKLOG.md) su índice. Antes de trabajar una tarea nueva, verificar si existe; usar Hallazgo cuando corresponda y no duplicar problemas históricos ni registrar secretos. Los PR se vinculan a Issues (`Refs #N` en `dev`; `Closes #N` solo en la rama predeterminada cuando deba cerrar al fusionar; ver [flujo de entrega](flujo-entrega.md)), con permisos y etiquetas coherentes. La presencia de un workflow NO prueba por sí sola que el check sea obligatorio para fusionar: verificar protección real.
 
 ## Formato de evidencia
 

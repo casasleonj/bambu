@@ -12,7 +12,7 @@ tachado, no borrado, para no perder el historial._
 - Contrato de endpoints: `docs/embarques/02-api-contract.md`
 - Autoridad de producto: `planembarquesuxequipodesarrollo(1).md`
 
-**Workflow:** trunk-based, commits directos a `main`. El flag `NEXT_PUBLIC_EMBARQUES_V2` y la UI legacy que controlaba se retiraron en Fase 10 (PR #203) — el Command Center es ahora la única UI de `/embarques`, sin flag. Backend congelado: no tocar `src/modules/embarques/domain/**` ni use-cases sin ADR.
+**Workflow para trabajo nuevo:** [Flujo de Entrega](../agentes/flujo-entrega.md), PR hacia `dev` y liberación por lote aprobado hacia `main`. La tabla de merges de fases anteriores es evidencia histórica. El flag `NEXT_PUBLIC_EMBARQUES_V2` y la UI legacy que controlaba se retiraron en Fase 10 (PR #203) — el Command Center es ahora la única UI de `/embarques`, sin flag. Backend congelado: no tocar `src/modules/embarques/domain/**` ni use-cases sin ADR.
 
 **Definición de "hecho" (aplica a toda fase):**
 - `npx tsc --noEmit` limpio

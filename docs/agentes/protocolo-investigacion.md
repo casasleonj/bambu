@@ -15,7 +15,7 @@ Antes de **escribir código de producto o ejecutar una migración**, realizar **
 
 **Ronda 1 · Descubrir y contrastar**
 1. Reconstruir necesidad, `QUIERE`, `NO QUIERE`, `PRESERVAR`, fuera de alcance, aceptación y fuente. Buscar en Contexto Maestro autorizado, Planes Maestros y decisiones posteriores; no pedir al PO lo ya decidido.
-2. Verificar issue, comentarios, código y pruebas en el `main` actual. Buscar contratos, componentes y implementaciones reutilizables (REUSE).
+2. Verificar issue, comentarios, código y pruebas en el SHA de la rama que corresponda: `dev` para integración, `main` y el SHA activo para incidencias de producción. Buscar contratos, componentes y implementaciones reutilizables (REUSE).
 3. Investigar **donde pueda alterar la solución** documentación oficial de versiones instaladas, ejemplos públicos mantenidos, precedentes de empresas, issues cerrados y comunidad; contrastar beneficios, fallos, evidencias, licencias y transferibilidad. Para librerías/SDK externos: Context7 si está disponible, **contrastado con documentación primaria y versión real**.
 4. Enumerar consecuencias, contraejemplos, permisos, offline, reintentos, concurrencia, trazabilidad y consumidores indirectos; activar JL `ESC`, `SYN`, `XMOD` según riesgo. Marcar fuente/certidumbre de escenarios no mencionados inicialmente.
 
@@ -32,7 +32,7 @@ Antes de **escribir código de producto o ejecutar una migración**, realizar **
 
 1. Verificar que la aprobación cubre **esa fase y ese alcance**. UI/UX necesita **maqueta escritorio y móvil con confirmación/carga/error aprobada explícitamente**, incluso si backend ya se aprobó.
 2. Implementar cambio mínimo comprobado, siguiendo el flujo de entrega y sin ampliar alcance silenciosamente; no usar producción como sandbox.
-3. Ejecutar typecheck, lint, unit, integración, E2E, offline, seguridad y XMOD/ESC según impacto; comparar regresiones contra baseline de `main` por firma.
+3. Ejecutar typecheck, lint, unit, integración, E2E, offline, seguridad y XMOD/ESC según impacto; comparar regresiones contra el SHA de la rama base del PR, por firma.
 4. Si falla: diagnosticar el fallo, volver a R1/R2 **sobre lo afectado** y obtener nueva aprobación solo si cambia materialmente el contrato. Corregir, revalidar y no fusionar hasta cerrar los gates exigibles.
 5. Solo declarar `IMPLEMENTADO`, `VALIDADO`, `LISTO_PARA_LIBERAR` o `VERIFICADO` con evidencias distintas; CI verde no equivale a aprobación del PO ni QA humano.
 

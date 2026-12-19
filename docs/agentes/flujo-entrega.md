@@ -4,6 +4,19 @@
 
 # Flujo de Entrega
 
+**Ruta rápida:** issue → worktree desde `origin/dev` → validación aislada → PR con `Refs #N` hacia `dev` → CI/revisión/QA y autorización → verificar `dev` → PR de lote `dev → main` con aprobación de publicación → verificar SHA activo. Para evitar que GitHub sugiera `main` como base, elegir `dev` explícitamente en cada PR de trabajo.
+
+```bash
+# Desde un checkout autorizado, sin cambiar su rama actual:
+git fetch origin
+git worktree add -b fix/123-descripcion ../bambu-123 origin/dev
+cd ../bambu-123
+# Después de validar y publicar la rama de trabajo:
+gh pr create --base dev --head fix/123-descripcion --title "Descripción del cambio" --body "Refs #123"
+```
+
+Estos comandos no conceden aprobación ni generan un despliegue. `gh pr create` no fusiona. Los checks de GitHub no reemplazan la aprobación del PO.
+
 **Objetivo:** evitar acumular deuda de integración, reducir conflictos de rebase, mantener `main` estable, y minimizar el contexto innecesario que un agente debe procesar.
 
 **Regla de oro: una fase = una rama = un PR. Cada fase entra a `dev` ANTES de empezar la siguiente. NUNCA apilar ramas silenciosamente** (fase N+1 ramificada de fase N sin mergear = deuda de integración + rebases con conflictos en código sensible).

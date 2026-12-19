@@ -1,5 +1,7 @@
 # Descripción de PR — feat/1fn-migration-contactos-plantillaproducto
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 ## Resumen
 Migración 1FN (Primera Forma Normal) de las 2 violaciones restantes: `Cliente.contactos` (array JSON) y `PlantillaRecurrente.productos` (objeto JSON) → tablas relacionales `ContactoCliente` y `PlantillaProducto`. Patrón Expand-Contract (Parallel Change) en 3 fases, sin downtime.
 

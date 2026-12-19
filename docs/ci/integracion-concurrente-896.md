@@ -1,5 +1,7 @@
 # #896 · Integración concurrente de PR sin CI infinito
 
+> Para el flujo operativo vigente, usar [Flujo de Entrega](../agentes/flujo-entrega.md). Las mediciones y escenarios fechados de este plan son evidencia; el piloto de builds no cambia protecciones ni habilita una cola. `casasleonj/bambu` pertenece a una cuenta personal, por lo que la cola nativa de GitHub no está disponible; mantener la coordinación existente.
+
 Fecha de verificación: 2026-11-22. **Estado: PROPUESTA documentada; ningún mecanismo de merge ni ahorro en release está activado por este documento.** Revisión adversarial iterada (cinco rondas, incluidas las pruebas de release y el contraataque a las barreras de producción). Las restricciones nuevas de la auditoría **prevalecen sobre cualquier frase anterior** si hubiera tensión entre ellas.
 
 ## Hallazgo P0: despliegue anticipado con migración fallida (verificado 22/11)
