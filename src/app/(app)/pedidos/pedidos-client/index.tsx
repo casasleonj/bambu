@@ -2760,6 +2760,9 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
               cantidad: i.cantPedido,
               cantidadRegalo: i.cantRegaloPedido,
               precioManual: i.precioOrigen === 'manual' ? Number(i.precio) : undefined,
+              // #1252: lo que la línea tiene guardado; la edición lo muestra mientras la línea no cambie.
+              precio: Number(i.precio),
+              precioOrigen: i.precioOrigen ?? 'base',
             }))
           : [
               ...(pedidoEditando.cPacaAguaPed ? [{ producto: 'PACA_AGUA' as const, cantidad: pedidoEditando.cPacaAguaPed, precioManual: Number(pedidoEditando.precioPacaAgua) || undefined }] : []),

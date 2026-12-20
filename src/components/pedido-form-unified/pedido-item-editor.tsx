@@ -20,6 +20,13 @@ export interface PedidoItemEditorItem {
   precioOrigen?: string
   tiers: Tier[]
   precioBajoConfirmado: boolean
+  /**
+   * #1252 · al editar: la línea no cambió y se cobra con el precio que ya tiene guardado el pedido.
+   * `hoy`: precio de hoy si se conoce (`0` = hoy no tiene precio; `undefined` = aún no se sabe).
+   */
+  precioGuardado?: { hoy?: number }
+  /** #1252 · al editar: línea vieja con otra cantidad; se cobra al precio de hoy. Precio guardado c/u. */
+  precioAntes?: number
 }
 
 export interface PedidoItemEditorProps {
@@ -78,6 +85,15 @@ function etiquetaPrecioTabla(canal: PedidoItemEditorProps['canal'], cantidad: nu
   return rango ? `Precio de la tabla (${nombre}, ${rango.cantMax == null ? `${rango.cantMin}+` : rango.cantMin === rango.cantMax ? `${rango.cantMin}` : `${rango.cantMin}–${rango.cantMax}`} u.)` : `Precio de la tabla (${nombre})`
 }
 
+/** #1252: nota de una línea vieja que se cobra con su precio guardado (texto de la maqueta aprobada). */
+function textoPrecioGuardado(precio: number | null, hoy: number | undefined): string {
+  const base = 'Precio guardado en el pedido'
+  if (hoy === undefined) return base
+  if (hoy <= 0) return `${base} · hoy no tiene precio`
+  if (precio !== null && hoy !== precio) return `${base} · hoy está a ${formatPrecioUnitario(hoy)}`
+  return base
+}
+
 export function PedidoItemEditor({
   items,
   preciosLoading,
@@ -98,11 +114,16 @@ export function PedidoItemEditor({
     <div className="bg-white border rounded-xl p-4">
       <h3 className="font-semibold text-gray-700 text-sm mb-3">Productos</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioManual, precioOrigen, tiers, precioBajoConfirmado }) => {
+        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioManual, precioOrigen, tiers, precioBajoConfirmado, precioGuardado, precioAntes }) => {
           const info = PRODUCTO_INFO[prodId]
           const Icon = getProductoIconConfig(info.codigo).Icon
           const alertaMinimo = alertasPrecioMinimo[prodId]
           const notaMinimo = alertaMinimo ? undefined : notasPrecioMinimo[prodId]
+          const esManual = precioManual !== undefined && precioManual > 0
+          const notaGuardado = cant > 0 && !esManual && precioGuardado ? textoPrecioGuardado(precio, precioGuardado.hoy) : null
+          const notaCambio = cant > 0 && !esManual && !precioGuardado && precioAntes !== undefined
+            ? `Cambiaste la cantidad: se cobra al precio de hoy. Antes ${formatPrecioUnitario(precioAntes)} c/u`
+            : null
 
           return (
             <div key={prodId} className={`border rounded-lg p-3 bg-gray-50 ${alertaMinimo ? 'border-red-400 ring-2 ring-red-100' : ''}`}>
@@ -140,7 +161,7 @@ export function PedidoItemEditor({
                 </div>
                 {cant > 0 && <span className="text-sm font-bold">{precio === null ? '—' : formatImportePedido(importeLineaEditable(precio, cant))}</span>}
               </div>
-              {cant > 0 && !puedeModificarPrecios && (
+              {cant > 0 && !puedeModificarPrecios && !notaGuardado && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
                   {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : etiquetaPrecioTabla(canal, cant, tiers)}
                 </div>
@@ -172,6 +193,16 @@ export function PedidoItemEditor({
                     </button>
                   )}
                 </div>
+              )}
+              {notaGuardado && (
+                <div className="mt-1.5 text-[10px] text-gray-500" data-testid={`${testIdPrefix}-precio-guardado-${info.codigo}`}>
+                  {notaGuardado}
+                </div>
+              )}
+              {notaCambio && (
+                <p className="mt-1.5 rounded px-2 py-1 text-[11px] bg-blue-50 text-blue-800" data-testid={`${testIdPrefix}-precio-cambio-${info.codigo}`}>
+                  {notaCambio}
+                </p>
               )}
               {cant > 0 && precioManual !== undefined &&
                 precioManual > 0 &&
