@@ -72,7 +72,7 @@ Comando: `/qa <issues o rutas> [entorno]`.
 
 **DECISIÓN PO · 25/11/2026:** procedimiento y piloto aprobados por el PO; [registro de aprobación en #1023](https://github.com/casasleonj/bambu/issues/1023#issuecomment-7170432955). Se completa la regla inicial integrada por [PR #1024](https://github.com/casasleonj/bambu/pull/1024), conservando una sola sección canónica. Su alcance es la certificación final e integración, manteniendo desarrollo y pruebas locales en paralelo. La elección de borrador respeta la elegibilidad real de `diffAptoBorrador` en `scripts/ci/politica-ci.mjs`: un diff no apto puede ejecutar E2E completo en borrador y de nuevo al pasar a listo. Para esos casos, preparar localmente y abrir listo cuando corresponda al turno puede evitar una certificación prematura, siempre con toda la evidencia exigible. No se promete ahorro por usar borrador; al salir de él se exige la certificación completa aplicable, respetando la clasificación documental. No sustituye los pasos 2–9, el ruleset `strict`, las revisiones, QA, migraciones ni la aprobación de merge de cada PR.
 
-**Elegibilidad vigente (#1030, decisión del PO · 25/11/2026):** el borrador difiere el E2E largo cuando todo el diff son archivos normales A/M/D de cualquier carpeta (`src/`, `docs/`, `e2e/`, `prisma/`, `package.json`, lockfiles, configuración o evidencia `.qa/`). Mantiene la ruta conservadora, con E2E completo en borrador, si hay renombres, copias, symlinks o cambios de modo, o si se toca la maquinaria del gate (`.github/workflows/ci.yml`, `scripts/ci/**`, `scripts/__tests__/clasificar-cambios.test.ts`), porque un error ahí debe verse antes de pasar a listo. En borrador siguen corriendo type check, pruebas unitarias, integración y lint; el gate falla a propósito y no certifica merge. Al pasar a listo el E2E completo corre siempre, sea cual sea el diff, así que los fallos de E2E aparecen al salir de borrador: validar en local antes y, si falla, volver el PR a borrador antes de corregir. Para diffs no aptos, preparar localmente y abrir listo cuando corresponda puede evitar dos corridas completas; la apertura preliminar necesaria para conocer N conserva sus límites. Un diff realmente documental conserva su clasificación vigente.
+**Elegibilidad vigente (#1030, decisión del PO · 25/11/2026):** el borrador difiere el E2E largo cuando todo el diff son archivos normales A/M/D de cualquier carpeta (`src/`, `docs/`, `e2e/`, `prisma/`, `package.json`, lockfiles, configuración o evidencia `.qa/`). Mantiene la ruta conservadora, con E2E completo en borrador, si hay renombres, copias, symlinks o cambios de modo, o si se toca la maquinaria del gate (`.github/workflows/ci.yml`, `scripts/ci/**`, `scripts/__tests__/clasificar-cambios.test.ts`), porque un error ahí debe verse antes de pasar a listo. En borrador siguen corriendo type check, pruebas unitarias, integración y lint; el gate falla a propósito y no certifica merge. Al pasar a listo se ejecutan los checks aplicables. El E2E completo corre cuando el clasificador lo exige (§6); un diff declarativo conserva su excepción. Diferir E2E no certifica el PR. Validar en local antes y, si falla, volver el PR a borrador antes de corregir. Para diffs no aptos, preparar localmente y abrir listo cuando corresponda puede evitar dos corridas completas; la apertura preliminar necesaria para conocer N conserva sus límites. Un diff realmente documental conserva su clasificación vigente.
 
 1. **Un responsable de coordinación:** el PO, o una única persona/agente que designe expresamente para el piloto, concede y libera turnos. El registro autoritativo de concesiones, suspensiones y liberaciones se mantiene en comentarios del issue existente #896, enlazando el PR; las solicitudes y evidencias siguen en cada PR. No abrir otro backlog. Un comentario de solicitud, una etiqueta o la ausencia de turno visible no concede permiso de integración. Esta es coordinación cooperativa: no hay un bloqueo técnico frente a agentes que ignoren la regla, y la autoría de cuenta compartida no demuestra por sí sola quién actuó.
 2. **Solicitar estando listo para certificar:** implementación, decisiones, pruebas locales, revisión preliminar y QA exigibles preparados; no se exige CI final verde para solicitar el turno. Las aprobaciones de producto y los defectos conocidos se resuelven antes del turno. La revisión final dependiente de CI sigue siendo obligatoria en el paso 6. Registrar en el PR fecha de solicitud, responsable, HEAD, base conocida, evidencia y dependencias. Conceder por fecha de solicitud válida; desempatar por número de PR. Una urgencia cambia el orden solo con decisión explícita del PO y motivo. La hora de solicitud se conserva para medir la espera, aunque el PR permanezca en borrador.
@@ -95,7 +95,7 @@ Piloto y evidencia: [línea base y criterios #1023](../ci/serializacion-integrac
   - **Nunca se marca `skip` en un spec existente ni se debilita una aserción para conseguir verde.** Omitir el E2E no es rebajar un test: es no ejecutar una suite que el cambio no puede afectar.
   - El `ci-gate` solo acepta un job `skipped` si `e2e_required=false` lo justifica; un omitido sin esa condición es fallo explícito.
   - **Limitación conocida:** el E2E tampoco valida el comportamiento de un agente. Una skill declarativa pasa la auditoría de rutas, no demuestra que el agente se comporte bien. Eso es `QA AGENTE PENDIENTE`, y no se declara aprobado por un check estático.
-- **Regla de baseline E2E** (`Known Issues #20` — el job E2E está crónicamente rojo por infra):
+- **Regla de baseline E2E** (antecedente histórico: `Known Issues #20`; no presume que el CI actual falle):
   - baseline = qué specs E2E fallan en el SHA de la rama base antes del PR (`dev` para integración, `main` para liberación); citar el run exacto
   - un fallo que ya está en el baseline **no** es regresión del PR — pero **tampoco** justifica ignorar fallos nuevos
   - comparación explícita: rama base antes → baseline · PR → ¿aparecieron fallos nuevos? · fallos nuevos = regresión → **corregir**
@@ -108,9 +108,7 @@ Piloto y evidencia: [línea base y criterios #1023](../ci/serializacion-integrac
 
 ### 7.1 Evidencia de ejecución, no de intención
 
-Un «verde» no es un hecho verificable: es un autoinforme. La medición externa lo confirma — 75,8 % de los fallos de agentes de código se reportaron como éxito (Advani, 2026, 1.879 trayectorias), y entre revisiones incompletas el 80,4 % afirmó cobertura completa u omitió el hueco (OverclaimBench, 2026). Delegar a subagentes sube la cobertura pero **no** la honestidad: 50,3 % de las revisiones delegadas e incompletas siguió sobreafirmando. Los LLM-as-judge no lo detectan (AUROC 0,54–0,65, donde 0,5 es azar).
-
-> **Estado de estas cifras: SIN FUENTE VERIFICABLE.** Se citan de memoria de una búsqueda web anterior, sin URL, DOI ni identificador archivado, y sin reproducción local. Trátalas como contexto no verificado, no como medición. La regla que sigue se sostiene por sí sola —un autoinforme no es evidencia— y no depende de ellas. Si se quieren conservar, hay que añadir la referencia completa.
+Un «verde» sin ejecución trazable es un autoinforme. Verifica el alcance, el candidato y el resultado de la prueba antes de usarlo para una decisión.
 
 Reglas operativas, para agentes y para quien revise su trabajo:
 
@@ -123,17 +121,57 @@ Reglas operativas, para agentes y para quien revise su trabajo:
 ### 8. MERGE A `dev` (no publica)
 - Exigir aprobación de integración, CI del candidato vigente, revisión y QA aplicables. Para ramas cortas se permite squash; no confundir autorización de integración con autorización de despliegue.
 - Si cambia Prisma: aplicar el **SQL candidato** sobre el esquema anterior y datos sintéticos en una base aislada. Probar conservación de datos, nuevas operaciones y reintento según el contrato. `db push` del candidato antes del SQL invalida esta verificación.
-- Ningún PR hacia `dev` aplica migraciones ni requiere credenciales de producción.
+- Ningún PR hacia `dev` aplica migraciones ni requiere credenciales de producción ([flujo de integración #1266](https://github.com/casasleonj/bambu/pull/1266)). No reinterpretar por ello ningún requisito específico de migración productiva de un ADR o plan aprobado: conservar su secuencia, compatibilidad y autorización aparte. Si una mención anterior a «merge» no identifica la rama o las reglas discrepan, resolver el alcance con evidencia y el PO antes de liberar; nunca convertir una nota editorial en permiso de DDL.
 
 ### 9. POST-MERGE EN `dev`
-- Verificar el SHA integrado desde un worktree dedicado, sin cambiar de rama en un checkout compartido.
+- Verificar el SHA integrado desde un worktree dedicado, sin cambiar de rama en un checkout compartido. Registrar HEAD/base y árbol del candidato efectivamente probado por CI/QA, además del SHA y árbol integrados en `dev` (`git rev-parse "<SHA>^{tree}"`). Si CI probó el merge sintético, su árbol es el que se compara, no el HEAD de trabajo. Si los árboles difieren o falta el árbol probado, no heredar el verde: revalidar el SHA integrado, documentar la diferencia y verificar que preserva el alcance aprobado antes de cerrar o liberar.
 - Revisar CI y repetir smoke/integración/E2E críticos según impacto. Si cambió el esquema, preparar o migrar el entorno de QA antes de iniciar ese build. Si falla, detener y corregir en `dev`; no enviar el lote a producción.
+
+- Una rama temporal puede quedar lista para cerrar aquí; borrarla es una operación aparte. Ver [limpieza segura](#limpieza-segura-de-ramas-de-trabajo).
 
 ### 10. CREAR LA SIGUIENTE RAMA
 - Partir del `origin/dev` actualizado después de integrar sus dependencias. No apilar ramas silenciosamente.
 
 ### 11. INICIAR SIGUIENTE FASE
 - vuelve al paso 0
+
+## Limpieza segura de ramas de trabajo
+
+**No borrar `dev`, `main` ni otras ramas protegidas o permanentes.** El cierre de un issue, la antigüedad de la rama y el silencio de un grupo no autorizan borrarla. No activar el borrado automático ni hacer limpieza masiva: GitHub no conoce las reservas ni los worktrees de Hermes.
+
+### Cuándo se puede borrar
+
+Una rama temporal es candidata solo cuando su PR ya está **fusionado a `dev`**, el paso 9 está certificado y el HEAD remoto es **exactamente el SHA de origen certificado** del PR, no un commit posterior. No hace falta esperar el lote a `main`. Con squash, verificar en GitHub el PR, su HEAD certificado y el commit integrado presente en `dev`; el HEAD original puede no ser ancestro de `dev`. La presencia del squash no acredita equivalencia del árbol: exigir la evidencia del paso 9. No usar `git branch --merged` ni una etiqueta o un CI antiguo como veredicto. Si el PR se cerró sin fusionar, solo conservar o archivar el trabajo; cualquier descarte requiere una decisión separada que identifique qué se perdería.
+
+### Cómo saber si alguien la está usando
+
+1. **GitHub:** listar **todos** los PRs abiertos, incluidos borradores, y comprobar referencias como origen (`head`) **o base** (`base`), identificando repositorio y nombre de rama. Un PR apilado cuenta aunque el PR padre esté cerrado. El listado del repositorio no descarta dependencias abiertas en otros repositorios o forks: si el equipo registra alguno, verificarlo allí; si la búsqueda o la confirmación es incompleta, conservar la rama. Contrastar también las dependencias registradas y sus cambios de base recientes: un PR ya retargeteado no aparece bajo el nombre anterior. Si existe una dependencia, no borrar ni permitir que GitHub cambie la base automáticamente: primero hay que resolverla, cambiar la base de forma explícita y repetir su validación.
+2. **Coordinación y Hermes:** en el **tablero J → Coordinación** (o `python3 coordinacion.py estado` desde el tablero), revisar fichas, reservas, cola e historial por issue y rama. En Hermes, abrir todos los grupos vinculados y contrastar los últimos mensajes, asignaciones, validaciones, reintentos y trabajos pendientes de Dev, QA y Reviewer. Una pausa, una reserva vencida o un grupo que no está ejecutando **no** equivalen a liberación. El responsable y los grupos vinculados deben confirmar expresamente que no queda trabajo ni dependencia; registrar quién, cuándo y qué SHA libera. Si falta acceso, una máquina está fuera de línea o no se sabe quién es el dueño, conservar la rama.
+3. **Copias de trabajo:** en cada clon registrado (Dev, QA, Reviewer y equipos personales o adicionales usados por el grupo), ejecutar `git worktree list --porcelain`. En cada worktree relevante comprobar `git status --porcelain=v1 --untracked-files=all`, el SHA de `git rev-parse HEAD` y si está en la rama o usa su trabajo en modo separado (`detached HEAD`). Comparar el HEAD local y las refs de trabajo con la punta remota verificada (`git log --oneline <SHA-remoto>..<SHA-local>`), y consultar `git stash list` y los candidatos pendientes reportados por el grupo. Si hay edits sin guardar, archivos sin seguimiento, commits exclusivos/no publicados, un candidato sin entregar, un stash relacionado o un worktree que aún depende de la rama, no borrar. La salida de un solo clon no cubre otros dispositivos.
+
+Para revisar GitHub desde un clon autorizado, confirmar primero que `git remote get-url origin` corresponde a `casasleonj/bambu` (`rama` es el nombre literal, sin `refs/heads/`), ejecutar el bloque en Bash; estos comandos **solo leen**. Se espera cero PRs y exactamente un SHA remoto; si un comando devuelve estado distinto de cero, la lista es incompleta o no se ejecutó en Bash, el chequeo no pasó:
+
+```bash
+set -o pipefail
+repo=casasleonj/bambu
+rama='fix/123-descripcion'
+git ls-remote --exit-code --heads origin "refs/heads/$rama"
+gh api --paginate "repos/$repo/pulls?state=open&per_page=100" |
+  jq -s --arg repo "$repo" --arg rama "$rama" '
+    add | .[] | select(
+      ((.head.repo.full_name // "" | ascii_downcase) == $repo and .head.ref == $rama)
+      or ((.base.repo.full_name // "" | ascii_downcase) == $repo and .base.ref == $rama))
+    | {number, draft, url: .html_url, head: .head.label, base: .base.label}'
+```
+
+### Cierre y protección contra carreras
+
+- Registrar issue/PR, SHA de la punta, commit integrado, enlace al CI postmerge, inventario de copias revisadas y la liberación del responsable/grupos. Confirmar un respaldo de recuperación que conserve y permita recuperar ese SHA exacto incluso después del borrado (referencia retenida o bundle verificado y accesible al equipo); anotar dónde se guarda. Guardar el SHA solo no retiene el objeto.
+- El coordinador registra una **reserva exclusiva de limpieza** en el tablero o, si el tablero no tiene ese estado, un bloqueo explícito en la ficha y en los grupos afectados. No asignar, apilar ni hacer push a esa rama mientras dure. Justo antes de borrar, repetir los chequeos de GitHub (ambos lados) y coordinación y volver a leer el SHA remoto. La reserva coordina a las personas; la comprobación condicional del SHA protege contra un push concurrente. Ninguna detecta por sí sola todo uso local.
+- El borrado remoto se hace **solo con autorización explícita para la rama y SHA revisados**, sin bypass y como operación de una sola ref. Si el SHA, un PR, la reserva o el estado cambian, abortar y volver a revisar; nunca usar `--force` ni repetir con una expectativa nueva sin verificar. Tras un borrado autorizado, verificar que la ref ya no existe, conservar el registro y liberar la reserva. La limpieza local es aparte y no debe forzar cambios en copias ajenas.
+- El operador autorizado debe usar la opción explícita `--force-with-lease=refs/heads/<rama>:<SHA-validado>` sobre el destino de borrado único `:refs/heads/<rama>`. No usar el lease implícito basado en el último fetch ni el botón de borrado si no permiten exigir el SHA validado.
+
+Referencias: [GitHub: lo que sucede con PRs dependientes al borrar una rama](https://docs.github.com/en/pull-requests/how-tos/commit-changes/managing-branches-within-your-repository#deleting-a-branch), [Git: inventario de worktrees](https://git-scm.com/docs/git-worktree), [Git: operación condicional con `--force-with-lease=<refname>:<expect>`](https://git-scm.com/docs/git-push).
 
 ## Liberación de lote `dev → main`
 

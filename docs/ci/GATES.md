@@ -17,7 +17,7 @@
 
 Estado verificado el 2026-11-08 con `gh api` (solo lectura).
 
-## Qué existe hoy
+## Qué existía al 8 de noviembre de 2026 (histórico)
 
 | Pieza | Comportamiento |
 |---|---|

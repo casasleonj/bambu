@@ -1,6 +1,14 @@
 # Protocolo de investigación, aprobación y ejecución · decisión PO #704
 
-**VIGENTE cuando se integre el cambio que lo aprueba.** Reemplaza solamente las cláusulas contradictorias del protocolo antiguo en `AGENTS.md` (líneas 1–5 y 667–704) y `.opencode/prompts/protocolo.txt`. Fuente preservada sin alteraciones en `fuente-original/00-entrada.md` y `fuente-original/04-protocolo-anterior.md`. Decisión solicitada por el PO al pedir resolver #704; no es autorización de implementar cualquier issue, tocar producción ni aprobar maquetas.
+**Vigente al integrarse el cambio que lo aprueba en `dev`; antes de eso, solo candidato para revisión y pruebas aisladas.** Reemplaza solamente las cláusulas contradictorias del protocolo antiguo en `AGENTS.md` (líneas 1–5 y 667–704) y `.opencode/prompts/protocolo.txt`. Fuente preservada sin alteraciones en `fuente-original/00-entrada.md` y `fuente-original/04-protocolo-anterior.md`. Decisión solicitada por el PO al pedir resolver #704; no es autorización de implementar cualquier issue, tocar producción ni aprobar maquetas.
+
+## Herramienta y evidencia
+
+El método no depende de Codex CLI ni de un proveedor. Usar un agente autorizado con acceso de solo lectura al SHA acordado y a las fuentes pertinentes. Si una vía no está disponible, cambiar a otra autorizada sin relajar los controles. Registrar responsable, herramienta/modelo efectivos, enlaces y versión de las fuentes, evidencia de cada ronda y lo que no se verificó. Si no se puede comprobar una fuente o el código necesario, declarar la limitación; no inventar trazas ni iniciar R3 cuando faltan evidencias exigidas.
+
+## Aplicación con JL sin duplicar trabajo
+
+Usar **JL INVESTIGAR** como orquestador: recuperar la ficha y el último estado realmente demostrado, cargar solo referencias afectadas (REUSE, ESC, XMOD, DOC cuando corresponda) y reusar evidencia aplicable al SHA. Para una consulta informativa o una decisión vigente, responder con la evidencia y no inventar una investigación de producto. Para un cambio de producto siguen aplicando las tres iteraciones de diseño exigidas aquí; pueden ser breves y aprovechar el mismo expediente. Ante evidencia nueva, repetir solo la parte afectada. La convergencia de diseño de JL no equivale a pruebas ejecutadas ni anula el gate de R3.
 
 ## Separación precisa: diseño ≠ implementación
 
