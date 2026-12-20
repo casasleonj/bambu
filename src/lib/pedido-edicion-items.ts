@@ -42,3 +42,33 @@ export function itemsCambiaron(previas: LineaPrevia[], solicitadas: LineaSolicit
   return activas.some((l) => !lineaSinCambio(porProducto.get(l.producto), l) ||
     (l.cantidadRegalo !== undefined && l.cantidadRegalo !== (porProducto.get(l.producto)?.cantidadRegalo ?? 0)))
 }
+
+/** Precio y origen que una línea ya tiene guardados en el pedido. */
+export interface LineaGuardada {
+  producto: string
+  cantidad: number
+  precio: number
+  precioOrigen: string
+}
+
+/**
+ * #1252 · ¿Con qué precio cobra el guardado esta línea de una edición?
+ *
+ * Misma regla que `ActualizarPedidoUseCase`: una línea sin cambio (`lineaSinCambio`) conserva
+ * el precio y el origen guardados; cualquier otra se cobra con el precio de hoy. Devuelve el
+ * precio guardado, o `null` cuando la línea debe usar el precio de hoy (nueva, otra cantidad u
+ * otro precio a mano). La pantalla y la vista previa la usan para mostrar lo que se guardará.
+ */
+export function precioGuardadoVigente(
+  guardada: LineaGuardada | undefined,
+  solicitada: Pick<LineaSolicitadaPlana, 'cantidad' | 'precioManual'>,
+): { precio: number; precioOrigen: string } | null {
+  if (!guardada || !Number.isFinite(guardada.precio)) return null
+  if (!lineaSinCambio(guardada, solicitada)) return null
+  return { precio: guardada.precio, precioOrigen: guardada.precioOrigen }
+}
+
+/** Índice por producto de las líneas guardadas (la última gana si se repitiera, como en el servidor). */
+export function guardadasPorProducto(guardadas: ReadonlyArray<LineaGuardada> | undefined): Map<string, LineaGuardada> {
+  return new Map((guardadas ?? []).map((g) => [g.producto, g]))
+}
