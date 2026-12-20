@@ -161,7 +161,7 @@ export function partesDeProduccion(p: ProduccionParaReparto): ParteRegistro[] {
 }
 
 /**
- * Reparto informativo de «el sellador reparte»: la oficina le paga TODO al sellador (no cambia nada de lo que se paga) y el
+ * Reparto informativo de «el sellador reparte»: la oficina le paga todo al sellador (no cambia nada de lo que se paga) y el
  * sistema solo le muestra cuánto le toca a cada ayudante según el monto por paca que se escribió en Producción. El monto es
  * opcional: un ayudante sin monto queda en `null` («lo decide el sellador»). Sin ningún monto, sin ayudantes o en forma
  * `OFICINA` (ahí ya hay una parte por persona) devuelve `null`. Los botellones nunca se reparten.
