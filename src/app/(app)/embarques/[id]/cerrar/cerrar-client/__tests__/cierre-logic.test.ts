@@ -12,6 +12,9 @@ import {
   notaReduccionPendiente,
   puedeCobrarSaldo,
   totalRecibidoConRuta,
+  entregadoAcumulado,
+  ingresosPedidoCierre,
+  debeEntregarEnEfectivo,
 } from '../cierre-logic'
 import type { Pedido, CuadrePedido, VentaLibre } from '../types'
 
@@ -264,5 +267,57 @@ describe('atajos y totales con lo recibido en la hoja (#1224)', () => {
     expect(totalRecibidoConRuta(0.1, { EFECTIVO: 0.2 })).toBe(0.3)
     expect(totalRecibidoConRuta(3000, null)).toBe(3000)
     expect(totalRecibidoConRuta(3000, undefined)).toBe(3000)
+  })
+})
+
+// #437 (QA en navegador 2026-12-21, combinación e006bf1): la pantalla del cierre no
+// contaba lo entregado antes en la calle, llamaba fiado al prepago y multiplicaba por 10
+// «Debió entregar» cuando el servidor no daba el preview (baseDinero llega como texto).
+describe('cuadre de la pantalla (#437)', () => {
+  const precios = { pacaAgua: 2800, pacaHielo: 0, botellonFab: 0, botellonDom: 0, bolsaAgua: 0, bolsaHielo: 0 }
+  const cuadre = (ahora: number, pagos: Array<{ metodo: string; monto: number }> = []): CuadrePedido => ({
+    pedidoId: 'p1', entregado: 'COMPLETO', pagado: 'NO_PAGADO', pagos,
+    productosEntregados: { ...CERO, cPacaAguaEnt: ahora }, preciosReales: precios,
+  })
+
+  it('lo entregado antes en la calle cuenta en la conciliación (2 antes + 0 ahora = 2)', () => {
+    const p = mkPedido({ cPacaAguaPed: 2, cPacaAguaEnt: 2 })
+    expect(entregadoAcumulado(p, { ...CERO }).cPacaAguaEnt).toBe(2)
+    expect(entregadoAcumulado(mkPedido({ cPacaAguaEnt: 4 }), { ...CERO, cPacaAguaEnt: 6 }).cPacaAguaEnt).toBe(10)
+  })
+
+  it('un prepago completo no es fiado; vendido es lo entregado', () => {
+    const p = mkPedido({ cPacaAguaPed: 3, total: 8400, totalPagado: 8400, saldo: 0, precioPacaAgua: 2800 })
+    expect(ingresosPedidoCierre(p, cuadre(3))).toEqual({ vendido: 8400, fiado: 0 })
+  })
+
+  it('entregado en la calle con pago parcial deja como fiado solo lo que falta (5.600 − 2.800)', () => {
+    const p = mkPedido({ cPacaAguaPed: 2, cPacaAguaEnt: 2, total: 5600, totalPagado: 2800, saldo: 2800, precioPacaAgua: 2800 })
+    expect(ingresosPedidoCierre(p, cuadre(0))).toEqual({ vendido: 5600, fiado: 2800 })
+  })
+
+  it('cobro del cierre en efectivo o Nequi baja el fiado; sin cobro todo es fiado', () => {
+    const p = mkPedido({ cPacaAguaPed: 2, total: 5600, totalPagado: 0, saldo: 5600, precioPacaAgua: 2800 })
+    expect(ingresosPedidoCierre(p, cuadre(2, [{ metodo: 'NEQUI', monto: 5600 }]))).toEqual({ vendido: 5600, fiado: 0 })
+    expect(ingresosPedidoCierre(p, cuadre(2))).toEqual({ vendido: 5600, fiado: 5600 })
+  })
+
+  it('entrega parcial: el fiado es lo entregado sin pagar, no el pedido completo', () => {
+    const p = mkPedido({ precioPacaAgua: 2300 })
+    const c = { ...cuadre(5), entregado: 'PARCIAL' as const, preciosReales: { ...precios, pacaAgua: 2300 } }
+    expect(ingresosPedidoCierre(p, c)).toEqual({ vendido: 11500, fiado: 11500 })
+  })
+
+  it('el cobro que va al fiado más antiguo no baja el fiado de este pedido', () => {
+    const p = mkPedido({ cPacaAguaPed: 2, total: 5600, totalPagado: 0, saldo: 5600, precioPacaAgua: 2800 })
+    const deudas = { anteriores: [{ pedidoId: 'viejo', numero: 1, fecha: '2026-12-20', saldo: 5600 }], posteriores: [] }
+    const r = ingresosPedidoCierre(p, cuadre(2, [{ metodo: 'EFECTIVO', monto: 5600 }]), { deudas: deudas as never })
+    expect(r).toEqual({ vendido: 5600, fiado: 5600 })
+  })
+
+  it('debió entregar suma la base aunque llegue como texto (antes: «11200» + «0» = 112.000)', () => {
+    expect(debeEntregarEnEfectivo(11200, 0, '0')).toBe(11200)
+    expect(debeEntregarEnEfectivo(14000, 3000, '20000')).toBe(31000)
+    expect(debeEntregarEnEfectivo(5600, 0, null)).toBe(5600)
   })
 })

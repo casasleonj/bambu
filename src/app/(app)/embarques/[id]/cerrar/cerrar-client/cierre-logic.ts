@@ -15,6 +15,7 @@ import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-l
  */
 
 import type { CuadrePedido, Pedido, PagoItem, ProductoRetorno, VentaLibre } from './types'
+import { calcularTotalEntregado } from './types'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 import type { RecibidoEnRuta } from '@/lib/cierre-recibido-ruta'
 import { repartirCobroEntrega, type RepartoCobroEntrega } from '@/lib/fiados-cobro'
@@ -213,6 +214,37 @@ export function resumenDineroPedido(
     recibidoEnRuta,
     efectivoDebeEntregar: Math.round((efectivo + (recibidoEnRuta?.efectivo ?? 0)) * 100) / 100,
   }
+}
+
+/**
+ * #437: lo entregado del pedido al terminar este cierre = lo que ya tenía (incluido lo que el repartidor entregó en
+ * la calle) + lo de ahora. Es lo que el servidor concilia; sin esto la pantalla pedía justificar unidades que no
+ * faltaban.
+ */
+export function entregadoAcumulado(
+  pedido: Pick<Pedido, 'cPacaAguaEnt' | 'cPacaHieloEnt' | 'cBotellonFabEnt' | 'cBotellonDomEnt' | 'cBolsaAguaEnt' | 'cBolsaHieloEnt'>,
+  ahora: CuadrePedido['productosEntregados'],
+): CuadrePedido['productosEntregados'] {
+  const k = ['cPacaAguaEnt', 'cPacaHieloEnt', 'cBotellonFabEnt', 'cBotellonDomEnt', 'cBolsaAguaEnt', 'cBolsaHieloEnt'] as const
+  return Object.fromEntries(k.map((c) => [c, (Number(pedido[c]) || 0) + (Number(ahora[c]) || 0)])) as CuadrePedido['productosEntregados']
+}
+
+/**
+ * #437: lo vendido de un pedido (valor de lo entregado, también lo de la calle) y lo que queda como fiado tras el
+ * cierre: lo entregado menos lo ya pagado (prepago, cobros en la calle) menos la parte del cobro de ahora que le toca
+ * a este pedido (con otras deudas, el cobro va primero al fiado más antiguo).
+ */
+export function ingresosPedidoCierre(pedido: Pedido, cuadre: CuadrePedido, opciones: OpcionesDinero = {}): { vendido: number; fiado: number } {
+  const acum = entregadoAcumulado(pedido, cuadre.productosEntregados)
+  const vendido = Math.round(calcularTotalEntregado({ ...cuadre, productosEntregados: acum }) * 100) / 100
+  const dinero = resumenDineroPedido(pedido, cuadre.pagos, opciones)
+  const alPedido = dinero.reparto ? dinero.reparto.alPedido : dinero.cobrarAhora
+  return { vendido, fiado: Math.max(0, Math.round((vendido - dinero.yaPagado - alPedido) * 100) / 100) }
+}
+
+/** #437: efectivo que debió entregar. `baseDinero` llega de la API como texto: sumarlo sin convertir lo concatenaba. */
+export function debeEntregarEnEfectivo(efectivo: number, gastos: number, baseDinero: unknown): number {
+  return efectivo - gastos + (Number(baseDinero) || 0)
 }
 
 /**
