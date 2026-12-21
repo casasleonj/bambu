@@ -7,7 +7,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.f
 
 const fetchMock = vi.fn()
 const HOY = '2026-12-08'
-type Equipos = { equipos: unknown[]; candidatos: { id: string; nombre: string; rol: string }[]; ultimosMontos: Record<string, { montoPorPaca: number; extraPorPaca: number; fuente?: string }>; tarifa: { comPacaAgua: number; comPacaHielo: number } | null }
+type Equipos = { equipos: unknown[]; candidatos: { id: string; nombre: string; rol: string }[]; ultimosMontos: Record<string, { montoPorPaca: number; extraPorPaca: number; fuente?: string }>; sugerenciasReparto?: Record<string, { montoPorPaca: number; extraPorPaca: number; fuente?: string }>; tarifa: { comPacaAgua: number; comPacaHielo: number } | null }
 let equiposResp: Equipos
 let equiposFalla = false
 
@@ -90,12 +90,52 @@ describe('«El sellador reparte» con monto por paca', () => {
   })
 
   it('la primera vez sale la tarifa de Trabajadores y lo dice', async () => {
-    equiposResp = { ...equiposResp, ultimosMontos: { a1: { montoPorPaca: 110, extraPorPaca: 0, fuente: 'TARIFA' } } }
+    equiposResp = { ...equiposResp, sugerenciasReparto: { a1: { montoPorPaca: 110, extraPorPaca: 0, fuente: 'TARIFA' } } }
     montar()
     await elegirSellador()
     fireEvent.click(screen.getByTestId('acomp-abrir'))
     fireEvent.change(screen.getByTestId('acomp-trabajador-0'), { target: { value: 'a1' } })
     expect(screen.getByTestId('acomp-monto-0')).toHaveValue(110)
     expect(screen.getByTestId('acomp-montos-0')).toHaveTextContent('su tarifa de Trabajadores')
+  })
+
+  it('QA #1275: en «la oficina paga» no se usa la sugerencia del reparto; al cambiar de forma el monto queda por escribir', async () => {
+    equiposResp = { ...equiposResp, sugerenciasReparto: { a1: { montoPorPaca: 90, extraPorPaca: 0, fuente: 'TURNO' } } }
+    montar()
+    await elegirSellador()
+    llenarConteo()
+    fireEvent.click(screen.getByTestId('acomp-abrir'))
+    fireEvent.change(screen.getByTestId('acomp-trabajador-0'), { target: { value: 'a1' } })
+    expect(screen.getByTestId('acomp-monto-0')).toHaveValue(90)
+    fireEvent.click(screen.getByTestId('acomp-forma-OFICINA'))
+    expect(screen.getByTestId('acomp-monto-0')).toHaveValue(null)
+    expect(screen.getByTestId('acomp-error-0')).toHaveTextContent('Escribe cuánto le pagas por paca.')
+    expect(screen.getByTestId('guardar-produccion')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('acomp-forma-SELLADOR'))
+    expect(screen.getByTestId('acomp-monto-0')).toHaveValue(90)
+  })
+
+  it('QA #1275: un equipo habitual en «la oficina paga» sale con lo de la oficina, no con el reparto', async () => {
+    equiposResp = { ...equiposResp, equipos: [{ selladorId: 's1', formaPago: 'OFICINA', miembros: [{ trabajadorId: 'l1', empaco: false, entubo: true, activo: true }] }],
+      ultimosMontos: {}, sugerenciasReparto: { l1: { montoPorPaca: 60, extraPorPaca: 0, fuente: 'TURNO' } } }
+    montar()
+    await screen.findByRole('option', { name: 'Pedro Ruiz' })
+    fireEvent.change(screen.getByLabelText(/Sellador/), { target: { value: 's1' } })
+    await waitFor(() => expect(screen.getByTestId('acomp-resumen')).toHaveTextContent('🟣 Oficina paga'))
+    fireEvent.click(screen.getByTestId('acomp-abrir'))
+    expect(screen.getByTestId('acomp-monto-0')).toHaveValue(null)
+  })
+
+  it('QA #1275: en el reparto los ayudantes salen en el orden en que se agregaron', async () => {
+    montar()
+    await elegirSellador()
+    llenarConteo()
+    fireEvent.click(screen.getByTestId('acomp-abrir'))
+    fireEvent.change(screen.getByTestId('acomp-trabajador-0'), { target: { value: 'a1' } })
+    fireEvent.click(screen.getByTestId('acomp-agregar'))
+    fireEvent.change(screen.getByTestId('acomp-trabajador-1'), { target: { value: 'l1' } })
+    fireEvent.change(screen.getByTestId('acomp-monto-1'), { target: { value: '50' } })
+    const texto = screen.getByTestId('acomp-reparto').textContent ?? ''
+    expect(texto.indexOf('Ana Gil')).toBeLessThan(texto.indexOf('Luis Mora'))
   })
 })

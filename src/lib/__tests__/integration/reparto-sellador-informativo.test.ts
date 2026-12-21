@@ -72,13 +72,16 @@ describe('Refs #630 — reparto informativo del sellador', () => {
     expect(await testPrisma.produccion.count({ where: { trabajadorId: s.id } })).toBe(0)
   })
 
-  it('sugiere lo del último turno y, la primera vez, la tarifa de Trabajadores de empacadores y entubadores', async () => {
+  it('sugiere para el reparto lo del último turno y, la primera vez, la tarifa de Trabajadores; la oficina no usa esa sugerencia', async () => {
     const s = await persona('SELLADOR', 'Carlos')
     const ana = await persona('EMPACADOR', 'Ana')
     const nuevo = await testPrisma.trabajador.create({ data: { nombre: `Pablo ${randomUUID().slice(0, 6)}`, rol: 'EMPACADOR', tipoPago: 'COMISION', comPacaAgua: 110, comPacaHielo: 90, comBotellon: 0 } })
     expect((await producir(s.id, 'NOCHE', { formaPago: 'SELLADOR', participantes: [{ trabajadorId: ana.id, empaco: true, entubo: false, montoPorPaca: 80, extraPorPaca: 0 }] })).status).toBe(201)
     const j = await (await leerEquipos(new NextRequest(`http://localhost/api/produccion/equipos?selladorId=${s.id}&fecha=${HOY}`))).json()
-    expect(j.ultimosMontos[ana.id]).toMatchObject({ montoPorPaca: 80, fuente: 'TURNO' })
-    expect(j.ultimosMontos[nuevo.id]).toMatchObject({ montoPorPaca: 110, montoPorPacaHielo: 90, fuente: 'TARIFA' })
+    expect(j.sugerenciasReparto[ana.id]).toMatchObject({ montoPorPaca: 80, fuente: 'TURNO' })
+    expect(j.sugerenciasReparto[nuevo.id]).toMatchObject({ montoPorPaca: 110, montoPorPacaHielo: 90, fuente: 'TARIFA' })
+    // QA #1275: lo que sugiere «la oficina paga» sigue saliendo solo de turnos en que pagó la oficina, como en main.
+    expect(j.ultimosMontos[ana.id]).toBeUndefined()
+    expect(j.ultimosMontos[nuevo.id]).toBeUndefined()
   })
 })

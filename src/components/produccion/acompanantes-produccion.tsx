@@ -34,7 +34,10 @@ interface UltimoMonto { montoPorPaca: number; extraPorPaca: number; fuente?: 'TU
 interface RespuestaEquipos {
   equipos: { selladorId: string; formaPago: string; miembros: { trabajadorId: string; empaco: boolean; entubo: boolean; activo: boolean }[] }[]
   candidatos: Candidato[]
+  /** Para «la oficina paga»: solo de turnos en que pagó la oficina. */
   ultimosMontos?: Record<string, UltimoMonto>
+  /** Para «el sellador reparte»: último turno con monto o, la primera vez, la tarifa de Trabajadores. */
+  sugerenciasReparto?: Record<string, UltimoMonto>
   tarifa?: { comPacaAgua: number; comPacaHielo: number } | null
 }
 
@@ -47,6 +50,9 @@ const dosTareas = (f: FilaAcompanante) => f.empaco && f.entubo
 const porPaca = (f: FilaAcompanante) => f.monto + (dosTareas(f) ? f.extra : 0)
 /** En «el sellador reparte» una fila sin monto no entra al reparto (lo decide el sellador). */
 const conMonto = (f: FilaAcompanante) => porPaca(f) > 0
+/** Lo que sale escrito según la forma de pago: la oficina nunca hereda el reparto informativo (QA #1275). */
+const sugerenciaPara = (datos: RespuestaEquipos | null | undefined, forma: FormaPagoTurno, trabajadorId: string) =>
+  (forma === 'OFICINA' ? datos?.ultimosMontos : datos?.sugerenciasReparto)?.[trabajadorId]
 
 /** Errores por fila (índice → texto). Vacío = se puede guardar. */
 export function erroresEquipo(equipo: EquipoTurno, selladorId: string): Record<number, string> {
@@ -116,11 +122,12 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
     if (!cargarEquipoDelSellador) return
     const eq = json.equipos.find((x) => x.selladorId === selladorId)
     const activos = new Set(json.candidatos.map((c) => c.id))
-    const filas = (eq?.miembros ?? []).filter((m) => activos.has(m.trabajadorId) && m.trabajadorId !== selladorId).map((m) => ({
-      clave: nuevaClave(), trabajadorId: m.trabajadorId, empaco: m.empaco, entubo: m.entubo,
-      monto: json.ultimosMontos?.[m.trabajadorId]?.montoPorPaca ?? 0, extra: json.ultimosMontos?.[m.trabajadorId]?.extraPorPaca ?? 0,
-    }))
-    onChange({ formaPago: filas.length > 0 && eq?.formaPago === 'OFICINA' ? 'OFICINA' : 'SELLADOR', filas })
+    const forma: FormaPagoTurno = eq?.formaPago === 'OFICINA' ? 'OFICINA' : 'SELLADOR'
+    const filas = (eq?.miembros ?? []).filter((m) => activos.has(m.trabajadorId) && m.trabajadorId !== selladorId).map((m) => {
+      const sug = sugerenciaPara(json, forma, m.trabajadorId)
+      return { clave: nuevaClave(), trabajadorId: m.trabajadorId, empaco: m.empaco, entubo: m.entubo, monto: sug?.montoPorPaca ?? 0, extra: sug?.extraPorPaca ?? 0 }
+    })
+    onChange({ formaPago: filas.length > 0 ? forma : 'SELLADOR', filas })
   })
 
   useEffect(() => {
@@ -166,8 +173,17 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
   }
   const elegir = (i: number, trabajadorId: string) => {
     const c = datos?.candidatos.find((x) => x.id === trabajadorId)
-    const sug = datos?.ultimosMontos?.[trabajadorId]
+    const sug = sugerenciaPara(datos, equipo.formaPago, trabajadorId)
     editarFila(i, { trabajadorId, empaco: c?.rol === 'EMPACADOR', entubo: c?.rol === 'ENTUBADOR', monto: sug?.montoPorPaca ?? 0, extra: sug?.extraPorPaca ?? 0 })
+  }
+  // Al cambiar de forma, cada monto se vuelve a escribir con la sugerencia de esa forma: en «la oficina paga» queda vacío
+  // salvo lo que la oficina ya pagó antes, para que nadie guarde sin querer un pago que salió del reparto (QA #1275).
+  const cambiarForma = (v: FormaPagoTurno) => {
+    if (v === equipo.formaPago) return
+    onChange({ formaPago: v, filas: equipo.filas.map((f) => {
+      const sug = f.trabajadorId ? sugerenciaPara(datos, v, f.trabajadorId) : undefined
+      return { ...f, monto: sug?.montoPorPaca ?? 0, extra: sug?.extraPorPaca ?? 0 }
+    }) })
   }
   const pesos = (v: string) => Math.max(0, Math.min(100_000, Math.trunc(Number(v) || 0)))
 
@@ -191,17 +207,20 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
           </div>
           <p className="mt-2 text-xs font-bold text-blue-900">🔵 La oficina le paga todo a {selladorNombre}. Esto es lo que él le da a cada uno:</p>
           <ul className="mt-1 space-y-1 text-sm">
-            {r.partes.map((p, i) => (
-              <li key={p.fila.clave} className="flex items-baseline justify-between gap-2">
-                <span className="min-w-0"><span aria-hidden className={cn('mr-1.5 inline-block h-2 w-2 rounded-full', COLORES[i % COLORES.length])} />{nombreDe(p.fila.trabajadorId)} <span className="text-[11px] text-slate-500">({porPaca(p.fila)} × {unidades})</span></span>
-                <b className="shrink-0">{formatCurrency(p.valor)}</b>
-              </li>
-            ))}
-            {r.sinMonto.map((f) => (
-              <li key={f.clave} className="flex items-baseline justify-between gap-2">
-                <span className="min-w-0">{nombreDe(f.trabajadorId)}</span><span className="shrink-0 text-xs text-slate-500">lo decide {selladorNombre}</span>
-              </li>
-            ))}
+            {/* En el orden en que se agregaron (QA #1275): con monto su parte, sin monto «lo decide». */}
+            {filasValidas.filter((f) => f.empaco || f.entubo).map((f) => {
+              const i = r.partes.findIndex((p) => p.fila.clave === f.clave)
+              return i >= 0 ? (
+                <li key={f.clave} className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0"><span aria-hidden className={cn('mr-1.5 inline-block h-2 w-2 rounded-full', COLORES[i % COLORES.length])} />{nombreDe(f.trabajadorId)} <span className="text-[11px] text-slate-500">({porPaca(f)} × {unidades})</span></span>
+                  <b className="shrink-0">{formatCurrency(r.partes[i].valor)}</b>
+                </li>
+              ) : (
+                <li key={f.clave} className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0">{nombreDe(f.trabajadorId)}</span><span className="shrink-0 text-xs text-slate-500">lo decide {selladorNombre}</span>
+                </li>
+              )
+            })}
             <li className="flex items-baseline justify-between gap-2">
               <span className="min-w-0"><span aria-hidden className="mr-1.5 inline-block h-2 w-2 rounded-full bg-blue-400" />{selladorNombre} · sellador, lo que queda{r.sinMonto.length ? ' (menos lo que les dé a los que no tienen monto)' : ''}</span>
               <b className="shrink-0" data-testid="acomp-resto">{formatCurrency(Math.max(0, r.resto ?? 0))}</b>
@@ -298,7 +317,7 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
               <div role="radiogroup" aria-labelledby="acomp-forma" className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {([['SELLADOR', '🔵 El sellador reparte', `Todo a ${selladorNombre}; él les paga`], ['OFICINA', '🟣 La oficina paga a cada uno', `Cada uno cobra lo que diga ${selladorNombre}`]] as const).map(([v, t, d]) => (
                   <button key={v} type="button" role="radio" aria-checked={equipo.formaPago === v} disabled={disabled} data-testid={`acomp-forma-${v}`}
-                    onClick={() => onChange({ ...equipo, formaPago: v })}
+                    onClick={() => cambiarForma(v)}
                     className={cn('min-h-[52px] rounded-xl border px-3 py-2 text-left text-xs',
                       equipo.formaPago === v ? (v === 'OFICINA' ? 'border-violet-600 bg-violet-600 text-white' : 'border-blue-700 bg-blue-700 text-white') : 'border-slate-200 bg-white text-slate-700')}>
                     <b className="block text-sm">{t}</b><span className={equipo.formaPago === v ? 'text-white/90' : 'text-slate-500'}>{d}</span>
@@ -359,7 +378,7 @@ export function AcompanantesProduccion({ selladorId, selladorNombre, fecha, paca
                       )}
                       <p className="mt-1 text-[11px] text-slate-500">
                         {oficina ? 'Lo decide el sellador en cada turno; se puede borrar y escribir otro.' : `Lo decide ${selladorNombre} en cada turno; si lo dejas vacío, lo decide él sin anotarlo.`}{' '}
-                        {datos?.ultimosMontos?.[f.trabajadorId]?.fuente === 'TARIFA' ? 'Si no hay turno anterior sale su tarifa de Trabajadores.' : 'Sale escrito lo del último turno.'}
+                        {sugerenciaPara(datos, equipo.formaPago, f.trabajadorId)?.fuente === 'TARIFA' ? 'Si no hay turno anterior sale su tarifa de Trabajadores.' : 'Sale escrito lo del último turno.'}
                       </p>
                     </div>
                   )}
