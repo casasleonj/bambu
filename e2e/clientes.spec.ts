@@ -455,18 +455,18 @@ test.describe('Quick Create API', () => {
     expect(body.cliente.nombre).toBe('Quick Client')
   })
 
-  test('POST quick retorna existente para telefono duplicado', async ({ page }) => {
+  test('#759 quick rechaza otra alta con el mismo teléfono y conserva la ficha', async ({ page }) => {
     await loginAs(page, 'admin')
     const phone = `3${String(Date.now()).slice(-9)}`
     const c1 = await createCliente(page, { telefono: phone })
-
     const res = await apiPost(page, '/api/clientes/quick', {
-      nombre: 'Different Name',
-      telefono: phone,
-      direccion: 'Different Address'})
+      nombre: 'Otro nombre', telefono: phone, direccion: 'Otra dirección',
+    })
+    expect(res.status()).toBe(409)
     const body = await res.json()
-    expect(body.cliente.id).toBe(c1.cliente.id)
-    expect(body.cliente.nombre).toBe(c1.cliente.nombre)
+    expect(body.error.code).toBe('CLIENTE_TELEFONO_DUPLICADO')
+    const original = await apiGet(page, `/api/clientes/${c1.cliente.id}`)
+    expect((await original.json()).cliente.nombre).toBe(c1.cliente.nombre)
   })
 
   test('POST quick valida campos minimos', async ({ page }) => {

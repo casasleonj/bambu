@@ -232,6 +232,7 @@ enum ImportDecision {
 // ====================
 
 model User {
+  unificacionesClientes ClienteUnificacion[] @relation("ClienteUnificacionAutor")
   correccionesGastos CorreccionGasto[] @relation("CorreccionGastoAutor")
   fiadoReasignacionesActor FiadoReasignacion[] @relation("FiadoReasignacionActor")
   fiadoReasignacionesAutor FiadoReasignacion[] @relation("FiadoReasignacionAutor")
@@ -416,7 +417,34 @@ model Ruta {
 // CLIENTE
 // ====================
 
+// #759: reserva única de teléfonos, incluso durante la conciliación del legado.
+// La mantiene el trigger; no es una segunda ficha de cliente ni un lector público.
+model ClienteTelefonoReserva {
+  telefono String @id
+  clienteId String?
+  version BigInt @default(0)
+}
+
+// IDs retirados y claves offline conservan una referencia explícita y privada.
+model ClienteUnificacion {
+  origenId String @id
+  destinoId String
+  destino Cliente @relation("ClienteUnificacionDestino", fields: [destinoId], references: [id], onDelete: Restrict)
+  offlineIdOrigen String? @unique
+  operacionId String
+  perfilOrigen Json
+  relaciones Json
+  motivo String @db.VarChar(450)
+  autorId String
+  autor User @relation("ClienteUnificacionAutor", fields: [autorId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz()
+
+  @@index([destinoId])
+  @@index([operacionId])
+}
+
 model Cliente {
+  unificacionesRecibidas ClienteUnificacion[] @relation("ClienteUnificacionDestino")
   id          String  @id @default(cuid())
   createdById String?
   createdBy   User?   @relation("ClienteCreador", fields: [createdById], references: [id])

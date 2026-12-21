@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -71,6 +72,8 @@ export async function PATCH(
 
     return apiSuccess({ contacto })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error instanceof ZodError) {
       return apiError('Datos inválidos', 400, { formErrors: [formatZodError(error)] })
     }
@@ -138,6 +141,8 @@ export async function DELETE(
 
     return apiSuccess({ ok: true })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error && typeof error === 'object' && 'code' in error) {
       const code = (error as { code: string }).code
       if (code === 'P2025') {
