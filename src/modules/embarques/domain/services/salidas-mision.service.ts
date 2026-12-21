@@ -91,6 +91,16 @@ export class SalidasMisionService {
     return entregadas
   }
 
+  /**
+   * #437: en el camino anterior `pedidosRaw` se lee ANTES de procesar los pedidos, así que su acumulado no
+   * incluye lo que entrega ESTE cierre. La conciliación suma ese delta (el modo vivo ya lo hace en `calcular`).
+   */
+  sumarEntregasDelCierre(base: Record<ProductCode, number>, entregasDelCierre: EntregaDelCierre[]): Record<ProductCode, number> {
+    const total = { ...base }
+    for (const d of entregasDelCierre) if (d.producto in total) total[d.producto as ProductCode] += d.cantidad
+    return total
+  }
+
   async bloquearPedidos(client: TxOrPrisma, embarqueId: string): Promise<void> {
     const ids = await client.pedido.findMany({ where: { embarqueId }, select: { id: true }, orderBy: { id: 'asc' } })
     for (const { id } of ids) await acquireAdvisoryLockTx(client, 'PEDIDO', id)

@@ -216,7 +216,7 @@ export class CerrarEmbarqueUseCase {
       // 5. Reconcile products
       const { totalDiscrepancia, discrepanciasPorProducto } = await this.conciliarProductos(
         client, input.id, embarque,
-        vivo?.entregadas ?? entregadasLegadas!,
+        vivo?.entregadas ?? this.salidasMision.sumarEntregasDelCierre(entregadasLegadas!, entregasDelCierre),
         productosRetorno,
       )
 
