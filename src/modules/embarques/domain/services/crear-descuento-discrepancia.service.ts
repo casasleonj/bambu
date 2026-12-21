@@ -15,6 +15,7 @@
  */
 
 import { resolverPrecio } from '@/lib/pricing'
+import { PRODUCT_LABELS } from '@/shared/domain/value-objects'
 import type { PrismaClient } from '@prisma/client'
 import type { ProductCode } from '../../domain/value-objects/Carga'
 import { validarContextoResponsibilityCase } from './responsibility.service'
@@ -29,33 +30,39 @@ export class CrearDescuentoDiscrepanciaService {
    * Detecta una discrepancia de inventario y crea un ResponsibilityCase
    * pendiente de resolución. Retorna { id, monto } del caso creado (id = caseId),
    * o undefined si no había discrepancias.
+   *
+   * #444 (decisión del dueño, 21 dic): un SOBRANTE (sale más de lo cargado) no frena
+   * el cierre pero siempre deja el caso ABIERTO, aunque venga justificado, y guarda la
+   * justificación en el caso. Un faltante justificado sigue sin caso, como antes.
    */
   async execute(
     client: TxOrPrisma,
     trabajadorId: string,
     embarqueId: string,
     discrepancias: Array<{ producto: string; discrepancia: number }>,
+    justificacion?: string,
   ): Promise<{ id: string; monto: number } | undefined> {
+    const justificada = !!justificacion?.trim()
+    const sobrantes = discrepancias.filter((d) => d.discrepancia < 0)
+    if (justificada && sobrantes.length === 0) return undefined
+    // Justificado: el caso es solo por el sobrante; el faltante quedó explicado.
+    const faltantes = justificada ? [] : discrepancias.filter((d) => d.discrepancia > 0)
     const tx = client as unknown as {
       responsibilityCase: { create: (args: { data: Record<string, unknown> }) => Promise<{ id: string; montoEstimado: unknown }> }
     }
 
     const precioMap: Record<string, number> = {}
-    for (const disc of discrepancias) {
-      if (disc.discrepancia > 0) {
-        const precioResult = await resolverPrecio(disc.producto as ProductCode, 1, 'DOMICILIO', null, null, client as unknown as PrismaClient)
-        precioMap[disc.producto] = precioResult.precio
-      }
+    for (const disc of faltantes) {
+      const precioResult = await resolverPrecio(disc.producto as ProductCode, 1, 'DOMICILIO', null, null, client as unknown as PrismaClient)
+      precioMap[disc.producto] = precioResult.precio
     }
 
     let montoTotal = 0
     const motivos: string[] = []
-    for (const disc of discrepancias) {
-      if (disc.discrepancia > 0) {
-        const precio = precioMap[disc.producto] ?? precioMap['PACA_AGUA'] ?? 0
-        montoTotal += disc.discrepancia * precio
-        motivos.push(`${disc.discrepancia} ${disc.producto}`)
-      }
+    for (const disc of faltantes) {
+      const precio = precioMap[disc.producto] ?? precioMap['PACA_AGUA'] ?? 0
+      montoTotal += disc.discrepancia * precio
+      motivos.push(`${disc.discrepancia} ${disc.producto}`)
     }
 
     // Contrato §13: exige al menos una referencia de contexto (embarqueId
@@ -71,7 +78,11 @@ export class CrearDescuentoDiscrepanciaService {
         embarqueId,
         trabajadorId,
         tipo: 'DISCREPANCIA_INVENTARIO',
-        descripcion: `Discrepancia conciliacion: ${motivos.join(', ')}`,
+        descripcion: [
+          ...(faltantes.length ? [`Discrepancia conciliacion: ${motivos.join(', ')}`] : []),
+          ...sobrantes.map((d) => `Sobrante sin explicar: ${-d.discrepancia} ${PRODUCT_LABELS[d.producto as ProductCode] ?? d.producto}`),
+          ...(justificada ? [`Justificación: «${justificacion!.trim()}»`] : []),
+        ].join('. '),
         montoEstimado: montoTotal,
       },
     })
