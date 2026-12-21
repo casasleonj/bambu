@@ -2,7 +2,8 @@ import { prisma } from '@/lib/prisma'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { requirePagePermission } from '@/lib/auth-guard'
 import { EstadoEntrega } from '@prisma/client'
-import { startOfDayBogota, endOfDayBogota, getTodayString, parseDateParam } from '@/lib/dates'
+import { getTodayString, parseDateParam } from '@/lib/dates'
+import { rangoDiasBogota } from '@/lib/date-helpers'
 import Link from 'next/link'
 
 function formatCOP(value: number): string {
@@ -42,10 +43,8 @@ export default async function ReporteVentasPage({
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1
   const pageSize = 20
 
-  const dateFilter = {
-    gte: startOfDayBogota(start),
-    lte: endOfDayBogota(end),
-  }
+  // #746: [inicio de start, inicio del día siguiente a end) en Bogotá; el fin 23:59:59.999 perdía el último instante.
+  const dateFilter = rangoDiasBogota(start, end)
 
   const where = {
     fecha: dateFilter,
