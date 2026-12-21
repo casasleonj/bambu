@@ -9,6 +9,7 @@ import { formatZodError } from '@/lib/utils'
 import { FechaPagoError, fechaDePagoNomina } from '@/lib/fecha-pago-efectiva'
 import { bloquearDeudasTrabajador } from '@/lib/descuento-deuda-db'
 import { calcularEntregaRedondeo, entregadoNominaCentavos, saldoRedondeoTrabajadorCentavos } from '@/lib/redondeo-pago'
+import { ObservacionOpcionalSchema } from '@/lib/observacion-pago'
 
 // #641: con qué se paga la nómina. Solo EFECTIVO dentro de la caja genera el egreso que resta del cierre.
 const PagarNominaSchema = z.object({
@@ -18,6 +19,9 @@ const PagarNominaSchema = z.object({
   // indicarlo, o con hoy, es el pago normal. No cambia el periodo que cubre la nómina; solo cuándo salió el dinero.
   fechaPago: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha del pago debe ser AAAA-MM-DD').optional(),
   motivoFecha: z.string().max(500).optional(),
+  // #1264: observación interna opcional del pago de la nómina. Texto plano <=500; `trim`, vacío/espacios = sin nota.
+  // Opcional: un cliente anterior que no la manda obtiene `null` sin romper el pago.
+  observacion: ObservacionOpcionalSchema,
   // #1029 HU-06 parte 2: saldo de redondeo que mostró la pantalla (positivo: a favor del trabajador) y lo que dijo que se
   // entrega. Si el servidor calcula otra cosa, 409 sin pagar. Sin estos campos (cliente anterior) se paga exacto, como antes.
   saldoEsperado: z.coerce.number().min(-1_000).max(1_000).optional(),
@@ -51,7 +55,7 @@ export async function PUT(
     if (body.action === 'PAGAR') {
       const parsedPago = PagarNominaSchema.safeParse(body)
       if (!parsedPago.success) return apiError(formatZodError(parsedPago.error), 400)
-      const { metodo, fueraDeCaja, saldoEsperado, entregadoEsperado } = parsedPago.data
+      const { metodo, fueraDeCaja, saldoEsperado, entregadoEsperado, observacion } = parsedPago.data
       const afectaCaja = metodo === 'EFECTIVO' && !fueraDeCaja
       const { fechaDelPago, nota } = fechaDePagoNomina(parsedPago.data) // #673: lanza FechaPagoError
       const result = await prisma.$transaction(async (tx) => {
@@ -68,7 +72,9 @@ export async function PUT(
         // ve count=0 porque la fila ya no tiene estado PENDIENTE.
         const updateResult = await tx.nomina.updateMany({
           where: { id, estado: 'PENDIENTE' },
-          data: { estado: 'PAGADA', fechaPago: fechaDelPago, metodoPago: metodo, pagoFueraDeCaja: fueraDeCaja },
+          // #1264: la observación se escribe en el mismo check-and-set atómico que pasa la nómina a PAGADA:
+          // un segundo intento (PAGADA) no la sobrescribe y la nota queda write-once.
+          data: { estado: 'PAGADA', fechaPago: fechaDelPago, metodoPago: metodo, pagoFueraDeCaja: fueraDeCaja, observacion: observacion ?? null },
         })
 
         if (updateResult.count === 0) {
@@ -124,6 +130,9 @@ export async function PUT(
               trabajadorId: updated.trabajadorId,
               fecha: fechaDelPago,
               ...(nota ? { notas: nota } : {}),
+              // #1264: referencia explícita y nullable al pago de nómina que origina este egreso de caja.
+              // Solo se asigna aquí, al crear el gasto en efectivo dentro de caja; nunca se rellena en históricos.
+              nominaId: id,
             },
           })
         }
@@ -140,6 +149,7 @@ export async function PUT(
         accion: 'UPDATE',
         datos: { total: result.nomina.total, trabajador: result.nomina.trabajador.nombre, action: 'PAGAR', metodo, fueraDeCaja,
           ajusteRedondeo: Number(result.nomina.ajusteRedondeo), entregado,
+          observacionPresente: result.nomina.observacion !== null,
           ...(result.saldoAnteriorCentavos === null ? {} : { saldoRedondeoAnterior: result.saldoAnteriorCentavos / 100, saldoRedondeoQueda: saldoRedondeo }) },
         usuarioId: userId,
       }).catch(() => {})

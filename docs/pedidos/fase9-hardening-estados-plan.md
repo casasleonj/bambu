@@ -1,5 +1,7 @@
 # Fase 9 — Hardening de estados del Pedido Hub
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 > **For agentic workers:** slices F9-i → F9-ii → F9-iii → F9-iv. TDD, commits frecuentes. Detrás de `NEXT_PUBLIC_PEDIDOS_V2` (OFF). **Base:** `feat/pedidos-fase8-recurrentes`. Rebasar sobre `main` cuando la cadena Fase 7/8 mergee.
 
 **Goal:** que el Hub represente **el estado real** en cada momento — carga, vacío, error, offline, "actualizando", conflicto — sin mentir. Nunca `ErrorState` si había datos; nunca "confirmado" sin confirmación server-side (G9); `online + stale` se ve como "actualizando", no como error.

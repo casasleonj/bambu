@@ -328,20 +328,22 @@ export interface ComisionesDelCierre {
  * Las comisiones que el cierre de caja resta para un día. Las calcula el SERVIDOR
  * (el cliente ya no teclea la cifra): `desde`/`hasta` son los límites del día de caja.
  */
+export async function comisionesRepartoParaPago(tx: TxPagoComision, fecha: string): Promise<ComisionDiaConEstado[]> {
+  const repartidores = await comisionDiaConEstado(tx, fecha)
+  const redondeo = await leerRedondeoDelDia(tx, repartidores.map((r) => r.trabajadorId), startOfDayBogota(fecha), 'REPARTO')
+  return repartidores.map((fila) => ({ ...fila, redondeo: redondeo.get(fila.trabajadorId) }))
+}
+
 export async function comisionesDelCierre(tx: TxPagoComision, fecha: string, desde: Date, hasta: Date): Promise<ComisionesDelCierre> {
   const [repartidores, sellador, selladores, caja] = await Promise.all([
-    comisionDiaConEstado(tx, fecha),
+    comisionesRepartoParaPago(tx, fecha),
     comisionSelladorDia(tx, desde, hasta),
     comisionSelladoresDia(tx, fecha, desde, hasta),
     leerPagosComisionCaja(tx, desde, hasta),
   ])
   // #1029 HU-06: etiquetas de saldo de redondeo de cada fila (solo lectura; el pago recalcula todo en su transacción).
   const dia = startOfDayBogota(fecha)
-  const [redReparto, redProduccion] = await Promise.all([
-    leerRedondeoDelDia(tx, repartidores.map((r) => r.trabajadorId), dia, 'REPARTO'),
-    leerRedondeoDelDia(tx, selladores.map((r) => r.trabajadorId), dia, 'PRODUCCION'),
-  ])
-  for (const r of repartidores) r.redondeo = redReparto.get(r.trabajadorId)
+  const redProduccion = await leerRedondeoDelDia(tx, selladores.map((r) => r.trabajadorId), dia, 'PRODUCCION')
   for (const r of selladores) r.redondeo = redProduccion.get(r.trabajadorId)
   // #645: lo único que resta de la caja es lo PAGADO en efectivo (repartidores y selladores); la comisión generada
   // pero no pagada se paga con «Pagar» o por la nómina, nunca se resta sola (antes se contaba dos veces).

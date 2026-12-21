@@ -18,6 +18,8 @@ export interface Nomina {
   estado: string
   /** #1029 HU-06 parte 2: en nóminas pagadas con redondeo, lo entregado y el saldo de redondeo antes y después. */
   redondeo?: { entregado: number; antes: number; despues: number } | null
+  /** #1264: observación interna del pago (solo ADMIN/CONTADOR; vacía o null = sin nota). */
+  observacion?: string | null
   trabajador: {
     nombre: string
     rol: string

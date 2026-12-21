@@ -331,10 +331,12 @@ export class CrearPedidoUseCase {
       // antes de calcular lo que falta pagar. Si saldoFavor cubre
       // parcialmente el pedido, se acredita esa parte.
       const saldoFavorDisponible = esConsumidorFinal ? 0 : await this.clienteRepo.getSaldoFavor(clienteId, tx)
-      const montoCredito = Math.min(saldoFavorDisponible, total)
-      if (montoCredito > 0) {
-        await this.clienteRepo.aplicarSaldoFavor(clienteId, montoCredito, tx)
-      }
+      const creditoSolicitado = Math.min(saldoFavorDisponible, total)
+      // El saldo puede cambiar por una devolución entre lectura y débito.
+      // Solo el débito efectivo cuenta como crédito de este pedido.
+      const montoCredito = creditoSolicitado > 0
+        ? await this.clienteRepo.aplicarSaldoFavor(clienteId, creditoSolicitado, tx)
+        : 0
       const totalDespuesCredito = total - montoCredito
 
       // FIX Fase 2 §3.4: el normalizarPagos ahora devuelve { pagosAplicados, excedente }

@@ -965,6 +965,8 @@ model PagoComisionRepartidor {
   /// #834: correcciones administrativas del día real (solo añaden filas; `createdAt` y `fecha` nunca cambian).
   correcciones  PagoComisionFechaCorreccion[]
   evidencia     PagoComisionEvidencia?
+  /// #1264: observación interna opcional del pago (texto plano, <=500). Se escribe una sola vez al pagar; no se edita.
+  observacion   String?                         @db.Text
 
   @@index([trabajadorId, fecha])
   @@index([fechaPagoReal])
@@ -1050,12 +1052,16 @@ model Nomina {
   ajusteRedondeo   Decimal   @default(0) @db.Decimal(10, 2)
   // #1029 HU-06: instante en que se registró el pago (ordena los ajustes junto con los pagos de comisión). NULL en las anteriores.
   pagoRegistradoAt DateTime? @db.Timestamptz()
+  /// #1264: observación interna opcional del pago de la nómina (una por pago, también si mezcla salario y comisiones).
+  observacion      String?   @db.Text
 
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
 
   descuentosAplicados DescuentoRepartidor[] @relation("NominaDescuentos")
   deduccionesDeudas   DeduccionDeuda[]
+  /// #1264: gasto que pagó esta nómina en efectivo dentro de la caja (NULL si otro medio, fuera de caja o histórico).
+  gasto               Gasto?
 
   @@index([createdById])
   @@index([trabajadorId])
@@ -2546,6 +2552,11 @@ model Gasto {
   trabajadorId String?
   trabajador   Trabajador? @relation(fields: [trabajadorId], references: [id], onDelete: SetNull)
 
+  // #1264: referencia explícita y nullable al pago de nómina que originó este egreso (solo efectivo dentro de caja).
+  // No confundir con `altaId` (idempotencia de altas manuales de gastos). NULL en históricos, reversiones y gastos comunes.
+  nominaId String? @unique
+  nomina   Nomina? @relation(fields: [nominaId], references: [id], onDelete: Restrict)
+
   // #755: medio declarado del gasto; NULL conserva los registros sin declaración.
   metodoPago MetodoPago?
   // Identidad y huella del comando original, no se modifican al corregir el gasto.
@@ -2829,6 +2840,8 @@ model CierreDia {
   cerradoPor String?
   horaCierre DateTime? @db.Timestamptz()
   reporte    Json?
+  /// #1264: observación general opcional del cierre (texto plano, <=500). Fuera del JSON `reporte`; nunca se copia a pagos.
+  observacion String? @db.Text
 
   createdAt DateTime @default(now()) @db.Timestamptz()
 }

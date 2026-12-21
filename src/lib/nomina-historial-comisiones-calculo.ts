@@ -12,6 +12,8 @@ export interface PagoHistorialComision {
   metodo: string
   registradoPor: string | null
   correccion: { anterior: string | null; nueva: string; motivo: string; por: string; at: string } | null
+  /** #1264: solo presente en el detalle del pago (no en la lista paginada). */
+  observacion?: string | null
 }
 
 export const claveJornadaComision = (p: Pick<PagoHistorialComision, 'trabajadorId' | 'fechaTrabajo' | 'concepto'>) =>

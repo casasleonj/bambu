@@ -26,6 +26,8 @@ export async function GET(request: Request) {
     }
     const cierre = await prisma.cierreDia.findFirst({
       orderBy: { fecha: 'desc' },
+      // #1264: la observación general del cierre no se expone por esta ruta (solo fecha; consumidores leen `fecha`).
+      select: { fecha: true },
     })
     return apiSuccess({ cierre })
   } catch (error) {
