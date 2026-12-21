@@ -19,7 +19,7 @@ import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -457,11 +457,10 @@ export default function CerrarEmbarqueClient() {
       entregado.BOTELLON += v.cBotellonFab + v.cBotellonDom
       entregado.BOLSA_AGUA += v.cBolsaAgua
       entregado.BOLSA_HIELO += v.cBolsaHielo
-      const totalV = ventasLibreTotal(v)
-      const pagadoV = v.pagos.reduce((s, p) => s + p.monto, 0)
-      totalCobrado += pagadoV
-      totalVendido += totalV
-      if (totalV > pagadoV) totalFiado += totalV - pagadoV
+      const ingresosV = ingresosVentaLibreCierre(v, precios, ventasLibreTotal(v))
+      totalCobrado += v.pagos.reduce((s, p) => s + p.monto, 0)
+      totalVendido += ingresosV.vendido
+      totalFiado += ingresosV.fiado
     }
 
     const devueltas: StockSnapshot = emptyStock()
@@ -522,7 +521,7 @@ export default function CerrarEmbarqueClient() {
       pagosPorMetodo,
       noEntregados, parciales,
     }
-  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta])
+  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta, precios])
 
   // A.3.4: shape del payload compartido entre el envío real y el preview
   // dry-run — evita que ambos diverjan por copy-paste.

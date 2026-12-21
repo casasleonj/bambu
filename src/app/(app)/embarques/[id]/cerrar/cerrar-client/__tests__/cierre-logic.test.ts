@@ -15,6 +15,7 @@ import {
   entregadoAcumulado,
   ingresosPedidoCierre,
   debeEntregarEnEfectivo,
+  ingresosVentaLibreCierre,
 } from '../cierre-logic'
 import type { Pedido, CuadrePedido, VentaLibre } from '../types'
 
@@ -319,5 +320,25 @@ describe('cuadre de la pantalla (#437)', () => {
     expect(debeEntregarEnEfectivo(11200, 0, '0')).toBe(11200)
     expect(debeEntregarEnEfectivo(14000, 3000, '20000')).toBe(31000)
     expect(debeEntregarEnEfectivo(5600, 0, null)).toBe(5600)
+  })
+})
+
+describe('venta libre en el cuadre (#437, QA ronda 2 C3.2b)', () => {
+  const vl = (cPacaAgua: number, pagado: number): VentaLibre => ({
+    clienteId: 'c', clienteNombre: '', cPacaAgua, cPacaHielo: 0, cBotellonFab: 0, cBotellonDom: 0, cBolsaAgua: 0, cBolsaHielo: 0,
+    pagos: pagado ? [{ metodo: 'EFECTIVO', monto: pagado }] : [], obs: '',
+  })
+
+  it('usa el precio de la venta libre (2 × $2.800 = $5.600), no el promedio de los pedidos', () => {
+    expect(ingresosVentaLibreCierre(vl(2, 5600), { PACA_AGUA: 2800 }, 4600)).toEqual({ vendido: 5600, fiado: 0 })
+  })
+
+  it('sin precio cargado usa el respaldo, sin quedar por debajo de lo cobrado', () => {
+    expect(ingresosVentaLibreCierre(vl(2, 5600), {}, 4600)).toEqual({ vendido: 5600, fiado: 0 })
+    expect(ingresosVentaLibreCierre(vl(2, 0), {}, 4600)).toEqual({ vendido: 4600, fiado: 4600 })
+  })
+
+  it('lo que no se cobró queda como fiado', () => {
+    expect(ingresosVentaLibreCierre(vl(2, 2000), { PACA_AGUA: 2800 }, 4600)).toEqual({ vendido: 5600, fiado: 3600 })
   })
 })

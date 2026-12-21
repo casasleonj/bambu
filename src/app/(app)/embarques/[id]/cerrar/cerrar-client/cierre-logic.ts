@@ -337,6 +337,23 @@ export function totalVentaLibre(v: VentaLibre, precios: PreciosVentaLibre): numb
   )
 }
 
+/**
+ * #437 (QA ronda 2, C3.2b): lo vendido y lo fiado de una venta libre en el cuadre. Usa el
+ * mismo precio que muestra la fila de la venta libre; si falta el precio de algún producto
+ * vendido (cierre V1 o precios sin cargar) usa el `respaldo` de siempre. Nunca queda por
+ * debajo de lo ya cobrado.
+ */
+export function ingresosVentaLibreCierre(v: VentaLibre, precios: PreciosVentaLibre, respaldo: number): { vendido: number; fiado: number } {
+  const cantidades: Array<[keyof PreciosVentaLibre, number]> = [
+    ['PACA_AGUA', v.cPacaAgua], ['PACA_HIELO', v.cPacaHielo], ['BOTELLON', v.cBotellonFab + v.cBotellonDom],
+    ['BOLSA_AGUA', v.cBolsaAgua], ['BOLSA_HIELO', v.cBolsaHielo],
+  ]
+  const conPrecio = cantidades.every(([c, n]) => n <= 0 || (precios[c] ?? 0) > 0)
+  const total = conPrecio ? totalVentaLibre(v, precios) : respaldo
+  const pagado = v.pagos.reduce((s, p) => s + (Number(p.monto) || 0), 0)
+  return { vendido: Math.max(total, pagado), fiado: Math.max(0, total - pagado) }
+}
+
 /** Motivos que impiden registrar la venta libre; vacío = válida. */
 export function validarVentaLibre(v: VentaLibre, total: number): string[] {
   const motivos: string[] = []
