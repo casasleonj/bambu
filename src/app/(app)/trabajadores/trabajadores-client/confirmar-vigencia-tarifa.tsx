@@ -11,7 +11,7 @@ const PRODUCTO: Record<string, { nombre: string; unidad: string }> = {
 }
 const TURNO: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde', NOCHE: 'Noche', JORNADA: 'Jornada' }
 
-const MOTIVO: Record<MotivoSoloManana, string> = {
+export const MOTIVO_SOLO_MANANA: Record<MotivoSoloManana, string> = {
   CAJA_CERRADA: 'La caja de hoy ya se cerró, así que la tarifa nueva rige desde mañana.',
   PAGADO_SUPERA: 'Hoy ya se le pagó más de lo que daría la tarifa nueva. Para no descuadrar lo pagado, el cambio rige desde mañana.',
   REPARTO_SUPERA_TOTAL: 'Con la tarifa nueva, lo de los ayudantes de hoy pasa de su comisión. Para no descuadrar el turno, el cambio rige desde mañana.',
@@ -83,7 +83,7 @@ export function ConfirmarVigenciaTarifa({ impacto, nombre, enviando, error, onEl
             </table>
           )}
           <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-            {MOTIVO[impacto.motivoSoloManana ?? 'CAJA_CERRADA']}
+            {MOTIVO_SOLO_MANANA[impacto.motivoSoloManana ?? 'CAJA_CERRADA']}
           </div>
         </>
       )}

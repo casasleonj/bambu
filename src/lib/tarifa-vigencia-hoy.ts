@@ -39,6 +39,13 @@ export interface ProduccionRepreciada {
 
 const pesos = (c: number) => c / 100
 
+/** Orden de lectura en pantalla: agua, hielo, botellón; lo demás al final. */
+const ORDEN_PRODUCTO = ['PACA_AGUA', 'PACA_HIELO', 'BOTELLON']
+const ordenProducto = (producto: string) => {
+  const i = ORDEN_PRODUCTO.indexOf(producto)
+  return i === -1 ? ORDEN_PRODUCTO.length : i
+}
+
 /** Recalcula la comisión de un registro propio con la tarifa nueva, igual que al guardar la producción (conteos y llenados). */
 export function repreciarProduccion(p: ProduccionTarifaHoy, tarifa: TarifasProduccion): ProduccionRepreciada {
   const item = (producto: string) => p.items.find((i) => i.producto === producto)
@@ -108,7 +115,8 @@ export function evaluarTarifaHoy(e: {
       turno: p.turno,
       antes: pesos(centavos(p.comSellTotal)),
       despues: r?.comSellTotal ?? pesos(centavos(p.comSellTotal)),
-      items: p.items.map((i) => ({ producto: i.producto, unidades: i.producido, antes: pesos(centavos(i.comSellador)), despues: nuevo.get(i.id) ?? pesos(centavos(i.comSellador)) })),
+      items: [...p.items].sort((a, b) => ordenProducto(a.producto) - ordenProducto(b.producto))
+        .map((i) => ({ producto: i.producto, unidades: i.producido, antes: pesos(centavos(i.comSellador)), despues: nuevo.get(i.id) ?? pesos(centavos(i.comSellador)) })),
     }
   })
   const cambia = antesC !== despuesC || detalle.some((d) => centavos(d.antes) !== centavos(d.despues))

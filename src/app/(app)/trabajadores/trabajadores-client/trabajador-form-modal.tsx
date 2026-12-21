@@ -5,8 +5,11 @@ import { rolOptions, rolLabels, tipoPagoOptions, tipoPagoLabels, frecuenciaLabel
 import { TelefonoInput } from '@/components/telefono-input'
 import { normalizarTelefono } from '@/lib/telefono'
 import { comisionaProduccion } from '@/lib/roles-produccion'
-import { cambiaTarifa, type ImpactoTarifaHoy, type VigenciaTarifa } from '@/lib/tarifa-vigencia-tipos'
-import { ConfirmarVigenciaTarifa } from './confirmar-vigencia-tarifa'
+import { cambiaTarifa, type ImpactoTarifaHoy, type MotivoSoloManana, type VigenciaTarifa } from '@/lib/tarifa-vigencia-tipos'
+import { ConfirmarVigenciaTarifa, MOTIVO_SOLO_MANANA } from './confirmar-vigencia-tarifa'
+
+/** Huella de lo que decide la vigencia (rol, tipo, moto y tarifas): si cambia, lo que dijo el servidor ya no aplica. */
+const huellaTarifa = (f: TrabajadorFormData) => JSON.stringify([f.rol, f.tipoPago, f.usaMoto, f.comPacaAgua, f.comPacaHielo, f.comBotellon, f.comRepartAgua, f.comRepartHielo, f.comRepartBotellon])
 
 /** «sábado 19 de diciembre» (hoy en Bogotá). */
 const hoyLegible = () => new Date().toLocaleDateString('es-CO', { timeZone: 'America/Bogota', weekday: 'long', day: 'numeric', month: 'long' })
@@ -33,6 +36,8 @@ export function TrabajadorFormModal({
   const [prevOpen, setPrevOpen] = useState(open)
   // Cambio de tarifa que toca lo de hoy: la API pide confirmar desde cuándo rige (409 CONFIRMAR_VIGENCIA_TARIFA).
   const [confirmacion, setConfirmacion] = useState<ImpactoTarifaHoy | null>(null)
+  // Si el servidor dijo que este cambio solo puede regir desde mañana y la persona canceló, el aviso lo dice (QA PR 1274).
+  const [soloManana, setSoloManana] = useState<{ huella: string; motivo: MotivoSoloManana } | null>(null)
 
   // Reinicia el form durante el render cuando cambia initialData/open, en
   // vez de en un efecto — ver https://react.dev/learn/you-might-not-need-an-effect
@@ -42,6 +47,7 @@ export function TrabajadorFormModal({
     setFormData(initialData)
     setFormError('')
     setConfirmacion(null)
+    setSoloManana(null)
   }
 
   // #644: sin sueldo fijo no hay plan de pago.
@@ -51,6 +57,7 @@ export function TrabajadorFormModal({
       : f
 
   const cambiaTarifaHoy = isEdit && cambiaTarifa(initialData, formData)
+  const motivoSoloManana = soloManana && soloManana.huella === huellaTarifa(formData) ? soloManana.motivo : null
 
   const enviarEdicion = async (vigenciaTarifa?: VigenciaTarifa) => {
     if (!editingId) return
@@ -132,7 +139,11 @@ export function TrabajadorFormModal({
           enviando={submitting}
           error={formError}
           onElegir={elegirVigencia}
-          onCancelar={() => { setConfirmacion(null); setFormError('') }}
+          onCancelar={() => {
+            if (!confirmacion.permiteHoy) setSoloManana({ huella: huellaTarifa(formData), motivo: confirmacion.motivoSoloManana ?? 'CAJA_CERRADA' })
+            setConfirmacion(null)
+            setFormError('')
+          }}
         />
       ) : (<>
       {formError && (
@@ -512,11 +523,15 @@ export function TrabajadorFormModal({
           </div>
         )}
 
-        {cambiaTarifaHoy && (
-          <div data-testid="aviso-tarifa-hoy" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
-            La tarifa nueva rige desde hoy, {hoyLegible()}.
+        {cambiaTarifaHoy && (motivoSoloManana ? (
+          <div data-testid="aviso-tarifa-hoy" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            Este cambio rige desde mañana. {MOTIVO_SOLO_MANANA[motivoSoloManana]}
           </div>
-        )}
+        ) : (
+          <div data-testid="aviso-tarifa-hoy" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+            La tarifa nueva rige desde hoy, {hoyLegible()}, salvo que la caja de hoy ya esté cerrada o ya se le haya pagado más de lo que daría la tarifa nueva, o que no alcance para lo de los ayudantes del turno.
+          </div>
+        ))}
 
         <div className="flex gap-3 pt-4">
           <button
