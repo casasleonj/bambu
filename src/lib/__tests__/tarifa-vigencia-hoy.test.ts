@@ -42,10 +42,11 @@ describe('evaluarTarifaHoy', () => {
     const { impacto, repreciadas } = evaluar()
     expect(impacto).toMatchObject({ comisionAntes: 25_320, comisionDespues: 65_410, pagado: 0, pendienteDespues: 65_410,
       requiereConfirmacion: true, permiteHoy: true, motivoSoloManana: null, cajaCerrada: false })
+    // Orden de lectura: agua, hielo, botellón (no el alfabético del código de producto; QA del PR 1274).
     expect(impacto.producciones[0].items).toEqual([
-      { producto: 'BOTELLON', unidades: 2, antes: 240, despues: 620 },
       { producto: 'PACA_AGUA', unidades: 209, antes: 25_080, despues: 64_790 },
       { producto: 'PACA_HIELO', unidades: 0, antes: 0, despues: 0 },
+      { producto: 'BOTELLON', unidades: 2, antes: 240, despues: 620 },
     ])
     expect(repreciadas).toHaveLength(1)
     expect(repreciadas[0]).toMatchObject({ produccionId: 'prod-1', comSellTotal: 65_410, excesoCentavos: 0 })

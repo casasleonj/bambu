@@ -97,6 +97,45 @@ describe('Trabajador: el cambio de tarifa rige desde hoy', () => {
     expect(cuerpo(1).vigenciaTarifa).toBe('MANANA')
   })
 
+  it('la tabla lista agua antes que botellón', async () => {
+    fetchMock.mockResolvedValueOnce(conflicto(impacto()))
+    abrir(); subirTarifa()
+    fireEvent.click(screen.getByRole('button', { name: /actualizar|guardar/i }))
+    const texto = (await screen.findByTestId('confirmar-vigencia-tarifa')).textContent ?? ''
+    expect(texto.indexOf('Agua · 209 pacas')).toBeGreaterThan(-1)
+    expect(texto.indexOf('Agua · 209 pacas')).toBeLessThan(texto.indexOf('Botellón · 2 botellones'))
+  })
+
+  it('antes de guardar no promete «desde hoy» sin condiciones: aclara cuándo rige mañana', () => {
+    abrir(); subirTarifa()
+    expect(screen.getByTestId('aviso-tarifa-hoy')).toHaveTextContent('salvo que la caja de hoy ya esté cerrada o ya se le haya pagado más de lo que daría la tarifa nueva')
+  })
+
+  it.each([
+    ['CAJA_CERRADA', 'La caja de hoy ya se cerró'],
+    ['PAGADO_SUPERA', 'Hoy ya se le pagó más de lo que daría la tarifa nueva'],
+  ])('tras «Cancelar» en solo desde mañana (%s), el aviso del formulario dice que rige desde mañana', async (motivo, texto) => {
+    fetchMock.mockResolvedValueOnce(conflicto(impacto({ permiteHoy: false, motivoSoloManana: motivo })))
+    abrir(); subirTarifa()
+    fireEvent.click(screen.getByRole('button', { name: /actualizar|guardar/i }))
+    await screen.findByTestId('confirmar-vigencia-tarifa')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    const aviso = screen.getByTestId('aviso-tarifa-hoy')
+    expect(aviso).toHaveTextContent('Este cambio rige desde mañana')
+    expect(aviso).toHaveTextContent(texto)
+    expect(aviso).not.toHaveTextContent('rige desde hoy')
+  })
+
+  it('si después cambia otra vez la tarifa, el aviso vuelve a la regla general (ya no sabe si solo es mañana)', async () => {
+    fetchMock.mockResolvedValueOnce(conflicto(impacto({ permiteHoy: false, motivoSoloManana: 'PAGADO_SUPERA' })))
+    abrir(); subirTarifa()
+    fireEvent.click(screen.getByRole('button', { name: /actualizar|guardar/i }))
+    await screen.findByTestId('confirmar-vigencia-tarifa')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    fireEvent.change(screen.getByLabelText('Com. paca agua'), { target: { value: '400' } })
+    expect(screen.getByTestId('aviso-tarifa-hoy')).toHaveTextContent('La tarifa nueva rige desde hoy')
+  })
+
   it('«Cancelar» en la confirmación vuelve al formulario sin guardar', async () => {
     fetchMock.mockResolvedValueOnce(conflicto(impacto({ permiteHoy: false, motivoSoloManana: 'CAJA_CERRADA' })))
     abrir(); subirTarifa()
