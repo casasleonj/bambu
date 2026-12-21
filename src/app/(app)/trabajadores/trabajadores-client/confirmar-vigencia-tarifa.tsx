@@ -9,6 +9,9 @@ const PRODUCTO: Record<string, { nombre: string; unidad: string }> = {
   PACA_HIELO: { nombre: 'Hielo', unidad: 'pacas' },
   BOTELLON: { nombre: 'Botellón', unidad: 'botellones' },
 }
+/** Agua, hielo, botellón; lo demás al final. */
+const ORDEN = ['PACA_AGUA', 'PACA_HIELO', 'BOTELLON']
+const ordenProducto = (producto: string) => (ORDEN.indexOf(producto) === -1 ? ORDEN.length : ORDEN.indexOf(producto))
 const TURNO: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde', NOCHE: 'Noche', JORNADA: 'Jornada' }
 
 export const MOTIVO_SOLO_MANANA: Record<MotivoSoloManana, string> = {
@@ -37,7 +40,8 @@ export function ConfirmarVigenciaTarifa({ impacto, nombre, enviando, error, onEl
   onCancelar: () => void
 }) {
   const varios = impacto.producciones.length > 1
-  const filasProduccion = impacto.producciones.flatMap((p) => p.items
+  const filasProduccion = impacto.producciones.flatMap((p) => [...p.items]
+    .sort((a, b) => ordenProducto(a.producto) - ordenProducto(b.producto))
     .filter((i) => i.unidades > 0 || i.antes !== 0 || i.despues !== 0)
     .map((i) => {
       const prod = PRODUCTO[i.producto] ?? { nombre: i.producto, unidad: 'unidades' }
