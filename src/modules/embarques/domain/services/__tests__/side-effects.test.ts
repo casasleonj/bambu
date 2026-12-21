@@ -119,7 +119,9 @@ describe('F4.10-c-d: el use case se simplificó (398 → ~335 líneas)', () => {
     // Subido de 440 a 480 por ADR-CIERRE-002 (cobertura exacta de pedidos, preview sin
     // secuencias y señales: la lógica vive en servicios de dominio —`cobertura-pedidos`,
     // `senales-cierre`, `sinConsumirSecuencias`—; en el use case solo quedan las llamadas).
-    expect(lines).toBeLessThan(480)
+    // Subido a 490 por #444: el rechazo de retornos mayores que la carga vive en
+    // `retornos-carga.service`; en el use case solo quedan el import y la llamada.
+    expect(lines).toBeLessThan(490)
   })
 
   it('FIX: el archivo final tiene más de 320 líneas (sanity check)', () => {
