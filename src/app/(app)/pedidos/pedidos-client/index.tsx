@@ -19,6 +19,7 @@ import { ErrorState } from '@/components/error-state'
 import { SkeletonPage, SkeletonCard } from '@/components/skeleton'
 import { Tooltip, InfoBanner } from '@/components/tooltip'
 import { useConfirm } from '@/components/confirm-modal'
+import { AnularPedidoDialog, type DatosAnulacion } from '@/components/pedidos/anular-pedido-dialog'
 import { SmartDateFilter } from '@/components/smart-date-filter'
 import { normalizeCanalFilter, tipoDesdeCanal } from '@/lib/pedido-canal'
 import { PedidoFilters } from './pedido-filters'
@@ -155,6 +156,10 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   // sí. Mismo hook que ya usan SmartDateFilter/DateRangeFilter/facturas-client.
   const shallowParams = useShallowSearchParams()
   const { confirm, modal: confirmModal } = useConfirm()
+  // #1029 HU-05: ventana de anular con revisión de impacto; devuelve los datos confirmados o null.
+  const [anulacion, setAnulacion] = useState<{ pedidoId: string; aviso?: string; resolve: (d: DatosAnulacion | null) => void } | null>(null)
+  const pedirAnulacion = useCallback((pedidoId: string, aviso?: string) =>
+    new Promise<DatosAnulacion | null>((resolve) => setAnulacion({ pedidoId, aviso, resolve })), [])
   const { data: session, status: sessionStatus } = useSession()
   const userRole = (session?.user as { role?: string } | undefined)?.role ?? null
   const puedeModificarPrecios = usePuedeModificarPrecios()
@@ -318,7 +323,6 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
     { pedidoOrigenId: string; numeroOrigen: number; clienteId: string; canal: 'PUNTO' | 'DOMICILIO' } | null
   >(null)
   const anularMotivoRef = useRef<string>('')
-  const anularDevolverStockRef = useRef<boolean>(false)
   const [gpsConfig, setGpsConfig] = useState({
     radiusMeters: 30,
     requerirGps: false,
@@ -1090,7 +1094,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
     })
   }
 
-  const { anular: anularPedido } = useAnularPedido({
+  const { anularDetallado: anularPedidoDetallado } = useAnularPedido({
     onSaldoFavorYaUsado: avisarSaldoFavorYaUsado,
     onSuccess: () => {
       refreshPedidos()
@@ -1629,54 +1633,26 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
       }
     }
 
+    // #1029 HU-05: la ventana de anular revisa en el servidor qué afecta (día cerrado, comisión) y pide la decisión.
+    let datosAnulacion: DatosAnulacion | null = null
     if (nuevoEstado === 'ANULADO') {
-      anularMotivoRef.current = ''
-      anularDevolverStockRef.current = false
-      const ok = await confirm({
-        title: 'Anular pedido entregado',
-        message: '¿Estás seguro de anular este pedido?',
-        description: 'Esta acción es irreversible y afectará el historial de ventas.',
-        details: (
-          <div className="space-y-3 w-full">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Motivo de anulación *</label>
-              <input
-                type="text"
-                placeholder="Ej: error en facturación, cliente devolvió..."
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:border-red-500 focus:ring-2 focus:ring-red-200 outline-none transition"
-                onChange={(e) => { anularMotivoRef.current = e.target.value }}
-                autoFocus
-              />
-            </div>
-            <SaldoFavorAnulacionAviso pedidoId={id} accion="anular" />
-          </div>
-        ),
-        consequences: [
-          'Se creará una nota de crédito',
-          'Se anulará la factura asociada',
-          'El saldo se marcará como cero',
-          'Afectará los reportes de ventas',
-        ],
-        variant: 'destructive',
-        confirmLabel: 'Sí, anular',
-        cancelLabel: 'No, mantener',
-      })
-      if (!ok) return
-      if (!anularMotivoRef.current.trim()) {
-        toast.error('Debes indicar el motivo de anulación')
-        return
-      }
+      datosAnulacion = await pedirAnulacion(id)
+      if (!datosAnulacion) return
     }
 
     setUpdatingId(id)
     try {
       let success = false
-      if (nuevoEstado === 'ANULADO') {
-        success = await anularPedido({
-          pedidoId: id,
-          motivo: anularMotivoRef.current.trim(),
-          devolverStock: anularDevolverStockRef.current,
-        })
+      if (nuevoEstado === 'ANULADO' && datosAnulacion) {
+        let datos: DatosAnulacion = datosAnulacion
+        for (;;) {
+          const r = await anularPedidoDetallado({ pedidoId: id, motivo: datos.motivo, devolverStock: false, decisionComision: datos.decisionComision, impactoToken: datos.impactoToken })
+          if (r.code !== 'IMPACTO_CAMBIO') { success = r.ok; break }
+          // Algo cambió entre la revisión y la confirmación: se revisa de nuevo, sin anular nada.
+          const otra = await pedirAnulacion(id, r.error)
+          if (!otra) return
+          datos = otra
+        }
       } else if (nuevoEstado === 'CANCELADO') {
         // FIX: cancelar ahora usa su propio POST /cancelar con dedup por
         // estado CANCELADO bajo lock NC (paridad con anular). Antes se
@@ -2873,6 +2849,15 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
         <button className="mt-4 min-h-11 rounded bg-blue-600 px-4 text-white" onClick={() => setPedidoDocumento(null)}>{pedidoDocumento?.volver}</button>
       </Modal>
       {confirmModal}
+      {anulacion && (
+        <AnularPedidoDialog
+          key={`${anulacion.pedidoId}-${anulacion.aviso ?? ''}`}
+          pedidoId={anulacion.pedidoId}
+          aviso={anulacion.aviso}
+          onCancel={() => { anulacion.resolve(null); setAnulacion(null) }}
+          onConfirm={(d) => { anulacion.resolve(d); setAnulacion(null) }}
+        />
+      )}
 
       {/* FAB Unificado — solo para quien puede crear pedidos (B-17, #434) */}
       {puedeCrear && !hojaMovilAbierta && (

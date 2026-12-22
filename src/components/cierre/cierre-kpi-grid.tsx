@@ -8,13 +8,10 @@ import Link from 'next/link'
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { Desplegable } from '@/components/ui/desplegable'
 import { formatCurrency } from '@/lib/utils'
+import { cuadrePorOrigen } from '@/lib/cierre-totales'
+import { etiquetaEstadoEmbarque, etiquetaOrigen } from '@/lib/etiquetas-cierre'
 import type { CierreData } from '@/app/(app)/cierre/cierre-client/types'
 
-const ORIGEN_LABELS: Record<string, string> = {
-  PEDIDO: 'Pedido',
-  VENTA_RAPIDA: 'Venta en el punto',
-  VENTA_LIBRE: 'Venta libre',
-}
 
 const formatMoney = formatCurrency
 
@@ -116,7 +113,7 @@ function TarjetaFiado({ data, totalFiado, cantidadHoy, onReintentar }: { data: C
   const importe = aCorte ? (fa.total ?? 0) : totalFiado
   const dudosos = aCorte ? (fa.aproximados ?? []) : []
   const ayuda = aCorte
-    ? 'Lo que quedó sin pagar de la mercancía entregada en los pedidos de esta fecha, a las 12 de la noche de ese día. Un pago de hoy no lo baja: hoy se registra como cobro de cartera.'
+    ? 'Lo que quedó sin pagar de la mercancía entregada en los pedidos de esta fecha, a las 12 de la noche de ese día. Un pago de hoy no lo baja: hoy cuenta como pago de un fiado.'
     : data.valorComercialPedidosDelDia === undefined
       ? 'Saldo conservado por este cierre histórico; puede incluir mercancía pendiente según su definición original.'
       : 'Saldo actual por cobrar de la mercancía entregada en pedidos de esta fecha. Incluye entregas parciales, sin cobrar lo que falta entregar. Un pago posterior se registra en la caja de su fecha de recepción.'
@@ -196,20 +193,7 @@ export function CierreDetalleVentas({ data }: { data: CierreData | null }) {
           <div className="space-y-4">
             <p className="text-sm">Pagado de los pedidos de hoy: <b>{formatMoney(data.cobrado)}</b>. <span className="text-slate-500">Parte pudo cobrarse en otro día.</span></p>
 
-            {(data.ventasPorOrigen?.length ?? 0) > 0 && (
-              <div>
-                <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Ventas por tipo de venta</h4>
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-                  {data.ventasPorOrigen.map(v => (
-                    <div key={v.origen} className="rounded-lg border p-2.5">
-                      <div className="text-xs text-slate-500">{ORIGEN_LABELS[v.origen] || v.origen}</div>
-                      <div className="text-base font-bold">{formatMoney(v.total)}</div>
-                      <div className="text-xs text-slate-500">{v.count} pedidos</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {(data.ventasPorOrigen?.length ?? 0) > 0 && <PorTipoDeVenta data={data} />}
 
             {data.facturasEmitidas > 0 && (
               <div>
@@ -238,7 +222,7 @@ export function CierreDetalleVentas({ data }: { data: CierreData | null }) {
                           <td className="py-1">{e.ruta || '—'}</td>
                           <td className="py-1 text-right">{e.pacasAgua}</td>
                           <td className="py-1 text-right">{e.pacasHielo}</td>
-                          <td className="py-1 pr-3 text-right"><span className={`rounded-full px-1.5 py-0.5 text-xs ${e.estado === 'CERRADO' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{e.estado}</span></td>
+                          <td className="py-1 pr-3 text-right"><span className={`rounded-full px-1.5 py-0.5 text-xs ${e.estado === 'CERRADO' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>{etiquetaEstadoEmbarque(e.estado)}</span></td>
                         </tr>
                       ))}
                     </tbody>
@@ -252,7 +236,7 @@ export function CierreDetalleVentas({ data }: { data: CierreData | null }) {
                 <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Pedidos que no se vendieron</h4>
                 <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
                   <div className="rounded-lg border p-2"><div className="text-xs text-slate-500">Cancelados</div><div className="text-sm font-bold text-red-600">{data.pedidosCanceladosCount || 0} ({formatMoney(data.pedidosCanceladosTotal || 0)})</div></div>
-                  <div className="rounded-lg border p-2"><div className="text-xs text-slate-500">No entregados</div><div className="text-sm font-bold text-orange-600">{data.pedidosNoEntregadosCount || 0} ({formatMoney(data.pedidosNoEntregadosTotal || 0)})</div></div>
+                  <div className="rounded-lg border p-2"><div className="text-xs text-slate-500">No se pudo entregar<AyudaTermino texto="El repartidor fue y no pudo entregar el pedido. En el sistema se llama «no entregado»." /></div><div className="text-sm font-bold text-orange-600">{data.pedidosNoEntregadosCount || 0} ({formatMoney(data.pedidosNoEntregadosTotal || 0)})</div></div>
                   <div className="rounded-lg border p-2"><div className="text-xs text-slate-500">Anulados</div><div className="text-sm font-bold text-red-600">{data.pedidosAnuladosCount || 0} ({formatMoney(data.pedidosAnuladosTotal || 0)})</div></div>
                 </div>
               </div>
@@ -277,6 +261,47 @@ export function CierreDetalleVentas({ data }: { data: CierreData | null }) {
             )}
           </div>
         </Desplegable>
+      )}
+    </div>
+  )
+}
+
+/**
+ * #1029 HU-04 (maquetas aprobadas 15-dic): «Entregado hoy por tipo de venta». Cuenta lo que salió hoy
+ * (misma base de «Entregado hoy») y muestra que la suma cuadra. Un cierre guardado antes lo conserva
+ * como se guardó (pedidos creados ese día), con su título anterior y sin suma.
+ */
+function PorTipoDeVenta({ data }: { data: CierreData }) {
+  const porEntrega = data.reglaVentasPorOrigen === 'ENTREGA'
+  const correcciones = data.notasCreditoEntregasAnteriores ?? 0
+  const cuadre = porEntrega ? cuadrePorOrigen(data.ventasPorOrigen, correcciones, data.totalVentas) : null
+  return (
+    <div data-testid="cierre-por-tipo-venta">
+      <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        {porEntrega ? 'Entregado hoy por tipo de venta' : 'Ventas por tipo de venta'}
+        {porEntrega && <AyudaTermino texto="Lo que salió hoy, separado por cómo se vendió. Antes se llamaba ventas por origen." />}
+      </h4>
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+        {data.ventasPorOrigen.map(v => (
+          <div key={v.origen} className="rounded-lg border p-2.5">
+            <div className="text-xs text-slate-500">{etiquetaOrigen(v.origen)}</div>
+            <div className="text-base font-bold">{formatMoney(v.total)}</div>
+            <div className="text-xs text-slate-500">{v.count} pedidos</div>
+          </div>
+        ))}
+      </div>
+      {cuadre && (
+        <dl className="mt-2 divide-y divide-slate-100 text-sm">
+          {correcciones > 0 && <Linea label="− Correcciones de entregas anteriores" corta="− Correcciones anteriores" value={-correcciones} />}
+          <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2 font-bold text-blue-900">
+            <dt>Suma = Entregado hoy{' '}
+              <span data-testid="cierre-por-tipo-cuadre" className={`ml-1 rounded-full px-2 py-0.5 text-xs font-semibold ${cuadre.diferencia === 0 ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-900'}`}>
+                {cuadre.diferencia === 0 ? '✓ cuadra' : `no cuadra por ${formatMoney(Math.abs(cuadre.diferencia))}`}
+              </span>
+            </dt>
+            <dd className="whitespace-nowrap tabular-nums">{formatMoney(cuadre.suma)}</dd>
+          </div>
+        </dl>
       )}
     </div>
   )
