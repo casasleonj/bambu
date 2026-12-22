@@ -4,7 +4,9 @@
 // cargado, el cierre pasa («el trabajo no se puede frenar»), pero el sobrante queda como
 // caso ABIERTO del repartidor hasta que alguien lo revise. Antes, con una justificación,
 // el cierre pasaba sin caso y la justificación se perdía: no quedaba rastro.
-// El faltante justificado sigue igual que siempre (sin caso).
+// #1315 (decisión de Ernei, 22 dic: «Lista de revisión»): el faltante justificado ya no
+// desaparece. El cierre pasa, y queda un caso ABIERTO con la justificación, quién la escribió
+// y el monto estimado, para revisar en Casos por revisar.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { testPrisma, resetAndSeed, disconnect, getAdminUser, uniqueId } from './setup'
 import { CerrarEmbarqueUseCase } from '@/modules/embarques/application/use-cases/CerrarEmbarqueUseCase'
@@ -67,12 +69,22 @@ describe('#444 — sobrante: cierra y queda marcado', () => {
     expect(casos[0].descripcion).toContain('Sobrante sin explicar: 1 Paca Agua')
   })
 
-  it('faltante justificado sigue sin caso (comportamiento anterior)', async () => {
-    const { e } = await embarque()
-    await cerrarUC().execute({
+  it('#1315 faltante justificado → cierra y deja caso ABIERTO con justificación, autor y monto', async () => {
+    const { e, trabajadorId } = await embarque()
+    const r = await cerrarUC().execute({
       id: e.id, pedidos: [], dineroEntregado: 0, productosRetorno: retorno(1), justificacionDiscrepancia: 'Se rompió en el camino',
     })
-    expect(await testPrisma.responsibilityCase.count({ where: { embarqueId: e.id } })).toBe(0)
+    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: e.id } })).estado).toBe('CERRADO')
+    const casos = await testPrisma.responsibilityCase.findMany({ where: { embarqueId: e.id } })
+    expect(casos).toHaveLength(1)
+    expect(casos[0]).toMatchObject({ tipo: 'DISCREPANCIA_INVENTARIO', estado: 'ABIERTA', trabajadorId })
+    expect(casos[0].descripcion).toMatch(/^Discrepancia conciliacion: 1 PACA_AGUA/)
+    expect(casos[0].descripcion).toContain('Se rompió en el camino')
+    const admin = await testPrisma.user.findUniqueOrThrow({ where: { id: adminId }, select: { nombre: true, username: true } })
+    expect(casos[0].descripcion).toContain(`escrita por ${admin.nombre || admin.username}`)
+    expect(casos[0].descripcion).not.toContain('Sobrante')
+    expect(Number(casos[0].montoEstimado)).toBeGreaterThan(0)
+    expect(r.responsibilityCases).toHaveLength(1)
   })
 
   it('faltante sin justificación sigue creando el caso con su monto', async () => {

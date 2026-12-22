@@ -15,14 +15,11 @@ describe('derivarExcepciones', () => {
     expect(derivarExcepciones({ deudas: [], productos: [], recovery: [] })).toEqual([])
   })
 
-  it('mapea una discrepancia física (devueltas/cambios/rotas > 0)', () => {
+  it('#1314 devueltas/cambios/rotas son retorno normal, no una discrepancia física', () => {
     const res = derivarExcepciones({
-      productos: [{ producto: 'PACA_AGUA', cargadas: 10, devueltas: 2, cambios: 0, rotas: 0 }],
+      productos: [{ producto: 'PACA_AGUA', cargadas: 10, devueltas: 2, cambios: 1, rotas: 1 }],
     })
-    expect(res).toHaveLength(1)
-    expect(res[0]).toMatchObject({ tipo: 'PHYSICAL_MISMATCH', cta: 'fisico' })
-    expect(res[0].titulo).toContain('Paca Agua')
-    expect(res[0].descripcion).toContain('2 devueltas')
+    expect(res).toEqual([])
   })
 
   it('ignora productos sin desviación', () => {
