@@ -83,3 +83,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #865: reasignaciones por tramos, aditiva e inactiva.
 20261216_fiado_reasignacion_865_additive
+
+# Cambio de tarifa o rol que rige desde hoy (marca de transacción bambu.tarifa_vigencia).
+20261219_tarifa_rige_desde_hoy
