@@ -269,7 +269,9 @@ export class ActualizarPedidoUseCase {
       // La marca la ponen o quitan ventas o administración (la ruta ya exige el rol). Cambia el precio de la
       // línea de botellón entre «Domicilio desde la planta» y «Domicilio con recogida».
       const recogerFinal = input.recogerBotellon ?? pedido.recogerBotellon
-      if (recogerFinal && !props.items.some((i) => i.producto === PRODUCTO_CON_RECOGIDA && i.cantPedido > 0)) {
+      // Solo cuando la edición toca líneas o la marca: una nota o una dirección no se bloquean por esto.
+      if ((input.items !== undefined || input.recogerBotellon !== undefined) && recogerFinal &&
+        !props.items.some((i) => i.producto === PRODUCTO_CON_RECOGIDA && i.cantPedido > 0)) {
         throw new RecogidaBotellonError('RECOGIDA_SIN_BOTELLON', 'Marca la recogida solo si el pedido lleva botellón.')
       }
       if (input.recogerBotellon !== undefined && input.recogerBotellon !== pedido.recogerBotellon) {

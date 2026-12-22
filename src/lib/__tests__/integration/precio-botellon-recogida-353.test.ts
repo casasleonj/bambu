@@ -138,6 +138,19 @@ describe('#353 · precio del botellón según de dónde viene (rutas reales)', (
     expect(Number((await lineaBotellon(id)).precio)).toBe(10_000)
   })
 
+  it('editar otra cosa (nota o cantidad) conserva la marca y el precio con recogida', async () => {
+    como(asistente)
+    const creado = await pedido({ canal: 'DOMICILIO', recogerBotellon: true, items: [{ producto: 'BOTELLON', cantidad: 1 }] })
+    const id = creado.json.pedido!.id
+    expect((await editar(req(`pedidos/${id}`, { obs: 'tocar el timbre' }, 'PUT'), ctx(id))).status).toBe(200)
+    expect((await db.pedido.findUniqueOrThrow({ where: { id } })).recogerBotellon).toBe(true)
+    expect((await editar(req(`pedidos/${id}`, { items: [{ producto: 'BOTELLON', cantidad: 2 }] }, 'PUT'), ctx(id))).status).toBe(200)
+    const linea = await lineaBotellon(id)
+    expect({ precio: Number(linea.precio), origen: linea.precioOrigen, cant: linea.cantPedido }).toEqual({ precio: 10_000, origen: 'recogida', cant: 2 })
+    const guardado = await db.pedido.findUniqueOrThrow({ where: { id } })
+    expect({ recoger: guardado.recogerBotellon, total: Number(guardado.total) }).toEqual({ recoger: true, total: 20_000 })
+  })
+
   it('con recogida marcada no se puede quitar el botellón del pedido', async () => {
     como(asistente)
     const creado = await pedido({ canal: 'DOMICILIO', recogerBotellon: true, items: [{ producto: 'BOTELLON', cantidad: 1 }, { producto: 'PACA_AGUA', cantidad: 1 }] })
