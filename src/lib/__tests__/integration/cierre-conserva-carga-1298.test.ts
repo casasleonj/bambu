@@ -9,7 +9,9 @@
 //   2. El stock disponible de hoy queda en (antes del cierre) + devueltas:
 //      la carga salió al despachar y solo vuelve lo devuelto.
 //   3. El cierre con 2 entregadas + 3 devueltas de 5 cargadas no da discrepancia
-//      (ni en la vista previa ni en el cierre real) y no crea caso de responsabilidad.
+//      (ni en la vista previa ni en el cierre real), no crea caso de responsabilidad
+//      y el ledger físico registra 2 ENTREGA (antes el camino sin «entrega viva»
+//      leía los pedidos antes de procesar el cierre y contaba 0 entregadas).
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 
 vi.mock('next/cache', () => ({
@@ -111,5 +113,11 @@ describe('#1298 — el cierre de embarque conserva lo cargado', () => {
 
     const fila = await testPrisma.embarqueProducto.findFirstOrThrow({ where: { embarqueId: e.id, producto: 'PACA_AGUA' } })
     expect(fila.cargadas).toBe(5)
+
+    // El ledger físico (dual-write) también registra las 2 que salieron en este cierre.
+    const entregas = await testPrisma.embarqueMovimiento.aggregate({
+      where: { embarqueId: e.id, tipo: 'ENTREGA', producto: 'PACA_AGUA' }, _sum: { cantidad: true },
+    })
+    expect(entregas._sum.cantidad).toBe(2)
   })
 })
