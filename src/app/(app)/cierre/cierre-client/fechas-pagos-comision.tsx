@@ -10,11 +10,13 @@ const registro = (fecha: string) => new Date(fecha).toLocaleString('es-CO', { ti
 const registroFrase = (fecha: string) => registro(fecha).replace(/\.$/, '')
 
 /** Día de trabajo, día del dinero y captura se muestran juntos, sin sumar otra vez los pagos. */
-export function FechasPagosComision({ pagos, efectivo, sinFechaVerificada, conciliacion, abierto = false, puedeCorregir = false, onCorregido }: {
+export function FechasPagosComision({ pagos, efectivo, sinFechaVerificada, conciliacion, observaciones, abierto = false, puedeCorregir = false, onCorregido }: {
   pagos: PagoComisionCaja[]
   efectivo: number
   sinFechaVerificada: number
   conciliacion?: CierreData['conciliacionComisiones']
+  /** Solo Caja pasa notas; el imprimible reutiliza estas filas sin ellas. */
+  observaciones?: CierreData['observacionesComision']
   /** El reporte imprimible necesita el desglose desplegado, no oculto al imprimir. */
   abierto?: boolean
   /** #834: solo un ADMIN ve «Cambiar el día de caja». */
@@ -22,6 +24,7 @@ export function FechasPagosComision({ pagos, efectivo, sinFechaVerificada, conci
   onCorregido?: () => void
 }) {
   const correcciones = conciliacion?.correccionesPosteriores ?? []
+  const notasPorPago = new Map(observaciones?.map((nota) => [nota.pagoId, nota.observacion]))
   if (!pagos.length && !conciliacion?.diferencia && !correcciones.length) return null
   return (
     <details open={abierto || undefined} className="rounded-xl border border-blue-100 bg-blue-50 p-3" data-testid="comisiones-fechas-caja">
@@ -55,6 +58,10 @@ export function FechasPagosComision({ pagos, efectivo, sinFechaVerificada, conci
             Día real corregido por {p.correccion.por} el {registroFrase(p.correccion.at)}. Motivo: {p.correccion.motivo}
           </p>}
           {p.metodo !== 'EFECTIVO' && <p className="mt-1 text-xs text-green-800">No se descuenta del efectivo.</p>}
+          {notasPorPago.has(p.id) && <details className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2" data-testid={`comision-observacion-pago-${p.id}`}>
+            <summary className="cursor-pointer py-1 font-semibold text-blue-700">Ver observación</summary>
+            <p className="mt-1 whitespace-pre-wrap break-words"><strong>Observación del pago:</strong> {notasPorPago.get(p.id)}</p>
+          </details>}
           {puedeCorregir && onCorregido && <CorregirDiaCaja pago={p} onCorregido={onCorregido} />}
         </article>)}
       </div>

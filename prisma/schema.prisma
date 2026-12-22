@@ -232,6 +232,10 @@ enum ImportDecision {
 // ====================
 
 model User {
+  unificacionesClientes ClienteUnificacion[] @relation("ClienteUnificacionAutor")
+  correccionesGastos CorreccionGasto[] @relation("CorreccionGastoAutor")
+  fiadoReasignacionesActor FiadoReasignacion[] @relation("FiadoReasignacionActor")
+  fiadoReasignacionesAutor FiadoReasignacion[] @relation("FiadoReasignacionAutor")
   fiadosTrasladoActor              FiadoTraslado[] @relation("FiadoTrasladoActor")
   fiadosTrasladoAutor              FiadoTraslado[] @relation("FiadoTrasladoAutor")
   id                               String          @id @default(cuid())
@@ -413,7 +417,34 @@ model Ruta {
 // CLIENTE
 // ====================
 
+// #759: reserva única de teléfonos, incluso durante la conciliación del legado.
+// La mantiene el trigger; no es una segunda ficha de cliente ni un lector público.
+model ClienteTelefonoReserva {
+  telefono String @id
+  clienteId String?
+  version BigInt @default(0)
+}
+
+// IDs retirados y claves offline conservan una referencia explícita y privada.
+model ClienteUnificacion {
+  origenId String @id
+  destinoId String
+  destino Cliente @relation("ClienteUnificacionDestino", fields: [destinoId], references: [id], onDelete: Restrict)
+  offlineIdOrigen String? @unique
+  operacionId String
+  perfilOrigen Json
+  relaciones Json
+  motivo String @db.VarChar(450)
+  autorId String
+  autor User @relation("ClienteUnificacionAutor", fields: [autorId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @db.Timestamptz()
+
+  @@index([destinoId])
+  @@index([operacionId])
+}
+
 model Cliente {
+  unificacionesRecibidas ClienteUnificacion[] @relation("ClienteUnificacionDestino")
   id          String  @id @default(cuid())
   createdById String?
   createdBy   User?   @relation("ClienteCreador", fields: [createdById], references: [id])
@@ -934,6 +965,8 @@ model PagoComisionRepartidor {
   /// #834: correcciones administrativas del día real (solo añaden filas; `createdAt` y `fecha` nunca cambian).
   correcciones  PagoComisionFechaCorreccion[]
   evidencia     PagoComisionEvidencia?
+  /// #1264: observación interna opcional del pago (texto plano, <=500). Se escribe una sola vez al pagar; no se edita.
+  observacion   String?                         @db.Text
 
   @@index([trabajadorId, fecha])
   @@index([fechaPagoReal])
@@ -1019,12 +1052,16 @@ model Nomina {
   ajusteRedondeo   Decimal   @default(0) @db.Decimal(10, 2)
   // #1029 HU-06: instante en que se registró el pago (ordena los ajustes junto con los pagos de comisión). NULL en las anteriores.
   pagoRegistradoAt DateTime? @db.Timestamptz()
+  /// #1264: observación interna opcional del pago de la nómina (una por pago, también si mezcla salario y comisiones).
+  observacion      String?   @db.Text
 
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
 
   descuentosAplicados DescuentoRepartidor[] @relation("NominaDescuentos")
   deduccionesDeudas   DeduccionDeuda[]
+  /// #1264: gasto que pagó esta nómina en efectivo dentro de la caja (NULL si otro medio, fuera de caja o histórico).
+  gasto               Gasto?
 
   @@index([createdById])
   @@index([trabajadorId])
@@ -2494,6 +2531,7 @@ model ProduccionItem {
 // ====================
 
 model Gasto {
+  correcciones CorreccionGasto[]
   id          String    @id @default(cuid())
   createdById String?
   createdBy   User?     @relation("GastoCreador", fields: [createdById], references: [id])
@@ -2513,6 +2551,11 @@ model Gasto {
   // Importación histórica / gastos de nómina: vínculo al trabajador pagado.
   trabajadorId String?
   trabajador   Trabajador? @relation(fields: [trabajadorId], references: [id], onDelete: SetNull)
+
+  // #1264: referencia explícita y nullable al pago de nómina que originó este egreso (solo efectivo dentro de caja).
+  // No confundir con `altaId` (idempotencia de altas manuales de gastos). NULL en históricos, reversiones y gastos comunes.
+  nominaId String? @unique
+  nomina   Nomina? @relation(fields: [nominaId], references: [id], onDelete: Restrict)
 
   // #755: medio declarado del gasto; NULL conserva los registros sin declaración.
   metodoPago MetodoPago?
@@ -2536,6 +2579,34 @@ model Gasto {
   @@index([categoria, fecha])
   @@index([embarqueId])
   @@index([trabajadorId])
+}
+
+/// #755: corrección de un registro cerrado; no es un desembolso ni un reintegro.
+model CorreccionGasto {
+  id              String   @id @default(cuid())
+  gastoId         String
+  gasto           Gasto    @relation(fields: [gastoId], references: [id], onDelete: Restrict)
+  revision        Int
+  tipo            String   @db.VarChar(20)
+  montoAnterior   Decimal  @db.Decimal(10, 2)
+  montoNuevo      Decimal  @db.Decimal(10, 2)
+  metodoAnterior  MetodoPago?
+  metodoNuevo     MetodoPago?
+  anuladoAnterior Boolean
+  anuladoNuevo    Boolean
+  motivo          String   @db.VarChar(450)
+  evidencia       String   @db.VarChar(500)
+  autorizadoPorId String
+  autorizadoPor   User     @relation("CorreccionGastoAutor", fields: [autorizadoPorId], references: [id], onDelete: Restrict)
+  solicitudId     String   @unique
+  solicitudHuella String   @db.VarChar(64)
+  versionGasto    Int
+  huellaOriginal  String   @db.VarChar(64)
+  createdAt       DateTime @default(now()) @db.Timestamptz()
+
+  @@unique([gastoId, revision])
+  @@index([gastoId, createdAt])
+  @@index([createdAt])
 }
 
 // ====================
@@ -2769,6 +2840,8 @@ model CierreDia {
   cerradoPor String?
   horaCierre DateTime? @db.Timestamptz()
   reporte    Json?
+  /// #1264: observación general opcional del cierre (texto plano, <=500). Fuera del JSON `reporte`; nunca se copia a pagos.
+  observacion String? @db.Text
 
   createdAt DateTime @default(now()) @db.Timestamptz()
 }
@@ -2992,6 +3065,8 @@ model CasoEvento {
 // ====================
 
 model DeudaTrabajador {
+  fiadoReasignacionesSalida FiadoReasignacion[] @relation("FiadoReasignacionOrigen")
+  fiadoReasignacionEntrada FiadoReasignacion? @relation("FiadoReasignacionDestino")
   fiadoTraslado FiadoTraslado?
   id            String         @id @default(cuid())
   createdById   String?
@@ -3652,6 +3727,7 @@ model NegocioHorario {
 }
 
 model FiadoTraslado {
+  reasignaciones FiadoReasignacion[]
   id           String             @id @default(cuid())
   pedidoId     String             @unique
   pedido       Pedido             @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
@@ -3704,4 +3780,33 @@ model EntregaEncargadoItem {
   monto     Decimal          @db.Decimal(10, 2)
 
   @@index([entregaId])
+}
+
+
+// #865: una salida de saldo pendiente, no un abono. Cada destino es un nuevo
+// tramo de la misma obligación; las FK compuestas y guardas viven en la migración.
+model FiadoReasignacion {
+  id             String          @id @default(cuid())
+  trasladoId     String
+  traslado       FiadoTraslado   @relation(fields: [trasladoId], references: [id], onDelete: Restrict)
+  pedidoId       String
+  origenId       String
+  origen         DeudaTrabajador @relation("FiadoReasignacionOrigen", fields: [origenId], references: [id], onDelete: Restrict)
+  destinoId      String          @unique
+  destino        DeudaTrabajador @relation("FiadoReasignacionDestino", fields: [destinoId], references: [id], onDelete: Restrict)
+  origenWorkerId String
+  destinoWorkerId String
+  actorId        String
+  actor          User            @relation("FiadoReasignacionActor", fields: [actorId], references: [id], onDelete: Restrict)
+  authorizerId   String
+  autorizador    User            @relation("FiadoReasignacionAutor", fields: [authorizerId], references: [id], onDelete: Restrict)
+  autorizacionRef String
+  motivo         String
+  requestKey     String          @unique
+  fingerprint    String
+  monto          Decimal         @db.Decimal(10, 2)
+  createdAt      DateTime        @default(now()) @db.Timestamptz()
+
+  @@index([trasladoId])
+  @@index([origenId])
 }

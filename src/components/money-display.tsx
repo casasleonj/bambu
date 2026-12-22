@@ -20,6 +20,8 @@ interface MoneyDisplayProps {
    * Defaults to "$**".
    */
   maskedText?: string
+  /** Precisión de presentación; gastos corregidos conservan los centavos registrados. */
+  maximumFractionDigits?: 0 | 2
   className?: string
 }
 
@@ -41,6 +43,7 @@ export function MoneyDisplay({
   userRole,
   forceShow = false,
   maskedText = '$**',
+  maximumFractionDigits = 0,
   className,
 }: MoneyDisplayProps) {
   const numValue =
@@ -59,7 +62,7 @@ export function MoneyDisplay({
     style: 'currency',
     currency: 'COP',
     minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    maximumFractionDigits,
   }).format(numValue)
 
   return <span className={className}>{formatted}</span>

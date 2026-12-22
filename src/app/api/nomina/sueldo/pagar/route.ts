@@ -11,6 +11,7 @@ import { FechaPagoError, resolverFechaPago } from '@/lib/fecha-pago-efectiva'
 import { nominaQueCubre } from '@/lib/nomina-cobertura'
 import { POST as crearNomina } from '@/app/api/nomina/route'
 import { PUT as accionNomina } from '@/app/api/nomina/[id]/route'
+import { ObservacionOpcionalSchema } from '@/lib/observacion-pago'
 
 /**
  * POST /api/nomina/sueldo/pagar — paga desde el cierre un sueldo fijo que toca (#644). Usa el mismo código que
@@ -26,6 +27,8 @@ const PagarSueldoSchema = z.object({
   /** #673: día real obligatorio para pagos desde Cierre (#1029); se conserva la validación canónica de Nómina. */
   fechaPago: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha del pago debe ser AAAA-MM-DD').optional(),
   motivoFecha: z.string().max(500).optional(),
+  /** #1264: observación interna opcional del pago; se guarda en la misma nómina que paga el `PUT` interno. */
+  observacion: ObservacionOpcionalSchema,
   /** #1029 HU-06 parte 2: lo que mostró la pantalla; Nómina › Pagar lo recalcula y responde 409 (sin pagar) si cambió. */
   saldoEsperado: z.coerce.number().min(-1_000).max(1_000).optional(),
   entregadoEsperado: z.coerce.number().min(0).optional(),
@@ -77,6 +80,7 @@ export async function POST(request: NextRequest) {
       json(`/api/nomina/${nominaId}`, 'PUT', {
         action: 'PAGAR', metodo, fueraDeCaja,
         fechaPago: parsed.data.fechaPago, motivoFecha: parsed.data.motivoFecha,
+        ...(parsed.data.observacion === undefined ? {} : { observacion: parsed.data.observacion }),
         ...(parsed.data.entregadoEsperado === undefined ? {} : { saldoEsperado: parsed.data.saldoEsperado, entregadoEsperado: parsed.data.entregadoEsperado }),
       }),
       { params: Promise.resolve({ id: nominaId }) },

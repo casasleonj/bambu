@@ -4,6 +4,7 @@
 // «Neto de movimientos» y la tarjeta de gastos salen de la pantalla: el efectivo y los gastos ya están en
 // «¿Cuánto efectivo debe haber en la caja?» y en su desplegable; el neto sigue guardado y en el reporte impreso.
 
+import Link from 'next/link'
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { Desplegable } from '@/components/ui/desplegable'
 import { formatCurrency } from '@/lib/utils'
@@ -35,17 +36,7 @@ export function CierreKpiGrid({ data, onReintentarFiado }: { data: CierreData | 
   const totalFiado = fiados ? fiados.reduce((t, f) => t + f.saldo, 0) : data.fiado
   return (
     <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3" data-testid="cierre-kpis">
-      <div data-testid="cierre-kpi-ventas" className="rounded-xl border border-violet-200 bg-violet-50 p-3 min-w-0">
-        <div className="flex items-center text-xs font-semibold text-slate-600">
-          Ventas del día
-          <AyudaTermino texto={data.valorComercialPedidosDelDia === undefined ? 'Importe conservado por el cierre histórico con la definición que tenía al guardarse. No se recalcula con las reglas nuevas.' : 'Valor de lo que se entregó en los pedidos de esta fecha, sin anulados y con el ajuste de notas de crédito de pedidos anteriores. Lo que falta entregar no se suma. Se agrupa por fecha del pedido; las unidades, por fecha de entrega. Ojo: no es lo mismo que «Cobrado hoy» — aquí se mide lo entregado, no el dinero que entró; un pedido entregado hoy puede cobrarse mañana, y un pedido de ayer puede cobrarse hoy.'} />
-        </div>
-        <div className="text-2xl font-extrabold tabular-nums text-violet-800">{formatMoney(data.totalVentas)}</div>
-        <p className="text-[11px] text-slate-500">{data.valorComercialPedidosDelDia === undefined ? 'Pedidos de esta fecha, sin anulados.' : 'Lo entregado de los pedidos de esta fecha.'}</p>
-        <p className="mt-0.5 text-[11px] font-medium text-violet-700" data-testid="cierre-kpi-ventas-aclaracion">
-          Es valor entregado, no dinero recibido.
-        </p>
-      </div>
+      <TarjetaEntregado data={data} />
       <div data-testid="cierre-kpi-cobros" className="rounded-xl border border-blue-200 bg-blue-50 p-3 min-w-0">
         <div className="flex items-center text-xs font-semibold text-slate-600">
           Cobrado hoy
@@ -72,6 +63,39 @@ export function CierreKpiGrid({ data, onReintentarFiado }: { data: CierreData | 
         )}
       </div>
       <TarjetaFiado data={data} totalFiado={totalFiado} cantidadHoy={fiados?.length} onReintentar={onReintentarFiado} />
+    </div>
+  )
+}
+
+/** #885: cierres guardados con la regla anterior (por fecha del pedido) no traen la marca. */
+const esReglaAnterior = (data: CierreData) => data.reglaVentas !== 'ENTREGA'
+
+const AYUDA_ENTREGADO = 'Valor de lo que salió hoy, aunque el pedido se haya creado otro día, menos las notas de crédito de entregas de días anteriores. No es dinero recibido: lo que entró está en Cobrado hoy.'
+
+/** #885 / #1029 HU-01: primera tarjeta. «Entregado hoy» con la regla nueva; «Ventas del día» (regla anterior) en cierres viejos. */
+function TarjetaEntregado({ data }: { data: CierreData }) {
+  const anterior = esReglaAnterior(data)
+  const faltaValorar = (data.entregadoSinPrecio?.length ?? 0) > 0
+  return (
+    <div data-testid="cierre-kpi-ventas" className="rounded-xl border border-violet-200 bg-violet-50 p-3 min-w-0">
+      <div className="flex flex-wrap items-center gap-1 text-xs font-semibold text-slate-600">
+        {anterior ? 'Ventas del día' : 'Entregado hoy'}
+        {!anterior && <AyudaTermino texto={AYUDA_ENTREGADO} />}
+        {anterior && <span data-testid="cierre-kpi-regla-anterior" className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">regla anterior</span>}
+        {faltaValorar && <span data-testid="cierre-kpi-falta-valorar" className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-800">falta valorar</span>}
+      </div>
+      <div className="text-2xl font-extrabold tabular-nums text-violet-800">{formatMoney(data.totalVentas)}</div>
+      {anterior ? (
+        <p className="text-[11px] text-slate-500" data-testid="cierre-kpi-ventas-aclaracion">
+          <span className="hidden md:inline">Se guardó contando por fecha del pedido. No se recalcula.</span>
+          <span className="md:hidden">Contado por fecha del pedido. No se recalcula.</span>
+        </p>
+      ) : (
+        <>
+          <p className="text-[11px] font-medium text-violet-700" data-testid="cierre-kpi-ventas-aclaracion">Valor del producto que salió hoy, se haya pagado o no.</p>
+          <p className="text-[11px] text-slate-500">Incluye pedidos creados otros días.</p>
+        </>
+      )}
     </div>
   )
 }
@@ -147,9 +171,11 @@ export function CierreDetalleVentas({ data }: { data: CierreData | null }) {
     || data.clientesNuevos > 0 || data.descuentosRepartidorCount > 0
   return (
     <div className="mt-2 space-y-2" data-testid="cierre-detalle-ventas">
-      {data.notasCreditoVentasAnteriores !== undefined ? (
+      {!esReglaAnterior(data) ? (
+        <DetalleEntregado data={data} />
+      ) : data.notasCreditoVentasAnteriores !== undefined ? (
         <Desplegable testid="cierre-ventas-calculo" tono="violeta" icono="📊" titulo="De dónde salen las ventas del día"
-          ayuda={data.valorComercialPedidosDelDia === undefined ? 'Importe guardado por el cierre histórico: pedidos de esta fecha menos devoluciones de ventas anteriores. Se conserva su definición original.' : 'Ventas = valor de lo entregado de los pedidos de esta fecha menos las notas de crédito de pedidos anteriores. El valor comercial original y lo que falta entregar se explican aparte.'}
+          ayuda={data.valorComercialPedidosDelDia === undefined ? 'Importe guardado por el cierre histórico: pedidos de esta fecha menos devoluciones de ventas anteriores. Se conserva su definición original.' : 'Cierre guardado con la regla anterior: valor de lo entregado de los pedidos de esta fecha menos las notas de crédito de pedidos anteriores. No se recalcula.'}
           resumen={formatMoney(data.totalVentas)}>
           <dl className="divide-y divide-slate-100">
             {data.valorComercialPedidosDelDia !== undefined && <Linea label="Valor comercial de los pedidos" value={data.valorComercialPedidosDelDia} />}
@@ -256,10 +282,41 @@ export function CierreDetalleVentas({ data }: { data: CierreData | null }) {
   )
 }
 
-function Linea({ label, value, total = false, ayuda }: { label: string; value: number; total?: boolean; ayuda?: string }) {
+/** #885: «De dónde sale lo entregado hoy» (maqueta 2), con el aviso de entregas sin precio claro (maqueta 4). */
+function DetalleEntregado({ data }: { data: CierreData }) {
+  const sinPrecio = data.entregadoSinPrecio ?? []
+  return (
+    <Desplegable testid="cierre-ventas-calculo" tono="violeta" icono="📊" titulo="De dónde sale lo entregado hoy" resumen={formatMoney(data.totalVentas)}>
+      <dl className="divide-y divide-slate-100">
+        <Linea label="Salió hoy de pedidos creados hoy" corta="De pedidos creados hoy" value={data.entregadoPedidosDelDia ?? 0} />
+        <Linea label="Salió hoy de pedidos creados otros días" corta="De pedidos de otros días" value={data.entregadoPedidosAnteriores ?? 0} />
+        <Linea label="− Notas de crédito de entregas de días anteriores" corta="− Notas de crédito de días anteriores" value={-(data.notasCreditoEntregasAnteriores ?? 0)}
+          ayuda="Corrigen una entrega de otro día. Se restan hoy porque ese día ya se cerró. Una nota de crédito de algo que salió hoy no se resta aparte: ya bajó lo entregado." />
+        <Linea label="Entregado hoy" value={data.totalVentas} total />
+        <Linea label="Pedidos de hoy que aún no salen (no suman)" corta="Aún no sale (no suma)" value={data.pendientePedidosDelDia ?? 0} />
+        <Linea label="Notas de crédito emitidas hoy" corta="Notas de crédito de hoy" value={data.totalNotasCredito} />
+      </dl>
+      {sinPrecio.length > 0 && (
+        <ul role="status" data-testid="cierre-entregado-sin-precio" className="mt-2 space-y-1">
+          {sinPrecio.map(p => (
+            <li key={p.pedidoId} className="rounded-lg border border-orange-200 bg-orange-50 p-2 text-xs text-orange-900">
+              ⚠ {p.unidades} {p.unidades === 1 ? 'unidad' : 'unidades'} del pedido #{p.numero} salieron hoy pero no tienen un precio claro (el pedido tiene ese producto a varios precios o le falta el precio). No se sumaron a «Entregado hoy».{' '}
+              <Link href={`/pedidos/${p.pedidoId}`} className="font-semibold underline">Ver pedido</Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Desplegable>
+  )
+}
+
+function Linea({ label, corta, value, total = false, ayuda }: { label: string; corta?: string; value: number; total?: boolean; ayuda?: string }) {
   return (
     <div className={`flex justify-between gap-4 py-2 ${total ? 'font-bold text-blue-900' : ''}`}>
-      <dt className={total ? '' : 'text-slate-600'}>{label}{ayuda && <AyudaTermino texto={ayuda} />}</dt>
+      <dt className={total ? '' : 'text-slate-600'}>
+        {corta ? <><span className="hidden md:inline">{label}</span><span className="md:hidden">{corta}</span></> : label}
+        {ayuda && <AyudaTermino texto={ayuda} />}
+      </dt>
       <dd className="whitespace-nowrap font-semibold tabular-nums">{formatMoney(value)}</dd>
     </div>
   )

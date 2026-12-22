@@ -1,3 +1,5 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { leerFiadosVigentes } from '@/lib/fiados-vigentes-db'
 import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
@@ -46,10 +48,12 @@ export async function GET(request: NextRequest) {
   const session = authResult as { user?: { id?: string; role?: string } }
 
   try {
+    const { prisma } = await import('@/lib/prisma')
     const desde = searchParams.get('desde')
     const hasta = searchParams.get('hasta')
     const all = searchParams.get('all')
-    const clienteFilter = searchParams.get('clienteId')
+    const clienteSolicitado = searchParams.get('clienteId')
+    const clienteFilter = clienteSolicitado ? await clienteIdDeLectura(prisma, clienteSolicitado) : null
     const estadoEntregaFilter = searchParams.getAll('estadoEntrega')
     const estadoPagoFilter = searchParams.getAll('estadoPago')
     const origenFilter = searchParams.getAll('origen')
@@ -185,7 +189,6 @@ export async function GET(request: NextRequest) {
     // NEGOCIO COMPATIBILITY: enrich with legacy fields
     // FIX N+1: batch-fetch clientes and negocios in two queries instead of
     // one findUnique per pedido.
-    const { prisma } = await import('@/lib/prisma')
     const clienteIds = [...new Set(result.pedidos.map(p => p.clienteId))]
     const negocioIds = [
       ...new Set(result.pedidos.map(p => p.negocioId).filter((id): id is string => Boolean(id))),
@@ -504,6 +507,8 @@ export async function POST(request: NextRequest) {
     // offline-first con los hooks que esperan 200 para dedup.
     return apiSuccess({ pedido: result.pedido, deduped: result.deduped, ...(ubicacionGuardada ? { ubicacionGuardada } : {}) }, result.deduped ? 200 : 201)
   } catch (error) {
+    const rechazo = respuestaErrorCliente(error, authResult.user?.role)
+    if (rechazo) return rechazo
     if (error instanceof Error && error.message === 'PRECIO_CAMBIO_CONFIRMACION') {
       return apiError('El precio cambió antes de guardar. Revisa el total actualizado e inténtalo de nuevo.', 409, { code: 'PRECIO_CAMBIO_CONFIRMACION' })
     }

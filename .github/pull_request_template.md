@@ -1,4 +1,4 @@
-Closes #
+Refs #
 
 ## Objetivo
 
@@ -9,6 +9,8 @@ Closes #
 ## Limitaciones conocidas
 
 ## Checklist de entrega
-- [ ] Cita un issue (`Closes #N` o `Refs #N`) o lleva la etiqueta `sin-issue`.
-- [ ] **Si agrega `prisma/migrations/*`:** la migración ya está aplicada en producción (Supabase) y verificada con una consulta de solo lectura **antes** de mergear. Debe ser aditiva e idempotente. Ver AGENTS.md, Flujo de Entrega, paso 7.
-- [ ] Sin migración en este PR.
+- [ ] PR de trabajo: base `dev`, issue enlazado (`Refs #N`) o etiqueta `sin-issue`, CI y QA según el alcance.
+- [ ] Si cambia el esquema: SQL probado sobre la base anterior aislada, datos existentes preservados y evidencia del SHA candidato. Un PR a `dev` no toca producción.
+- [ ] Solo para un lote `dev → main`: aprobación explícita y orden migración → publicación verificado si aplica. No tratar integración como despliegue.
+
+[Flujo de entrega](../docs/agentes/flujo-entrega.md)

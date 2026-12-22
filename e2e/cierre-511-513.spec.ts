@@ -27,7 +27,10 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
     const pedido = await prisma.pedido.create({ data: {
       clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: instante,
       estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO', estadoPago: 'PARCIAL',
-      total: 20000, totalPagado: 10000, saldo: 10000,
+      total: 20000, totalPagado: 10000, saldo: 10000, entregadoAt: instante,
+      // #885: «Entregado hoy» valora lo que salió por sus líneas (como el Dashboard); un pedido sin líneas
+      // no existe en producción (0 en 60 días al 14-dic) y no tiene qué valorar.
+      items: { create: { producto: 'PACA_AGUA', cantPedido: 10, cantEntrega: 10, precio: 2000, subtotal: 20000 } },
     } })
     const factura = await prisma.factura.create({ data: {
       numero: `FAC-${randomUUID()}`, pedidoId: pedido.id, clienteId: cliente.id,

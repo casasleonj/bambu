@@ -8,6 +8,7 @@ import {
   type ProduccionSinCierre,
 } from './stock-inicial-sin-cierre'
 import type { ProductoArrastre } from './stock-arrastre-diagnostico'
+import { leerArrastreCorregidoAgua } from './stock-arrastre-correccion'
 
 export interface StockInicial {
   stockIniAgua: number
@@ -54,7 +55,7 @@ export async function resolverStockInicialDetallado(
     db.cierreDia.findFirst({
       ...(antesDe ? { where: { fecha: { lt: antesDe } } } : {}),
       orderBy: { fecha: 'desc' },
-      select: { fecha: true, stockFinAgua: true, stockFinHielo: true, stockFinBotellon: true },
+      select: { id: true, fecha: true, stockFinAgua: true, stockFinHielo: true, stockFinBotellon: true },
     }),
     db.config.findMany({
       where: { clave: { in: ['STOCK_INI_AGUA', 'STOCK_INI_HIELO', 'STOCK_INI_BOTELLON'] } },
@@ -70,7 +71,10 @@ export async function resolverStockInicialDetallado(
   // #618: un cierre anterior a registrar botellones (stockFinBotellon NULL) no trae su conteo: se usa Config, como
   // agua y hielo cuando no hay cierre previo.
   const stockIniBotellon = ultimoCierre?.stockFinBotellon ?? (parseInt(configs.STOCK_INI_BOTELLON) || 0)
-  const legado: StockInicial = { ...base, stockIniBotellon }
+  const stockIniAgua = ultimoCierre
+    ? await leerArrastreCorregidoAgua(db, ultimoCierre, base.stockIniAgua)
+    : base.stockIniAgua
+  const legado: StockInicial = { ...base, stockIniAgua, stockIniBotellon }
   const fuenteLegado = ultimoCierre ? 'CIERRE_PREVIO' as const : 'CONFIG' as const
   const ultimoCierreDia = ultimoCierre ? dayInBogota(ultimoCierre.fecha) : null
   const sinCambio = (): StockInicialDetallado => ({

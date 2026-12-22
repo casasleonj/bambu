@@ -42,6 +42,11 @@ export interface ArqueoDenominacion {
 }
 
 export interface CierreData {
+  correccionesGastos?: { total: number; filas: Array<{
+    id: string; gastoId: string; revision: number; tipo: string; montoAnterior: string | number; montoNuevo: string | number;
+    metodoAnterior: string | null; metodoNuevo: string | null; motivo: string; createdAt: string;
+    gasto: { descripcion: string; fecha: string };
+  }> }
   // Financiero
   numPedidos: number
   totalVentas: number
@@ -82,6 +87,22 @@ export interface CierreData {
   parcialesPorConciliar?: { pedidoId: string; numero: number }[]
   notasCreditoVentasAnteriores?: number
   notasCreditoSinAjusteVentas?: number
+  /**
+   * #885 / #1029 HU-01: presente cuando `totalVentas` es «Entregado hoy» (lo que salió ese día,
+   * aunque el pedido se haya creado otro día). Ausente en cierres guardados con la regla anterior
+   * (por fecha del pedido): esos se muestran como «Ventas del día» con su definición original.
+   */
+  reglaVentas?: 'ENTREGA'
+  /** #885: salió hoy de pedidos creados hoy. */
+  entregadoPedidosDelDia?: number
+  /** #885: salió hoy de pedidos creados otros días. */
+  entregadoPedidosAnteriores?: number
+  /** #885: notas de crédito que corrigen entregas de días anteriores (se restan hoy). */
+  notasCreditoEntregasAnteriores?: number
+  /** #885: valor de los pedidos creados hoy que aún no salen (no suma). */
+  pendientePedidosDelDia?: number
+  /** #885: entregas de hoy sin un precio claro (no se sumaron a «Entregado hoy»). */
+  entregadoSinPrecio?: { pedidoId: string; numero: number; unidades: number }[]
   // ADR-PAGO-REPORTADO-CONFIRMADO-001 §6 — informativo, no altera netoCaja.
   porConfirmar?: {
     total: number
@@ -104,6 +125,13 @@ export interface CierreData {
   abonosDelDia?: { abonos: AbonoDelDia[]; correcciones: CorreccionDelDia[] }
   /** #631: ¿quien consulta puede confirmar pagos digitales? Si no, quién los confirma. */
   confirmaPagos?: { puede: boolean; nombre: string | null }
+  /** #1264: notas internas, unidas por ID al pago canónico de esta caja (abierta o cerrada).
+   *  Solo ADMIN/CONTADOR; nunca son parte de la proyección imprimible. */
+  observacionesComision?: import('@/lib/observacion-pago').ObservacionPagoCierre[]
+  /** #1264: observaciones internas de nóminas pagadas del día (solo efectivo dentro de caja). Solo ADMIN/CONTADOR. */
+  observacionesNomina?: { nominaId: string; observacion: string }[]
+  /** #1264: observación general del cierre (solo al consultar esa fecha; solo ADMIN/CONTADOR). */
+  observacion?: string | null
 
   // Métodos
   efectivo: number

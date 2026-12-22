@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { importeLinea } from '@/shared/domain/unit-price'
 import { generateUUID } from '@/lib/uuid'
 import { formatZodError } from '@/lib/utils'
@@ -489,6 +490,8 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ pedido: result }, 201)
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error instanceof Error) {
       if (error.message === 'EMBARQUE_INVALIDO') return apiError('Embarque no válido o cerrado', 400)
       if (error.message === 'EMBARQUE_NO_PERTENECE') return apiError('No tienes acceso a este embarque', 403)

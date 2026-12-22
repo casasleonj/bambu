@@ -11,6 +11,7 @@ import ProductStepper from '../../_components/product-stepper'
 import { DireccionIndicator } from '@/components/direccion-indicator'
 import { cn } from '@/lib/utils'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { diaBogotaHabitual, fechaMinimaEdicionHabitual, resolverFechaEdicionHabitual } from '@/lib/recurrentes-fecha-edicion'
 
 interface ClienteSerialized { id: string; nombre: string; telefono: string; barrio: string | null; direccion: string | null; linkUbicacion: string | null }
 
@@ -26,6 +27,7 @@ export interface PlantillaSerialized {
   productos: Record<string, number>
   ultimaGeneracion: string | null
   proxGeneracion: string | null
+  updatedAt?: string
   saltos: string[]
   notas: string | null
   cliente: ClienteSerialized | null
@@ -75,6 +77,13 @@ export function EditarRecurrenteClient({ plantilla, volverHref = '/recurrentes' 
   const [canal, setCanal] = useState<FormCanal>(plantilla.canal as FormCanal)
   const [horaPreferida, setHoraPreferida] = useState(plantilla.horaPreferida || '')
   const [activo, setActivo] = useState(plantilla.activo)
+  const ultimaFecha = plantilla.ultimaGeneracion ? new Date(plantilla.ultimaGeneracion) : null
+  const fechaOriginal = plantilla.proxGeneracion ? diaBogotaHabitual(new Date(plantilla.proxGeneracion)) : ''
+  const [fechaInicio, setFechaInicio] = useState(fechaOriginal)
+  const cambioFecha = fechaInicio !== fechaOriginal
+  const fechaMinima = fechaMinimaEdicionHabitual(ultimaFecha)
+  const fechaResuelta = cambioFecha ? resolverFechaEdicionHabitual(fechaInicio, ultimaFecha) : null
+  const fechaInvalida = cambioFecha && !fechaResuelta
 
   const [cantidades, setCantidades] = useState({
     pacaAgua: plantilla.productos.PACA_AGUA || 0,
@@ -195,6 +204,10 @@ export function EditarRecurrenteClient({ plantilla, volverHref = '/recurrentes' 
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (fechaInvalida) {
+      toast.error('Elige una fecha válida posterior al último pedido generado.')
+      return
+    }
     if (totalPacas < 3) {
       setProductosError('Mínimo 3 productos por entrega')
       toast.error('Mínimo 3 productos por entrega')
@@ -212,6 +225,8 @@ export function EditarRecurrenteClient({ plantilla, volverHref = '/recurrentes' 
           productos: { pacaAgua: cantidades.pacaAgua, pacaHielo: cantidades.pacaHielo, botellon: cantidades.botellon, bolsaAgua: cantidades.bolsaAgua, bolsaHielo: cantidades.bolsaHielo },
           notas: notas || null,
           activo,
+          ...(cambioFecha ? { fechaInicio } : {}),
+          versionEsperada: plantilla.updatedAt,
         }),
       })
       const data = await res.json()
@@ -231,7 +246,7 @@ export function EditarRecurrenteClient({ plantilla, volverHref = '/recurrentes' 
   const inputBase = 'w-full px-3 py-2.5 border rounded-xl text-sm bg-white transition-all duration-150 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none'
   const inputNormal = 'border-gray-200 hover:border-gray-300'
 
-  const canSubmit = !submitting && totalPacas > 0
+  const canSubmit = !submitting && totalPacas > 0 && !fechaInvalida
 
   // Calculate total value
   const totalValor = Object.entries(cantidades).reduce((sum, [key, val]) => {
@@ -319,6 +334,35 @@ export function EditarRecurrenteClient({ plantilla, volverHref = '/recurrentes' 
                     className={cn(inputBase, inputNormal, 'pl-10')} />
                 </div>
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="habitual-fecha-inicio" className="mb-1.5 block text-sm font-medium text-gray-700">
+                {ultimaFecha ? 'Próxima entrega' : 'Primera entrega'}
+              </label>
+              <input
+                id="habitual-fecha-inicio"
+                type="date"
+                value={fechaInicio}
+                min={fechaOriginal && fechaOriginal < fechaMinima ? fechaOriginal : fechaMinima}
+                onChange={(e) => setFechaInicio(e.target.value)}
+                className={cn(inputBase, inputNormal)}
+                aria-invalid={fechaInvalida}
+                aria-describedby="habitual-fecha-ayuda"
+              />
+              <p id="habitual-fecha-ayuda" className="mt-1 text-xs text-gray-600">
+                Cambiar la fecha no modifica los pedidos ya creados ni activa una plantilla inactiva.
+              </p>
+              {fechaInvalida && (
+                <p role="alert" className="mt-1 text-sm text-red-700">
+                  Elige una fecha desde el {formatLocalDate(`${fechaMinima}T05:00:00Z`)}.
+                </p>
+              )}
+              {fechaResuelta?.eraDomingo && (
+                <p role="status" className="mt-1 text-sm text-amber-800">
+                  Ese día es domingo. La entrega se programa para el lunes {formatLocalDate(fechaResuelta.fecha.toISOString())}.
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-4">

@@ -107,10 +107,15 @@ function Liquidaciones() {
   const [medioPago, setMedioPago] = useState<MedioPago>('EFECTIVO')
   const [previaPago, setPreviaPago] = useState<PreviaPago>({ estado: 'cargando' })
   const [errorPago, setErrorPago] = useState<string | null>(null)
+  // #1264: fecha efectiva obligatoria (vacía al abrir), motivo condicional si es anterior, observación opcional.
+  const [fechaPago, setFechaPago] = useState('')
+  const [motivoFecha, setMotivoFecha] = useState('')
+  const [observacion, setObservacion] = useState('')
+  const [pagoIncierto, setPagoIncierto] = useState(false)
   const pedidoPrevia = useRef(0)
   const [confirmAnularNomina, setConfirmAnularNomina] = useState<Nomina | null>(null)
 
-  const fetchData = async () => {
+  const fetchData = async (): Promise<Nomina[]> => {
     try {
       const [nRes, tRes] = await Promise.all([
         fetch('/api/nomina'),
@@ -121,11 +126,14 @@ function Liquidaciones() {
       }
       const nData = await nRes.json()
       const tData = await tRes.json()
-      setNominas(nData.nominas || nData.data || [])
+      const lista: Nomina[] = nData.nominas || nData.data || []
+      setNominas(lista)
       setTrabajadores(tData.trabajadores || tData.data || [])
+      return lista
     } catch (e) {
       console.error(e)
       toast.error('Error cargando nóminas')
+      return []
     }
   }
 
@@ -201,8 +209,12 @@ function Liquidaciones() {
     if (!canManage || previaPago.estado !== 'ok') return
     const vista = previaPago.redondeo
     const medio = medioPago
+    const hoy = getTodayString()
+    const requiereMotivo = fechaPago < hoy
+    if (!fechaPago || fechaPago > hoy || (requiereMotivo && motivoFecha.trim().length < 3)) return
     setPayingId(nom.id)
     setErrorPago(null)
+    setPagoIncierto(false)
     try {
       const res = await fetch(`/api/nomina/${nom.id}`, {
         method: 'PUT',
@@ -211,6 +223,9 @@ function Liquidaciones() {
           action: 'PAGAR',
           metodo: medio === 'FUERA_DE_CAJA' ? 'EFECTIVO' : medio,
           fueraDeCaja: medio === 'FUERA_DE_CAJA',
+          // #1264: fecha efectiva obligatoria + motivo si es anterior (reglas #673 vigentes); observación aparte.
+          fechaPago, ...(requiereMotivo ? { motivoFecha: motivoFecha.trim() } : {}),
+          ...(observacion.trim() ? { observacion: observacion.trim() } : {}),
           // #1029 HU-06: lo que mostró la ventana; si cambió, el servidor responde 409 sin pagar.
           saldoEsperado: vista.saldoAnterior, entregadoEsperado: vista.entregado,
         }),
@@ -229,6 +244,21 @@ function Liquidaciones() {
         const nuevo = data.error.impacto?.entregado
         setErrorPago(`El saldo de redondeo de ${nom.trabajador?.nombre ?? 'este trabajador'} cambió mientras mirabas la pantalla (se registró otro pago). No se pagó nada.${typeof nuevo === 'number' ? ` Ahora se entregan ${formatCurrency(nuevo)}.` : ''} Revisa las cifras nuevas.`)
         void cargarPreviaPago(nom, medio)
+      } else if (res.status === 409 && /ya está pagada|ya estaba/i.test(data?.error?.message ?? '')) {
+        // #1264: «ya pagada» no prueba que este intento escribió la nota; se refresca y se muestra el registro real
+        // (detalle de la nómina pagada), sin afirmar que se guardó lo tecleado.
+        const lista = await fetchData()
+        setConfirmPayNomina(null)
+        setPagoIncierto(false)
+        const real = lista.find((x) => x.id === nom.id)
+        if (real) { setSelectedNomina(real); setDetalles(null) }
+        toast.error('Esta nómina ya estaba registrada como pagada. Se actualizó la pantalla con el registro guardado; revisa allí la observación que quedó. No se registró otro pago.')
+      } else if (res.status >= 500 || res.status === 400 || res.status === 422) {
+        // #1264: se conserva el modal y lo tecleado; la observación pasa a solo lectura tras el envío incierto.
+        if (res.status >= 500) setPagoIncierto(true)
+        setErrorPago(res.status >= 500
+          ? 'No sabemos si el pago se registró. Reintenta desde aquí; si ya estaba pagado, te mostraremos el registro guardado tal como quedó.'
+          : (data?.error?.message || 'Error pagando nómina'))
       } else {
         toast.error(data?.error?.message || 'Error pagando nómina')
         setConfirmPayNomina(null)
@@ -236,7 +266,8 @@ function Liquidaciones() {
       }
     } catch (e) {
       console.error(e)
-      setErrorPago('No se pudo comprobar el resultado del pago. Consulta la lista de Nómina antes de volver a registrarlo.')
+      setPagoIncierto(true)
+      setErrorPago('No sabemos si el pago se registró. Reintenta desde aquí; si ya estaba pagado, te mostraremos el registro guardado tal como quedó.')
     }
     setPayingId(null)
   }
@@ -270,6 +301,11 @@ function Liquidaciones() {
   const pagarNomina = (nom: Nomina) => {
     setMedioPago('EFECTIVO')
     setErrorPago(null)
+    // #1264: fecha vacía al abrir (obligatoria), motivo y observación limpios por pago.
+    setFechaPago('')
+    setMotivoFecha('')
+    setObservacion('')
+    setPagoIncierto(false)
     setConfirmPayNomina(nom)
     void cargarPreviaPago(nom, 'EFECTIVO')
   }
@@ -434,6 +470,14 @@ function Liquidaciones() {
               <span className="text-2xl font-bold">{formatCOP(Number(selectedNomina.total))}</span>
             </div>
 
+            {/* #1264: observación interna del pago (solo ADMIN/CONTADOR; la lista ya la trae con permiso). */}
+            {selectedNomina.observacion && (
+              <div className="border-t pt-4" data-testid="nomina-detalle-observacion">
+                <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-1">Observaciones</h3>
+                <p className="whitespace-pre-wrap break-words text-sm text-slate-700">{selectedNomina.observacion}</p>
+              </div>
+            )}
+
             {selectedNomina.estado === 'PENDIENTE' && canManage && (
               <div className="flex gap-2 justify-end pt-2">
                 <Button variant="outline" onClick={() => { setDetalles(null); setSelectedNomina(null); }}>Cerrar</Button>
@@ -480,6 +524,30 @@ function Liquidaciones() {
                 <option value="FUERA_DE_CAJA">Por fuera de la caja</option>
               </select>
             </div>
+            {/* #1264: fecha efectiva obligatoria (vacía al abrir) y motivo si es anterior; reglas #673 vigentes. */}
+            <div>
+              <label htmlFor="nomina-fecha-pago" className="text-sm font-medium">Día en que se entregó el dinero</label>
+              <input
+                id="nomina-fecha-pago" type="date" required max={getTodayString()} value={fechaPago}
+                disabled={payingId === confirmPayNomina.id || pagoIncierto}
+                onChange={(e) => { setFechaPago(e.target.value); setErrorPago(null) }}
+                className="mt-1 w-full min-h-11 rounded-md border border-input bg-background px-3 py-2 text-base disabled:opacity-70"
+                data-testid="nomina-fecha-pago"
+              />
+            </div>
+            {fechaPago && fechaPago < getTodayString() && (
+              <div>
+                <label htmlFor="nomina-motivo-fecha" className="text-sm font-medium">¿Por qué se anota con otra fecha?</label>
+                <input
+                  id="nomina-motivo-fecha" type="text" required minLength={3} maxLength={500} value={motivoFecha}
+                  disabled={payingId === confirmPayNomina.id || pagoIncierto}
+                  onChange={(e) => setMotivoFecha(e.target.value)}
+                  className="mt-1 min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-base disabled:opacity-70"
+                  data-testid="nomina-motivo-fecha"
+                />
+                <p className="mt-1 text-xs text-muted-foreground">Queda guardado con el pago (justificación de fecha, separada de la observación).</p>
+              </div>
+            )}
             {previaPago.estado === 'cargando' && <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600" data-testid="nomina-redondeo-cargando">Calculando saldo de redondeo…</p>}
             {previaPago.estado === 'error' && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="nomina-redondeo-error">
               No se pudo calcular el saldo de redondeo. No se pagó nada.
@@ -487,16 +555,31 @@ function Liquidaciones() {
             </div>}
             {previaPago.estado === 'ok' && <BloqueRedondeo r={previaPago.redondeo} neto={previaPago.neto} etiquetaNeto="Total de la nómina"
               medio={NOMBRE_MEDIO[medioPago]} registro="La nómina" fueraDeCaja={medioPago === 'FUERA_DE_CAJA'} />}
+            {/* #1264: observación interna opcional del pago. Texto plano, máximo 500; vacío = sin nota. */}
+            <div>
+              <label htmlFor="nomina-observacion" className="text-sm font-medium">Observaciones (opcional)
+                <span className="ml-2 text-xs font-normal text-muted-foreground" data-testid="nomina-observacion-contador">{observacion.length} / 500</span>
+              </label>
+              <textarea
+                id="nomina-observacion" rows={2} maxLength={500} value={observacion}
+                disabled={payingId === confirmPayNomina.id || pagoIncierto}
+                onChange={(e) => setObservacion(e.target.value)} placeholder="Opcional"
+                className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-base disabled:bg-slate-100 disabled:text-slate-600"
+                data-testid="nomina-observacion"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">Nota interna del pago. Queda escrita con este pago y no se puede editar después. No aparece en PDF, Reporte Jefes ni mensajes al cliente.</p>
+            </div>
             <p className="text-sm text-muted-foreground" data-testid="nomina-medio-efecto">
               {medioPago === 'EFECTIVO'
-                ? `Se registrará un egreso${previaPago.estado === 'ok' ? ` de ${formatCOP(previaPago.redondeo.entregado)}` : ''} en la caja del cierre.`
+                ? `Se registrará un egreso${previaPago.estado === 'ok' ? ` de ${formatCOP(previaPago.redondeo.entregado)}` : ''} en la caja del cierre${fechaPago ? ` del ${fechaPago}` : ''}.`
                 : 'Queda pagada en la nómina y no baja el efectivo de la caja.'}
             </p>
+            {pagoIncierto && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">No sabemos si el pago se registró. Reintenta desde aquí; si ya estaba pagado, te mostraremos el registro guardado tal como quedó.</p>}
             {errorPago && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800" data-testid="nomina-pago-error">{errorPago}</p>}
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-              <Button variant="outline" disabled={payingId === confirmPayNomina.id} onClick={() => { setConfirmPayNomina(null); if (errorPago) fetchData() }}>Cancelar</Button>
-              <Button onClick={() => executePay(confirmPayNomina)} disabled={payingId === confirmPayNomina.id || previaPago.estado !== 'ok'} data-testid="nomina-confirmar-pago">
-                {payingId === confirmPayNomina.id ? 'Procesando...' : previaPago.estado === 'ok' ? `Sí, pagar ${formatCOP(previaPago.redondeo.entregado)}` : 'Sí, pagar…'}
+              <Button variant="outline" disabled={payingId === confirmPayNomina.id} onClick={() => { setConfirmPayNomina(null); setPagoIncierto(false); if (errorPago) fetchData() }}>Cancelar</Button>
+              <Button onClick={() => executePay(confirmPayNomina)} disabled={payingId === confirmPayNomina.id || previaPago.estado !== 'ok' || !fechaPago || fechaPago > getTodayString() || (fechaPago < getTodayString() && motivoFecha.trim().length < 3)} data-testid="nomina-confirmar-pago">
+                {payingId === confirmPayNomina.id ? 'Procesando...' : pagoIncierto ? 'Comprobar el mismo pago' : previaPago.estado === 'ok' ? `Sí, pagar ${formatCOP(previaPago.redondeo.entregado)}` : 'Sí, pagar…'}
               </Button>
             </div>
           </div>

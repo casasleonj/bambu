@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
@@ -105,7 +106,7 @@ export default async function PedidosPage({
 
   // Scalar filters
   const clienteFilter = params.get('clienteId')
-  if (clienteFilter) filter.clienteId = clienteFilter
+  if (clienteFilter) filter.clienteId = await clienteIdDeLectura(prisma, clienteFilter)
 
   const estadoEntregaFilter = params.getAll('estadoEntrega')
   if (estadoEntregaFilter.length > 0) filter.estadoEntrega = estadoEntregaFilter

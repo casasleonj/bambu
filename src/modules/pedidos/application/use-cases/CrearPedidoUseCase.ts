@@ -1,3 +1,4 @@
+import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * CrearPedidoUseCase.
  *
@@ -127,9 +128,8 @@ export class CrearPedidoUseCase {
 
       if (input.clienteNuevo) {
         const existente = await this.clienteRepo.findByTelefono(input.clienteNuevo.telefono, tx)
-        if (existente) {
-          clienteId = existente.id
-        } else {
+        if (existente) throw new TelefonoClienteOcupadoError()
+        {
           const nuevo = await this.clienteRepo.create({
             nombre: input.clienteNuevo.nombre,
             apellido: input.clienteNuevo.apellido,
@@ -336,10 +336,12 @@ export class CrearPedidoUseCase {
       // antes de calcular lo que falta pagar. Si saldoFavor cubre
       // parcialmente el pedido, se acredita esa parte.
       const saldoFavorDisponible = esConsumidorFinal ? 0 : await this.clienteRepo.getSaldoFavor(clienteId, tx)
-      const montoCredito = Math.min(saldoFavorDisponible, total)
-      if (montoCredito > 0) {
-        await this.clienteRepo.aplicarSaldoFavor(clienteId, montoCredito, tx)
-      }
+      const creditoSolicitado = Math.min(saldoFavorDisponible, total)
+      // El saldo puede cambiar por una devolución entre lectura y débito.
+      // Solo el débito efectivo cuenta como crédito de este pedido.
+      const montoCredito = creditoSolicitado > 0
+        ? await this.clienteRepo.aplicarSaldoFavor(clienteId, creditoSolicitado, tx)
+        : 0
       const totalDespuesCredito = total - montoCredito
 
       // FIX Fase 2 §3.4: el normalizarPagos ahora devuelve { pagosAplicados, excedente }
@@ -570,14 +572,11 @@ export class CrearPedidoUseCase {
   ): Promise<{ lat: number; lng: number } | null> {
     if (input.canal !== 'DOMICILIO') return null
 
-    // id efectivo del cliente: el explícito, o el dedup por teléfono si es
-    // un cliente nuevo (mismo dedup que hace `execute` dentro del lock).
+    // Solo una ficha seleccionada explícitamente aporta una ubicación.
+    // Un teléfono coincidente no autoriza reutilizar la dirección ajena.
     let clienteIdEfectivo: string | undefined
     if (input.clienteId && !isConsumidorFinalCanonical(input.clienteId)) {
       clienteIdEfectivo = input.clienteId
-    } else if (input.clienteNuevo) {
-      const dedupe = await this.clienteRepo.findByTelefono(input.clienteNuevo.telefono)
-      clienteIdEfectivo = dedupe?.id
     }
 
     const [clientePre, negocioPre] = await Promise.all([

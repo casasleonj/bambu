@@ -1,5 +1,7 @@
 'use client'
 
+import { etiquetaMetodoGasto } from '@/lib/gastos-medios'
+
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
@@ -56,6 +58,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const [recienCerrado, setRecienCerrado] = useState(false)
   // #1183: tubulares y reempaques; nunca precargados (vacío no es 0).
   const [conteosTexto, setConteosTexto] = useState<ConteosTexto>(CONTEOS_VACIOS)
+  // #1264: observación general del cierre (opción A: estado en CierreClient, se conserva ante fallos y refrescos
+  // de la misma fecha, se limpia al cambiar de fecha y al cerrar con éxito; no se persiste al recargar).
+  const [observacionCierre, setObservacionCierre] = useState('')
   const [mostrarFaltantesConteos, setMostrarFaltantesConteos] = useState(false)
   const [lastCierreDate, setLastCierreDate] = useState<string | null>(null)
   const [fecha, setFecha] = useState(() => {
@@ -206,6 +211,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     setVistaCerrado('consulta')
     setRecienCerrado(false)
     setConteosTexto(CONTEOS_VACIOS)
+    setObservacionCierre('')
     setMostrarFaltantesConteos(false)
     setData(null)
     setErrorConsulta(null)
@@ -338,6 +344,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       diferencia: Math.round((currentArqueo.totalContado - debeHaber) * 100) / 100,
       ...(data?.desgloseCobros ? { cobrado: { efectivo: data.desgloseCobros.efectivo, digital: data.desgloseCobros.digital } } : {}),
       ...(data?.fiadosDelDia ? { fiado: { total: data.fiadosDelDia.reduce((t, f) => t + f.saldo, 0), pedidos: data.fiadosDelDia.length } } : {}),
+      ...(data?.reglaVentas === 'ENTREGA' ? { entregado: data.totalVentas } : {}),
     })
     if (!ok) { cierreSolicitadoRef.current = false; setCerrando(false); return }
     setCerrando(true)
@@ -358,6 +365,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         sinProduccion,
         // #1183: conteos confirmados para el Reporte Jefes.
         conteosReporte: conteosCierre.conteos,
+        // #1264: observación general opcional del cierre (texto plano, máximo 500; vacío = sin nota).
+        ...(observacionCierre.trim() ? { observacion: observacionCierre.trim() } : {}),
         reporte: JSON.stringify({
           cobroVentasHoy: data?.cobroVentasHoy,
           cobroCartera: data?.cobroCartera,
@@ -388,6 +397,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       if (res.status === 201 && json.cierre) {
         // El borrador deja de existir cuando el servidor confirma el cierre.
         descartarAlCerrar()
+        setObservacionCierre('')
         toast.success(Number(json.cierre.netoCaja) !== neto
           ? 'Cierre registrado con importes actualizados. Revisa el resultado guardado.'
           : 'Día cerrado correctamente')
@@ -536,9 +546,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           </div>
           <p className="text-green-700 text-sm">El cierre para este día ya fue registrado. No se puede volver a cerrar.</p>
         </div>
+        {data.observacion && (
+          <section className="rounded-xl border border-violet-200 bg-violet-50 p-3" data-testid="cierre-observacion-general">
+            <div className="text-xs font-semibold uppercase tracking-wide text-violet-700">Observación del cierre</div>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-violet-950">{data.observacion}</p>
+          </section>
+        )}
 
         <CierreKpiGrid data={data} onReintentarFiado={reintentarFiado} />
-        {data.conciliacionComisiones && <FechasPagosComision pagos={data.conciliacionComisiones.pagosCaja}
+        {data.conciliacionComisiones && <FechasPagosComision pagos={data.conciliacionComisiones.pagosCaja} observaciones={data.observacionesComision}
           efectivo={data.conciliacionComisiones.actual} sinFechaVerificada={data.conciliacionComisiones.sinFechaVerificada}
           conciliacion={data.conciliacionComisiones}
           // #834: un ADMIN corrige el día real también aquí, en un día ya cerrado; el cierre guardado no cambia.
@@ -581,6 +597,18 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             </p>
           </section>
         )}
+        {(data.correccionesGastos?.total ?? 0) > 0 && <section className="rounded-xl border border-amber-200 bg-amber-50 p-4" data-testid="cierre-ajustes-gastos">
+          <h3 className="font-semibold text-amber-950">Ajustes posteriores de gastos ({data.correccionesGastos?.total})</h3>
+          <p className="mt-1 text-sm text-amber-950">El cierre guardado se conserva. Estas correcciones del registro no son entradas o salidas de la caja de hoy.</p>
+          <div className="mt-3 space-y-2">{data.correccionesGastos?.filas.map(a => <div key={a.id} className="rounded-lg border border-amber-200 bg-white p-3 text-sm">
+            <p className="font-semibold">{a.gasto.descripcion} · Revisión {a.revision}</p>
+            <p>{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(Number(a.montoAnterior))} → {new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(Number(a.montoNuevo))}</p>
+            {a.metodoAnterior !== a.metodoNuevo && <p>{etiquetaMetodoGasto(a.metodoAnterior)} → {etiquetaMetodoGasto(a.metodoNuevo)}</p>}
+            <p className="mt-1 break-words">{a.motivo}</p>
+            <a className="mt-2 inline-flex min-h-11 items-center font-semibold text-blue-700 underline" href={`/gastos?openGasto=${encodeURIComponent(a.gastoId)}`}>Consultar original y ajuste</a>
+          </div>)}</div>
+          {data.correccionesGastos && data.correccionesGastos.total > data.correccionesGastos.filas.length && <p className="mt-2 text-sm text-amber-950">Se muestran los 50 ajustes más recientes. Consulta el historial completo desde el detalle de cada gasto.</p>}
+        </section>}
         <CierreDetalleVentas data={data} />
 
         {/* Arqueo */}
@@ -1073,6 +1101,18 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             mostrarFaltantes={mostrarFaltantesConteos}
             deshabilitado={cerrando || !canClose}
           />
+
+          {/* #1264: observación general opcional al final, antes de «Cerrar Día». */}
+          <label className="block">
+            <span className="flex items-baseline justify-between gap-2 text-sm font-semibold text-slate-700">
+              <span>Observaciones del cierre (opcional)</span>
+              <span className="text-xs font-normal text-slate-500" data-testid="cierre-observacion-contador">{observacionCierre.length} / 500</span>
+            </span>
+            <textarea rows={2} maxLength={500} value={observacionCierre} onChange={(e) => setObservacionCierre(e.target.value)}
+              disabled={cerrando || !canClose} data-testid="cierre-observacion"
+              className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base disabled:bg-slate-100 disabled:text-slate-600" />
+            <span className="mt-1 block text-xs font-normal text-slate-500">Nota interna de este día. Queda guardada con el cierre de esta fecha, solo se lee al consultar este cierre y no se copia a los pagos ni a otro día. Si recargas la página antes de cerrar, se pierde. No sale en el PDF ni en el Reporte Jefes.</span>
+          </label>
 
           {/* Validation checklist */}
           <CierreValidationList items={validationItems} />

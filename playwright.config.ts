@@ -44,6 +44,7 @@ const SPECS_MOVIL = [
   '**/peek-movil.spec.ts',
   '**/auth-mobile-keyboard.spec.ts',
   '**/admin-base-caja.spec.ts',
+  '**/gastos-cerrados-755.spec.ts',
   '**/pedidos-saldo-pendiente-no-entregado.spec.ts',
   // Excluido por el testIgnore global de `produccion`, pero se deja para que el
   // smoke manual conserve su cobertura móvil.

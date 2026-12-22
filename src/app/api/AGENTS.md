@@ -1,6 +1,6 @@
 # Instrucciones locales · APIs y mutaciones
 
-**Ámbito:** archivos bajo `src/app/api/`. Se **suman** al `AGENTS.md` raíz; no autorizan cambios de producto ni sustituyen una decisión del PO. Contratos originales: AGENTS histórico líneas 110–166 y 214–236, contrastados con `main` actual.
+**Ámbito:** archivos bajo `src/app/api/`. Se **suman** al `AGENTS.md` raíz; no autorizan cambios de producto ni sustituyen una decisión del PO. Contratos originales: AGENTS histórico líneas 110–166 y 214–236. Para estado técnico verifica el SHA pertinente según la raíz; el historial no reemplaza esa verificación.
 
 - **Autorización:** autenticar y verificar roles/propiedad en el servidor para cada acceso y cambio sensible. Un control visual no protege el endpoint. Preservar la compatibilidad de códigos HTTP y contratos de error; no exponer datos personales ni secretos en logs.
 - **Idempotencia:** antes de modificar creación, anulación, entrega o cobros, verificar la clave y ámbito idempotente de ese endpoint. Para pedidos, la clave `offlineId` está asociada al **borrador**, no a cada reintento. Evitar duplicar pago, pedido, embarque o producción si se recibe el mismo reintento.

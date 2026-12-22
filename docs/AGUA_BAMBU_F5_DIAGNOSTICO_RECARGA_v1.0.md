@@ -1,5 +1,7 @@
 # AGUA BAMBÚ — F5: DIAGNÓSTICO RECARGA (Plan Maestro → código)
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 **Versión:** 2.1
 **Fecha:** 2026-09-15
 

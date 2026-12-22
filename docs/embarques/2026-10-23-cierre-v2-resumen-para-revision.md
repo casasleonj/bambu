@@ -1,5 +1,7 @@
 # Cierre de embarque V2 — Problema, definición, soluciones y propuesta de UI/UX
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 - **Fecha:** 2026-10-23 · **Rama:** `ccr-e3a79cc5-06g3q9` · **Épica:** #447
 - **Estado:** análisis, verificación y diseño. **No hay código implementado.** Se necesita la decisión del equipo (ver §10).
 - **Maqueta navegable (9 pantallas, privada):** https://claude.ai/artifact/Qo6tjTtSGQCi58i5M5WioU

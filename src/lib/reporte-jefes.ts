@@ -314,15 +314,18 @@ function seccionVentas(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporte
     const ventasHoy = obj(d.ventasHoy)
     const anteriores = obj(d.fiadosAnteriores)
     const abonos = obj(d.abonos)
+    // #885: cierres con «Entregado hoy» separan los pagos por adelantado (producto que aún no sale).
+    const anticipos = d.anticipos === undefined ? null : obj(d.anticipos)
     const filas: FilaReporte[] = [
-      { celdas: ['Ventas cobradas del día', ...parte(ventasHoy)] },
+      { celdas: [anticipos ? 'Cobro de lo entregado hoy' : 'Ventas cobradas del día', ...parte(ventasHoy)] },
+      ...(anticipos && n0(anticipos.total) !== 0 ? [{ celdas: ['Pagos por adelantado (aún no sale)', ...parte(anticipos)] }] : []),
       { celdas: ['Fiados de días anteriores', ...parte(anteriores)] },
     ]
     if (n0(abonos.total) !== 0) filas.push({ celdas: ['Abonos de cartera', ...parte(abonos)] })
     filas.push({ celdas: ['Total cobrado', pesos(n0(d.efectivo)), pesos(n0(d.digital)), pesos(n0(d.total))], estilo: 'total' })
     bloques.push({ tipo: 'tabla', columnas: ['Concepto', 'Efectivo', 'Digital', 'Total'], filas })
     const porMetodo = new Map<string, number>()
-    for (const p of [ventasHoy, anteriores, abonos]) {
+    for (const p of [ventasHoy, ...(anticipos ? [anticipos] : []), anteriores, abonos]) {
       for (const [m, v] of Object.entries(obj(p.porMetodo))) porMetodo.set(m, (porMetodo.get(m) ?? 0) + n0(v))
     }
     const digitales = [...porMetodo.entries()].filter(([, v]) => v !== 0).map(([m, v]) => `${METODO[m] ?? m} ${pesos(v)}`)
