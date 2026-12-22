@@ -89,6 +89,8 @@ function GrupoPorConfirmar({ titulo, filas, confirmaPagos, testid }: {
 }
 
 export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: { data: CierreData | null; puedeVerGastos?: boolean }) {
+  // #1264: observaciones internas de nóminas pagadas en caja (solo ADMIN/CONTADOR y día abierto; la API las filtra).
+  const observacionesNomina = data?.observacionesNomina ? Object.fromEntries(data.observacionesNomina.map((o) => [o.nominaId, o.observacion])) : undefined
   if (!data) return null
   const d = data.desgloseCobros
   if (!d) {
@@ -265,7 +267,8 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
           resumen={`${gastos ? `${gastos.length} gasto${gastos.length === 1 ? '' : 's'}` : `${porCategoria.reduce((t, g) => t + g.cantidad, 0)} gastos`} · ${formatCurrency(totalGastos)}`}>
           {gastos ? (
             <ListaLimitada items={gastos} render={(g) => (
-              <Fila key={g.id}
+              <div key={g.id}>
+              <Fila
                 izquierda={<Enlace href={
                   g.origen === 'NOMINA' || g.categoria === 'NOMINA' || g.descripcion.startsWith('Reversión nómina anulada -')
                     ? '/nomina'
@@ -281,6 +284,16 @@ export default function CierreDesgloseCobros({ data, puedeVerGastos = false }: {
                     : ` · referencia histórica: ${g.registro}` : ''}
                 </>}
                 derecha={formatCurrency(g.monto)} />
+              {/* #1264: la fila del gasto de nómina pagado en efectivo en caja muestra su observación desde la
+                  referencia explícita `nominaId` (solo con día abierto y para ADMIN/CONTADOR). Las filas de reversión,
+                  históricos y gastos comunes no tienen referencia y no muestran enlace. */}
+              {g.nominaId && observacionesNomina?.[g.nominaId] && (
+                <details className="mt-1 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs" data-testid={`gasto-observacion-${g.id}`}>
+                  <summary className="cursor-pointer py-1 font-semibold text-blue-700">Ver observación</summary>
+                  <p className="mt-1 whitespace-pre-wrap break-words"><strong>Observación del pago:</strong> {observacionesNomina[g.nominaId]}</p>
+                </details>
+              )}
+              </div>
             )} />
           ) : (
             <ListaLimitada items={porCategoria} render={(g) => (

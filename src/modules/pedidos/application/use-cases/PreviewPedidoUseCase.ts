@@ -1,3 +1,4 @@
+import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * PreviewPedidoUseCase — prepara una creación de Pedido SIN persistir ni
  * mutar nada. Compone servicios y repos de LECTURA existentes. Nunca escribe,
@@ -78,18 +79,15 @@ export class PreviewPedidoUseCase {
     const origen = input.origen ?? 'PEDIDO'
     const esEdicion = Boolean(input.pedidoId)
 
-    // B-19 (#346): cliente nuevo aún sin persistir. Se resuelve igual que el
-    // commit (`CrearPedidoUseCase`): si el teléfono ya pertenece a un cliente,
-    // es ese cliente (con su límite, bloqueo y precios); si no, es un cliente
-    // sin historial. Nada se crea en el preview.
+    // #759: un teléfono ocupado requiere seleccionar explícitamente la
+    // ficha existente. El preview no atribuye identidad por coincidencia.
     let clienteId = input.clienteId
     let cliente: ClienteBasico | null = null
     let esClienteNuevo = false
     if (!clienteId && input.clienteNuevo) {
       const existente = await this.deps.clienteRepo.findByTelefono(input.clienteNuevo.telefono)
-      if (existente) {
-        clienteId = existente.id
-      } else {
+      if (existente) throw new TelefonoClienteOcupadoError()
+      {
         esClienteNuevo = true
         clienteId = CLIENTE_NUEVO_PREVIEW_ID
         cliente = {

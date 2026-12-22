@@ -1,5 +1,7 @@
 # INVENTARIO_PEDIDOS_OPERACION_COMERCIAL
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 **Estado:** Revisión de contraste — propuesta para aprobación del PO
 **Baseline técnico:** `main` / `230c896a9ab8acbfd2f8c7ccb78bb247b940aeed`
 **Fecha:** 2026-08-31

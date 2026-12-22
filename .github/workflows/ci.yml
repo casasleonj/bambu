@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - dev
   pull_request:
     branches:
       - main
+      - dev
     # Con CI progresivo: no repetir E2E en cada commit apto de borrador;
     # al salir del draft certificamos la suite completa del candidato actual.
     # Apertura, actualización y reapertura también conservan su validación.

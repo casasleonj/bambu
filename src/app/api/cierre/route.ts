@@ -27,6 +27,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
+import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -42,6 +43,8 @@ class HuecoConOperacionError extends Error {
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
+  // #1264: la observación general (y las referencias/notas de pago) solo se sirven a ADMIN/CONTADOR.
+  const leeNotas = puedeLeerObservaciones((authResult.user as { role?: string } | undefined)?.role)
   try {
     const fechaParam = request.nextUrl.searchParams.get('fecha')
     const fechaStr = fechaParam || getTodayString()
@@ -163,6 +166,7 @@ export async function GET(request: NextRequest) {
         ? await leerNovedadesGastosCierre(prisma, startOfDay, endOfDay, cierreExistente.horaCierre ?? cierreExistente.createdAt) : undefined
       // Lectura adicional identificada: nunca reemplaza columnas ni JSON del cierre consolidado.
       const pagosComisionActuales = await leerPagosComisionCaja(prisma, startOfDay, endOfDay)
+      const notasComisionCaja = leeNotas ? await leerObservacionesComisionCaja(prisma, pagosComisionActuales.pagos) : undefined
       const comisionGuardada = Number(cierreExistente.comisiones)
       const conciliacionComisiones = {
         original: comisionGuardada, actual: pagosComisionActuales.efectivo,
@@ -189,9 +193,12 @@ export async function GET(request: NextRequest) {
           fecha: fechaStr,
           postCierre,
           conciliacionComisiones,
+          observacionesComision: notasComisionCaja,
           correccionesGastos,
           horaCierre: cierreExistente.horaCierre?.toISOString() ?? null,
           netoCaja: Number(cierreExistente.netoCaja || 0),
+          // #1264: la nota general solo se expone a ADMIN/CONTADOR (misma regla que la pantalla).
+          ...(leeNotas && cierreExistente.observacion ? { observacion: cierreExistente.observacion } : {}),
           // #1183: el Reporte Jefes sale del mismo corte guardado que el PDF (misma función, sin recalcular).
           // #1222 fase 2: más la página 04 con lo que entró después del cierre (lectura en vivo, no cambia el corte).
           reporteJefes: construirReporteJefes(cierreGuardadoDesdeFila(cierreExistente, fechaStr), postCierre?.cobros ?? null),
@@ -211,7 +218,27 @@ export async function GET(request: NextRequest) {
     // #796 fase 2: en un día pasado sin cierre guardado, el fiado «al corte» (fin del día de Bogotá) no baja porque hoy se
     // cobre. Se calcula fuera de la transacción del Cierre y nunca lanza: si falla, el Cierre sigue y la pantalla lo avisa.
     const fiadoAlCorte = await resumirFiadoDeDiaPasado(prisma, fechaStr, { guardado: false })
-    return apiSuccess({ ...resumen, cierre: { ...resumen.cierre, confirmaPagos, ...(fiadoAlCorte ? { fiadoAlCorte } : {}) } })
+    // #1264: la referencia al pago de Nómina y las notas de pago (comisión y sueldo) viajan solo a ADMIN/CONTADOR
+    // (misma regla que la nota general), y en una lectura APARTE: nunca en `pagosCaja`/`comisionesAuto`, que también
+    // alimentan el imprimible y el Reporte Jefes.
+    const cierreConFiltro = leeNotas
+      ? resumen.cierre
+      : {
+          ...resumen.cierre,
+          gastosDelDia: resumen.cierre.gastosDelDia ? gastosSinReferencia(resumen.cierre.gastosDelDia) : undefined,
+        }
+    const observacionesComision = leeNotas ? await leerObservacionesComisionCaja(prisma, resumen.cierre.comisionesAuto?.pagosCaja ?? []) : undefined
+    let observacionesNomina: { nominaId: string; observacion: string }[] = []
+    if (leeNotas) {
+      const idsNomina = (resumen.cierre.gastosDelDia ?? []).map((g) => g.nominaId).filter((v): v is string => !!v)
+      const nominas = idsNomina.length ? await prisma.nomina.findMany({
+        where: { id: { in: idsNomina }, observacion: { not: null } }, select: { id: true, observacion: true },
+      }) : []
+      observacionesNomina = nominas.filter((n) => (n.observacion ?? '').length > 0)
+        .map((n) => ({ nominaId: n.id, observacion: n.observacion ?? '' }))
+    }
+    return apiSuccess({ ...resumen, cierre: { ...cierreConFiltro, confirmaPagos, ...(fiadoAlCorte ? { fiadoAlCorte } : {}),
+      ...(leeNotas ? { observacionesComision, observacionesNomina } : {}) } })
   } catch (error) {
     if (error instanceof CobrosSinConciliarError) return apiError(error.message, 409, {
       code: error.code, cobrosPendientes: error.cobros.map(({ referencia, importe }) => ({ referencia, importe })),
@@ -360,8 +387,14 @@ export async function POST(request: NextRequest) {
           ventasPorPrecio: entregadoPorPrecio.desglose,
           ventasSinPrecio: entregadoPorPrecio.sinPrecio,
         }
+        // #1264: `nominaId` es una referencia de lectura del desglose del día abierto; no se persiste en el snapshot
+        // `reporte`. Se conserva `gastosDelDia` tal como lo lee el Reporte Jefes, solo sin la referencia nueva.
+        const resumenParaReporte = {
+          ...resumen,
+          gastosDelDia: gastosSinReferencia(resumen.gastosDelDia),
+        }
         const reporteData = {
-          ...resumen, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
+          ...resumenParaReporte, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
           baseDia: parsed.data.baseDia, salarios: 0, comisiones: comisiones.total,
           salariosEfectivo, salariosOtrosMedios: 0, datosReporteJefes,
         }
@@ -404,6 +437,8 @@ export async function POST(request: NextRequest) {
             cerradoPor: userId,
             horaCierre: nowInBogota(),
             reporte: JSON.parse(JSON.stringify(reporteData)) as Prisma.InputJsonValue,
+            // #1264: observación general opcional del cierre, en columna propia (fuera del JSON `reporte`).
+            observacion: parsed.data.observacion ?? null,
           },
         })
 
@@ -415,7 +450,9 @@ export async function POST(request: NextRequest) {
           entidad: 'CierreDia',
           registroId: nuevoCierre.id,
           accion: 'CREATE',
-          datos: { fecha: nuevoCierre.fecha, totalVentas: nuevoCierre.totalVentas, cerradoPor: userId },
+          datos: { fecha: nuevoCierre.fecha, totalVentas: nuevoCierre.totalVentas, cerradoPor: userId,
+            // #1264: solo presencia; el texto de la observación no va a la auditoría.
+            observacionPresente: nuevoCierre.observacion !== null },
           usuarioId: userId,
         }, tx)
 
@@ -433,7 +470,8 @@ export async function POST(request: NextRequest) {
         tag: `cierre-${cierre.id}`,
       })
 
-      return apiSuccess({ cierre }, 201)
+      // #1264: la respuesta del POST no lleva la observación para nadie; la pantalla relee por GET según rol.
+      return apiSuccess({ cierre: { ...cierre, observacion: undefined } }, 201)
 
     } catch (error) {
       if (error instanceof CobrosSinConciliarError) return apiError(error.message, 409, {

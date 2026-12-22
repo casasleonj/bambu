@@ -6,6 +6,13 @@ const requireRole = vi.fn()
 const clienteFindUnique = vi.fn()
 const logAudit = vi.fn()
 
+// El ciclo real de alias y SQL se prueba con PostgreSQL en clientes-*-759.test.ts.
+vi.mock('@/lib/clientes-unificacion', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/clientes-unificacion')>(),
+  clienteIdDeLectura: async (_db: unknown, id: string) => id,
+  exigirClienteNoUnificado: async () => undefined,
+  clienteDeClaveAnterior: async () => null,
+}))
 vi.mock('@/lib/auth-check', () => ({ requireRole: (...a: unknown[]) => requireRole(...a) }))
 vi.mock('@/lib/prisma', () => ({ prisma: { cliente: { findUnique: (...a: unknown[]) => clienteFindUnique(...a) } } }))
 vi.mock('@/lib/audit', () => ({ logAudit: (...a: unknown[]) => logAudit(...a) }))

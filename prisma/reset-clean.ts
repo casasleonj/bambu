@@ -109,6 +109,8 @@ const TABLAS = [
   'CasoEvento',
   'AbonoDeuda',
   'DeduccionDeuda',
+  'ClienteUnificacion',
+  'ClienteTelefonoReserva',
   'ContactoCliente',
   'Factura',
   'Negocio',
