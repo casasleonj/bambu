@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto'
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn, revalidateTag: vi.fn() }))
 const mockAuth = vi.fn()
 vi.mock('@/lib/auth', () => ({ auth: () => mockAuth() }))
+// La página de Embarques solo entrega datos a su cliente; el componente no hace falta en el servidor.
+vi.mock('@/app/(app)/embarques/embarques-client', () => ({ default: () => null }))
 
 import { testPrisma, resetAndSeed, disconnect, getAdminUser, createTestCliente, numeroUnico } from './setup'
 import { GET as listarGastos } from '@/app/api/gastos/route'
@@ -17,6 +19,7 @@ import { GET as listarEmbarques } from '@/app/api/embarques/route'
 import { GET as statsEmbarques } from '@/app/api/embarques/stats/route'
 import { GET as listarAbonos } from '@/app/api/cartera/abonos/route'
 import { GET as listarFacturas } from '@/app/api/facturas/route'
+import EmbarquesPage from '@/app/(app)/embarques/page'
 import { todayInBogota } from '@/lib/date-helpers'
 
 const D = '2026-11-20'
@@ -141,6 +144,12 @@ describe('#746 — borde del día en los listados con desde/hasta', () => {
   it('embarques sin fechas (hoy): cuenta el embarque del último instante de hoy', async () => {
     const body = await pedir(listarEmbarques, `/api/embarques?pageSize=100`)
     expect(idsDe(body.embarques)).toContain(hoyUltimo)
+  })
+
+  it('página de Embarques (primera carga, hoy): incluye el embarque del último instante de hoy, como la API', async () => {
+    const el = (await EmbarquesPage()) as { props: { initialData: { embarques: Array<{ id: string }> } } } | null
+    expect(el).not.toBeNull()
+    expect(el!.props.initialData.embarques.map((e) => e.id)).toContain(hoyUltimo)
   })
 
   it('estadísticas de embarques: D cuenta el embarque del último instante y no el de las 00:00', async () => {
