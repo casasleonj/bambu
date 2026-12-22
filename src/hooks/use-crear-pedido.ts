@@ -10,6 +10,7 @@ import { useState, useCallback } from 'react'
 import { generateUUID } from '@/lib/uuid'
 import { toast } from 'sonner'
 import { fetchResilient } from '@/lib/fetch-resilient'
+import type { CobroFiadosAnterioresDTO } from '@/modules/pedidos/application/dto'
 
 export interface CrearPedidoPayload {
   clienteId: string
@@ -98,6 +99,8 @@ export interface CrearPedidoResult {
   deduped: boolean
   /** #426: qué pasó con «guardar también la ubicación» (efecto aparte: el pedido ya está guardado). */
   ubicacionGuardada?: ResultadoUbicacionGuardada
+  /** #1243: el pago abonó primero fiados anteriores del cliente (para el aviso final). */
+  cobroFiadosAnteriores?: CobroFiadosAnterioresDTO
 }
 
 export interface UseCrearPedidoOptions {
@@ -139,14 +142,15 @@ export function useCrearPedido(options?: UseCrearPedidoOptions) {
       // Bug original: este hook NO enviaba offlineId (C-2). Test regresión:
       // e2e/offline-first/crear-pedido-hook-dedup.spec.ts
       const offlineId = payload.offlineId ?? generateUUID()
-      const result = await fetchResilient<{ success: boolean; pedido: unknown; deduped?: boolean; ubicacionGuardada?: ResultadoUbicacionGuardada; error?: { message?: string } }>(
+      const result = await fetchResilient<{ success: boolean; pedido: unknown; deduped?: boolean; ubicacionGuardada?: ResultadoUbicacionGuardada; cobroFiadosAnteriores?: CobroFiadosAnterioresDTO; error?: { message?: string } }>(
         '/api/pedidos',
         { method: 'POST', body: { ...payload, offlineId }, localEndpoint: 'crear-pedido' }
       )
 
       if (result.status === 'ok') {
         const data = result.data
-        const ok: CrearPedidoResult = { pedido: data.pedido, clienteId: payload.clienteId, deduped: data.deduped === true, ...(data.ubicacionGuardada ? { ubicacionGuardada: data.ubicacionGuardada } : {}) }
+        const ok: CrearPedidoResult = { pedido: data.pedido, clienteId: payload.clienteId, deduped: data.deduped === true, ...(data.ubicacionGuardada ? { ubicacionGuardada: data.ubicacionGuardada } : {}),
+          ...(data.cobroFiadosAnteriores ? { cobroFiadosAnteriores: data.cobroFiadosAnteriores } : {}) }
         setLastResult(ok)
         options?.onSuccess?.(ok)
         return ok

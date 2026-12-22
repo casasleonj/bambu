@@ -14,7 +14,7 @@ import { requireAuth, requireRole } from '@/lib/auth-check'
 import { hayPrecioManual, leerPermisoPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { PedidoCreateSchema } from '@/lib/validators'
 import { getPaginationParams, buildPaginationResponse } from '@/lib/pagination'
-import { getTodayRange, buildDateRangeFilter, startOfDayBogota } from '@/lib/dates'
+import { getTodayString, rangoFechasBogota, startOfDayBogota } from '@/lib/dates'
 import { normalizeCanalFilter } from '@/lib/pedido-canal'
 import { ROLES } from '@/lib/constants'
 import { canReadFacturas } from '@/lib/permissions'
@@ -99,15 +99,10 @@ export async function GET(request: NextRequest) {
         // No filter
       }
     } else {
-      const dateFilter = buildDateRangeFilter(desde, hasta)
-      if (dateFilter) {
-        if (dateFilter.gte) filter.desde = dateFilter.gte
-        if (dateFilter.lte) filter.hasta = dateFilter.lte
-      } else {
-        const { startOfDay, endOfDay } = getTodayRange()
-        filter.desde = startOfDay
-        filter.hasta = endOfDay
-      }
+      // #746: `hasta` es el límite exclusivo (`lt`) del repositorio: 00:00 del día siguiente, no 23:59:59.999.
+      const dateFilter = rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(getTodayString(), getTodayString())!
+      if (dateFilter.gte) filter.desde = dateFilter.gte
+      if (dateFilter.lt) filter.hasta = dateFilter.lt
     }
 
     if (clienteFilter) {
@@ -505,7 +500,9 @@ export async function POST(request: NextRequest) {
     // FIX M4-OFFLINE: devolver 200 + deduped=true cuando el pedido ya existía
     // (reintento offline). Antes siempre devolvía 201, rompiendo el contrato
     // offline-first con los hooks que esperan 200 para dedup.
-    return apiSuccess({ pedido: result.pedido, deduped: result.deduped, ...(ubicacionGuardada ? { ubicacionGuardada } : {}) }, result.deduped ? 200 : 201)
+    return apiSuccess({ pedido: result.pedido, deduped: result.deduped, ...(ubicacionGuardada ? { ubicacionGuardada } : {}),
+      // #1243: reparto del dinero recibido entre fiados anteriores y este pedido (aviso «Venta guardada»).
+      ...(result.cobroFiadosAnteriores ? { cobroFiadosAnteriores: result.cobroFiadosAnteriores } : {}) }, result.deduped ? 200 : 201)
   } catch (error) {
     const rechazo = respuestaErrorCliente(error, authResult.user?.role)
     if (rechazo) return rechazo

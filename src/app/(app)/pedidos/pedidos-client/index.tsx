@@ -31,11 +31,11 @@ import { ConsultaPedidosHub } from '../pedido-hub/consulta-pedidos-hub'
 import { PedidoHub } from '../pedido-hub'
 import type { ResultadoConsultaPedidos } from '@/lib/pedidos-consulta'
 import { PedidosWorkspace, type WorkspacePedidoInicial } from '@/components/pedido-workspace'
-import { resumenCobro, textoAvisoCobro, type AyudaCaja } from '@/components/pedido-workspace/cobro-aviso'
+import { resumenCobro, textoAvisoCobro, textoAvisoCobroFiados, type AyudaCaja, type CobroFiadosAnteriores } from '@/components/pedido-workspace/cobro-aviso'
 import { pedidosV2Enabled } from '@/lib/flags'
 
 import type { Pedido, Embarque, Cliente } from './types'
-import { getPresetDate, getTodayString, buildDateRangeFilter, getTodayRange } from '@/lib/dates'
+import { getPresetDate, getTodayString, rangoFechasBogota } from '@/lib/dates'
 import { usePedidos } from '@/hooks/use-pedidos'
 import { usePedidosCounts } from '@/hooks/use-pedidos-counts'
 import { LIMITE_FIADOS_DEFAULT } from '@/lib/constants'
@@ -630,7 +630,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   // acceso en temporal dead zone).
   useEffect(() => {
     function handleSyncItemDone(e: Event) {
-      const detail = (e as CustomEvent<{ offlineId: string; localEndpoint: string; status: string; reason?: string }>).detail
+      const detail = (e as CustomEvent<{ offlineId: string; localEndpoint: string; status: string; reason?: string; numero?: number; cobroFiadosAnteriores?: CobroFiadosAnteriores }>).detail
       if (!detail) return
 
       // Asignación de pedido a embarque hecha offline: al sincronizar puede
@@ -662,6 +662,11 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
         return
       }
       setPendingPedidos((prev) => prev.filter((p) => p._pendingOfflineId !== detail.offlineId))
+      // #1243: un pedido guardado sin conexión cuyo pago abonó fiados anteriores al sincronizar.
+      if (detail.status === 'synced' && detail.cobroFiadosAnteriores) {
+        const { detalle } = textoAvisoCobroFiados(detail.numero ?? null, detail.cobroFiadosAnteriores, { esVenta: false })
+        toast.info(detail.numero != null ? `Pedido #${detail.numero} sincronizado` : 'Pedido sincronizado', { description: detalle, duration: 10_000 })
+      }
       if (detail.status === 'synced' || detail.status === 'conflict') {
         refreshPedidos()
         refetchFiados()
@@ -1256,6 +1261,14 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           // Reintento de un envío que sí había llegado: es el MISMO pedido.
           const numero = (result.pedido as { numero?: number } | null)?.numero
           toast.info(numero != null ? `Esta venta ya estaba registrada (#${numero}). No se duplicó.` : 'Esta venta ya estaba registrada. No se duplicó.')
+        } else if (result.cobroFiadosAnteriores) {
+          // #1243: el pago abonó primero fiados anteriores. El aviso dice a qué pedidos fue (reparto real del servidor).
+          const creado = result.pedido as { numero?: number } | null
+          const esVenta = data.origen === 'VENTA_RAPIDA'
+          const caja = esVenta ? resumenCobro(result.cobroFiadosAnteriores.montoRecibido, data.pagos ?? [], ayudaCaja) : undefined
+          const { titulo, detalle } = textoAvisoCobroFiados(creado?.numero ?? null, result.cobroFiadosAnteriores,
+            { esVenta, pagos: data.pagos ?? [], ...(caja ? { caja: { recibido: caja.recibido, cambio: caja.cambio } } : {}) })
+          toast.success(titulo, { description: detalle, duration: 10_000 })
         } else if (data.origen === 'VENTA_RAPIDA' && (data.pagos?.length ?? 0) > 0) {
           // #828: el aviso de cobro dice qué pedido es, el importe, lo recibido y el cambio.
           // Solo se muestra: el cambio y el efectivo recibido no se envían ni se guardan.
@@ -1290,12 +1303,10 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   // stats se calcula sobre pedidosSinSearch (mismo comportamiento previo:
   // ignora el término de búsqueda, respeta el resto de los filtros activos).
   const pedidosSinSearch = useMemo(() => {
-    const { gte: desde, lte: hasta } = allFromUrl
-      ? { gte: undefined, lte: undefined }
-      : (buildDateRangeFilter(desdeUrl, hastaUrl) ?? (() => {
-          const { startOfDay, endOfDay } = getTodayRange()
-          return { gte: startOfDay, lte: endOfDay }
-        })())
+    // #746: mismo día semiabierto que el servidor (`hasta` = 00:00 del día siguiente, exclusivo).
+    const { gte: desde, lt: hasta } = allFromUrl
+      ? { gte: undefined, lt: undefined }
+      : (rangoFechasBogota(desdeUrl, hastaUrl) ?? rangoFechasBogota(getTodayString(), getTodayString())!)
     return pedidosSource.filter((p) => {
       if (clienteIdFromUrl && p.clienteId !== clienteIdFromUrl) return false
       if (filtroCanal.length > 0 && !(filtroCanal as string[]).includes(p.canal)) return false
@@ -1306,7 +1317,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
       if (!p.fecha) return false
       const fecha = new Date(p.fecha)
       if (desde && fecha < desde) return false
-      if (hasta && fecha > hasta) return false
+      if (hasta && fecha >= hasta) return false
       return true
     })
   }, [pedidosSource, allFromUrl, desdeUrl, hastaUrl, clienteIdFromUrl, filtroCanal, filtroOrigen, conRecurrenciaFromUrl, filtroEstadoEntrega, filtroEstadoPago])

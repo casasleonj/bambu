@@ -13,11 +13,9 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
-vi.mock('@/lib/dates', () => ({
-  getTodayRange: () => ({
-    startOfDay: new Date('2026-05-26T00:00:00Z'),
-    endOfDay: new Date('2026-05-27T00:00:00Z'),
-  }),
+// #746: el día sale de getTodayString con los helpers reales (inicio y 00:00 del día siguiente).
+vi.mock('@/lib/dates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dates')>()),
   getTodayString: () => '2026-05-26',
 }))
 

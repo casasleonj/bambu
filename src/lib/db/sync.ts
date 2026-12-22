@@ -15,11 +15,24 @@ function dispatchSyncItemDone(
   localEndpoint: string,
   status: SyncItemDoneStatus,
   reason?: string,
+  extra?: SyncItemDoneExtra,
 ): void {
   if (typeof window === 'undefined' || !offlineId) return
   window.dispatchEvent(
-    new CustomEvent(SYNC_ITEM_DONE_EVENT, { detail: { offlineId, localEndpoint, status, reason } }),
+    new CustomEvent(SYNC_ITEM_DONE_EVENT, { detail: { offlineId, localEndpoint, status, reason, ...extra } }),
   )
+}
+
+/**
+ * #1243: datos del pedido creado que la pantalla necesita para el aviso final (a qué fiados fue el pago).
+ * Solo se toman de la respuesta del servidor para `crear-pedido`; cualquier otro endpoint no los lleva.
+ */
+export interface SyncItemDoneExtra { numero?: number; cobroFiadosAnteriores?: unknown }
+function extraCrearPedido(localEndpoint: string, data: unknown): SyncItemDoneExtra | undefined {
+  if (localEndpoint !== 'crear-pedido' || !data || typeof data !== 'object') return undefined
+  const d = data as { pedido?: { numero?: unknown }; cobroFiadosAnteriores?: unknown }
+  if (!d.cobroFiadosAnteriores) return undefined
+  return { ...(typeof d.pedido?.numero === 'number' ? { numero: d.pedido.numero } : {}), cobroFiadosAnteriores: d.cobroFiadosAnteriores }
 }
 
 const BATCH_SIZE = 25 // Drain N items per batch to avoid long blocking sync
@@ -307,7 +320,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
       if (res.ok) {
         const data = await res.json().catch(() => ({}))
         await finalizeRequestQueueItem(req, data, 'synced')
-        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'synced')
+        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'synced', undefined, extraCrearPedido(req.localEndpoint, data))
         synced++
         logger.info(
           { localId: req.offlineId, endpoint: req.localEndpoint, attempts: newAttempts },
