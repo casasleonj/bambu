@@ -133,11 +133,11 @@ describe('validación y huella', () => {
 })
 
 describe('filas, comparación y recálculo', () => {
-  it('en forma SELLADOR los montos se guardan en 0; sin hielo usa el del agua', () => {
+  it('sin hielo usa el del agua; en forma SELLADOR también se guardan (reparto informativo)', () => {
     const oficina = filasDesdeEntrada({ formaPago: 'OFICINA', participantes: [{ trabajadorId: 'a', empaco: true, entubo: true, montoPorPaca: 100, extraPorPaca: 50 }] })
     expect(oficina[0]).toMatchObject({ montoPacaAgua: 100, montoPacaHielo: 100, extraPacaAgua: 50, extraPacaHielo: 50 })
     const sellador = filasDesdeEntrada({ formaPago: 'SELLADOR', participantes: [{ trabajadorId: 'a', empaco: true, entubo: false, montoPorPaca: 100, extraPorPaca: 0 }] })
-    expect(sellador[0]).toMatchObject({ montoPacaAgua: 0, montoPacaHielo: 0 })
+    expect(sellador[0]).toMatchObject({ montoPacaAgua: 100, montoPacaHielo: 100, extraPacaAgua: 0 })
   })
   it('mismoEquipo ignora el orden', () => {
     const filas = [ayudante('ana', 100), ayudante('luis', 130)]

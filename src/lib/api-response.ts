@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import type { ImpactoTarifaHoy } from './tarifa-vigencia-tipos'
 
 interface ApiListResponse<T = unknown> {
   success: true
@@ -21,6 +22,8 @@ interface ApiErrorResponse {
     /** Impacto estructurado (p.ej. diferencias monetarias) para que la UI lo muestre sin parsear el mensaje. */
     impacto?: Record<string, number | string>
     cobrosPendientes?: Array<{ referencia: string; importe: number }>
+    /** Cambio de tarifa o rol que toca lo de hoy: qué cambia y si puede regir desde hoy. */
+    vigenciaTarifa?: ImpactoTarifaHoy
   }
 }
 
@@ -60,7 +63,7 @@ export function apiList<T>(
 export function apiError(
   message: string,
   status = 500,
-  details?: { code?: string; clienteExistente?: { id: string; nombre: string; activo: boolean }; clienteVigenteId?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; impacto?: Record<string, number | string>; cobrosPendientes?: Array<{ referencia: string; importe: number }>; violaciones?: Array<{ codigo: string; cantidad: number; precio: number; minimo: number; canal: string }> }
+  details?: { code?: string; clienteExistente?: { id: string; nombre: string; activo: boolean }; clienteVigenteId?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; impacto?: Record<string, number | string>; cobrosPendientes?: Array<{ referencia: string; importe: number }>; violaciones?: Array<{ codigo: string; cantidad: number; precio: number; minimo: number; canal: string }>; vigenciaTarifa?: ImpactoTarifaHoy }
 ): NextResponse<ApiErrorResponse> {
   return NextResponse.json(
     { success: false, error: { message, ...details } },
