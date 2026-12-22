@@ -60,3 +60,29 @@ BEGIN
   END IF;
 END
 $migration$;
+
+-- Misma frontera de acceso que #759/#865: RLS activa, sin acceso para la API pública ni roles de lectura.
+-- El servidor (dueño de las tablas) no se ve afectado; app_write, si existe, solo lo que usa la app.
+ALTER TABLE public."AnulacionComision" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."ComisionPorRevisar" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public."AnulacionComision", public."ComisionPorRevisar" FROM PUBLIC;
+DO $roles$
+DECLARE rol text;
+BEGIN
+  FOR rol IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'app_read') LOOP
+    EXECUTE format('REVOKE ALL ON TABLE public."AnulacionComision", public."ComisionPorRevisar" FROM %I', rol);
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_write') THEN
+    REVOKE ALL ON TABLE public."AnulacionComision", public."ComisionPorRevisar" FROM app_write;
+    -- La decisión de comisión es de solo inserción; la revisión se actualiza al perdonar o pasar a deuda.
+    GRANT SELECT, INSERT ON TABLE public."AnulacionComision" TO app_write;
+    GRANT SELECT, INSERT, UPDATE ON TABLE public."ComisionPorRevisar" TO app_write;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'AnulacionComision' AND policyname = 'AnulacionComision_servidor') THEN
+      CREATE POLICY "AnulacionComision_servidor" ON public."AnulacionComision" FOR ALL TO app_write USING (true) WITH CHECK (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'ComisionPorRevisar' AND policyname = 'ComisionPorRevisar_servidor') THEN
+      CREATE POLICY "ComisionPorRevisar_servidor" ON public."ComisionPorRevisar" FOR ALL TO app_write USING (true) WITH CHECK (true);
+    END IF;
+  END IF;
+END
+$roles$;
