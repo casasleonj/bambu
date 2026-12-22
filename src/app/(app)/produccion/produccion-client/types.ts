@@ -92,7 +92,7 @@ export interface ProduccionRegistro {
   items: ProduccionItem[]
   /** #630 F4B-2: forma de pago del turno (null = registro anterior: todo del sellador) y quién lo acompañó. */
   formaPago?: 'SELLADOR' | 'OFICINA' | string | null
-  participantes?: { trabajadorId: string; empaco: boolean; entubo: boolean; montoPacaAgua: number | string; extraPacaAgua: number | string; comision: number | string; trabajador: { nombre: string } }[]
+  participantes?: { trabajadorId: string; empaco: boolean; entubo: boolean; montoPacaAgua: number | string; extraPacaAgua: number | string; montoPacaHielo?: number | string; extraPacaHielo?: number | string; comision: number | string; trabajador: { nombre: string } }[]
 }
 
 export const TURNO_LABEL: Record<string, string> = { MANANA: 'Mañana', TARDE: 'Tarde', NOCHE: 'Noche', JORNADA: 'Jornada completa' }

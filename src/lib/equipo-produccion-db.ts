@@ -37,16 +37,26 @@ export class EquipoProduccionError extends Error {
   }
 }
 
-/** Convierte la entrada en las filas que se guardan (en forma SELLADOR los montos quedan en 0: el sellador reparte). */
+/**
+ * Convierte la entrada en las filas que se guardan. En forma SELLADOR los montos también se guardan, pero solo son el reparto
+ * informativo que se le muestra al sellador: la oficina no les paga a los ayudantes (su `comision` queda en 0).
+ */
 export function filasDesdeEntrada(equipo: EquipoTurnoEntrada): Omit<FilaParticipante, 'comision'>[] {
-  const oficina = equipo.formaPago === 'OFICINA'
   return equipo.participantes.map((p) => ({
     trabajadorId: p.trabajadorId, empaco: p.empaco, entubo: p.entubo,
-    montoPacaAgua: oficina ? p.montoPorPaca : 0,
-    montoPacaHielo: oficina ? (p.montoPorPacaHielo ?? p.montoPorPaca) : 0,
-    extraPacaAgua: oficina ? p.extraPorPaca : 0,
-    extraPacaHielo: oficina ? (p.extraPorPacaHielo ?? p.extraPorPaca) : 0,
+    montoPacaAgua: p.montoPorPaca,
+    montoPacaHielo: p.montoPorPacaHielo ?? p.montoPorPaca,
+    extraPacaAgua: p.extraPorPaca,
+    extraPacaHielo: p.extraPorPacaHielo ?? p.extraPorPaca,
   }))
+}
+
+/**
+ * Exceso de los montos sobre el total del equipo, en cualquier forma de pago: en OFICINA son lo que se paga; en SELLADOR, el
+ * reparto que se le muestra al sellador, que tampoco puede pasar del total.
+ */
+function excesoDeMontos(filas: readonly Omit<FilaParticipante, 'comision'>[], pacas: PacasProducidas, comPacas: { comAgua: number; comHielo: number }) {
+  return repartirEquipo({ formaPago: 'OFICINA', pacas, comAgua: comPacas.comAgua, comHielo: comPacas.comHielo, participantes: filas })
 }
 
 /**
@@ -72,9 +82,10 @@ export async function validarEquipoTurno(
   }
   const base = filasDesdeEntrada(equipo)
   const reparto = repartirEquipo({ formaPago: equipo.formaPago, pacas, comAgua: comPacas.comAgua, comHielo: comPacas.comHielo, participantes: base })
-  if (reparto.excesoCentavos > 0) {
+  const montos = excesoDeMontos(base, pacas, comPacas)
+  if (montos.excesoCentavos > 0) {
     throw new EquipoProduccionError('REPARTO_SUPERA_TOTAL', 'Lo que se les paga a los ayudantes pasa del total del equipo', {
-      total: reparto.topeCentavos / 100, suma: reparto.sumaPartesCentavos / 100, exceso: reparto.excesoCentavos / 100,
+      total: montos.topeCentavos / 100, suma: montos.sumaPartesCentavos / 100, exceso: montos.excesoCentavos / 100,
     })
   }
   const filas = base.map((f, i) => ({ ...f, comision: reparto.partes[i].totalCentavos / 100 }))
@@ -90,9 +101,10 @@ export function recalcularFilas(
   comPacas: { comAgua: number; comHielo: number },
 ): { filas: FilaParticipante[]; excesoCentavos: number; topeCentavos: number; sumaCentavos: number } {
   const reparto = repartirEquipo({ formaPago, pacas, comAgua: comPacas.comAgua, comHielo: comPacas.comHielo, participantes: filas })
+  const montos = excesoDeMontos(filas, pacas, comPacas)
   return {
     filas: filas.map((f, i) => ({ ...f, comision: reparto.partes[i].totalCentavos / 100 })),
-    excesoCentavos: reparto.excesoCentavos, topeCentavos: reparto.topeCentavos, sumaCentavos: reparto.sumaPartesCentavos,
+    excesoCentavos: montos.excesoCentavos, topeCentavos: montos.topeCentavos, sumaCentavos: montos.sumaPartesCentavos,
   }
 }
 
