@@ -38,6 +38,7 @@ import { CerrarEmbarqueSideEffectsService } from '../../domain/services/cerrar-e
 import { CierreDedupService } from '../../domain/services/cierre-dedup.service'
 import { validarCoberturaPedidos } from '../../domain/services/cobertura-pedidos.service'
 import { resolverCambiosDelCierre, type CambiosAgregados } from '../../domain/services/cambios-sustituciones.service'
+import { validarRetornosContraCarga } from '../../domain/services/retornos-carga.service'
 import { leerCorreccionesALaBaja, type CorreccionesReader } from '../../domain/services/correcciones-a-la-baja.service'
 import { calcularSenales, preciosIgnoradosDelCierre, type VentaLibreResumen } from '../../domain/services/senales-cierre.service'
 import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
@@ -164,6 +165,8 @@ export class CerrarEmbarqueUseCase {
         productosRetorno = r.productosRetorno
         cambiosAgregados = r.cambios
       }
+      // #444: lo que vuelve (devueltas + cambios + rotas) no puede superar lo cargado. Antes de procesar nada.
+      validarRetornosContraCarga(embarque.productos, productosRetorno)
 
       // #712: pedidos corregidos a la baja desde la salida (solo aviso).
       const correccionesALaBaja = await leerCorreccionesALaBaja(client as unknown as CorreccionesReader, input.id, embarque.horaSalida ?? embarque.createdAt)
