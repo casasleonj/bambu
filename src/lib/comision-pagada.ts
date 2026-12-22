@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client'
 import { comisionRepartidoresDelDia, type ComisionRepartidorDia, type TxComision } from '@/lib/comision-repartidor'
 import { startOfDayBogota } from '@/lib/dates'
 import { dayInBogota } from '@/lib/date-helpers'
-import { partesDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
+import { partesDeProduccion, repartoInformativoDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { entregadoPagoCentavos, leerRedondeoDelDia, type RedondeoTrabajadorDia } from '@/lib/redondeo-pago'
 
 /**
@@ -249,8 +249,20 @@ export interface ComisionSelladorDia {
    * como ayudante; `oficinaPaga` si la oficina le paga a cada uno. `companeros`: con quién trabajó (sin repetir).
    */
   equipo?: { papel: 'SELLADOR' | 'AYUDANTE'; oficinaPaga: boolean; selladorNombre: string; companeros: string[] }
+  /**
+   * Refs #630 · «el sellador reparte»: solo informativo, no cambia `total` ni lo que se paga. Cuánto le toca a cada ayudante
+   * ese día según el monto por paca escrito en Producción (`monto` null = sin monto en ningún turno: lo decide el sellador;
+   * `incompleto` = en algún turno no tenía monto). `queda` = su comisión del día menos lo que tiene que darles.
+   */
+  reparto?: RepartoSelladorDia
   /** #1029 HU-06: saldo de redondeo y lo entregado ese día. Solo lo agrega la vista del cierre. */
   redondeo?: RedondeoTrabajadorDia
+}
+
+export interface RepartoSelladorDia {
+  partes: { trabajadorId: string; nombre: string; monto: number | null; incompleto: boolean }[]
+  queda: number
+  incompleto: boolean
 }
 
 /**
@@ -271,7 +283,20 @@ export async function comisionSelladoresDia(
   if (producciones.length === 0) return []
   type Acumulado = ComisionSelladorDia & { centavos: number; detalleCentavos: Map<string, { unidades: number; centavos: number }> }
   const porTrabajador = new Map<string, Acumulado>()
+  // Reparto informativo por sellador → ayudante (suma de los turnos del día con monto, y si faltó en alguno).
+  const repartos = new Map<string, Map<string, { nombre: string; centavos: number; conMonto: boolean; sinMonto: boolean }>>()
   for (const pr of producciones) {
+    const info = repartoInformativoDeProduccion(pr)
+    if (info) {
+      const delSellador = repartos.get(pr.trabajadorId) ?? new Map()
+      for (const x of info.partes) {
+        const a = delSellador.get(x.trabajadorId) ?? { nombre: x.nombre, centavos: 0, conMonto: false, sinMonto: false }
+        if (x.centavos === null) a.sinMonto = true
+        else { a.centavos += x.centavos; a.conMonto = true }
+        delSellador.set(x.trabajadorId, a)
+      }
+      repartos.set(pr.trabajadorId, delSellador)
+    }
     for (const parte of partesDeProduccion(pr)) {
       const fila: Acumulado = porTrabajador.get(parte.trabajadorId) ?? { trabajadorId: parte.trabajadorId, nombre: parte.nombre, total: 0, pagado: 0, pendiente: 0, detalle: [], centavos: 0, detalleCentavos: new Map() }
       fila.centavos += parte.totalCentavos
@@ -304,7 +329,16 @@ export async function comisionSelladoresDia(
     const pagado = pagadoPor.get(f.trabajadorId) ?? 0
     const total = centavos / 100
     const detalle = [...detalleCentavos.entries()].map(([producto, d]) => ({ producto, unidades: d.unidades, comision: d.centavos / 100 }))
-    return { ...f, total, detalle, pagado, pendiente: Math.max(0, Math.round((total - pagado) * 100) / 100) }
+    const delSellador = repartos.get(f.trabajadorId)
+    let reparto: RepartoSelladorDia | undefined
+    if (delSellador) {
+      const partes = [...delSellador.entries()].map(([trabajadorId, a]) => ({
+        trabajadorId, nombre: a.nombre, monto: a.conMonto ? a.centavos / 100 : null, incompleto: a.sinMonto,
+      }))
+      const suma = [...delSellador.values()].reduce((s, a) => s + a.centavos, 0)
+      reparto = { partes, queda: Math.max(0, centavos - suma) / 100, incompleto: partes.some((x) => x.incompleto) }
+    }
+    return { ...f, total, detalle, pagado, pendiente: Math.max(0, Math.round((total - pagado) * 100) / 100), ...(reparto ? { reparto } : {}) }
   })
 }
 
