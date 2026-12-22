@@ -37,6 +37,7 @@ import { aplicarCobroEntregaFifo } from '@/lib/cobro-entrega-fifo'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import type { LineaCobroFiado } from '@/lib/fiados-cobro'
 import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
+import { registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 
 // Tipo del cliente (Tx o Prisma global)
 // Reutilizamos la misma técnica que el use case
@@ -266,7 +267,7 @@ export class ProcesarPedidoService {
 
     // NO_ENTREGADO case
     if (cuadre.entregado === 'NO_ENTREGADO') {
-      return this.procesarNoEntregado(client, pedido, cuadre, pedidosActualizados)
+      return this.procesarNoEntregado(client, pedido, cuadre, pedidosActualizados, userId)
     }
 
     // El cuadre legado no captura cuántas de las unidades de la línea son
@@ -681,6 +682,7 @@ export class ProcesarPedidoService {
         accion: 'ENTREGA_PARCIAL_CIERRE',
         datos: JSON.stringify({
           pedidoNumero: pedido.numero,
+          embarqueId: pedido.embarqueId,
           entregadoAcumulado: totalEntregadoAcum,
           totalPedido,
           completo,
@@ -692,6 +694,8 @@ export class ProcesarPedidoService {
       },
     })
 
+    // #447: sale de la misión con algo entregado; la siguiente descuenta este acumulado.
+    if (!completo && pedido.embarqueId) await registrarAcumuladoAlSalir(client as unknown as Parameters<typeof registrarAcumuladoAlSalir>[0], pedido, pedido.embarqueId, acum, userId)
     pedidosActualizados.push({ id: pedido.id, estado: completo ? 'ENTREGADO' : 'PENDIENTE' })
 
     // Comisión / totalVentas: solo el valor entregado EN ESTE cierre.
@@ -770,6 +774,7 @@ export class ProcesarPedidoService {
     pedido: PedidoRawInput,
     cuadre: CerrarEmbarqueInput['pedidos'][number],
     pedidosActualizados: Array<{ id: string; estado: string }>,
+    userId?: string,
   ): Promise<number> {
     const tx = client as unknown as {
       pedido: { update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<unknown> }
@@ -844,6 +849,10 @@ export class ProcesarPedidoService {
     }
 
     await tx.pedido.update({ where: { id: pedido.id }, data: updateData })
+    // #447: lo ya entregado sigue en el pedido; la próxima misión no lo cuenta como suyo.
+    if (parcialmenteEntregado && pedido.embarqueId) {
+      await registrarAcumuladoAlSalir(client as unknown as Parameters<typeof registrarAcumuladoAlSalir>[0], pedido, pedido.embarqueId, pedido, userId)
+    }
 
     pedidosActualizados.push({ id: pedido.id, estado: updateData.estadoEntrega as string })
     return 0

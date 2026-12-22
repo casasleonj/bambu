@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -33,9 +35,11 @@ interface EmbarquesClientProps {
   isAdmin?: boolean
   /** #353: la oficina (ADMIN y ASISTENTE) ve los botellones de clientes que siguen en la planta. */
   verBotellonesEnPlanta?: boolean
+  /** #444: ADMIN o ASISTENTE ven el acceso a «Casos por revisar». */
+  puedeRevisarCasos?: boolean
 }
 
-export default function EmbarquesClient({ initialData, isAdmin = false, verBotellonesEnPlanta = false }: EmbarquesClientProps) {
+export default function EmbarquesClient({ initialData, isAdmin = false, verBotellonesEnPlanta = false, puedeRevisarCasos = false }: EmbarquesClientProps) {
   const [embarques, setEmbarques] = useState<Embarque[]>(initialData?.embarques || [])
   const router = useRouter()
   const shallowParams = useShallowSearchParams()
@@ -236,6 +240,11 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
         <h1 className="text-2xl font-bold text-gray-800">Embarques del Día</h1>
         <div className="flex flex-wrap gap-2">
+          {puedeRevisarCasos && (
+            <Link href="/embarques/revisar" className="px-3 py-2 min-h-[40px] md:min-h-0 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 text-sm font-medium flex items-center">
+              Casos por revisar
+            </Link>
+          )}
           {isAdmin && (
             <Tooltip content="Ajustar stock temporal para embarques de hoy" title="Stock Estimado" position="bottom">
               <button

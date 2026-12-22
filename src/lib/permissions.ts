@@ -113,6 +113,14 @@ export function canCompartirResumenFacturas(role: string | null | undefined): bo
   return role === ROLES.ADMIN || role === ROLES.ASISTENTE
 }
 
+/**
+ * #444 (épica #447): ver y resolver los casos que deja el cierre (sobrantes y faltantes).
+ * Misma regla que GET /api/responsabilidades y POST /api/responsabilidades/[id]/resolver.
+ */
+export function canRevisarCasos(role: string | null | undefined): boolean {
+  return role === ROLES.ADMIN || role === ROLES.ASISTENTE
+}
+
 export function canReadFacturas(role: string | null | undefined): boolean {
   return role === ROLES.ADMIN || role === ROLES.CONTADOR || role === ROLES.ASISTENTE
 }

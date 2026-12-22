@@ -15,9 +15,11 @@ import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-l
  */
 
 import type { CuadrePedido, Pedido, PagoItem, ProductoRetorno, VentaLibre } from './types'
+import { calcularTotalEntregado } from './types'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 import type { RecibidoEnRuta } from '@/lib/cierre-recibido-ruta'
 import { repartirCobroEntrega, type RepartoCobroEntrega } from '@/lib/fiados-cobro'
+import { CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 
 type EntKey = keyof CuadrePedido['productosEntregados']
 
@@ -171,6 +173,8 @@ export interface ResumenDinero {
 export interface OpcionesDinero {
   deudas?: DeudasRuta | null
   recibidoEnRuta?: RecibidoEnRuta | null
+  /** #447: lo que el pedido ya traía de misiones anteriores (parcial reprogramado). */
+  previas?: Partial<CuadrePedido['productosEntregados']> | null
 }
 
 const saldoDeuda = (d: { exigible?: number; saldo: number }): number => d.exigible ?? d.saldo
@@ -213,6 +217,59 @@ export function resumenDineroPedido(
     recibidoEnRuta,
     efectivoDebeEntregar: Math.round((efectivo + (recibidoEnRuta?.efectivo ?? 0)) * 100) / 100,
   }
+}
+
+/**
+ * #437: lo entregado del pedido EN ESTA MISIÓN al terminar este cierre = lo que ya tenía (incluido lo que el
+ * repartidor entregó en la calle) + lo de ahora. Es lo que el servidor concilia; sin esto la pantalla pedía justificar
+ * unidades que no faltaban. #447: menos lo que traía de misiones anteriores (`previas`), que ya salió en otro viaje.
+ */
+export function entregadoAcumulado(
+  pedido: Pick<Pedido, 'cPacaAguaEnt' | 'cPacaHieloEnt' | 'cBotellonFabEnt' | 'cBotellonDomEnt' | 'cBolsaAguaEnt' | 'cBolsaHieloEnt'>,
+  ahora: CuadrePedido['productosEntregados'],
+  previas?: Partial<CuadrePedido['productosEntregados']> | null,
+): CuadrePedido['productosEntregados'] {
+  const k = ['cPacaAguaEnt', 'cPacaHieloEnt', 'cBotellonFabEnt', 'cBotellonDomEnt', 'cBolsaAguaEnt', 'cBolsaHieloEnt'] as const
+  return Object.fromEntries(k.map((c) => [c,
+    Math.max(0, (Number(pedido[c]) || 0) - (Number(previas?.[c]) || 0)) + (Number(ahora[c]) || 0)])) as CuadrePedido['productosEntregados']
+}
+
+/**
+ * #447 (QA ronda 4, R4.2): una entrega parcial en la calle suelta el pedido del embarque, que ya no sale en el cierre.
+ * Sus unidades sí salieron del vehículo: se suman a lo entregado de la conciliación (igual que el servidor).
+ */
+export function sumarSoltados(
+  entregado: { PACA_AGUA: number; PACA_HIELO: number; BOTELLON: number; BOLSA_AGUA: number; BOLSA_HIELO: number },
+  soltados: Partial<CuadrePedido['productosEntregados']> | null | undefined,
+): void {
+  if (!soltados) return
+  const n = (c: keyof CuadrePedido['productosEntregados']) => Number(soltados[c]) || 0
+  entregado.PACA_AGUA += n('cPacaAguaEnt')
+  entregado.PACA_HIELO += n('cPacaHieloEnt')
+  entregado.BOTELLON += n('cBotellonFabEnt') + n('cBotellonDomEnt')
+  entregado.BOLSA_AGUA += n('cBolsaAguaEnt')
+  entregado.BOLSA_HIELO += n('cBolsaHieloEnt')
+}
+
+/**
+ * #437: lo vendido de un pedido (valor de lo entregado, también lo de la calle) y lo que queda como fiado tras el
+ * cierre: lo entregado menos lo ya pagado (prepago, cobros en la calle) menos la parte del cobro de ahora que le toca
+ * a este pedido (con otras deudas, el cobro va primero al fiado más antiguo).
+ */
+export function ingresosPedidoCierre(pedido: Pedido, cuadre: CuadrePedido, opciones: OpcionesDinero = {}): { vendido: number; fiado: number } {
+  // #447: vendido es lo de esta misión; el fiado es todo lo entregado del pedido que sigue sin pagar.
+  const vendido = Math.round(calcularTotalEntregado({ ...cuadre, productosEntregados: entregadoAcumulado(pedido, cuadre.productosEntregados, opciones.previas) }) * 100) / 100
+  const entregadoTotal = opciones.previas
+    ? calcularTotalEntregado({ ...cuadre, productosEntregados: entregadoAcumulado(pedido, cuadre.productosEntregados) })
+    : vendido
+  const dinero = resumenDineroPedido(pedido, cuadre.pagos, opciones)
+  const alPedido = dinero.reparto ? dinero.reparto.alPedido : dinero.cobrarAhora
+  return { vendido, fiado: Math.max(0, Math.round((entregadoTotal - dinero.yaPagado - alPedido) * 100) / 100) }
+}
+
+/** #437: efectivo que debió entregar. `baseDinero` llega de la API como texto: sumarlo sin convertir lo concatenaba. */
+export function debeEntregarEnEfectivo(efectivo: number, gastos: number, baseDinero: unknown): number {
+  return efectivo - gastos + (Number(baseDinero) || 0)
 }
 
 /**
@@ -293,7 +350,34 @@ export function unidadesVentaLibre(v: VentaLibre): number {
   return v.cPacaAgua + v.cPacaHielo + v.cBotellonFab + v.cBotellonDom + v.cBolsaAgua + v.cBolsaHielo
 }
 
-/** Total con los precios que resolverá el servidor (DOMICILIO, sin precios especiales). */
+/**
+ * #447 (QA ronda 3, C3.2b): el precio de una venta libre depende de la cantidad (volumen) y del cliente (precios
+ * especiales); el servidor lo resuelve al guardar con `resolverPreciosPedido(…, 'DOMICILIO', cliente)`. La pantalla
+ * pide el mismo cálculo a `/api/precios/resolver` por cada venta libre. Venta al paso: sin cliente, como el servidor.
+ */
+export function pedidoPrecioVentaLibre(v: VentaLibre): { items: Array<{ codigo: keyof PreciosVentaLibre; cantidad: number }>; canal: 'DOMICILIO'; clienteId?: string } | null {
+  const items = ([
+    ['PACA_AGUA', v.cPacaAgua], ['PACA_HIELO', v.cPacaHielo], ['BOTELLON', v.cBotellonFab + v.cBotellonDom],
+    ['BOLSA_AGUA', v.cBolsaAgua], ['BOLSA_HIELO', v.cBolsaHielo],
+  ] as Array<[keyof PreciosVentaLibre, number]>)
+    .filter(([, n]) => (Number(n) || 0) > 0)
+    .map(([codigo, cantidad]) => ({ codigo, cantidad: Number(cantidad) }))
+  if (items.length === 0) return null
+  const anonima = v.anonima || v.clienteId === CANONICAL_CONSUMIDOR_FINAL_ID || !v.clienteId
+  return { items, canal: 'DOMICILIO', ...(anonima ? {} : { clienteId: v.clienteId }) }
+}
+
+/** Respuesta de `/api/precios/resolver` (modo lote) → precios por producto para la fila y el cuadre. */
+export function preciosDesdeResolver(precios: Record<string, { precio: number | string; origen?: string } | undefined> | null | undefined): PreciosVentaLibre {
+  const out: PreciosVentaLibre = {}
+  for (const [codigo, r] of Object.entries(precios ?? {})) {
+    const n = Number(r?.precio)
+    if (r && Number.isFinite(n) && n > 0) out[codigo as keyof PreciosVentaLibre] = n
+  }
+  return out
+}
+
+/** Total con los precios que resolverá el servidor (o el estimado mientras llegan). */
 export function totalVentaLibre(v: VentaLibre, precios: PreciosVentaLibre): number {
   const p = (c: keyof PreciosVentaLibre) => precios[c] ?? 0
   return (
@@ -303,6 +387,23 @@ export function totalVentaLibre(v: VentaLibre, precios: PreciosVentaLibre): numb
     v.cBolsaAgua * p('BOLSA_AGUA') +
     v.cBolsaHielo * p('BOLSA_HIELO')
   )
+}
+
+/**
+ * #437 (QA ronda 2, C3.2b): lo vendido y lo fiado de una venta libre en el cuadre. Usa el
+ * mismo precio que muestra la fila de la venta libre; si falta el precio de algún producto
+ * vendido (cierre V1 o precios sin cargar) usa el `respaldo` de siempre. Nunca queda por
+ * debajo de lo ya cobrado.
+ */
+export function ingresosVentaLibreCierre(v: VentaLibre, precios: PreciosVentaLibre, respaldo: number): { vendido: number; fiado: number } {
+  const cantidades: Array<[keyof PreciosVentaLibre, number]> = [
+    ['PACA_AGUA', v.cPacaAgua], ['PACA_HIELO', v.cPacaHielo], ['BOTELLON', v.cBotellonFab + v.cBotellonDom],
+    ['BOLSA_AGUA', v.cBolsaAgua], ['BOLSA_HIELO', v.cBolsaHielo],
+  ]
+  const conPrecio = cantidades.every(([c, n]) => n <= 0 || (precios[c] ?? 0) > 0)
+  const total = conPrecio ? totalVentaLibre(v, precios) : respaldo
+  const pagado = v.pagos.reduce((s, p) => s + (Number(p.monto) || 0), 0)
+  return { vendido: Math.max(total, pagado), fiado: Math.max(0, total - pagado) }
 }
 
 /** Motivos que impiden registrar la venta libre; vacío = válida. */
