@@ -117,3 +117,93 @@ describe('#1029 con «Ese día no se produjo» marcado', () => {
     expect(screen.queryByText('Consulta')).toBeNull()
   })
 })
+
+// #1029 HU-03-B (pedido del dueño 22-dic): la consulta acepta números menores y negativos (el teclado numérico de
+// Android trae «-») y la etiqueta cambia en vivo a «Cuadraría (consulta)» / «No cuadraría (consulta)», con el
+// estado oficial al lado. Nada de esto toca el conteo oficial.
+describe('#1029 HU-03-B consulta con negativos y «Cuadraría»', () => {
+  it('«-10» entra al cálculo: Producido 280, Debería haber −10, diferencia −120 y «No cuadraría (consulta)»', () => {
+    const onFinChange = vi.fn()
+    render(<CierreStockBlock {...conProduccion} onFinChange={onFinChange} />)
+    escribir('-10')
+    expect(screen.getByText('Consulta')).toBeInTheDocument()
+    expect(within(valorDe('producido')).getByText('280')).toBeInTheDocument()
+    expect(within(valorDe('esperado')).getByText('−10')).toBeInTheDocument()
+    expect(screen.getByTestId('stock-diferencia')).toHaveTextContent('Diferencia: −120')
+    expect(screen.getByText('No cuadraría')).toBeInTheDocument()
+    expect(screen.getByText('Oficial: cuadrado')).toBeInTheDocument()
+    expect(onFinChange).not.toHaveBeenCalled()
+  })
+
+  it('«-50» sin producción estima lo producido (−50 − (50 − 330 − 10) = 240)', () => {
+    render(<CierreStockBlock {...conProduccion} hayProduccion={false} fin={null} />)
+    escribir('-50')
+    expect(within(valorDe('producido')).getByText('240')).toBeInTheDocument()
+  })
+
+  it('el campo de consulta no limita a 0 ni a positivos', () => {
+    render(<CierreStockBlock {...conProduccion} />)
+    expect(campo()).not.toHaveAttribute('min')
+  })
+
+  it('oficial no cuadra (105) y la consulta 110 dice «Cuadraría (consulta)» con «Oficial: no cuadra» al lado', () => {
+    render(<CierreStockBlock {...conProduccion} fin={105} />)
+    escribir('110')
+    expect(screen.getByText('Cuadraría')).toBeInTheDocument()
+    expect(screen.getByText('Oficial: no cuadra')).toBeInTheDocument()
+    // El producido estimado queda igual al reportado (400), que también sale en la insignia gris.
+    expect(within(valorDe('producido')).getAllByText('400')).toHaveLength(2)
+    expect(screen.queryByTestId('stock-diferencia')).toBeNull()
+  })
+
+  it('cambia en vivo: 115 «No cuadraría», 110 «Cuadraría», 100 «No cuadraría»', () => {
+    render(<CierreStockBlock {...conProduccion} fin={105} />)
+    escribir('115')
+    expect(screen.getByText('No cuadraría')).toBeInTheDocument()
+    escribir('110')
+    expect(screen.getByText('Cuadraría')).toBeInTheDocument()
+    escribir('100')
+    expect(screen.getByText('No cuadraría')).toBeInTheDocument()
+  })
+
+  it('el conteo oficial sin producción (lo guarda el cierre) sigue sin aceptar negativos', () => {
+    const onFinChange = vi.fn()
+    render(<CierreStockBlock {...conProduccion} hayProduccion={false} sinProduccion fin={110} onFinChange={onFinChange} />)
+    expect(campo()).toHaveAttribute('min', '0')
+  })
+})
+
+describe('#1029 HU-03-B tinte suave de la tarjeta cuando no cuadra', () => {
+  const tarjeta = () => screen.getByTestId('stock-tarjeta')
+
+  it('cuadra: fondo normal; consulta que no cuadraría: tinte; volver a cuadrar: fondo normal', () => {
+    render(<CierreStockBlock {...conProduccion} />)
+    expect(tarjeta()).toHaveAttribute('data-cuadre', 'normal')
+    expect(tarjeta().className).toContain('bg-gray-50')
+    escribir('-10')
+    expect(tarjeta()).toHaveAttribute('data-cuadre', 'no')
+    expect(tarjeta().className).toContain('bg-red-50/60')
+    escribir('110')
+    expect(tarjeta()).toHaveAttribute('data-cuadre', 'normal')
+  })
+
+  it('oficial no cuadra (105): tinte; una consulta que cuadraría (110) lo quita', () => {
+    render(<CierreStockBlock {...conProduccion} fin={105} />)
+    expect(tarjeta()).toHaveAttribute('data-cuadre', 'no')
+    escribir('110')
+    expect(tarjeta()).toHaveAttribute('data-cuadre', 'normal')
+  })
+
+  it('la etiqueta no repite sobran ni faltan: eso queda junto al campo', () => {
+    render(<CierreStockBlock {...conProduccion} />)
+    escribir('115')
+    expect(screen.getByTestId('stock-cuadraria')).toHaveTextContent(/^\s*No cuadraría\s*$/)
+    expect(screen.getByTestId('stock-diferencia')).toHaveTextContent('Diferencia: +5')
+  })
+
+  it('falta producción: sin tinte (no hay cuadre que mostrar)', () => {
+    render(<CierreStockBlock {...conProduccion} hayProduccion={false} fin={null} />)
+    escribir('-50')
+    expect(tarjeta()).toHaveAttribute('data-cuadre', 'normal')
+  })
+})
