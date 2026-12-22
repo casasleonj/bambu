@@ -27,7 +27,8 @@ export function clasificarCaso(c: { tipo: string; descripcion: string; montoEsti
 } {
   const monto = c.montoEstimado ?? 0
   if (c.tipo === 'FALTANTE_CAJA') return { etiqueta: 'FALTANTE_CAJA', puedeDescontar: monto > 0 }
-  const soloSobrante = monto <= 0 && c.descripcion.includes(MARCA_SOBRANTE)
+  // #1029 HU-03-B: el inventario de un cierre que dio de más («Inventario de agua del …: sobran 3») también es sobrante.
+  const soloSobrante = monto <= 0 && (c.descripcion.includes(MARCA_SOBRANTE) || /^Inventario de [^:]+: sobran \d+/.test(c.descripcion))
   return { etiqueta: soloSobrante ? 'SOBRANTE' : 'FALTANTE_INVENTARIO', puedeDescontar: monto > 0 }
 }
 
