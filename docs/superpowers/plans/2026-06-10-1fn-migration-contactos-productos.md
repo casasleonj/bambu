@@ -1,5 +1,7 @@
 # Migración 1FN — `Cliente.contactos` y `PlantillaRecurrente.productos` → tablas hijas
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Eliminar las dos violaciones de 1FN restantes convirtiendo datos multivaluados (JSON array de contactos y JSON map de productos) en tablas relacionales, **sin downtime**, usando el patrón Expand-Contract (Parallel Change).

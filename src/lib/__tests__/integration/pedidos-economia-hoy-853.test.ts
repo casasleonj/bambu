@@ -171,16 +171,15 @@ describe("#853 Fase 3 · dinero de lo entregado hoy (PostgreSQL)", () => {
       expect(r.operacionDia!.total).toBe(u.agua + u.hielo + u.botellon + u.bolsaAgua + u.bolsaHielo);
     }, 60000);
 
-    it("Cierre: métricas RELACIONADAS (no iguales) con puente exacto", async () => {
+    it("Cierre «Entregado hoy» (#885): MISMA métrica que el Dashboard → igualdad exacta", async () => {
       vi.stubEnv("FIADO_ENTREGA_PARCIAL", "true");
       const { cierre } = await construirResumenCierre(testPrisma, dia);
       const ventas = await leerVentasEntregadasDia(testPrisma, rango);
-      // El Cierre suma el valor entregado de los pedidos CREADOS hoy (por fecha del pedido); el Dashboard
-      // valora lo ENTREGADO hoy, sea de pedidos de hoy o anteriores. Puente: la diferencia es exactamente
-      // lo entregado hoy de pedidos anteriores (B: 10.000), siempre que lo de hoy se entregue hoy.
-      // (X anulado y las notas de crédito de pedidos anteriores no entran en ninguno.)
-      const entregadoHoyDeAnteriores = 10_000;
-      expect(Math.round((ventas.total - cierre.totalVentas) * 100)).toBe(entregadoHoyDeAnteriores * 100);
+      // Antes (#853) el Cierre agrupaba por fecha del pedido y la diferencia era lo entregado hoy de pedidos
+      // anteriores (B: 10.000). Con #885 cuenta lo que salió hoy: sin notas de entregas anteriores, es igual.
+      expect(cierre.notasCreditoEntregasAnteriores).toBe(0);
+      expect(cierre.entregadoPedidosAnteriores).toBe(10_000);
+      expect(Math.round(cierre.totalVentas * 100)).toBe(Math.round(ventas.total * 100));
     }, 120000);
 
     it("Cierre, dinero que ENTRÓ hoy (por fecha del pago): MISMA métrica que «Cobros recibidos hoy»", async () => {

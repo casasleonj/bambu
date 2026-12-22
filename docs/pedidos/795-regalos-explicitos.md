@@ -1,5 +1,7 @@
 # #795 · Regalos explícitos — implementación en curso
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 Base original: `main` `1e1bf8e0` (18-11-2026). Rama `fix/795-regalos`.
 Rebase del 19-11 completado sobre `main` `7636480e`; conservados programación
 de entrega y presentación responsive de facturas. Commits posteriores al rebase:

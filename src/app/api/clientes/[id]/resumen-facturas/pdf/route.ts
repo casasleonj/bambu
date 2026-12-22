@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { prisma } from '@/lib/prisma'
@@ -60,9 +61,10 @@ export async function GET(
   const authResult = await requireRole(['ADMIN', 'ASISTENTE'])
   if (authResult instanceof Response) return authResult
 
-  const { id: clienteId } = await params
+  const { id: solicitado } = await params
 
   try {
+    const clienteId = await clienteIdDeLectura(prisma, solicitado)
     const { searchParams } = new URL(request.url)
     const desde = searchParams.get('desde') || undefined
     const hasta = searchParams.get('hasta') || undefined

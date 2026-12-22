@@ -78,7 +78,8 @@ export function toLegacyDashboardData(
     // Stock
     stockAgua: ddd.stock.agua,
     stockHielo: ddd.stock.hielo,
-    // stockBotellon eliminado — botellones son passthrough.
+    // #756: la tarjeta lee el inventario completo (agua, hielo y botellones llenos).
+    ...(ddd.inventario !== undefined ? { inventario: ddd.inventario } : {}),
 
     // Alerts
     stockAlertas: ddd.stockAlertas,

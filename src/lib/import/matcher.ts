@@ -6,8 +6,8 @@ import type { ImportMatchCandidate, MatchTargetPreview, NormalizedCliente } from
  * Detección de duplicados de clientes durante la importación histórica.
  *
  * Estrategia:
- *  1. Teléfono exacto (cliente o contactos) → score 1.0, auto-merge.
- *  2. Nombre + barrio normalizados idénticos → score 0.95, auto-merge.
+ *  1. Teléfono exacto (cliente o contactos) → score 1.0, revisión.
+ *  2. Nombre + barrio normalizados idénticos → score 0.95, revisión.
  *  3. pg_trgm similarity ≥ 0.7 + (mismo barrio | mismo último-4-tel | contacto) → revisión.
  *  4. Resto → no es candidato.
  */
@@ -94,20 +94,20 @@ async function queryClientCandidates(
         similarity(${cliente.nombre}, COALESCE(c.apellido, ''))
       ) AS similarity,
       CASE
-        WHEN c.telefono = ${cliente.telefono} THEN 1
+        WHEN public.cliente_telefono_clave_759(c.telefono) = public.cliente_telefono_clave_759(${cliente.telefono}) THEN 1
         WHEN EXISTS (
           SELECT 1 FROM "ContactoCliente" cc
-          WHERE cc."clienteId" = c.id AND cc.telefono = ${cliente.telefono}
+          WHERE cc."clienteId" = c.id AND public.cliente_telefono_clave_759(cc.telefono) = public.cliente_telefono_clave_759(${cliente.telefono})
         ) THEN 1
         ELSE 0
       END AS "isPhoneMatch"
     FROM "Cliente" c
-    WHERE c.activo = true
+    WHERE c.id <> 'CONSUMIDOR_FINAL'
       AND (
-        c.telefono = ${cliente.telefono}
+        public.cliente_telefono_clave_759(c.telefono) = public.cliente_telefono_clave_759(${cliente.telefono})
         OR EXISTS (
           SELECT 1 FROM "ContactoCliente" cc
-          WHERE cc."clienteId" = c.id AND cc.telefono = ${cliente.telefono}
+          WHERE cc."clienteId" = c.id AND public.cliente_telefono_clave_759(cc.telefono) = public.cliente_telefono_clave_759(${cliente.telefono})
         )
         OR GREATEST(
           similarity(${cliente.nombre}, c.nombre),

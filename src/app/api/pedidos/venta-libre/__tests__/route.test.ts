@@ -90,6 +90,7 @@ vi.mock('@/lib/prisma', () => ({
     pedido: mockPrismaPedido,
     embarque: mockPrismaEmbarque,
     cliente: mockPrismaCliente,
+    clienteUnificacion: { findUnique: vi.fn().mockResolvedValue(null) },
     trabajador: mockPrismaTrabajador,
     pago: mockPrismaPago,
     factura: mockPrismaFactura,
@@ -121,6 +122,7 @@ vi.mock('@/lib/locks', () => ({
     const tx = {
       embarque: mockPrismaEmbarque,
       cliente: mockPrismaCliente,
+      clienteUnificacion: { findUnique: vi.fn().mockResolvedValue(null) },
       pedido: {
         ...mockPrismaPedido,
         findFirst: vi.fn().mockResolvedValue([]), // for "pedidos pendientes" lookup

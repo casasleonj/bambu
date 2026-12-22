@@ -5,12 +5,12 @@
 ## Reglas
 
 1. Toda tarea nueva se registra como issue **antes** de empezar a trabajarla (la idea que surge en el chat también).
-2. El PR que la resuelve la cierra con `Closes #N` en la descripción (el PR debe apuntar a `main`, si no GitHub ignora la palabra clave).
+2. Todo PR de trabajo apunta a `dev` y referencia el issue con `Refs #N`. Solo usar `Closes #N` en el PR de lote hacia `main` (rama predeterminada) si debe cerrarse al fusionar. Si el criterio es estar en producción y verificado, dejar `Refs #N` y cerrar tras verificarlo.
 3. Etiquetas: prioridad `P0` (dinero/integridad) · `P1` · `P2`; tipo `dinero`, `bug`, `tech-debt`; `decision-PO` = bloqueada hasta que el negocio decida.
 4. Estado de cada issue (sin tablero, con etiquetas; una sola `estado:*` a la vez). **Lo hace cumplir el workflow `.github/workflows/backlog.yml`** (lógica y tests en `.github/scripts/`), no depende de que alguien se acuerde:
-   `estado:pendiente` → `estado:en-curso` (al abrir la rama/PR) → se cierra con el merge del PR (`Closes #N`).
+   `estado:pendiente` → `estado:en-curso` (al abrir el PR) → integrado en `dev` no significa cerrado ni publicado. El cierre corresponde al criterio del issue.
    `estado:bloqueado` = espera una decisión del PO u otra dependencia; al resolverla pasa a `estado:pendiente`.
-5. Una fase = una rama = un PR (ver "Flujo de Entrega" en `AGENTS.md`).
+5. Una fase = una rama = un PR (ver [Flujo de Entrega](agentes/flujo-entrega.md)).
 
 ## Qué automatiza el workflow Backlog
 
@@ -21,12 +21,12 @@
 | Issue cerrado | se le quitan los `estado:*` |
 | PR abierto/editado/actualizado | **el check falla** si no cita un issue (`Closes/Fixes/Resolves/Refs #N`, rangos `#300–#305` válidos) salvo etiqueta `sin-issue`; los issues citados pasan a `estado:en-curso` |
 | PR cerrado sin merge | los issues citados vuelven a `estado:pendiente` |
-| PR mergeado | `Closes #N` cierra el issue; los que solo tenían `Refs` vuelven a `estado:pendiente` |
+| PR fusionado | Los issues con `Refs` pueden volver a `estado:pendiente` si ya no tienen PR activos. No usar `Closes` hacia `dev`: GitHub no cierra y el script puede no limpiar `estado:en-curso`. |
 | Barrido diario (11:37 UTC) | corrige cualquier issue abierto sin estado y lista los que siguen sin prioridad (red de seguridad si se perdió un evento) |
 | Issue abierto sin `P0/P1/P2` | recibe `sin-priorizar`; al agregar la prioridad (o si el formulario la trae) se quita |
 | PR que añade `TODO`/`FIXME`/`HACK`/`XXX` sin número de issue | **el check falla**, salvo `TODO(#123)` o `TODO-OK: motivo` en la descripción del PR (no aplica a `docs/`, `*.md` ni `.github/scripts/`) |
 
-Para que el check bloquee el merge hay que marcarlo como *required* en Settings → Branches → `main` (check `Backlog (estado de issues y PR vinculado)`). El hook `SessionStart` de `.claude/settings.json` recuerda la regla al agente en cada sesión.
+El workflow Backlog valida referencias. La protección vigente exige `CI gate (resumen)` en `dev` y `main`; verificar el ruleset antes de afirmar que Backlog es un check requerido adicional. Cumplir Backlog aunque no sea un requisito técnico separado.
 
 ## Cómo registrar un hallazgo o una funcionalidad nueva
 

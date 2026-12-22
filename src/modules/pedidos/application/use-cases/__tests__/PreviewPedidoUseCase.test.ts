@@ -490,16 +490,12 @@ describe('PreviewPedidoUseCase — cliente nuevo sin persistir (B-19, #346)', ()
     expect(sinDireccion.allowedActions).not.toContain('crear')
   })
 
-  it('teléfono de un cliente existente: se previsualiza como ESE cliente (mismo dedup que el commit) y aplica su límite de fiados', async () => {
+  it('#759: teléfono ocupado exige seleccionar la ficha, sin cargar su crédito ni sus precios', async () => {
     const deps = makeDeps()
     ;(deps.clienteRepo as unknown as { findByTelefono: ReturnType<typeof vi.fn> }).findByTelefono = vi.fn().mockResolvedValue({ id: 'c1' })
-    ;(deps.getFiadoStatusUseCase.execute as ReturnType<typeof vi.fn>).mockResolvedValue({
-      count: 4, limite: 4, nivel: 'limite', pedidos: [], outstandingAmount: 0, status: 'OVER_LIMIT', errorDeuda: 'Límite de fiados alcanzado',
-    })
-    const r = await new PreviewPedidoUseCase(deps).execute({ clienteNuevo: nuevo, items, actorId: 'u1' })
-    expect(deps.clienteRepo.findById).toHaveBeenCalledWith('c1')
-    expect(r.allowedActions).not.toContain('crear')
-    expect(r.warnings.map((w) => w.code)).toContain('FIADO_SOBRE_LIMITE')
+    await expect(new PreviewPedidoUseCase(deps).execute({ clienteNuevo: nuevo, items, actorId: 'u1' })).rejects.toMatchObject({ code: 'CLIENTE_TELEFONO_DUPLICADO' })
+    expect(deps.clienteRepo.findById).not.toHaveBeenCalled()
+    expect(deps.getFiadoStatusUseCase.execute).not.toHaveBeenCalled()
   })
 
   it('sin clienteId ni clienteNuevo → ClienteNotFoundError', async () => {

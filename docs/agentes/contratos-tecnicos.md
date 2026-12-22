@@ -6,14 +6,14 @@ La fuente original `AGENTS.md` documentó el stack, configuración, accesos, esq
 
 ## Verificación antes de actuar
 
-- La fuente técnica de verdad es `main` actual a un SHA y sus pruebas, no el snapshot.
+- Para verificar el comportamiento técnico usa el árbol y las pruebas del SHA que corresponda al encargo, según [AGENTS.md](../../AGENTS.md), no el snapshot.
 - Para Next.js, validar la versión instalada y consultar `node_modules/next/dist/docs/` antes de usar APIs o suponer comportamiento conocido de versiones anteriores.
 - El proyecto usa PostgreSQL/Prisma, no añadir SQLite por facilidad; comprobar esquema/migraciones y compatibilidad.
 - Para offline/Serwist y cálculos monetarios, proteger idempotencia, reintentos, autorización, versiones, filtros, corte temporal y consumidores directos e indirectos.
 - Antes de cambiar una función compartida, usar JL REUSE y XMOD; no equiparar dos totales con definición diferente.
 - No utilizar credenciales demostrativas mencionadas en documentación como acceso legítimo; nunca publicar secretos reales.
 
-Para contratos de dominio y excepciones extraídos del documento original consultar [contratos operativos](contratos-operativos.md), sin suponer que la nota histórica es el estado técnico de `main`.
+Para contratos de dominio y excepciones extraídos del documento original consultar [contratos operativos](contratos-operativos.md), sin suponer que un contrato histórico describe el candidato o el despliegue actual.
 
 ## Índice rápido
 

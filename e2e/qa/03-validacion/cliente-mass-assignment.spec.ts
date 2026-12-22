@@ -78,14 +78,29 @@ test.describe('M3 - Validación: mass assignment en Cliente PUT', () => {
 
   test('PUT /api/clientes/[id] permite actualizar campos permitidos', async ({ page }) => {
     await loginAs(page, 'asistente')
+    const anterior = await prisma.cliente.findUniqueOrThrow({ where: { id: clienteId } })
     const res = await apiCall(page.request, `/api/clientes/${clienteId}`, {
       method: 'PUT',
       body: {
         nombre: 'Nombre Actualizado',
         telefono: '3000000001',
-        updatedAt: new Date().toISOString(),
+        updatedAt: anterior.updatedAt.toISOString(),
       },
     })
     expect(res.status()).toBe(200)
+    expect(await prisma.cliente.findUnique({ where: { id: clienteId } })).toMatchObject({
+      nombre: 'Nombre Actualizado', telefono: '573000000001',
+    })
+  })
+
+  test('#759 una revisión obsoleta no modifica la ficha', async ({ page }) => {
+    await loginAs(page, 'asistente')
+    const anterior = await prisma.cliente.findUniqueOrThrow({ where: { id: clienteId } })
+    const res = await apiCall(page.request, `/api/clientes/${clienteId}`, {
+      method: 'PUT',
+      body: { nombre: 'No sobrescribir', updatedAt: '2000-01-01T00:00:00.000Z' },
+    })
+    expect(res.status()).toBe(409)
+    expect(await prisma.cliente.findUnique({ where: { id: clienteId } })).toEqual(anterior)
   })
 })

@@ -2,7 +2,7 @@
 // panel de estado operativo (excepciones abiertas).
 import { test, expect } from '@playwright/test'
 import { PrismaClient } from '@prisma/client'
-import { loginAs, apiPost, createTrabajador, createEmbarque, BASE } from './fixtures'
+import { loginAs, apiPost, createTrabajador, createEmbarque, BASE, appMain } from './fixtures'
 
 const prisma = new PrismaClient()
 
@@ -25,10 +25,15 @@ test.describe('Mission Detail — menú de acciones (click, no hover)', () => {
     await page.waitForLoadState('domcontentloaded')
     await page.waitForTimeout(1000)
 
+    // Locators scopeados a <main> (ver appMain en fixtures.ts): el streaming
+    // de React 19 deja una copia oculta transitoria del árbol fuera de <main>
+    // (#506). Dentro de <main> hay un solo embarque-actions-menu y, según el
+    // estado (ABIERTO o EN_RUTA), una sola rama con sus botones.
+    const main = appMain(page)
     // El menú ya no depende de hover: un click lo abre.
-    await page.getByTestId('embarque-actions-menu').first().click()
-    await expect(page.getByTestId('asignar-pedidos-button').first()).toBeVisible()
-    await expect(page.getByTestId('editar-embarque-button').first()).toBeVisible()
+    await main.getByTestId('embarque-actions-menu').click()
+    await expect(main.getByTestId('asignar-pedidos-button')).toBeVisible()
+    await expect(main.getByTestId('editar-embarque-button')).toBeVisible()
   })
 })
 
@@ -50,12 +55,17 @@ test.describe('Mission Detail — panel estado operativo', () => {
 
     await page.goto(`${BASE}/embarques/${embarqueId}`)
     await page.waitForLoadState('domcontentloaded')
-    await page.waitForTimeout(1000)
 
-    const panel = page.getByTestId('estado-operativo')
-    await expect(panel.first()).toBeVisible({ timeout: 8000 })
+    // El panel aparece cuando el componente cliente termina de pedir recovery:
+    // la espera la marca la propia aserción reintentable, no un timeout fijo.
+    // Scope a <main> (appMain): dentro de <main> hay un único panel real; el
+    // duplicado transitorio de streaming vive fuera (#506).
+    const main = appMain(page)
+    const panel = main.getByTestId('estado-operativo')
+    await expect(panel).toBeVisible({ timeout: 8000 })
+    await expect(panel).toHaveCount(1)
     await expect(panel).toContainText('Faltante: Botellón')
-    await expect(page.getByTestId('estado-operativo-cta-fisico').first()).toBeVisible()
+    await expect(main.getByTestId('estado-operativo-cta-fisico')).toBeVisible()
   })
 
   test('muestra un ResponsibilityCase FALTANTE_CAJA abierto con CTA a trabajador (contrato §13)', async ({ page }) => {
@@ -77,11 +87,15 @@ test.describe('Mission Detail — panel estado operativo', () => {
     await page.goto(`${BASE}/embarques/${embarqueId}`)
     await page.waitForLoadState('domcontentloaded')
 
-    const panel = page.getByTestId('estado-operativo')
-    await expect(panel.first()).toBeVisible({ timeout: 8000 })
+    // Scope a <main> (appMain): descarta la copia oculta del streaming SSR
+    // (#506) y deja el panel real, único dentro de <main>.
+    const main = appMain(page)
+    const panel = main.getByTestId('estado-operativo')
+    await expect(panel).toBeVisible({ timeout: 8000 })
+    await expect(panel).toHaveCount(1)
     await expect(panel).toContainText('Faltante de caja')
     await expect(panel).toContainText('pendiente de resolución autorizada')
-    await expect(page.getByTestId('estado-operativo-cta-trabajador').first()).toBeVisible()
+    await expect(main.getByTestId('estado-operativo-cta-trabajador')).toBeVisible()
   })
 })
 
@@ -103,7 +117,10 @@ test.describe('Mission Detail — acordeón/segmented en mobile', () => {
 
     // En mobile las tabs se apilan (una sección abierta a la vez) y son
     // tap-ables; el ledger físico sigue accesible con el mismo data-testid.
-    await page.getByTestId('tab-fisico').click()
-    await expect(page.getByTestId('tab-fisico-panel')).toBeVisible({ timeout: 8000 })
+    // Scope a <main> (appMain): descarta la copia oculta transitoria del
+    // streaming SSR (#506) en un viewport lento.
+    const main = appMain(page)
+    await main.getByTestId('tab-fisico').click()
+    await expect(main.getByTestId('tab-fisico-panel')).toBeVisible({ timeout: 8000 })
   })
 })

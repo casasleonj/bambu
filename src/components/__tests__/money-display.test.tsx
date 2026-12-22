@@ -64,3 +64,19 @@ describe('MoneyDisplay', () => {
     expect(container.textContent).toBeDefined()
   })
 })
+
+// #755: precisión optativa para los gastos; preserva los demás consumidores y permisos.
+describe('MoneyDisplay · centavos de gastos corregidos', () => {
+  it('muestra el importe registrado cuando el consumidor requiere dos decimales', () => {
+    const { container } = render(<MoneyDisplay value="20000.57" userRole="ADMIN" maximumFractionDigits={2} />)
+    expect(container.textContent).toContain('20.000,57')
+  })
+  it('mantiene el formato anterior si no se solicita precisión', () => {
+    const { container } = render(<MoneyDisplay value="20000.57" userRole="ADMIN" />)
+    expect(container.textContent).toContain('20.001')
+  })
+  it('la precisión no elude la máscara de rol', () => {
+    const { container } = render(<MoneyDisplay value="20000.57" userRole="REPARTIDOR" maximumFractionDigits={2} />)
+    expect(container.textContent).toBe('$**')
+  })
+})

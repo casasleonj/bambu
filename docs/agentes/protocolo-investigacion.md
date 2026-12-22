@@ -1,6 +1,14 @@
 # Protocolo de investigación, aprobación y ejecución · decisión PO #704
 
-**VIGENTE cuando se integre el cambio que lo aprueba.** Reemplaza solamente las cláusulas contradictorias del protocolo antiguo en `AGENTS.md` (líneas 1–5 y 667–704) y `.opencode/prompts/protocolo.txt`. Fuente preservada sin alteraciones en `fuente-original/00-entrada.md` y `fuente-original/04-protocolo-anterior.md`. Decisión solicitada por el PO al pedir resolver #704; no es autorización de implementar cualquier issue, tocar producción ni aprobar maquetas.
+**Vigente al integrarse el cambio que lo aprueba en `dev`; antes de eso, solo candidato para revisión y pruebas aisladas.** Reemplaza solamente las cláusulas contradictorias del protocolo antiguo en `AGENTS.md` (líneas 1–5 y 667–704) y `.opencode/prompts/protocolo.txt`. Fuente preservada sin alteraciones en `fuente-original/00-entrada.md` y `fuente-original/04-protocolo-anterior.md`. Decisión solicitada por el PO al pedir resolver #704; no es autorización de implementar cualquier issue, tocar producción ni aprobar maquetas.
+
+## Herramienta y evidencia
+
+El método no depende de Codex CLI ni de un proveedor. Usar un agente autorizado con acceso de solo lectura al SHA acordado y a las fuentes pertinentes. Si una vía no está disponible, cambiar a otra autorizada sin relajar los controles. Registrar responsable, herramienta/modelo efectivos, enlaces y versión de las fuentes, evidencia de cada ronda y lo que no se verificó. Si no se puede comprobar una fuente o el código necesario, declarar la limitación; no inventar trazas ni iniciar R3 cuando faltan evidencias exigidas.
+
+## Aplicación con JL sin duplicar trabajo
+
+Usar **JL INVESTIGAR** como orquestador: recuperar la ficha y el último estado realmente demostrado, cargar solo referencias afectadas (REUSE, ESC, XMOD, DOC cuando corresponda) y reusar evidencia aplicable al SHA. Para una consulta informativa o una decisión vigente, responder con la evidencia y no inventar una investigación de producto. Para un cambio de producto siguen aplicando las tres iteraciones de diseño exigidas aquí; pueden ser breves y aprovechar el mismo expediente. Ante evidencia nueva, repetir solo la parte afectada. La convergencia de diseño de JL no equivale a pruebas ejecutadas ni anula el gate de R3.
 
 ## Separación precisa: diseño ≠ implementación
 
@@ -15,7 +23,7 @@ Antes de **escribir código de producto o ejecutar una migración**, realizar **
 
 **Ronda 1 · Descubrir y contrastar**
 1. Reconstruir necesidad, `QUIERE`, `NO QUIERE`, `PRESERVAR`, fuera de alcance, aceptación y fuente. Buscar en Contexto Maestro autorizado, Planes Maestros y decisiones posteriores; no pedir al PO lo ya decidido.
-2. Verificar issue, comentarios, código y pruebas en el `main` actual. Buscar contratos, componentes y implementaciones reutilizables (REUSE).
+2. Verificar issue, comentarios, código y pruebas en el SHA de la rama que corresponda: `dev` para integración, `main` y el SHA activo para incidencias de producción. Buscar contratos, componentes y implementaciones reutilizables (REUSE).
 3. Investigar **donde pueda alterar la solución** documentación oficial de versiones instaladas, ejemplos públicos mantenidos, precedentes de empresas, issues cerrados y comunidad; contrastar beneficios, fallos, evidencias, licencias y transferibilidad. Para librerías/SDK externos: Context7 si está disponible, **contrastado con documentación primaria y versión real**.
 4. Enumerar consecuencias, contraejemplos, permisos, offline, reintentos, concurrencia, trazabilidad y consumidores indirectos; activar JL `ESC`, `SYN`, `XMOD` según riesgo. Marcar fuente/certidumbre de escenarios no mencionados inicialmente.
 
@@ -32,7 +40,7 @@ Antes de **escribir código de producto o ejecutar una migración**, realizar **
 
 1. Verificar que la aprobación cubre **esa fase y ese alcance**. UI/UX necesita **maqueta escritorio y móvil con confirmación/carga/error aprobada explícitamente**, incluso si backend ya se aprobó.
 2. Implementar cambio mínimo comprobado, siguiendo el flujo de entrega y sin ampliar alcance silenciosamente; no usar producción como sandbox.
-3. Ejecutar typecheck, lint, unit, integración, E2E, offline, seguridad y XMOD/ESC según impacto; comparar regresiones contra baseline de `main` por firma.
+3. Ejecutar typecheck, lint, unit, integración, E2E, offline, seguridad y XMOD/ESC según impacto; comparar regresiones contra el SHA de la rama base del PR, por firma.
 4. Si falla: diagnosticar el fallo, volver a R1/R2 **sobre lo afectado** y obtener nueva aprobación solo si cambia materialmente el contrato. Corregir, revalidar y no fusionar hasta cerrar los gates exigibles.
 5. Solo declarar `IMPLEMENTADO`, `VALIDADO`, `LISTO_PARA_LIBERAR` o `VERIFICADO` con evidencias distintas; CI verde no equivale a aprobación del PO ni QA humano.
 

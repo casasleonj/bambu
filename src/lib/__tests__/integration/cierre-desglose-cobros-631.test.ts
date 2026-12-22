@@ -31,6 +31,9 @@ async function crearPedido(dia: string, nombre: string, total: number, pagado: n
     estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO',
     estadoPago: pagado >= total ? 'PAGADO' : pagado > 0 ? 'PARCIAL' : 'PENDIENTE',
     total, totalPagado: pagado, saldo: total - pagado, ...extra,
+    // #885: «Entregado hoy» se valora con lo que salió; un pedido sin líneas no entregó nada.
+    // Producción no tiene pedidos sin líneas (0 de 1646, 60 días), así que el fixture lleva su línea.
+    items: { create: { producto: 'PACA_AGUA', cantPedido: total / 2000, cantEntrega: total / 2000, precio: 2000, subtotal: total } },
   } })
   return { cliente, pedido }
 }
