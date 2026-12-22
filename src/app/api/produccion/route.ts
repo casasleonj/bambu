@@ -43,11 +43,11 @@ export async function GET(request: NextRequest) {
       include: {
         trabajador: true, items: true,
         // #630 F4B-2: quién acompañó al sellador (para «con Ana y Luis» y para corregir el equipo).
-        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, comision: true, trabajador: { select: { nombre: true } } } },
+        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, montoPacaHielo: true, extraPacaHielo: true, comision: true, trabajador: { select: { nombre: true } } } },
       },
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
-    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lte: filtro.where.fecha.lte } }, select: { fecha: true } })
+    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lt: filtro.where.fecha.lt } }, select: { fecha: true } })
     // #630 F4B-1: qué tarifa le corresponde a cada registro (la vigente en su fecha). `null` = no se pudo determinar: no se muestra nada.
     const tarifas = await resolverTarifasProduccionLote(prisma, registros.map((r) => ({ trabajadorId: r.trabajadorId, dia: dayInBogota(r.fecha) })))
     const produccion = registros.map((r) => {

@@ -20,6 +20,8 @@ export interface PedidoCreditoPanelProps {
   onReiniciar: () => void
   /** llevar al usuario a la zona de cobro. */
   onCobrarAhora: () => void
+  /** #1243: el pago abona primero fiados anteriores; la cifra es lo que SUBE la deuda, no lo que deja esta venta. */
+  conReparto?: boolean
 }
 
 /**
@@ -31,7 +33,7 @@ export interface PedidoCreditoPanelProps {
  */
 export function PedidoCreditoPanel({
   credito, excepcionAplicada, excepcionNoAplica, vista, solicitando, error, total,
-  onSolicitar, onReiniciar, onCobrarAhora,
+  onSolicitar, onReiniciar, onCobrarAhora, conReparto = false,
 }: PedidoCreditoPanelProps) {
   const [abierto, setAbierto] = useState(false)
   const [motivo, setMotivo] = useState('')
@@ -65,7 +67,7 @@ export function PedidoCreditoPanel({
     <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs" data-testid="credito-tabla">
       <dt className="text-gray-500">Límite</dt><dd className="text-right">{credito.limite} fiados</dd>
       <dt className="text-gray-500">Abiertos ahora</dt><dd className="text-right">{credito.abiertos} · {formatCurrency(credito.saldoAbierto)}</dd>
-      <dt className="text-gray-500">Esta venta deja</dt><dd className="text-right">+1 · {formatCurrency(credito.saldoOperacion)}</dd>
+      <dt className="text-gray-500">{conReparto ? 'Sube la deuda' : 'Esta venta deja'}</dt><dd className="text-right">+1 · {formatCurrency(credito.saldoOperacion)}</dd>
       <dt className="text-gray-500">Quedaría</dt><dd className="text-right">{credito.abiertosDespues} de {credito.limite} · {formatCurrency(credito.saldoDespues)}</dd>
       {credito.abiertosDespues > credito.limite && (
         <><dt className="text-gray-500">Exceso</dt><dd className="text-right">{credito.abiertosDespues - credito.limite}</dd></>

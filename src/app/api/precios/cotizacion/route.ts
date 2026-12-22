@@ -1,3 +1,6 @@
+import { exigirTelefonoClienteDisponible } from '@/lib/clientes-telefono-db'
+import { exigirClienteNoUnificado } from '@/lib/clientes-unificacion'
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { createHash } from 'node:crypto'
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
@@ -35,15 +38,11 @@ export async function POST(request: NextRequest) {
 
     const { negocioId, canal, clienteNuevoTelefono } = input.data
     let clienteId = input.data.clienteId
-    // Un cliente nuevo con teléfono ya existente debe obtener sus precios
-    // especiales, igual que PreviewPedidoUseCase y CrearPedidoUseCase.
     if (!clienteId && clienteNuevoTelefono) {
-      const existente = await prisma.cliente.findFirst({
-        where: { telefono: clienteNuevoTelefono },
-        select: { id: true },
-      })
-      clienteId = existente?.id ?? 'CONSUMIDOR_FINAL'
+      await exigirTelefonoClienteDisponible(prisma, clienteNuevoTelefono)
+      clienteId = 'CONSUMIDOR_FINAL'
     }
+    if (clienteId) await exigirClienteNoUnificado(prisma, clienteId)
     if (!clienteId) return apiError('Selecciona un comprador', 400)
 
     if (negocioId) {
@@ -93,6 +92,8 @@ export async function POST(request: NextRequest) {
     response.headers.set('Cache-Control', 'private, no-store, max-age=0')
     return response
   } catch (error) {
+    const rechazo = respuestaErrorCliente(error, auth.user?.role)
+    if (rechazo) return rechazo
     logger.error({ err: error instanceof Error ? error.message : 'desconocido' }, 'Error preparando contexto de precios')
     return apiError('No se pudo cargar el contexto de precios', 500)
   }

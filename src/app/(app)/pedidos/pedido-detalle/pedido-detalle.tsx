@@ -1,6 +1,7 @@
 'use client'
 
 import { CorreccionPrecioPanel } from '@/components/correccion-precio/correccion-precio-panel'
+import { AnulacionRastro } from '@/components/pedidos/anulacion-rastro'
 import { CorregirFechaPago } from '@/components/pagos/corregir-fecha-pago'
 import { cobroAnteriorAlPedido, puedeCorregirFechaPago } from '@/lib/pago-fecha-correccion'
 import { ReduccionComercialPanel } from '@/components/reduccion-comercial/reduccion-comercial-panel'
@@ -284,6 +285,7 @@ export function PedidoDetalle({
               {(pedido.estadoEntrega === 'CANCELADO' || pedido.estadoEntrega === 'ANULADO') && (
                 <p className="mt-3 text-xs text-gray-500">Pedido {pedido.estadoEntrega === 'CANCELADO' ? 'cancelado' : 'anulado'}.</p>
               )}
+              {pedido.estadoEntrega === 'ANULADO' && <AnulacionRastro pedidoId={pedido.id} />}
               {pedido.embarqueId && (
                 <div className="mt-3 flex items-center justify-between text-sm border-t pt-3">
                   <span className="text-gray-500">Embarque #{embarqueNumeroDia ?? pedido.embarqueResumen?.numeroDia ?? pedido.embarqueId}</span>

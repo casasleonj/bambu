@@ -87,7 +87,7 @@ export default function CierreEfectivoEsperado({ baseDia, sinBase, pie, efectivo
           {gastosDescontados !== 0 && <Ficha texto="− Gastos de caja" valor={gastosDescontados} tono="menos" destino="cierre-gastos" />}
           {comisiones !== 0 && <Ficha texto="− Comisiones pagadas" valor={comisiones} tono="menos" destino="cierre-comisiones"
             ayuda="Solo lo que ya se le pagó en efectivo a repartidores y selladores. Lo pendiente no resta hasta que se pague." />}
-          {salarios > 0 && <Ficha texto="− Salarios" valor={salarios} tono="menos" />}
+          {salarios > 0 && <Ficha texto="− Sueldos" valor={salarios} tono="menos" />}
         </div>
       )}
       {gastosSinMedioOperativos > 0 && <p role="status" className="mt-3 text-sm text-amber-800">Cifra provisional: hay {gastosSinMedioOperativos} gasto(s) operativo(s) sin medio registrado; se conserva su resta anterior hasta verificar el medio.</p>}

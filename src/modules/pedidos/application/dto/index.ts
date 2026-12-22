@@ -183,6 +183,12 @@ export interface AnularPedidoInput {
   offlineId?: string
   /** Quien anula: autor del movimiento de saldo a favor (#577). Obligatorio solo si el pedido tiene crédito que restar. */
   actorId?: string
+  /** #1029 HU-05: rol de quien anula. Con comisión afectada o día cerrado solo ADMIN. */
+  actorRol?: string
+  /** #1029 HU-05: decisión del ADMIN cuando la anulación baja la comisión de un repartidor. */
+  decisionComision?: 'CONSERVA' | 'NO_CORRESPONDE'
+  /** #1029 HU-05: huella del impacto que vio quien anula; si cambió, se pide revisar de nuevo. */
+  impactoToken?: string
 }
 
 export interface CancelarPedidoInput {
@@ -317,6 +323,17 @@ export interface CrearPedidoResult {
   deduped?: boolean
   /** F2: id de la `PedidoExcepcionCredito` consumida por este Pedido, si aplicó una. */
   excepcionCreditoConsumida?: string
+  /** #1243: el dinero recibido pagó primero fiados más antiguos del cliente. Solo cuando pasó. */
+  cobroFiadosAnteriores?: CobroFiadosAnterioresDTO
+}
+
+/** #1243: reparto del dinero recibido al crear el pedido (para el aviso «Venta guardada»). Montos en pesos. */
+export interface CobroFiadosAnterioresDTO {
+  pagados: Array<{ pedidoId: string; numero: number; fecha: string; montoAplicado: number; saldoRestante: number }>
+  montoRecibido: number
+  alPedidoNuevo: number
+  saldoPedidoNuevo: number
+  saldoFavorAcreditado: number
 }
 
 // ─── Peek (Fase 4b del Hub) — datos de la capa 2 del peek contextual ─────────
@@ -475,6 +492,12 @@ export interface PreviewPedidoResult {
   warnings: Array<{ code: string; message: string; field?: string }>
   /** #408: venta igual registrada hace pocos segundos (aviso, no bloqueo). */
   ventaRepetida?: { id: string; numero: number; haceSegundos: number }
+  /**
+   * #1243: el dinero de esta venta paga primero los fiados más antiguos del cliente. Solo viene si el cliente debe
+   * otros pedidos y hay pago; sin él la pantalla queda como siempre. `calculation` sigue sin este reparto (la promesa,
+   * el crédito y el permiso se deciden con el pago frente al valor de esta venta, como al guardar).
+   */
+  repartoFiados?: RepartoFiadosPreviewDTO
   riskSignals: Array<{ tipo: string; severidad: 'BAJA' | 'MEDIA' | 'ALTA'; detalle: string }>
   /**
    * F2: mismo campo que expone `GetFiadoStatusUseCase` — el preview lo
@@ -522,4 +545,23 @@ export interface PreviewPedidoResult {
       tienePrecioManual: boolean
     }
   }
+}
+
+/** #1243: reparto del pago entre los fiados anteriores y la venta nueva, tal como lo hará el servidor al guardar. */
+export interface RepartoFiadosPreviewDTO {
+  anteriores: Array<{ pedidoId: string; numero: number; fecha: string; montoAplicado: number; saldoRestante: number }>
+  /** Lo que recibe la venta nueva. */
+  alPedido: number
+  /** Lo que la venta nueva queda debiendo (después del saldo a favor y de este reparto). */
+  saldoPedido: number
+  /** Lo que sobra tras pagar todo: saldo a favor. */
+  sobrante: number
+  /** Deuda exigible del cliente antes de guardar, y toda su deuda después (incluida la venta nueva). */
+  deudaAntes: number
+  deudaDespues: number
+  /** Huella de las deudas leídas: si cambia entre dos vistas previas, otro usuario cobró mientras tanto. */
+  version: string
+  /** #1039: nombre del negocio cuyas deudas se reparten (el del pedido nuevo). Ausente o null: deudas sin negocio o
+   *  del titular entero; la pantalla nombra al cliente. */
+  grupoNombre?: string | null
 }

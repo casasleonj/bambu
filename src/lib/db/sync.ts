@@ -15,11 +15,24 @@ function dispatchSyncItemDone(
   localEndpoint: string,
   status: SyncItemDoneStatus,
   reason?: string,
+  extra?: SyncItemDoneExtra,
 ): void {
   if (typeof window === 'undefined' || !offlineId) return
   window.dispatchEvent(
-    new CustomEvent(SYNC_ITEM_DONE_EVENT, { detail: { offlineId, localEndpoint, status, reason } }),
+    new CustomEvent(SYNC_ITEM_DONE_EVENT, { detail: { offlineId, localEndpoint, status, reason, ...extra } }),
   )
+}
+
+/**
+ * #1243: datos del pedido creado que la pantalla necesita para el aviso final (a qué fiados fue el pago).
+ * Solo se toman de la respuesta del servidor para `crear-pedido`; cualquier otro endpoint no los lleva.
+ */
+export interface SyncItemDoneExtra { numero?: number; cobroFiadosAnteriores?: unknown }
+function extraCrearPedido(localEndpoint: string, data: unknown): SyncItemDoneExtra | undefined {
+  if (localEndpoint !== 'crear-pedido' || !data || typeof data !== 'object') return undefined
+  const d = data as { pedido?: { numero?: unknown }; cobroFiadosAnteriores?: unknown }
+  if (!d.cobroFiadosAnteriores) return undefined
+  return { ...(typeof d.pedido?.numero === 'number' ? { numero: d.pedido.numero } : {}), cobroFiadosAnteriores: d.cobroFiadosAnteriores }
 }
 
 const BATCH_SIZE = 25 // Drain N items per batch to avoid long blocking sync
@@ -82,6 +95,8 @@ export function shouldMoveToDLQ(item: { attempts?: number; createdAt: Date }): b
 async function moveToDLQ(
   req: {
     id?: number
+    localDraft?: unknown
+    ownerId?: string
     url: string
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     body: string
@@ -94,18 +109,22 @@ async function moveToDLQ(
   },
   error: string,
 ): Promise<void> {
-  await offlineDb.failedItems.add({
-    url: req.url,
-    method: req.method,
-    body: req.body,
-    offlineId: req.offlineId,
-    localEndpoint: req.localEndpoint,
-    attempts: req.attempts ?? 0,
-    lastError: error,
-    firstAttemptAt: req.createdAt,
-    failedAt: new Date(),
+  await offlineDb.transaction('rw', offlineDb.failedItems, offlineDb.requestQueue, async () => {
+    await offlineDb.failedItems.add({
+      ownerId: req.ownerId,
+      localDraft: req.localDraft,
+      url: req.url,
+      method: req.method,
+      body: req.body,
+      offlineId: req.offlineId,
+      localEndpoint: req.localEndpoint,
+      attempts: req.attempts ?? 0,
+      lastError: error,
+      firstAttemptAt: req.createdAt,
+      failedAt: new Date(),
+    })
+    await offlineDb.requestQueue.delete(req.id!)
   })
-  await offlineDb.requestQueue.delete(req.id!)
   logger.error(
     {
       localId: req.offlineId,
@@ -117,17 +136,17 @@ async function moveToDLQ(
   )
 }
 
-export async function syncWithServer(): Promise<SyncResult> {
+export async function syncWithServer(actorId?: string): Promise<SyncResult> {
   if (syncPromise) {
     return { synced: 0, failed: 0, conflicts: 0, remaining: 0, drained: false, failedPermanently: 0, sessionExpired: false, alreadyRunning: true }
   }
-  syncPromise = doSyncWithServer().finally(() => {
+  syncPromise = doSyncWithServer(actorId).finally(() => {
     syncPromise = null
   })
   return syncPromise
 }
 
-async function doSyncWithServer(): Promise<SyncResult> {
+async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
   // Early return: si ambas colas están vacías, salir sin procesar.
   // syncWithServer() corre cada 30s desde connectivity-indicator aunque
   // no haya datos offline. Este early return evita el bucle de procesamiento
@@ -220,6 +239,12 @@ async function doSyncWithServer(): Promise<SyncResult> {
 
   // 2) Procesar requestQueue con timeout, retry, DLQ y 401 sin purge.
   for (const req of requestQueue) {
+    // Un dispositivo compartido no puede enviar altas de otro usuario.
+    // Los comandos legados sin autor quedan conservados para revisión.
+    if (req.localEndpoint === 'crear-cliente' && (!req.ownerId || req.ownerId !== actorId)) {
+      failed++
+      continue
+    }
     const newAttempts = (req.attempts ?? 0) + 1
     await offlineDb.requestQueue.update(req.id!, {
       attempts: newAttempts,
@@ -295,7 +320,7 @@ async function doSyncWithServer(): Promise<SyncResult> {
       if (res.ok) {
         const data = await res.json().catch(() => ({}))
         await finalizeRequestQueueItem(req, data, 'synced')
-        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'synced')
+        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'synced', undefined, extraCrearPedido(req.localEndpoint, data))
         synced++
         logger.info(
           { localId: req.offlineId, endpoint: req.localEndpoint, attempts: newAttempts },
@@ -305,7 +330,8 @@ async function doSyncWithServer(): Promise<SyncResult> {
         const data = await res.json().catch(() => ({}))
         // #515: una revisión de deuda caducada no es un pago aplicado. Conservar
         // el cuerpo en la DLQ existente para revisión humana, no anunciar éxito.
-        if (req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') && data.deduped !== true) {
+        if ((req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') ||
+          data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
           const reason = data.error?.message || 'El cobro requiere revisión antes de registrarse.'
           await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
@@ -467,6 +493,8 @@ async function procesarEmbarqueConPedidos(req: {
 async function finalizeRequestQueueItem(
   req: {
     id?: number
+    localEndpoint?: string
+    ownerId?: string
     offlineId?: string
   },
   serverData: Record<string, unknown>,
@@ -474,6 +502,17 @@ async function finalizeRequestQueueItem(
 ): Promise<void> {
   if (!req.offlineId) {
     await offlineDb.requestQueue.delete(req.id!)
+    return
+  }
+
+  if (req.localEndpoint === 'crear-cliente' && req.ownerId) {
+    await offlineDb.transaction('rw', offlineDb.failedItems, offlineDb.requestQueue, async () => {
+      const anteriores = await offlineDb.failedItems.where('offlineId').equals(req.offlineId!).toArray()
+      for (const item of anteriores) {
+        if (item.ownerId === req.ownerId && item.localEndpoint === 'crear-cliente' && item.id !== undefined) await offlineDb.failedItems.delete(item.id)
+      }
+      await offlineDb.requestQueue.delete(req.id!)
+    })
     return
   }
 

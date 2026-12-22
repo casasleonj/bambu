@@ -80,13 +80,27 @@ export class SalidasMisionService {
   /** Lo comercial de regalos en misiones anteriores sale de sus deltas explícitos,
    * no del acumulado actual de un pedido que pudo pasar por varias misiones. La
    * PROMOCION se lee aparte del ledger por el conciliador y no se duplica aquí. */
-  async entregadasLegadas(client: TxOrPrisma, embarqueId: string, pedidosRaw: PedidoRawInput[], ventasLibres: VentaLibreCantidades[]): Promise<Record<ProductCode, number>> {
+  async entregadasLegadas(
+    client: TxOrPrisma,
+    embarqueId: string,
+    pedidosRaw: PedidoRawInput[],
+    ventasLibres: VentaLibreCantidades[],
+    entregasDelCierre: EntregaDelCierre[] = [],
+  ): Promise<Record<ProductCode, number>> {
+    const conRegalo = new Set(pedidosRaw.filter(p => p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)).map(p => p.id))
+    const sinRegalo = pedidosRaw.filter(p => !conRegalo.has(p.id))
     // #447: el acumulado del pedido incluye lo de misiones anteriores (parcial reprogramado); solo cuenta lo de esta.
-    const sinRegalo = pedidosRaw.filter(p => !p.items.some(i => (i.cantRegaloPedido ?? 0) > 0))
     const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo)
-    // QA ronda 4 (R4.2): + lo que se llevaron los pedidos que una entrega parcial en la calle soltó del embarque.
-    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id))
     const entregadas = this.entregadasPorAcumulado(sinRegalo.map(p => restarMisionesAnteriores(p, previas.get(p.id))), ventasLibres)
+    // #1298/#437: `pedidosRaw` se leyó ANTES de procesar el cierre, así que su acumulado
+    // no trae lo que este mismo cierre entrega. Sin este delta, 5 cargadas = 2
+    // entregadas + 3 devueltas salía como faltante de 2 (y descuento al repartidor).
+    // Los pedidos con regalo ya llegan por sus hechos de entrega (abajo).
+    for (const d of entregasDelCierre) {
+      if (!conRegalo.has(d.pedidoId) && d.producto in entregadas) entregadas[d.producto as ProductCode] += d.cantidad
+    }
+    // #447 (QA ronda 4, R4.2): + lo que se llevaron los pedidos que una entrega parcial en la calle soltó del embarque.
+    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id))
     entregadas.PACA_AGUA += soltados.cPacaAguaEnt
     entregadas.PACA_HIELO += soltados.cPacaHieloEnt
     entregadas.BOTELLON += soltados.cBotellonFabEnt + soltados.cBotellonDomEnt
@@ -100,16 +114,6 @@ export class SalidasMisionService {
       if (l.producto in entregadas) entregadas[l.producto as ProductCode] += l.cantidad - (l.cantidadRegalo ?? 0)
     }
     return entregadas
-  }
-
-  /**
-   * #437: en el camino anterior `pedidosRaw` se lee ANTES de procesar los pedidos, así que su acumulado no
-   * incluye lo que entrega ESTE cierre. La conciliación suma ese delta (el modo vivo ya lo hace en `calcular`).
-   */
-  sumarEntregasDelCierre(base: Record<ProductCode, number>, entregasDelCierre: EntregaDelCierre[]): Record<ProductCode, number> {
-    const total = { ...base }
-    for (const d of entregasDelCierre) if (d.producto in total) total[d.producto as ProductCode] += d.cantidad
-    return total
   }
 
   async bloquearPedidos(client: TxOrPrisma, embarqueId: string): Promise<void> {
@@ -209,15 +213,14 @@ export class SalidasMisionService {
     return { entregadas, entregasCierre }
   }
   /**
-   * #437: `ENTREGA` que escribe el cierre sin entrega viva. `entregadasLegadas` sale de `pedidosRaw` (leído antes
-   * de procesar) e incluye las ventas libres del cierre, que ya se escriben aparte como `VENTA_RUTA`: se quitan
-   * esas ventas y se suma lo que entrega ESTE cierre.
+   * #437: `ENTREGA` que escribe el cierre sin entrega viva. `entregadasLegadas` ya trae lo que entrega ESTE cierre e
+   * incluye las ventas libres del cierre, que se escriben aparte como `VENTA_RUTA`: se quitan para no contarlas dos
+   * veces en el ledger.
    */
-  entregasLedgerLegado(entregadasLegadas: Record<ProductCode, number>, ventasLibres: VentaLibreCantidades[], entregasDelCierre: EntregaDelCierre[]): Record<ProductCode, number> {
+  entregasLedgerLegado(entregadasLegadas: Record<ProductCode, number>, ventasLibres: VentaLibreCantidades[]): Record<ProductCode, number> {
     const vl = this.entregadasPorAcumulado([], ventasLibres)
     const total = { ...entregadasLegadas }
     for (const prod of Object.keys(total) as ProductCode[]) total[prod] -= vl[prod]
-    for (const d of entregasDelCierre) if (d.producto in total) total[d.producto as ProductCode] += d.cantidad
     return total
   }
 }

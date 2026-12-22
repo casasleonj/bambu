@@ -52,7 +52,8 @@ describe('#929 detector compartido: banner, filtro y tarjetas', () => {
     precargar([base('1084')])
     expect(await findPedidosHoyEnRiesgoIds()).toEqual(['1084'])
     const where = findMany.mock.calls[0][0].where
-    expect(where.fecha).toHaveProperty('lte')
+    // #746: solo tope superior, exclusivo (00:00 del día siguiente); sin tope inferior, los anteriores siguen sumando horas.
+    expect(where.fecha).toHaveProperty('lt')
     expect(where.fecha).not.toHaveProperty('gte')
   })
   it('antes del umbral de 2h no alerta', async () => {
