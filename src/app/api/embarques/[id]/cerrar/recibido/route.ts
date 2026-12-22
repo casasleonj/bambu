@@ -10,7 +10,7 @@ import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { leerDeudasRuta, repartoEnRutaActivo } from '@/lib/cobro-ruta-deudas'
 import { leerRecibidoMision } from '@/lib/cierre-recibido-ruta'
-import { leerEntregadoMisionesAnteriores } from '@/lib/entregado-misiones-anteriores'
+import { leerEntregadoMisionesAnteriores, leerEntregadoPedidosSoltados } from '@/lib/entregado-misiones-anteriores'
 import { logger } from '@/lib/logger'
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -36,7 +36,9 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const deudas = repartoEnRutaActivo() ? await leerDeudasRuta(cobrables) : {}
     // #447: lo que cada pedido ya traía de misiones anteriores; la pantalla no lo cuenta como de esta misión.
     const previas = Object.fromEntries(await leerEntregadoMisionesAnteriores(prisma, id, pedidos))
-    return apiSuccess({ recibido, deudas, reparto: repartoEnRutaActivo(), previas })
+    // QA ronda 4 (R4.2): lo que se llevaron los pedidos que una entrega parcial en la calle soltó de este embarque.
+    const soltados = await leerEntregadoPedidosSoltados(prisma, id, pedidos.map((p) => p.id))
+    return apiSuccess({ recibido, deudas, reparto: repartoEnRutaActivo(), previas, soltados })
   } catch (error) {
     logger.error({ err: error, embarqueId: id }, 'Error leyendo lo recibido en ruta para el cierre')
     return apiError('No se pudo leer lo recibido en ruta')

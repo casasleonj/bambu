@@ -235,6 +235,23 @@ export function entregadoAcumulado(
 }
 
 /**
+ * #447 (QA ronda 4, R4.2): una entrega parcial en la calle suelta el pedido del embarque, que ya no sale en el cierre.
+ * Sus unidades sí salieron del vehículo: se suman a lo entregado de la conciliación (igual que el servidor).
+ */
+export function sumarSoltados(
+  entregado: { PACA_AGUA: number; PACA_HIELO: number; BOTELLON: number; BOLSA_AGUA: number; BOLSA_HIELO: number },
+  soltados: Partial<CuadrePedido['productosEntregados']> | null | undefined,
+): void {
+  if (!soltados) return
+  const n = (c: keyof CuadrePedido['productosEntregados']) => Number(soltados[c]) || 0
+  entregado.PACA_AGUA += n('cPacaAguaEnt')
+  entregado.PACA_HIELO += n('cPacaHieloEnt')
+  entregado.BOTELLON += n('cBotellonFabEnt') + n('cBotellonDomEnt')
+  entregado.BOLSA_AGUA += n('cBolsaAguaEnt')
+  entregado.BOLSA_HIELO += n('cBolsaHieloEnt')
+}
+
+/**
  * #437: lo vendido de un pedido (valor de lo entregado, también lo de la calle) y lo que queda como fiado tras el
  * cierre: lo entregado menos lo ya pagado (prepago, cobros en la calle) menos la parte del cobro de ahora que le toca
  * a este pedido (con otras deudas, el cobro va primero al fiado más antiguo).

@@ -11,6 +11,11 @@ import { PrismaEmbarqueRepository } from '@/modules/embarques/infrastructure/rep
 import { PrismaGastoEmbarqueRepository } from '@/modules/embarques/infrastructure/repositories/PrismaGastoEmbarqueRepository'
 import { PrismaEmbarqueProductoRepository } from '@/modules/embarques/infrastructure/repositories/PrismaEmbarqueProductoRepository'
 import { PrismaTransactionManager } from '@/modules/embarques/infrastructure/transactions/PrismaTransactionManager'
+import { EntregarPedidoUseCase } from '@/modules/pedidos/application/use-cases/EntregarPedidoUseCase'
+import { PrismaPedidoRepository } from '@/modules/pedidos/infrastructure/repositories/PrismaPedidoRepository'
+import { PrismaFacturaRepository } from '@/modules/pedidos/infrastructure/repositories/PrismaFacturaRepository'
+import { PrismaPagoRepository } from '@/modules/pedidos/infrastructure/repositories/PrismaPagoRepository'
+import { PrismaTransactionManager as PedidosTx } from '@/modules/pedidos/infrastructure/transactions/PrismaTransactionManager'
 
 let adminId: string
 let clienteId: string
@@ -50,6 +55,10 @@ const linea = (pedidoId: string, ahora: number, entregado: 'COMPLETO' | 'PARCIAL
   pagos: [],
 })
 const retorno = (devueltas: number) => [{ producto: 'PACA_AGUA', devueltas, cambios: 0, rotas: 0 }]
+
+const entregarEnLaCalle = (pedidoId: string, cantidad: number) => new EntregarPedidoUseCase(
+  new PrismaPedidoRepository(), new PrismaFacturaRepository(), new PrismaPagoRepository(), new PedidosTx(),
+).execute({ pedidoId, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad }], pagos: [] })
 
 async function pasarA(pedidoId: string, embarqueId: string, entregadoEnLaCalle = 0) {
   await testPrisma.pedido.update({
@@ -137,5 +146,35 @@ describe('#447 — pedido parcial reprogramado a otra misión (sin entrega viva)
     const rb = await cerrarUC().execute({ id: b.id, pedidos: [linea(p.id, 5, 'COMPLETO')], productosRetorno: retorno(1), dineroEntregado: 0 })
     expect(rb.discrepanciaTotal).toBe(0)
     expect(await entregaLedger(b.id)).toBe(5)
+  })
+
+  // QA ronda 4 (R4.2): una entrega parcial en la calle suelta el pedido del embarque al momento (PR-1, re-planificable).
+  // El cierre de ese embarque ya no lo ve, pero las unidades sí salieron del vehículo.
+  it('entrega parcial en la calle (2 de 10) que suelta el pedido: el cierre de A la cuenta, devuelve 4 de 6 sin discrepancia', async () => {
+    const a = await crearEmbarque(6)
+    const p = await crearPedido(a.id)
+    await entregarEnLaCalle(p.id, 2)
+    expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: p.id } })).embarqueId).toBeNull()
+    const ra = await cerrarUC().execute({ id: a.id, pedidos: [], productosRetorno: retorno(4), dineroEntregado: 0 })
+    expect(ra.discrepanciaTotal).toBe(0)
+    expect(await casos(a.id)).toBe(0)
+    expect(await entregaLedger(a.id)).toBe(2)
+
+    // La misión siguiente solo cuenta lo suyo: 8 más, carga 8, devuelve 0.
+    const b = await crearEmbarque(8)
+    await pasarA(p.id, b.id)
+    const rb = await cerrarUC().execute({ id: b.id, pedidos: [linea(p.id, 8, 'COMPLETO')], productosRetorno: retorno(0), dineroEntregado: 0 })
+    expect(rb.discrepanciaTotal).toBe(0)
+    expect(await entregaLedger(b.id)).toBe(8)
+  })
+
+  it('la entrega completa en la calle deja el pedido en el embarque y se cuenta una sola vez', async () => {
+    const a = await crearEmbarque(10)
+    const p = await crearPedido(a.id)
+    await entregarEnLaCalle(p.id, 10)
+    expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: p.id } })).embarqueId).toBe(a.id)
+    const ra = await cerrarUC().execute({ id: a.id, pedidos: [linea(p.id, 0, 'COMPLETO')], productosRetorno: retorno(0), dineroEntregado: 0 })
+    expect(ra.discrepanciaTotal).toBe(0)
+    expect(await entregaLedger(a.id)).toBe(10)
   })
 })

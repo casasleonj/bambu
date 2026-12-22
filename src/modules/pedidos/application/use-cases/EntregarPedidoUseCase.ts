@@ -12,6 +12,7 @@ import type { IPagoRepository } from '../../domain/repositories/IPagoRepository'
 import type { ITransactionManager, TransactionClient } from '../../infrastructure/transactions/PrismaTransactionManager'
 import { registrarReceivableEntry } from '@/lib/receivable-entry'
 import { registrarEntregaExigible } from '@/lib/entregas-exigibles-db'
+import { CAMPOS_ENTREGA, registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 import { leerMetodosRequierenConfirmacion } from '@/lib/pago-confirmacion'
 import { aplicarEntregaConObligacion } from '@/lib/obligacion-guard'
 import { CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
@@ -216,6 +217,8 @@ export class EntregarPedidoUseCase {
       // correspondiente en la obligación gestionada.
       await aplicarEntregaConObligacion(tx, input.pedidoId, entregasClampeadas, input.actorId)
 
+      // #447 (QA ronda 4): una entrega parcial en la calle suelta el pedido del embarque; el cierre lo necesita.
+      const embarqueAntesDeEntregar = pedido.embarqueId
       pedido.entregar(
         entregasClampeadas.map(e => ({ producto: e.producto, cantidad: e.cantidadAEntregar, cantidadRegalo: e.cantidadRegaloAEntregar })),
         {
@@ -347,6 +350,12 @@ export class EntregarPedidoUseCase {
 
       // Persist pedido
       const updated = await this.pedidoRepo.update(pedido, tx)
+      // #447 (QA ronda 4, R4.2): salió del vehículo y del embarque a la vez. Queda lo que llevaba al soltarse, para que
+      // el cierre de ese embarque cuente estas unidades y la próxima misión no las cuente como suyas.
+      if (embarqueAntesDeEntregar && !pedido.embarqueId && !oficina && !input.clienteRetiro) {
+        const fila = await tx.pedido.findUnique({ where: { id: input.pedidoId }, select: Object.fromEntries(CAMPOS_ENTREGA.map((c) => [c, true])) as Record<(typeof CAMPOS_ENTREGA)[number], true> })
+        if (fila) await registrarAcumuladoAlSalir(tx, { id: input.pedidoId, numero: updated.numero }, embarqueAntesDeEntregar, fila, input.actorId ?? null)
+      }
 
       // #656: cada entrega registra su valor exigible en la MISMA transacción. Precio tomado del item del pedido.
       await registrarEntregaExigible(tx, {

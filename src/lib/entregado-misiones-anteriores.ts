@@ -66,33 +66,81 @@ export async function leerEntregadoMisionesAnteriores(
     select: { registroId: true, accion: true, datos: true, fecha: true },
     orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
   })
-  const porPedido = new Map<string, typeof filas>()
-  for (const f of filas) porPedido.set(f.registroId, [...(porPedido.get(f.registroId) ?? []), f])
-
+  const porPedido = agrupar(filas)
   for (const p of pedidos) {
-    const actual = leerCampos(p)
-    for (const f of porPedido.get(p.id) ?? []) {
-      const d = parse(f.datos)
-      if (!d) continue
-      if (f.accion === ACCION_ACUMULADO_SALIDA) {
-        if (d.embarqueId === embarqueId || typeof d.acumulado !== 'object' || !d.acumulado) continue
-        const a = leerCampos(d.acumulado as Record<string, unknown>)
-        res.set(p.id, Object.fromEntries(CAMPOS_ENTREGA.map((c) => [c, Math.min(a[c], actual[c])])) as EntregadoPorCampo)
-        break
-      }
-      // Registro viejo: solo el total. Los nuevos llevan embarque y van con su ACUMULADO_SALIDA_MISION.
-      if ('embarqueId' in d || d.completo === true) continue
-      const total = Math.max(0, Number(d.entregadoAcumulado) || 0)
-      const conEntrega = CAMPOS_ENTREGA.filter((c) => actual[c] > 0)
-      if (total > 0 && conEntrega.length === 1) {
-        const base = ceroEntregado()
-        base[conEntrega[0]] = Math.min(total, actual[conEntrega[0]])
-        res.set(p.id, base)
-      }
-      break
-    }
+    const base = baseDesdeFilas(porPedido.get(p.id) ?? [], embarqueId, leerCampos(p))
+    if (base) res.set(p.id, base)
   }
   return res
+}
+
+type Fila = { registroId: string; accion: string; datos: string; fecha: Date }
+
+function agrupar<T extends Fila>(filas: T[]): Map<string, T[]> {
+  const m = new Map<string, T[]>()
+  for (const f of filas) m.set(f.registroId, [...(m.get(f.registroId) ?? []), f])
+  return m
+}
+
+/** Lo que el pedido traía de otras misiones según sus registros (más nuevo primero), sin pasar de `actual`. */
+function baseDesdeFilas(filas: Fila[], embarqueId: string, actual: EntregadoPorCampo): EntregadoPorCampo | null {
+  for (const f of filas) {
+    const d = parse(f.datos)
+    if (!d) continue
+    if (f.accion === ACCION_ACUMULADO_SALIDA) {
+      if (d.embarqueId === embarqueId || typeof d.acumulado !== 'object' || !d.acumulado) continue
+      const a = leerCampos(d.acumulado as Record<string, unknown>)
+      return Object.fromEntries(CAMPOS_ENTREGA.map((c) => [c, Math.min(a[c], actual[c])])) as EntregadoPorCampo
+    }
+    // Registro viejo: solo el total. Los nuevos llevan embarque y van con su ACUMULADO_SALIDA_MISION.
+    if ('embarqueId' in d || d.completo === true) continue
+    const total = Math.max(0, Number(d.entregadoAcumulado) || 0)
+    const conEntrega = CAMPOS_ENTREGA.filter((c) => actual[c] > 0)
+    if (total > 0 && conEntrega.length === 1) {
+      const base = ceroEntregado()
+      base[conEntrega[0]] = Math.min(total, actual[conEntrega[0]])
+      return base
+    }
+    return null
+  }
+  return null
+}
+
+/**
+ * QA ronda 4 (R4.2): una entrega PARCIAL en la calle suelta el pedido del embarque en ese momento (PR-1: queda
+ * re-planificable), así que el cierre ya no lo ve entre sus pedidos aunque las unidades sí salieron del vehículo.
+ * Suma lo que esos pedidos se llevaron en ESTA misión: lo acumulado al soltarse menos lo que traían de antes.
+ * Los pedidos con regalo se excluyen (sus entregas en la misión se leen aparte con su desglose).
+ */
+export async function leerEntregadoPedidosSoltados(
+  client: Cliente & Pick<Prisma.TransactionClient, 'pedidoItem'>, embarqueId: string, idsEnEmbarque: string[],
+): Promise<EntregadoPorCampo> {
+  const total = ceroEntregado()
+  const propias = (await client.historial.findMany({
+    where: { entidad: 'Pedido', accion: ACCION_ACUMULADO_SALIDA, datos: { contains: embarqueId }, registroId: { notIn: idsEnEmbarque } },
+    select: { registroId: true, accion: true, datos: true, fecha: true },
+    orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+  })).filter((f) => parse(f.datos)?.embarqueId === embarqueId)
+  if (propias.length === 0) return total
+  const ultima = new Map<string, Fila>()
+  for (const f of propias) if (!ultima.has(f.registroId)) ultima.set(f.registroId, f)
+
+  const conRegalo = new Set((await client.pedidoItem.findMany({
+    where: { pedidoId: { in: [...ultima.keys()] }, cantRegaloPedido: { gt: 0 } }, select: { pedidoId: true },
+  })).map((i) => i.pedidoId))
+  const anteriores = agrupar(await client.historial.findMany({
+    where: { entidad: 'Pedido', registroId: { in: [...ultima.keys()] }, accion: { in: [ACCION_ACUMULADO_SALIDA, ACCION_PARCIAL_VIEJA] } },
+    select: { registroId: true, accion: true, datos: true, fecha: true },
+    orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+  }))
+  for (const [pedidoId, f] of ultima) {
+    if (conRegalo.has(pedidoId)) continue
+    const alSoltarse = leerCampos(((parse(f.datos)?.acumulado) ?? {}) as Record<string, unknown>)
+    const previas = (anteriores.get(pedidoId) ?? []).filter((x) => x.fecha < f.fecha)
+    const base = baseDesdeFilas(previas, embarqueId, alSoltarse) ?? ceroEntregado()
+    for (const c of CAMPOS_ENTREGA) total[c] += Math.max(0, alSoltarse[c] - base[c])
+  }
+  return total
 }
 
 /** El pedido con su acumulado menos lo de misiones anteriores (lo que cuenta para ESTA misión). */

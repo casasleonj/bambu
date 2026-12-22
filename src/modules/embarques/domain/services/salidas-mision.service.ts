@@ -10,7 +10,7 @@
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import type { Prisma } from '@prisma/client'
 import { leerEntregasRegalosDeMisiones } from '@/lib/entregas-consulta'
-import { leerEntregadoMisionesAnteriores, restarMisionesAnteriores } from '@/lib/entregado-misiones-anteriores'
+import { leerEntregadoMisionesAnteriores, leerEntregadoPedidosSoltados, restarMisionesAnteriores } from '@/lib/entregado-misiones-anteriores'
 import {
   CAPTURA_ENTREGA_PEDIDO,
   embarqueUsaEntregaVivaPorFlag,
@@ -84,7 +84,14 @@ export class SalidasMisionService {
     // #447: el acumulado del pedido incluye lo de misiones anteriores (parcial reprogramado); solo cuenta lo de esta.
     const sinRegalo = pedidosRaw.filter(p => !p.items.some(i => (i.cantRegaloPedido ?? 0) > 0))
     const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo)
+    // QA ronda 4 (R4.2): + lo que se llevaron los pedidos que una entrega parcial en la calle soltó del embarque.
+    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id))
     const entregadas = this.entregadasPorAcumulado(sinRegalo.map(p => restarMisionesAnteriores(p, previas.get(p.id))), ventasLibres)
+    entregadas.PACA_AGUA += soltados.cPacaAguaEnt
+    entregadas.PACA_HIELO += soltados.cPacaHieloEnt
+    entregadas.BOTELLON += soltados.cBotellonFabEnt + soltados.cBotellonDomEnt
+    entregadas.BOLSA_AGUA += soltados.cBolsaAguaEnt
+    entregadas.BOLSA_HIELO += soltados.cBolsaHieloEnt
     const hechos = await leerEntregasRegalosDeMisiones(client, [embarqueId])
     if (hechos.some(e => e.incompleto || !e.cantidades)) {
       throw new Error('REGALO_MISION_SIN_EVIDENCIA: las entregas con regalo de esta misión requieren conciliación; no se reconstruyen del acumulado del pedido.')

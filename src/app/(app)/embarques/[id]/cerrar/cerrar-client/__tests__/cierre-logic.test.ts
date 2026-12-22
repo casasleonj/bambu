@@ -17,6 +17,7 @@ import {
   debeEntregarEnEfectivo,
   ingresosVentaLibreCierre,
   pedidoPrecioVentaLibre,
+  sumarSoltados,
   preciosDesdeResolver,
 } from '../cierre-logic'
 import type { Pedido, CuadrePedido, VentaLibre } from '../types'
@@ -385,5 +386,15 @@ describe('precio de la venta libre igual al del servidor (#447 ronda 3, C3.2b)',
     const v = vl({ cBotellonFab: 0, cBotellonDom: 0, anonima: true, clienteId: 'CONSUMIDOR_FINAL', pagos: [{ metodo: 'EFECTIVO', monto: 5600 }] })
     expect(totalVentaLibre(v, precios)).toBe(5600)
     expect(validarVentaLibre(v, totalVentaLibre(v, precios))).toEqual([])
+  })
+})
+
+describe('pedidos soltados por una entrega parcial en la calle (#447 ronda 4, R4.2)', () => {
+  it('suma sus unidades a lo entregado de la conciliación; sin dato no cambia nada', () => {
+    const e = { PACA_AGUA: 3, PACA_HIELO: 0, BOTELLON: 0, BOLSA_AGUA: 0, BOLSA_HIELO: 0 }
+    sumarSoltados(e, { ...CERO, cPacaAguaEnt: 2, cBotellonDomEnt: 1 })
+    expect(e).toEqual({ PACA_AGUA: 5, PACA_HIELO: 0, BOTELLON: 1, BOLSA_AGUA: 0, BOLSA_HIELO: 0 })
+    sumarSoltados(e, null)
+    expect(e.PACA_AGUA).toBe(5)
   })
 })
