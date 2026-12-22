@@ -23,8 +23,12 @@ export interface IEmbarqueProductoRepository {
     cambios: number
     rotas: number
   }>, tx?: unknown): Promise<EmbarqueProducto>
-  upsert(embarqueId: string, producto: ProductCode, data: {
-    cargadas: number
+  /**
+   * #1298: guarda el retorno del cierre (devueltas, cambios, rotas) SIN tocar
+   * `cargadas`. Si el producto no se cargó (no hay fila), la crea con
+   * `cargadas: 0`. La carga es un hecho de la salida: el cierre no la reescribe.
+   */
+  registrarRetorno(embarqueId: string, producto: ProductCode, retorno: {
     devueltas: number
     cambios: number
     rotas: number
