@@ -2,7 +2,7 @@
 // otra transacción de cartera cambia el saldo después de la lectura inicial.
 import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { POST as devolver } from '@/app/api/clientes/[id]/saldo-favor/devolver/route'
 import { GET as cierreGet } from '@/app/api/cierre/route'
@@ -56,6 +56,8 @@ describe('#561 · coherencia entre saldo debitado y crédito del pedido', () => 
     auth.mockResolvedValue({ user: { id: adminId, role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' })
   }, 120_000)
   afterAll(disconnect)
+  // Cualquier bandera fijada con `vi.stubEnv` en un caso no debe filtrarse a los demás.
+  afterEach(() => { vi.unstubAllEnvs() })
 
   const input = (clienteId: string, offlineId = randomUUID()) => ({
     clienteId,
@@ -435,6 +437,9 @@ describe('#561 · coherencia entre saldo debitado y crédito del pedido', () => 
   }, 30_000)
 
   it('FIFO on con fiado previo: el remanente $200 sale por fondos[].restante con origen próprio; pagos al fiado son Pago', async () => {
+    // Camino FIFO de creación explícitamente activo (default del producto), aislado del entorno del runner.
+    vi.stubEnv('COBRO_CREACION_FIFO', 'true')
+    expect(process.env.COBRO_CREACION_FIFO).toBe('true')
     const cliente = await createTestCliente('561-fifo-on')
     await testPrisma.cliente.update({ where: { id: cliente.id }, data: { saldoFavor: 10000 } })
     // Fiado previo de $1.000, entregado y exigible.
