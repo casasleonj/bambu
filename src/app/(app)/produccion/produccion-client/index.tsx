@@ -12,6 +12,7 @@ import { ProduccionPendingBadge } from '@/components/produccion/pending-sync-bad
 import { FormularioProduccion } from '@/components/produccion/formulario-produccion'
 import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import type { PreviewData, ProduccionRegistro, TrabajadorOption } from './types'
+import { textoRepartoTurno } from './reparto-turno'
 import { TURNO_LABEL } from './types'
 import { ProduccionEditModal } from './edit-modal'
 
@@ -297,6 +298,10 @@ export default function ProduccionClient({ fechaInicial }: { fechaInicial?: stri
                     ) : (
                       <p className="text-xs text-purple-700" data-testid="historial-comision">Comisión del sellador: {formatCurrency(comision)}{acomp.length ? ' (él reparte)' : ''}</p>
                     ))}
+                    {comision !== null && comision > 0 && !oficinaPaga && (() => {
+                      const reparto = textoRepartoTurno(r)
+                      return reparto ? <p className="text-xs text-blue-900" data-testid="historial-reparto">{reparto}</p> : null
+                    })()}
                   </div>
                   <div className="text-right text-xs">
                     {cerrado ? (
