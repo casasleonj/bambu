@@ -3,7 +3,7 @@
 // límites de permisos por rol, idempotencia offline (retry con mismo offlineId)
 // y responsive/mobile. No solo el camino feliz — también los casos límite que
 // el propio contrato del plan maestro exige (ver docs/adr/ADR-*).
-import { test, expect, loginAs, goto, skipBaseCaja, createTrabajador, createEmbarque, apiPost, apiGet, BASE, waitForToast, checkHorizontalOverflow } from './fixtures'
+import { test, expect, loginAs, goto, skipBaseCaja, createTrabajador, createEmbarque, createCliente, apiPost, apiGet, BASE, waitForToast, checkHorizontalOverflow } from './fixtures'
 import type { Page } from '@playwright/test'
 
 // checkTouchTargets() de fixtures.ts revisa los primeros 20 elementos
@@ -55,6 +55,23 @@ async function setup(
     await loginAs(page, actingRole)
   }
   return { trabajadorId, embarqueId }
+}
+
+/** #353: pedido de botellón de un cliente nuevo, enviado al embarque (la recogida va sobre él). */
+async function pedidoBotellonEnEmbarque(page: Page, embarqueId: string, cantidad: number) {
+  const cliente = await createCliente(page)
+  const res = await apiPost(page, '/api/pedidos', {
+    clienteId: cliente.cliente.id,
+    canal: 'DOMICILIO',
+    ventaRapida: false,
+    items: [{ producto: 'BOTELLON', cantidad }],
+  })
+  expect(res.ok()).toBe(true)
+  const body = await res.json()
+  const pedidoId: string = body.pedido?.id || body.id
+  const enviar = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+  expect(enviar.status()).toBe(201)
+  return { pedidoId, clienteNombre: cliente.cliente.nombre as string }
 }
 
 async function abrirTabFisico(page: Page, embarqueId: string) {
@@ -126,31 +143,30 @@ test.describe('Embarques — Tab Físico — Happy path', () => {
     await expect(page.getByTestId('recovery-panel')).not.toContainText('Origen:')
   })
 
-  test('Botellones: recogido ≠ entregado, "en custodia" se deriva correctamente', async ({ page }) => {
+  test('Botellones (#353): la recogida va sobre el pedido del cliente y no hay entrega suelta', async ({ page }) => {
     const { embarqueId } = await setup(page)
+    const { pedidoId, clienteNombre } = await pedidoBotellonEnEmbarque(page, embarqueId, 2)
     await abrirTabFisico(page, embarqueId)
 
+    await expect(page.getByTestId('botellon-entrega-button')).toHaveCount(0)
     await page.getByTestId('botellon-recogida-button').click()
-    await page.getByTestId('botellon-cantidad-input').fill('5')
+    await page.getByTestId('botellon-pedido-select').selectOption(pedidoId)
+    await expect(page.getByTestId('botellon-cantidad-input')).toHaveValue('2')
     await page.getByTestId('botellon-confirmar-button').click()
     await waitForToast(page, 'Recogida registrada')
 
-    // Recogido no se convierte automáticamente en entregado.
-    await expect(page.getByText('Recogidos')).toBeVisible()
-    await expect(page.getByText('Entregados')).toBeVisible()
+    await expect(page.getByTestId('botellones-recogidos')).toContainText('2')
+    await expect(page.getByTestId('botellones-panel')).toContainText(clienteNombre)
 
-    await page.getByTestId('botellon-entrega-button').click()
-    await page.getByTestId('botellon-cantidad-input').fill('2')
-    await page.getByTestId('botellon-confirmar-button').click()
-    await waitForToast(page, 'Entrega registrada')
+    // Un solo RETORNO atribuido al pedido; ninguna ENTREGA suelta.
+    const body = await (await apiGet(page, `/api/embarques/${embarqueId}/movimientos`)).json()
+    const botellones = body.movimientos.filter((m: { producto: string }) => m.producto === 'BOTELLON')
+    expect(botellones).toHaveLength(1)
+    expect(botellones[0]).toMatchObject({ tipo: 'RETORNO', cantidad: 2, metadata: { tipoEnvase: 'RECOGIDO', pedidoId } })
 
-    // En custodia = recogidos(5) - entregados(2) = 3.
-    const res = await page.request.get(`${BASE}/api/embarques/${embarqueId}/movimientos`)
-    const body = await res.json()
-    const recogidos = body.movimientos.filter((m: { tipo: string; destino: string }) => m.tipo === 'RETORNO' && m.destino === 'ALMACEN').reduce((s: number, m: { cantidad: number }) => s + m.cantidad, 0)
-    const entregados = body.movimientos.filter((m: { tipo: string; destino: string }) => m.tipo === 'ENTREGA' && m.destino === 'CLIENTE').reduce((s: number, m: { cantidad: number }) => s + m.cantidad, 0)
-    expect(recogidos).toBe(5)
-    expect(entregados).toBe(2)
+    // La entrega suelta por API también se rechaza.
+    const suelta = await apiPost(page, `/api/embarques/${embarqueId}/botellones`, { accion: 'ENTREGA', cantidad: 1 })
+    expect(suelta.status()).toBe(409)
   })
 
   test('Sustitución: registrar desde la UI genera RETORNO + ENTREGA (2 movimientos)', async ({ page }) => {
@@ -376,7 +392,8 @@ test.describe('Embarques — Tab Físico — Idempotencia (retry offline)', () =
     const e = await createEmbarque(page, t.trabajador?.id || t.data?.id)
     const embarqueId = e.embarque?.id || e.data?.id
     const offlineId = `e2e-botellon-${Date.now()}`
-    const body = { accion: 'RECOGIDA', cantidad: 2, offlineId }
+    const { pedidoId } = await pedidoBotellonEnEmbarque(page, embarqueId, 2)
+    const body = { accion: 'RECOGIDA', cantidad: 2, pedidoId, offlineId }
 
     const r1 = await apiPost(page, `/api/embarques/${embarqueId}/botellones`, body)
     expect(r1.status()).toBe(201)

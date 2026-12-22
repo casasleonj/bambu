@@ -55,3 +55,13 @@ export interface PedidoOption {
   id: string
   numero: number
 }
+
+/** #353: pedido del embarque con botellón del cliente (para registrar la recogida y ver la devolución). */
+export interface PedidoBotellonOption {
+  id: string
+  numero: number
+  cliente: string
+  estadoEntrega: string
+  botellones: number
+  botellonesEntregados: number
+}

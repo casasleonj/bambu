@@ -22,10 +22,26 @@ import { compressImage } from '@/lib/image-compress'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
 import { DireccionIndicator } from '@/components/direccion-indicator'
 import { EntregaCobroSheet, type PedidoParaEntregar } from './entrega-cobro-sheet'
+import { RecogidaBotellon } from './recogida-botellon'
+import { botellonesDelPedido } from '@/modules/embarques/domain/services/botellones.service'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 import { numeroVisibleEmbarque } from '@/lib/embarque-numero'
 import { useAhora } from '@/hooks/use-ahora'
 import { ordenarPorFranja, textoTiempoRestante } from '@/lib/pedidos-franja'
+
+interface RecogidaBotellonServidor { pedidoId: string; recogidoAt: string; enEsteEmbarque: boolean }
+
+/** #353: recogidas de botellón de los pedidos del embarque. `null` si no se pudo leer (se reintenta al refrescar). */
+async function leerRecogidasBotellon(embarqueId: string): Promise<RecogidaBotellonServidor[] | null> {
+  try {
+    const res = await fetch(`/api/embarques/${embarqueId}/botellones`, { credentials: 'include' })
+    if (!res.ok) return null
+    const data = (await res.json()) as { success?: boolean; recogidas?: RecogidaBotellonServidor[] }
+    return data.success && Array.isArray(data.recogidas) ? data.recogidas : null
+  } catch {
+    return null
+  }
+}
 
 interface RepartidorClientProps {
   trabajador: { id: string; nombre: string }
@@ -178,7 +194,28 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     }
   }, [])
 
-  usePollingRefetch(refrescarEmbarque, 30_000)
+  // #353: recogidas de botellón de los pedidos de este embarque (en este o en uno anterior).
+  const [recogidas, setRecogidas] = useState<Map<string, { recogidoAt: string; enEsteEmbarque: boolean }>>(new Map())
+  const [recogidasOffline, setRecogidasOffline] = useState<Set<string>>(new Set())
+
+  const refrescarRecogidas = useCallback(async () => {
+    const id = embarqueIdRef.current
+    if (!id) return
+    const lista = await leerRecogidasBotellon(id)
+    if (!lista) return
+    setRecogidas(new Map(lista.map((r) => [r.pedidoId, { recogidoAt: r.recogidoAt, enEsteEmbarque: r.enEsteEmbarque }])))
+    // Lo que el servidor ya tiene deja de estar «pendiente de enviar».
+    const llegadas = new Set(lista.map((r) => r.pedidoId))
+    setRecogidasOffline((prev) => (prev.size === 0 ? prev : new Set([...prev].filter((pid) => !llegadas.has(pid)))))
+  },[setRecogidasOffline])
+
+  const refrescarTodo = useCallback(async () => {
+    await Promise.all([refrescarEmbarque(), refrescarRecogidas()])
+  }, [refrescarEmbarque, refrescarRecogidas])
+
+  useEffect(() => { void refrescarRecogidas() }, [refrescarRecogidas])
+
+  usePollingRefetch(refrescarTodo, 30_000)
 
   // Entrega + cobro en la puerta (#318). `enviadosOffline`: entregas guardadas sin
   // señal que aún no confirmó el servidor (se muestran como «pendiente de enviar»).
@@ -731,7 +768,25 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
                       </span>
                     )}
                   </div>
-                  {pedido.estadoEntrega !== 'ENTREGADO' && pedido.estadoEntrega !== 'CANCELADO' && !enviadosOffline.has(pedido.id) && (
+                  <RecogidaBotellon
+                    embarqueId={embarque.id}
+                    enRuta={embarque.estado === 'EN_RUTA'}
+                    pedido={{
+                      id: pedido.id,
+                      numero: pedido.numero,
+                      cliente: pedido.nombreNegocioCli || [pedido.nombreCli, pedido.apellidoCli].filter(Boolean).join(' ') || 'el cliente',
+                      botellones: botellonesDelPedido(pedido),
+                      estadoEntrega: pedido.estadoEntrega,
+                    }}
+                    recogida={recogidas.get(pedido.id) ?? null}
+                    pendienteEnvio={recogidasOffline.has(pedido.id)}
+                    onRegistrada={({ pedidoId, offline }) => {
+                      if (offline) setRecogidasOffline(prev => new Set(prev).add(pedidoId))
+                      else void refrescarRecogidas()
+                    }}
+                  />
+                  {pedido.estadoEntrega !== 'ENTREGADO' && pedido.estadoEntrega !== 'CANCELADO' && !enviadosOffline.has(pedido.id)
+                    && !recogidas.get(pedido.id)?.enEsteEmbarque && !recogidasOffline.has(pedido.id) && (
                     embarque.estado === 'EN_RUTA' ? (
                       <button
                         type="button"

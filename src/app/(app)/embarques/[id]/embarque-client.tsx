@@ -805,6 +805,14 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
               canRegisterBotellon={canRegisterBotellon}
               canRegisterSustitucion={canRegisterSustitucion}
               pedidos={pedidos.map((p) => ({ id: p.id, numero: p.numero }))}
+              pedidosBotellon={pedidos.map((p) => ({
+                id: p.id,
+                numero: p.numero,
+                cliente: p.nombreNegocioCli || [p.nombreCli ?? p.cliente?.nombre, p.cliente?.apellido].filter(Boolean).join(' ') || 'Cliente',
+                estadoEntrega: p.estadoEntrega,
+                botellones: (p.cBotellonFabPed || 0) + (p.cBotellonDomPed || 0),
+                botellonesEntregados: (p.cBotellonFabEnt || 0) + (p.cBotellonDomEnt || 0),
+              }))}
             />
           ) : activeTab === 'pedidos' ? (
             <>

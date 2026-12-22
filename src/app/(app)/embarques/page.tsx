@@ -11,6 +11,7 @@ export default async function EmbarquesPage() {
 
   const session = authResult as { user?: { id?: string; role?: string } }
   const isAdmin = session.user?.role === 'ADMIN'
+  const verBotellonesEnPlanta = isAdmin || session.user?.role === 'ASISTENTE'
 
   // FIX prod-performance: limitar listado inicial a 100 embarques recientes.
   // El detalle de un embarque específico carga sus pedidos completos en su
@@ -100,5 +101,5 @@ export default async function EmbarquesPage() {
     stockBajo,
   }))
 
-  return <EmbarquesClient initialData={initialData} isAdmin={isAdmin} />
+  return <EmbarquesClient initialData={initialData} isAdmin={isAdmin} verBotellonesEnPlanta={verBotellonesEnPlanta} />
 }
