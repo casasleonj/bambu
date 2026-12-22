@@ -17,6 +17,7 @@
 
 import { withAdvisoryLock } from '@/lib/locks'
 import { incrementMetric } from '@/lib/metrics'
+import { descripcionConRevision } from '@/lib/casos-revision'
 
 export interface ResolverResponsibilityCaseInput {
   caseId: string
@@ -60,12 +61,17 @@ export class ResolverResponsibilityCaseUseCase {
       }
 
       if (input.resolucion === 'SIN_CARGO') {
+        // #444: «Marcar revisado» deja escrito quién lo revisó y su nota en el caso.
+        const revisor = input.resueltoPorId
+          ? await tx.user.findUnique({ where: { id: input.resueltoPorId }, select: { nombre: true, username: true } })
+          : null
         await tx.responsibilityCase.update({
           where: { id: caso.id },
           data: {
             estado: 'RESUELTA_SIN_CARGO',
             resueltoPorId: input.resueltoPorId,
             resueltoAt: new Date(),
+            descripcion: descripcionConRevision(caso.descripcion, input.motivo, revisor?.nombre || revisor?.username || 'la oficina'),
           },
         })
         return { caseId: caso.id, deduped: false }
