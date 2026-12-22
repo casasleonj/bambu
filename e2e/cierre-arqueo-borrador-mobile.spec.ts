@@ -22,16 +22,16 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
   test('A→B→A y recarga conservan los conteos sin convertir la X en confirmación', async ({ page }, info) => {
     await loginAs(page, 'admin')
     await goto(page, `/cierre?fecha=${fechaA}`)
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     await page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).click()
     await page.getByRole('button', { name: 'Cerrar conteo del efectivo' }).click()
     await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeDisabled()
     await page.getByLabel('Fecha del cierre:').fill(fechaB)
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     await page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).click({ clickCount: 2 })
     await page.getByRole('button', { name: 'Cerrar conteo del efectivo' }).click()
     await page.getByLabel('Fecha del cierre:').fill(fechaA)
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     const cantidad = page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).locator('..').getByRole('spinbutton')
     await expect(cantidad).toHaveValue('1')
     await page.getByRole('button', { name: /Listo.*Terminar conteo/ }).click()
@@ -47,10 +47,10 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
   test('cero necesita Listo y queda en el cierre del servidor, sin recrear borrador', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, `/cierre?fecha=${fechaA}`)
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     await page.getByRole('button', { name: 'Cerrar conteo del efectivo' }).click()
     await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeDisabled()
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     await page.getByRole('button', { name: /Listo.*Terminar conteo/ }).click()
     await llenarConteosReporte(page) // #1183
     await page.getByRole('button', { name: 'Cerrar Día', exact: true }).click()
@@ -68,7 +68,7 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
   test('cambiar la base actualiza la diferencia y conserva las cantidades físicas', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, `/cierre?fecha=${fechaA}`)
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     await page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).click()
     await page.getByRole('button', { name: /Listo.*Terminar conteo/ }).click()
     await expect(page.getByText('Cuadra — Todo coincide', { exact: true })).toBeVisible()
@@ -82,7 +82,7 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
   test('billetes, controles y subtotales caben con cantidades altas', async ({ page, isMobile }, info) => {
     await loginAs(page, 'admin')
     await goto(page, `/cierre?fecha=${fechaA}`)
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     const fila = page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).locator('../..')
     await fila.getByRole('spinbutton').fill('1234')
     for (const width of isMobile ? [320, 390] : [1280]) {

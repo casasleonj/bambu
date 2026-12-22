@@ -3,8 +3,12 @@
 // límites de permisos por rol, idempotencia offline (retry con mismo offlineId)
 // y responsive/mobile. No solo el camino feliz — también los casos límite que
 // el propio contrato del plan maestro exige (ver docs/adr/ADR-*).
-import { test, expect, loginAs, goto, skipBaseCaja, createTrabajador, createEmbarque, createCliente, apiPost, apiGet, BASE, waitForToast, checkHorizontalOverflow } from './fixtures'
+import { test, expect, loginAs, goto, skipBaseCaja, createTrabajador, createEmbarque, createCliente, apiPost, apiGet, BASE, waitForToast, checkHorizontalOverflow, usarStockSintetico } from './fixtures'
 import type { Page } from '@playwright/test'
+
+// #1298: estos casos prueban el ledger físico, no la disponibilidad de inventario.
+// La carga de 1 paca necesita stock, que otras specs del shard pueden haber agotado.
+usarStockSintetico()
 
 // checkTouchTargets() de fixtures.ts revisa los primeros 20 elementos
 // interactivos de TODA la página en orden de DOM — en esta pantalla eso

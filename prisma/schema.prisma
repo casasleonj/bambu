@@ -913,6 +913,8 @@ model Trabajador {
 
   @@index([createdById])
   @@index([rol, activo])
+  /// #1029 HU-05: comisión pagada de pedidos anulados que no le corresponde, para revisión del ADMIN.
+  comisionesPorRevisar ComisionPorRevisar[]
 }
 
 // ====================
@@ -1089,6 +1091,9 @@ model Pedido {
   clienteId               String
   cliente                 Cliente              @relation(fields: [clienteId], references: [id])
   deudasTrabajador        DeudaTrabajador[]    @relation("DeudaTrabajadorPedido")
+  /// #1029 HU-05: decisión del ADMIN sobre la comisión al anular (una por pedido anulado con impacto).
+  anulacionComision       AnulacionComision?
+  comisionesPorRevisar    ComisionPorRevisar[]
   responsibilityCases     ResponsibilityCase[]
   negocioId               String?
   negocio                 Negocio?             @relation(fields: [negocioId], references: [id])
@@ -3809,4 +3814,46 @@ model FiadoReasignacion {
 
   @@index([trasladoId])
   @@index([origenId])
+}
+
+/// #1029 HU-05: decisión del ADMIN sobre la comisión del repartidor al anular un pedido entregado.
+/// CONSERVA: la comisión sigue contando aunque el pedido esté anulado. NO_CORRESPONDE: deja de contar.
+/// `detalle` guarda el impacto revisado al confirmar (por trabajador y día). Solo se inserta; nunca se edita.
+model AnulacionComision {
+  id            String   @id @default(cuid())
+  pedidoId      String   @unique
+  pedido        Pedido   @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
+  decision      String   @db.VarChar(20)
+  motivo        String   @db.VarChar(500)
+  decididoPorId String?
+  diaCerrado    Boolean  @default(false)
+  detalle       Json
+  createdAt     DateTime @default(now()) @db.Timestamptz()
+}
+
+/// #1029 HU-05: comisión ya pagada (por caja o nómina) de un pedido anulado que no le corresponde.
+/// No se descuenta sola: el ADMIN la perdona o la pasa a deuda (DeudaTrabajador, con su autorización de siempre).
+model ComisionPorRevisar {
+  id            String     @id @default(cuid())
+  trabajadorId  String
+  trabajador    Trabajador @relation(fields: [trabajadorId], references: [id], onDelete: Restrict)
+  pedidoId      String
+  pedido        Pedido     @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
+  /// Inicio (Bogotá) del día de la comisión afectada.
+  dia           DateTime   @db.Timestamptz()
+  monto         Decimal    @db.Decimal(10, 2)
+  /// CAJA (pago diario) o NOMINA (incluida en una nómina del período).
+  origen        String     @db.VarChar(10)
+  motivo        String     @db.VarChar(500)
+  anuladoPorId  String?
+  /// PENDIENTE | PERDONADA | PASADA_A_DEUDA
+  estado        String     @default("PENDIENTE") @db.VarChar(20)
+  resueltoPorId String?
+  resueltoAt    DateTime?  @db.Timestamptz()
+  deudaId       String?    @unique
+  createdAt     DateTime   @default(now()) @db.Timestamptz()
+
+  @@unique([pedidoId, trabajadorId, dia])
+  @@index([estado])
+  @@index([trabajadorId])
 }

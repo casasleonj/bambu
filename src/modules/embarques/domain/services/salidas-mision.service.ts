@@ -79,8 +79,22 @@ export class SalidasMisionService {
   /** Lo comercial de regalos en misiones anteriores sale de sus deltas explícitos,
    * no del acumulado actual de un pedido que pudo pasar por varias misiones. La
    * PROMOCION se lee aparte del ledger por el conciliador y no se duplica aquí. */
-  async entregadasLegadas(client: TxOrPrisma, embarqueId: string, pedidosRaw: PedidoRawInput[], ventasLibres: VentaLibreCantidades[]): Promise<Record<ProductCode, number>> {
-    const entregadas = this.entregadasPorAcumulado(pedidosRaw.filter(p => !p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)), ventasLibres)
+  async entregadasLegadas(
+    client: TxOrPrisma,
+    embarqueId: string,
+    pedidosRaw: PedidoRawInput[],
+    ventasLibres: VentaLibreCantidades[],
+    entregasDelCierre: EntregaDelCierre[] = [],
+  ): Promise<Record<ProductCode, number>> {
+    const conRegalo = new Set(pedidosRaw.filter(p => p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)).map(p => p.id))
+    const entregadas = this.entregadasPorAcumulado(pedidosRaw.filter(p => !conRegalo.has(p.id)), ventasLibres)
+    // #1298: `pedidosRaw` se leyó ANTES de procesar el cierre, así que su acumulado
+    // no trae lo que este mismo cierre entrega. Sin este delta, 5 cargadas = 2
+    // entregadas + 3 devueltas salía como faltante de 2 (y descuento al repartidor).
+    // Los pedidos con regalo ya llegan por sus hechos de entrega (abajo).
+    for (const d of entregasDelCierre) {
+      if (!conRegalo.has(d.pedidoId) && d.producto in entregadas) entregadas[d.producto as ProductCode] += d.cantidad
+    }
     const hechos = await leerEntregasRegalosDeMisiones(client, [embarqueId])
     if (hechos.some(e => e.incompleto || !e.cantidades)) {
       throw new Error('REGALO_MISION_SIN_EVIDENCIA: las entregas con regalo de esta misión requieren conciliación; no se reconstruyen del acumulado del pedido.')
