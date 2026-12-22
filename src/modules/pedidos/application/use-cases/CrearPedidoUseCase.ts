@@ -54,6 +54,9 @@ import { resolverRegaloPedido } from '../services/regalo-pedido.service'
 import { cerrarCobroCreacionFifo, repartirCobroCreacionFifo, type RepartoCreacionFifo } from '@/lib/cobro-creacion-fifo'
 import type { CobroFiadosAnterioresDTO } from '../dto'
 import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
+import { ORIGEN_EXCEDENTE_PAGO_PEDIDO } from '@/lib/saldo-favor-origen'
+import { acreditarSobranteSaldoFavor, type FondoCobro } from '@/lib/cobro-fifo-aplicar'
+import type { MetodoPago as PrismaMetodoPago } from '@prisma/client'
 
 export class CrearPedidoUseCase {
   constructor(
@@ -348,7 +351,7 @@ export class CrearPedidoUseCase {
 
       // FIX Fase 2 §3.4: el normalizarPagos ahora devuelve { pagosAplicados, excedente }
       // #1243: el reparto por antigüedad (más abajo) puede reemplazar estos cuatro valores.
-      let { pagosAplicados: pagosNormalizados, excedente } = normalizarPagos(input.pagos || [], totalDespuesCredito)
+      let { pagosAplicados: pagosNormalizados, excedente, excedentePorMetodo } = normalizarPagos(input.pagos || [], totalDespuesCredito)
       let totalPagado = pagosNormalizados.reduce((sum, p) => sum + p.monto, 0) + montoCredito
       // G5.1: un pedido pagado completo pero aún no entregado → ANTICIPADO.
       // Cubre venta rápida con entrega posterior (estadoEntrega = PENDIENTE).
@@ -414,14 +417,30 @@ export class CrearPedidoUseCase {
       if (cobroCreacion) {
         pagosNormalizados = cobroCreacion.pagosPedido
         excedente = 0 // el sobrante lo acredita `cerrarCobroCreacionFifo`, con su ingreso y auditoría
+        excedentePorMetodo = {}
         totalPagado = (cobroCreacion.alPedidoCentavos + Math.round(montoCredito * 100)) / 100
         estadoPago = EstadoPagoVO.proyectar(total, totalPagado, estadoEntrega.get())
       }
 
       // FIX Fase 2 §3.4: si hay excedente sobre el saldo restante, se acredita al cliente
       // (CONSUMIDOR_FINAL: el excedente es cambio entregado — ver arriba.)
+      // #561: es dinero nuevo en la caja, en el medio que lo sobrepasó. Se registra UNA vez por medio
+      // en IngresoSaldoFavor con origen propio (no `PAGAR_FIADO`) usando el MISMO mecanismo que el
+      // sobrante de «Cobrar fiado» (#524): `acreditarSobranteSaldoFavor` acredita saldo + ingreso.
       if (excedente > 0 && !esConsumidorFinal) {
-        await this.clienteRepo.incrementarSaldoFavor(clienteId, excedente, tx)
+        const fondos: FondoCobro[] = Object.entries(excedentePorMetodo)
+          .map(([metodo, monto]) => ({ metodo: metodo as PrismaMetodoPago, monto: Number(monto ?? 0) }))
+          .filter((f) => Math.round(f.monto * 100) > 0)
+          .map((f) => ({ ...f, restante: Math.round(f.monto * 100), aplicado: 0 }))
+        await acreditarSobranteSaldoFavor(tx, {
+          clienteId,
+          fondos,
+          offlineId: input.offlineId ?? null,
+          auditoriaId: null,
+          usuarioId: input.createdById ?? null,
+          esConsumidorFinal,
+          origen: ORIGEN_EXCEDENTE_PAGO_PEDIDO,
+        })
       }
 
       const items = preciosResueltos.map(pr => {

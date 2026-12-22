@@ -119,8 +119,10 @@ export async function aplicarFondosAPedidos(tx: Prisma.TransactionClient, input:
  * Devuelve lo acreditado (0 para la venta sin cliente o sin sobrante).
  */
 export async function acreditarSobranteSaldoFavor(tx: Prisma.TransactionClient, input: {
-  clienteId: string; fondos: FondoCobro[]; offlineId?: string | null; auditoriaId: string; usuarioId?: string | null
+  clienteId: string; fondos: FondoCobro[]; offlineId?: string | null; auditoriaId?: string | null; usuarioId?: string | null
   esConsumidorFinal: boolean
+  /** #561: origen propio del excedente de pago al crear un pedido. Ausente: sobrante de «Cobrar fiado». */
+  origen?: string
   /** #1224: sobrante de un cobro en ruta: embarque de captura y quién lo recibió (cuadre del repartidor). */
   captura?: { embarqueId: string | null; recibidoPorId: string | null }
 }): Promise<number> {
@@ -131,7 +133,7 @@ export async function acreditarSobranteSaldoFavor(tx: Prisma.TransactionClient, 
   for (const f of input.fondos) {
     if (f.restante <= 0 || f.metodo === 'BONO') continue
     await tx.ingresoSaldoFavor.create({ data: { clienteId: input.clienteId, metodo: f.metodo, monto: f.restante / 100,
-      origen: 'PAGAR_FIADO', offlineId: input.offlineId ?? null, auditoriaId: input.auditoriaId, createdById: input.usuarioId ?? null,
+      origen: input.origen ?? 'PAGAR_FIADO', offlineId: input.offlineId ?? null, auditoriaId: input.auditoriaId ?? null, createdById: input.usuarioId ?? null,
       ...(input.captura ? { embarqueId: input.captura.embarqueId, recibidoPorId: input.captura.recibidoPorId } : {}) } })
   }
   return sobrante

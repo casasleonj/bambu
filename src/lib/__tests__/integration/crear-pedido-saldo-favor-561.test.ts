@@ -5,6 +5,9 @@ import { NextRequest } from 'next/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { POST as devolver } from '@/app/api/clientes/[id]/saldo-favor/devolver/route'
+import { GET as cierreGet } from '@/app/api/cierre/route'
+import { leerSaldoFavorCliente } from '@/lib/saldo-favor-cliente'
+import { tituloMovimientoSaldoFavor } from '@/lib/saldo-favor-textos'
 import { resolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { CrearPedidoUseCase } from '@/modules/pedidos/application/use-cases/CrearPedidoUseCase'
 import { GetFiadoStatusUseCase } from '@/modules/pedidos/application/use-cases/GetFiadoStatusUseCase'
@@ -176,4 +179,153 @@ describe('#561 · coherencia entre saldo debitado y crédito del pedido', () => 
     expect(await saldo(cliente.id)).toBe(1000)
     expect(await testPrisma.pedido.count({ where: { offlineId: comando.offlineId } })).toBe(0)
   })
+
+  // ---- #561 excedente con origen propio + Caja -------------------------------------------
+  // Ayuda: la devolución (otra operación, bajo CARTERA) y la creación se cruzan a propósito.
+  const cierreDeHoy = async () => {
+    const req = { nextUrl: { searchParams: new URLSearchParams() } } as unknown as NextRequest
+    const res = await cierreGet(req)
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    return (body.cierre ?? body) as {
+      cobroVentasHoy: number; cobroCartera: number; cobroCarteraEfectivo: number; cobroEfectivoHoy: number
+      desgloseCobros: { cuadra: boolean; efectivo: number; digital: number; total: number; abonos: { independientes: number; ajustes: number; efectivo: number } }
+    }
+  }
+
+  it('excedente con EFECTIVO: débito real $2.000, Pago $800, una fila $700 con origen propio y Caja -$6.500', async () => {
+    const cliente = await createTestCliente('561-excedente-efectivo')
+    await testPrisma.cliente.update({ where: { id: cliente.id }, data: { saldoFavor: 10000 } })
+    const antes = await cierreDeHoy()
+    const repo = new PrismaClienteRepository()
+    const leerOriginal = repo.getSaldoFavor.bind(repo)
+    const debitoOriginal = repo.aplicarSaldoFavor.bind(repo)
+    const lectura = señal()
+    const continuar = señal()
+    let primeraLectura = true
+    vi.spyOn(repo, 'getSaldoFavor').mockImplementation(async (...args) => {
+      const monto = await leerOriginal(...args)
+      if (primeraLectura) {
+        primeraLectura = false
+        lectura.abrir()
+        await continuar.espera
+      }
+      return monto
+    })
+    vi.spyOn(repo, 'aplicarSaldoFavor').mockImplementation(async (...args) => debitoOriginal(...args))
+
+    const crear = casoDeUso(repo)
+    const command = {
+      ...input(cliente.id),
+      // Venta de mostrador pagada al crear: nace ENTREGADO → estadoPago PAGADO.
+      entregado: true,
+      pagos: [{ metodo: 'EFECTIVO' as const, monto: 1500 }],
+    }
+    const primero = crear.execute(command)
+    let resultados: PromiseSettledResult<Awaited<typeof primero>>[] = []
+    try {
+      await lectura.espera
+      expect(await saldo(cliente.id)).toBe(10000)
+      const res = await devolver(new NextRequest('http://localhost/api/clientes/' + cliente.id + '/saldo-favor/devolver', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ monto: 8000, metodo: 'EFECTIVO', motivo: 'Prueba sintética #561 excedente', offlineId: randomUUID() }),
+      }), { params: Promise.resolve({ id: cliente.id }) })
+      expect(res.status).toBe(201)
+    } finally {
+      continuar.abrir()
+      resultados = await Promise.allSettled([primero])
+    }
+    for (const resultado of resultados) if (resultado.status === 'rejected') throw resultado.reason
+
+    const pedido = await testPrisma.pedido.findFirstOrThrow({
+      where: { offlineId: command.offlineId },
+      select: { id: true, total: true, totalPagado: true, saldo: true, estadoPago: true, pagos: { select: { metodo: true, monto: true } } },
+    })
+    expect(Number(pedido.total)).toBe(precio)
+    expect(Number(pedido.totalPagado)).toBe(precio)
+    expect(Number(pedido.saldo)).toBe(0)
+    expect(pedido.estadoPago).toBe('PAGADO')
+    expect(pedido.pagos).toHaveLength(1)
+    expect(pedido.pagos[0]).toMatchObject({ metodo: 'EFECTIVO' })
+    expect(Number(pedido.pagos[0].monto)).toBe(800)
+
+    // Factura y cartera (proyecciones), mismo totalPagado efectivo.
+    const factura = await testPrisma.factura.findFirstOrThrow({ where: { pedidoId: pedido.id } })
+    expect([Number(factura.total), Number(factura.montoPagado), Number(factura.saldo), factura.estado])
+      .toEqual([precio, precio, 0, 'PAGADA'])
+    const receivable = await testPrisma.receivableEntry.findMany({ where: { pedidoId: pedido.id } })
+    expect(receivable).toHaveLength(1)
+    expect(receivable[0]).toMatchObject({ tipo: 'PAGO', clienteId: cliente.id })
+    expect([Number(receivable[0].monto), Number(receivable[0].totalPagadoResultante), Number(receivable[0].saldoResultante)])
+      .toEqual([precio, precio, 0])
+
+    const ingresos = await testPrisma.ingresoSaldoFavor.findMany({ where: { clienteId: cliente.id } })
+    expect(ingresos).toHaveLength(1)
+    expect(ingresos[0]).toMatchObject({ metodo: 'EFECTIVO', origen: 'Excedente de pago de pedido', offlineId: command.offlineId })
+    expect(Number(ingresos[0].monto)).toBe(700)
+    expect(await saldo(cliente.id)).toBe(700)
+
+    // Historial #696: el movimiento dice su origen verdadero (no «Entregó de más al pagar fiados»).
+    const lecturaCliente = await leerSaldoFavorCliente(testPrisma, cliente.id)
+    expect(lecturaCliente?.movimientos).toHaveLength(1)
+    expect(lecturaCliente?.movimientos[0]).toMatchObject({ tipo: 'ENTRADA_COBRO', origenTipo: 'Excedente de pago de pedido', metodo: 'EFECTIVO' })
+    expect(tituloMovimientoSaldoFavor(lecturaCliente!.movimientos[0])).toBe('Excedente de pago de pedido')
+
+    // Uso posterior del crédito: se consume y NO crea otro ingreso.
+    const segundo = await crear.execute({ ...input(cliente.id), pagos: [] })
+    expect(segundo.deduped).toBeFalsy()
+    expect(await saldo(cliente.id)).toBe(0)
+    expect(await testPrisma.ingresoSaldoFavor.count({ where: { clienteId: cliente.id } })).toBe(1)
+
+    // Reintento con la misma clave: nada se duplica.
+    const reintento = await crear.execute(command)
+    expect(reintento.deduped).toBe(true)
+    expect(await testPrisma.pedido.count({ where: { offlineId: command.offlineId } })).toBe(1)
+    expect(await testPrisma.ingresoSaldoFavor.count({ where: { clienteId: cliente.id } })).toBe(1)
+
+    // Caja: +800 Pago, +700 ingreso EFECTIVO (una vez), -8000 devolución => -6500 de efectivo.
+    const despues = await cierreDeHoy()
+    expect(despues.cobroVentasHoy - antes.cobroVentasHoy).toBe(800)
+    expect(despues.cobroCartera - antes.cobroCartera).toBe(700 - 8000)
+    expect(despues.cobroCarteraEfectivo - antes.cobroCarteraEfectivo).toBe(700 - 8000)
+    expect(despues.cobroEfectivoHoy - antes.cobroEfectivoHoy).toBe(800 + 700 - 8000)
+    expect(despues.desgloseCobros.cuadra).toBe(true)
+    expect(despues.desgloseCobros.abonos.independientes - antes.desgloseCobros.abonos.independientes).toBe(700)
+    expect(despues.desgloseCobros.abonos.ajustes - antes.desgloseCobros.abonos.ajustes).toBe(8000)
+  }, 30_000)
+
+  it('excedente con dos medios con remanente real (EFECTIVO $3.000 + NEQUI $1.000 sobre $2.800): una fila por medio', async () => {
+    const cliente = await createTestCliente('561-excedente-dos-medios')
+    const antes = await cierreDeHoy()
+    const crear = casoDeUso(new PrismaClienteRepository())
+    const command = {
+      ...input(cliente.id),
+      entregado: true,
+      pagos: [
+        { metodo: 'EFECTIVO' as const, monto: 3000 },
+        { metodo: 'NEQUI' as const, monto: 1000 },
+      ],
+    }
+    await crear.execute(command)
+    const pedido = await testPrisma.pedido.findFirstOrThrow({
+      where: { offlineId: command.offlineId },
+      select: { totalPagado: true, estadoPago: true, pagos: { select: { metodo: true, monto: true }, orderBy: { id: 'asc' } } },
+    })
+    expect(Number(pedido.totalPagado)).toBe(precio)
+    expect(pedido.estadoPago).toBe('PAGADO')
+    // El pedido aplica todo EFECTIVO ($2.800) y nada de NEQUI; el resto es excedente por medio.
+    expect(pedido.pagos.map((p) => [p.metodo, Number(p.monto)])).toEqual([['EFECTIVO', 2800]])
+    const ingresos = await testPrisma.ingresoSaldoFavor.findMany({ where: { clienteId: cliente.id }, orderBy: { metodo: 'asc' } })
+    expect(ingresos.map((i) => [i.metodo, Number(i.monto), i.origen]))
+      .toEqual([['EFECTIVO', 200, 'Excedente de pago de pedido'], ['NEQUI', 1000, 'Excedente de pago de pedido']])
+    expect(await saldo(cliente.id)).toBe(1200)
+    const despues = await cierreDeHoy()
+    // +$2.800 Pago (EFECTIVO) + $200 ingreso EFECTIVO + $1.000 ingreso NEQUI.
+    expect(despues.cobroVentasHoy - antes.cobroVentasHoy).toBe(2800)
+    expect(despues.cobroCartera - antes.cobroCartera).toBe(1200)
+    expect(despues.cobroCarteraEfectivo - antes.cobroCarteraEfectivo).toBe(200)
+    expect(despues.cobroEfectivoHoy - antes.cobroEfectivoHoy).toBe(3000)
+    expect(despues.desgloseCobros.cuadra).toBe(true)
+  }, 30_000)
 })
