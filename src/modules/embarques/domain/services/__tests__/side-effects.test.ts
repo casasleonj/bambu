@@ -42,7 +42,9 @@ describe('F4.10-c: CrearDescuentoDiscrepanciaService existe y es responsable', (
     expect(descuentoSource).toMatch(/embarqueId,/)
     expect(descuentoSource).toMatch(/trabajadorId,/)
     expect(descuentoSource).toMatch(/montoEstimado:\s*montoTotal/)
-    expect(descuentoSource).toMatch(/descripcion:\s*`Discrepancia conciliacion/)
+    // #444: la descripción une faltante, sobrante y justificación; el faltante conserva su texto.
+    expect(descuentoSource).toMatch(/descripcion:\s*\[/)
+    expect(descuentoSource).toMatch(/`Discrepancia conciliacion: \$\{motivos/)
     expect(descuentoSource).toMatch(/tipo:\s*['"]DISCREPANCIA_INVENTARIO['"]/)
     expect(descuentoSource).toMatch(/responsibilityCase\.create/)
   })

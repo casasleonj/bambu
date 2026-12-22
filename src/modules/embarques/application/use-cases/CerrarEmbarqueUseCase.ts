@@ -225,12 +225,12 @@ export class CerrarEmbarqueUseCase {
 
       // 6. Create descuento for unexplained discrepancies
       let descuentoCreado: { id: string; monto: number } | undefined
-      if (totalDiscrepancia > 0 && !input.justificacionDiscrepancia) {
+      if (totalDiscrepancia > 0) {
         descuentoCreado = await this.crearDescuentoService.execute(
           client,
           embarque.trabajadorId,
           input.id,
-          discrepanciasPorProducto,
+          discrepanciasPorProducto, input.justificacionDiscrepancia, this.userId, // #444: el sobrante queda marcado aunque se justifique
         )
       }
 
