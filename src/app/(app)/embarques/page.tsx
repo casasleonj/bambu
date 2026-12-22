@@ -3,7 +3,7 @@ import { requireAuth } from '@/lib/auth-check'
 import EmbarquesClient from './embarques-client'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { getStockEstimadoHoy, getStockDisponible } from '@/lib/stock'
-import { getTodayRange } from '@/lib/dates'
+import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
 
 export default async function EmbarquesPage() {
   const authResult = await requireAuth()
@@ -19,9 +19,11 @@ export default async function EmbarquesPage() {
   // CANCELADO) para coincidir con el cliente — "Todos" debe ser
   // consistente entre SSR y la API. No usar cache con key estático para
   // evitar datos stale entre días.
-  const { startOfDay, endOfDay } = getTodayRange()
+  // #746: mismo día Bogotá semiabierto que GET /api/embarques sin fechas. Con `lt` 23:59:59.999 la primera
+  // carga perdía el embarque guardado en el último milisegundo de hoy.
+  const hoy = todayStringBogota()
   const where = {
-    fecha: { gte: startOfDay, lt: endOfDay },
+    fecha: rangoFechasBogota(hoy, hoy),
   }
 
   const [embarques, trabajadores, rutas, stockEstimado, stockDisponible] = await Promise.all([

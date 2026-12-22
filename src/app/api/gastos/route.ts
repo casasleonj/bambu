@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { GastoCreateSchema } from '@/lib/validators'
 import { getPaginationParams, getPrismaPagination, buildPaginationResponse } from '@/lib/pagination'
-import { buildDateRangeFilter } from '@/lib/dates'
+import { rangoFechasBogota } from '@/lib/dates'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
@@ -37,11 +37,11 @@ export async function GET(request: NextRequest) {
     if (all === 'true') {
       where = {}
     } else {
-      const dateFilter = buildDateRangeFilter(desde, hasta)
+      const dateFilter = rangoFechasBogota(desde, hasta) // #746: día semiabierto
       if (dateFilter) {
         where = { fecha: dateFilter }
       } else if (fecha) {
-        where = { fecha: buildDateRangeFilter(fecha, fecha) }
+        where = { fecha: rangoFechasBogota(fecha, fecha) }
       }
     }
 
