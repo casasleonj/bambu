@@ -191,3 +191,40 @@ export function resolverPrecioUnitario(
 
   return { precio, origen }
 }
+
+/**
+ * #1315 — regla de Ernei (22 dic): un faltante de producto se cobra, por unidad, al precio
+ * por unidad más caro del producto, nunca al precio por volumen. Antifraude: el repartidor
+ * puede vender la unidad cara y reportar el precio barato.
+ *
+ * Devuelve el precio unitario más alto que la lista vigente puede cobrar en cualquier canal
+ * (Punto o Domicilio) y para cualquier cantidad, con las mismas reglas de
+ * `resolverPrecioUnitario` (el precio base y su recargo solo cuentan donde ningún tramo
+ * cubre la cantidad). Sin especiales de cliente ni precio manual. 0 si no hay precio.
+ *
+ * Pendiente (#353, PR 1313): el recargo de recogida del botellón no está en la lista; cuando
+ * exista, el faltante de botellón debe incluirlo (Ernei: 10.000).
+ */
+export function precioUnitarioMasAlto(
+  codigo: ProductCode,
+  tiers: PrecioTier[],
+  productoConfig: ProductoConfig | undefined,
+): number {
+  // Los precios cambian solo en los bordes de los tramos: basta con probar esas cantidades.
+  const cantidades = new Set<number>([1])
+  for (const t of tiers) {
+    cantidades.add(Math.max(1, t.cantMin))
+    if (t.cantMax !== null) cantidades.add(t.cantMax + 1)
+  }
+  let max = 0
+  for (const canal of ['PUNTO', 'DOMICILIO'] as const) {
+    for (const cantidad of cantidades) {
+      const tramo = elegirTramo(tiers, cantidad, canal)
+      const { precio } = resolverPrecioUnitario(
+        codigo, cantidad, canal, null, null, tramo ? [tramo] : [], productoConfig,
+      )
+      if (precio > max) max = precio
+    }
+  }
+  return max
+}
