@@ -170,7 +170,7 @@ export function CasosPorRevisarClient() {
           <p className="text-sm text-gray-600">Lo que los cierres dejaron marcado. Cada caso sigue aquí hasta que alguien lo revise.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <label className="flex flex-col gap-1 text-xs text-gray-600">Repartidor
+          <label className="flex flex-col gap-1 text-xs text-gray-600">Persona
             <select value={repartidor} onChange={(e) => setRepartidor(e.target.value)} className="min-h-11 rounded-lg border border-gray-300 bg-white px-2 text-sm text-gray-900">
               <option value="">Todos</option>
               {repartidores.map(([id, nombre]) => <option key={id} value={id}>{nombre}</option>)}
@@ -211,7 +211,7 @@ export function CasosPorRevisarClient() {
               <p className="text-2xl font-bold text-orange-800">{sobrantes}</p>
             </div>
             <div className="rounded-xl border border-gray-200 bg-white p-4">
-              <p className="text-xs text-gray-600">Por repartidor, últimos {datos.diasResumen} días</p>
+              <p className="text-xs text-gray-600">Por persona, últimos {datos.diasResumen} días</p>
               {resumenTop.length === 0 && <p className="mt-1 text-sm text-gray-600">Sin casos.</p>}
               {resumenTop.map((r) => (
                 <p key={r.trabajadorId} className="mt-1 text-sm">

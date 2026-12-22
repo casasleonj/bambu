@@ -821,6 +821,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     if (!arqueoConfirmado) return { label: 'Cuenta el efectivo', section: 4 }
     if (statusCierre === 'INCOMPLETO') return { label: 'Cierra los embarques pendientes', section: 1 }
     if (!conteosListos) return { label: 'Escribe los conteos del Reporte Jefes', section: 5 }
+    // #1029 HU-03-B (QA PR #1316, obs. 1): si el inventario no cuadra, falta escribir por qué antes de cerrar.
+    if (inventarioPorMarcar && !justificacionInventario.trim()) return { label: 'Escribe por qué no cuadra el inventario', section: 2 }
     return { label: 'Listo para cerrar el día', section: 5 }
   }
 

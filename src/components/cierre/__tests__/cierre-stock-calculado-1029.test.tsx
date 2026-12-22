@@ -41,6 +41,13 @@ describe('#1029 HU-03-B bloque de stock con inventario calculado', () => {
     render(<CierreStockBlock {...props} fin={0} calculo={calculo({ conteo: 5, salidas: 8, calculado: -3, valor: 0, negativoPor: 3 })} />)
     expect(screen.getByTestId('stock-negativo')).toHaveTextContent('El cálculo da −3')
     expect(screen.getByTestId('stock-negativo')).toHaveTextContent('queda en 0')
+    // QA PR #1316 obs. 4: «Debería haber» negativo también con el signo menos tipográfico.
+  })
+
+  it('debería haber negativo se escribe con «−»', () => {
+    render(<CierreStockBlock {...props} vend={453} fin={0} calculo={calculo({ conteo: 5, salidas: 8, calculado: -3, valor: 0, negativoPor: 3 })} />)
+    expect(screen.getByTestId('stock-esperado')).toHaveTextContent('−3')
+    expect(screen.getByTestId('stock-esperado')).not.toHaveTextContent('-3')
   })
 
   it('varios turnos: cada conteo anterior con lo que pasó en su propio turno', () => {

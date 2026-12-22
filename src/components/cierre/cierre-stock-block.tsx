@@ -203,7 +203,7 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
               {!falta && <InsigniaReportada valor={esperado} explicacion="Esperado según lo reportado" />}
             </>
           ) : (
-            <span className={cn('font-bold text-lg', falta || finOficial === null ? '' : cuadra ? 'text-green-600' : 'text-red-600')}>{falta ? '—' : esperado}</span>
+            <span className={cn('font-bold text-lg', falta || finOficial === null ? '' : cuadra ? 'text-green-600' : 'text-red-600')}>{falta ? '—' : conMenos(esperado)}</span>
           )}
         </div>
       </div>
