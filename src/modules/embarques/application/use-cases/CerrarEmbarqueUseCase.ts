@@ -260,7 +260,7 @@ export class CerrarEmbarqueUseCase {
         ventasLibres: input.ventasLibres ?? [],
         productosRetorno,
         entregasCierre: vivo?.entregasCierre,
-        entregasLegadas: entregadasLegadas,
+        entregasLegadas: entregadasLegadas && this.salidasMision.entregasLedgerLegado(entregadasLegadas, input.ventasLibres ?? [], entregasDelCierre),
       })
 
       // 9. Reconcile cash before closing to detect faltante de caja.

@@ -197,4 +197,16 @@ export class SalidasMisionService {
     }
     return { entregadas, entregasCierre }
   }
+  /**
+   * #437: `ENTREGA` que escribe el cierre sin entrega viva. `entregadasLegadas` sale de `pedidosRaw` (leído antes
+   * de procesar) e incluye las ventas libres del cierre, que ya se escriben aparte como `VENTA_RUTA`: se quitan
+   * esas ventas y se suma lo que entrega ESTE cierre.
+   */
+  entregasLedgerLegado(entregadasLegadas: Record<ProductCode, number>, ventasLibres: VentaLibreCantidades[], entregasDelCierre: EntregaDelCierre[]): Record<ProductCode, number> {
+    const vl = this.entregadasPorAcumulado([], ventasLibres)
+    const total = { ...entregadasLegadas }
+    for (const prod of Object.keys(total) as ProductCode[]) total[prod] -= vl[prod]
+    for (const d of entregasDelCierre) if (d.producto in total) total[d.producto as ProductCode] += d.cantidad
+    return total
+  }
 }
