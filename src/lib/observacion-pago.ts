@@ -88,7 +88,9 @@ export async function leerObservacionesNominaCaja(
     where: { id: { in: nominasIds }, observacion: { not: null } },
     select: { id: true, observacion: true },
   })
-  const observaciones = nominas.filter((n) => (n.observacion ?? '').length > 0)
+  // #1264: el contrato canoniza con `trim` (vacío o solo espacios = sin nota); una fila heredada con espacios
+  // no debe mostrar un recuadro vacío. Se compara normalizado y se devuelve el valor tal como está guardado.
+  const observaciones = nominas.filter((n) => normalizarObservacion(n.observacion) !== null)
     .map((n) => ({ nominaId: n.id, observacion: n.observacion ?? '' }))
   const conNota = new Set(observaciones.map((o) => o.nominaId))
   const porGasto: Record<string, string> = {}

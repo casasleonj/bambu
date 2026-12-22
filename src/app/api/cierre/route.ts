@@ -27,7 +27,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
-import { gastosDeReporte, gastosSinReferencia, gastosConReferencia, leerObservacionesComisionCaja, leerObservacionesNominaCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosDeReporte, gastosSinReferencia, gastosConReferencia, leerObservacionesComisionCaja, leerObservacionesNominaCaja, normalizarObservacion, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -245,7 +245,8 @@ export async function GET(request: NextRequest) {
       const nominas = idsNomina.length ? await prisma.nomina.findMany({
         where: { id: { in: idsNomina }, observacion: { not: null } }, select: { id: true, observacion: true },
       }) : []
-      observacionesNomina = nominas.filter((n) => (n.observacion ?? '').length > 0)
+      // #1264: misma canonización que la rama cerrada: espacios en los extremos o nota solo-espacios no es nota.
+      observacionesNomina = nominas.filter((n) => normalizarObservacion(n.observacion) !== null)
         .map((n) => ({ nominaId: n.id, observacion: n.observacion ?? '' }))
     }
     return apiSuccess({ ...resumen, cierre: { ...cierreConFiltro, confirmaPagos, ...(fiadoAlCorte ? { fiadoAlCorte } : {}),
