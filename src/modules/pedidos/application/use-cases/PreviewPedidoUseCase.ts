@@ -14,6 +14,7 @@ import type { IClienteRepository, ClienteBasico } from '../../domain/repositorie
 import type { IPedidoRepository } from '../../domain/repositories/IPedidoRepository'
 import type { GetFiadoStatusUseCase } from './GetFiadoStatusUseCase'
 import type { PreviewPedidoInput, PreviewPedidoResult, PreviewCalculationItem } from '../dto'
+import { repartirCobroEntrega, type DeudaFiado } from '@/lib/fiados-cobro'
 import type { ProductCode } from '@/shared/domain'
 import { PedidoId } from '../../domain/value-objects/PedidoId'
 import { normalizarPagos, calcularSaldo, calcularEstadoPago } from '../../domain/services/pagos-calculator.service'
@@ -59,6 +60,11 @@ export interface PreviewPedidoDeps {
    * romper fixtures parciales; sin él, el preview simplemente no avisa.
    */
   buscarVentaRepetida?: (q: { clienteId: string; items: Array<{ producto: string; cantidad: number }>; total: number; offlineId?: string }) => Promise<{ id: string; numero: number; haceSegundos: number } | null>
+  /**
+   * #1243: deudas exigibles del cliente en el orden del reparto (las mismas que lee el servidor al guardar).
+   * `null` si la función está apagada o el cliente no existe. Opcional: sin él, el preview no muestra el reparto.
+   */
+  leerFiadosReparto?: (clienteId: string, negocioId: string | null) => Promise<{ deudas: DeudaFiado[]; version: string; grupoNombre?: string | null } | null>
   /** #1245: nombre visible de cada producto para el aviso «no tiene precio». Sin él se usa el código. */
   nombresProductos?: (codigos: string[]) => Promise<Record<string, string>>
 }
@@ -491,6 +497,39 @@ export class PreviewPedidoUseCase {
       }
     }
 
+    // #1243: a dónde irá el dinero si el cliente debe otros pedidos (solo al crear, con pago y cliente real).
+    let repartoFiados: PreviewPedidoResult['repartoFiados']
+    const montoRecibidoCentavos = (input.pagos ?? []).reduce((s, p) => s + Math.max(0, Math.round(p.monto * 100)), 0)
+    if (!esEdicion && !esAnonimo && clienteId && clienteId !== CLIENTE_NUEVO_PREVIEW_ID && montoRecibidoCentavos > 0 && this.deps.leerFiadosReparto) {
+      try {
+        const fiados = await this.deps.leerFiadosReparto(clienteId, input.negocioId ?? null)
+        if (fiados && fiados.deudas.length > 0) {
+          const totalCentavos = Math.round(total * 100)
+          // Igual que al guardar: el saldo a favor que el cliente ya tenía se aplica primero a la venta nueva.
+          const creditoCentavos = Math.min(Math.round((await this.deps.clienteRepo.getSaldoFavor(clienteId)) * 100), totalCentavos)
+          const cupoCentavos = totalCentavos - creditoCentavos
+          const r = repartirCobroEntrega({ anteriores: fiados.deudas, posteriores: [] }, cupoCentavos / 100, montoRecibidoCentavos / 100)
+          const fechas = new Map(fiados.deudas.map(d => [d.id, d.fecha]))
+          const deudaAntesCentavos = fiados.deudas.reduce((s, d) => s + Math.round((d.exigible ?? d.saldo) * 100), 0)
+          const aplicadoAnterioresCentavos = r.anteriores.reduce((s, a) => s + Math.round(a.montoAplicado * 100), 0)
+          const saldoPedidoCentavos = cupoCentavos - Math.round(r.alPedido * 100)
+          repartoFiados = {
+            anteriores: r.anteriores.map(a => ({ pedidoId: a.pedidoId, numero: a.numero, fecha: fechas.get(a.pedidoId) ?? '',
+              montoAplicado: a.montoAplicado, saldoRestante: a.saldoRestante })),
+            alPedido: r.alPedido,
+            saldoPedido: saldoPedidoCentavos / 100,
+            sobrante: r.sobrante,
+            deudaAntes: deudaAntesCentavos / 100,
+            deudaDespues: (deudaAntesCentavos - aplicadoAnterioresCentavos + saldoPedidoCentavos) / 100,
+            version: fiados.version,
+            ...(fiados.grupoNombre ? { grupoNombre: fiados.grupoNombre } : {}),
+          }
+        }
+      } catch {
+        // Es una ayuda para la pantalla: si la lectura falla, la venta sigue y el servidor reparte igual al guardar.
+      }
+    }
+
     return {
       calculation: {
         items,
@@ -507,6 +546,7 @@ export class PreviewPedidoUseCase {
       allowedActions,
       warnings,
       ventaRepetida,
+      ...(repartoFiados ? { repartoFiados } : {}),
       riskSignals,
       excepcionAplicada,
       excepcionNoAplica,
