@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react'
 import { HistorialComisiones } from './historial-comisiones'
 import { useSession } from 'next-auth/react'
+import { ComisionesPorRevisar } from './comisiones-por-revisar'
 import { toast } from 'sonner'
 import { formatCurrency } from '@/lib/utils'
 import { getTodayString } from '@/lib/dates'
@@ -762,6 +763,7 @@ export default function NominaPage() {
     <nav className="flex border-b border-gray-200" aria-label="Vistas de Nómina">
       {[['liquidaciones', 'Liquidaciones'], ['comisiones', 'Comisiones pagadas']].map(([value, label]) => <button key={value} type="button" className={`min-h-11 flex-1 px-3 py-3 text-sm font-semibold sm:flex-none sm:px-4 border-b-2 focus-visible:outline-2 focus-visible:outline-blue-600 ${vista === value ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-transparent'}`} aria-pressed={vista === value} onClick={() => cambiarVista(value)}>{label}</button>)}
     </nav>
+    {role === 'ADMIN' && <ComisionesPorRevisar />}
     {vista === 'comisiones' ? <HistorialComisiones key={session.user.id} /> : <Liquidaciones key={`${session.user.id}:${role}`} />}
   </div>
 }

@@ -1,4 +1,5 @@
 import { formatZodError } from '@/lib/utils'
+import { AnulacionProtegidaError } from '@/lib/anulacion-comision'
 import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import { NextRequest } from 'next/server'
 import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedido-http'
@@ -492,7 +493,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
 
     // Try anular (requires ENTREGADO), fallback to cancelar
     try {
-      const result = await anularPedidoUseCase.execute({ pedidoId: id, actorId: getUserFromSession(authResult).id })
+      const result = await anularPedidoUseCase.execute({ pedidoId: id, actorId: getUserFromSession(authResult).id, actorRol: (authResult as { user?: { role?: string } }).user?.role })
       logAudit({
         entidad: 'Pedido',
         registroId: id,
@@ -508,6 +509,10 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
       // But if it fails because pedido doesn't exist, return 404
       if (err instanceof Error && err.message === 'PEDIDO_NOT_FOUND') {
         return apiError('Pedido no encontrado', 404)
+      }
+      // #1029 HU-05: un pedido con comisión afectada o de día cerrado se anula desde Pedidos, con revisión.
+      if (err instanceof AnulacionProtegidaError) {
+        return apiError(err.code === 'IMPACTO_SIN_REVISAR' ? 'Este pedido necesita revisar qué afecta la anulación. Anúlalo desde Pedidos.' : err.message, err.code === 'REQUIERE_ADMIN' ? 403 : 409, { code: err.code })
       }
       const result = await cancelarPedidoUseCase.execute({ pedidoId: id, actorId: getUserFromSession(authResult).id })
       logAudit({

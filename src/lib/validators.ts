@@ -410,6 +410,9 @@ export const AnularSchema = z.object({
   devolverStock: z.boolean().default(false),
   // Offline-first: dedup si la request se encola y se reintenta
   offlineId: z.string().optional(),
+  // #1029 HU-05: decisión del ADMIN sobre la comisión y huella del impacto que revisó.
+  decisionComision: z.enum(['CONSERVA', 'NO_CORRESPONDE']).optional(),
+  impactoToken: z.string().max(64).optional(),
 })
 
 // ====================

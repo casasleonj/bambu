@@ -183,6 +183,12 @@ export interface AnularPedidoInput {
   offlineId?: string
   /** Quien anula: autor del movimiento de saldo a favor (#577). Obligatorio solo si el pedido tiene crédito que restar. */
   actorId?: string
+  /** #1029 HU-05: rol de quien anula. Con comisión afectada o día cerrado solo ADMIN. */
+  actorRol?: string
+  /** #1029 HU-05: decisión del ADMIN cuando la anulación baja la comisión de un repartidor. */
+  decisionComision?: 'CONSERVA' | 'NO_CORRESPONDE'
+  /** #1029 HU-05: huella del impacto que vio quien anula; si cambió, se pide revisar de nuevo. */
+  impactoToken?: string
 }
 
 export interface CancelarPedidoInput {
