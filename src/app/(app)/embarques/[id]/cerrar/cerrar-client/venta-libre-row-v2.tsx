@@ -65,7 +65,8 @@ export function VentaLibreRowV2({
   const total = totalVentaLibre(venta, precios)
   const pagado = calcularMontoPagado(venta.pagos)
   const saldo = Math.max(0, total - pagado)
-  const motivos = validarVentaLibre(venta, total)
+  // QA ronda 5: mientras llega el precio real no se juzga el pago contra el estimado.
+  const motivos = precioPendiente ? [] : validarVentaLibre(venta, total)
   const hayCliente = Boolean(venta.clienteId)
 
   function elegir(c: ClienteBusqueda) {
