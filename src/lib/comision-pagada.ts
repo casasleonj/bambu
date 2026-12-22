@@ -1,7 +1,7 @@
 import { calcularPorFuentes, tarifasRepartidor } from './comision-repartidor-calculo'
 import type { Prisma } from '@prisma/client'
 import { comisionRepartidoresDelDia, type ComisionRepartidorDia, type TxComision } from '@/lib/comision-repartidor'
-import { startOfDayBogota } from '@/lib/dates'
+import { limiteExclusivo, startOfDayBogota } from '@/lib/dates'
 import { dayInBogota } from '@/lib/date-helpers'
 import { partesDeProduccion, repartoInformativoDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { entregadoPagoCentavos, leerRedondeoDelDia, type RedondeoTrabajadorDia } from '@/lib/redondeo-pago'
@@ -220,7 +220,7 @@ export async function comisionPagadaOtrosMedios(tx: Pick<Prisma.TransactionClien
 /** Lo pagado de la comisión de un trabajador para días dentro de `[ini, fin]` (lo descuenta la nómina del período). */
 export async function comisionPagadaEnPeriodo(tx: Pick<Prisma.TransactionClient, 'pagoComisionRepartidor'>, trabajadorId: string, ini: Date, fin: Date): Promise<number> {
   const agg = await tx.pagoComisionRepartidor.aggregate({
-    where: { trabajadorId, fecha: { gte: ini, lte: fin } },
+    where: { trabajadorId, fecha: { gte: ini, lt: limiteExclusivo(fin) } }, // #746
     _sum: { monto: true },
   })
   return num(agg._sum.monto)
