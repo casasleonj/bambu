@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { formatCurrency } from '@/lib/utils'
 import { parseDateParam, todayStringBogota } from '@/lib/dates'
 import { BloqueRedondeo, type VistaRedondeo } from '@/components/redondeo-pago'
+import type { RepartoSelladorDia } from '@/lib/comision-pagada'
+import { RepartoSellador } from './reparto-sellador'
 
 const mostrarDia = (fecha: string) => new Date(`${fecha}T12:00:00-05:00`).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -38,6 +40,8 @@ type PropsConfirmarPago = {
   onConfirmar: (fechaPagoReal: string) => Promise<void>
   /** Solo comisiones. `cargando` bloquea la confirmación; `error` permite reintentar el cálculo. */
   descuento?: { estado: 'cargando' | 'ok' | 'error'; datos: VistaDescuento | null; onReintentar: () => void }
+  /** Refs #630: «el sellador reparte» con montos; solo informativo, con lo que se le entrega. */
+  reparto?: RepartoSelladorDia
 }
 
 export function ConfirmarPagoComision(props: PropsConfirmarPago) {
@@ -51,7 +55,7 @@ export function ConfirmarPagoSueldo({ id, onConfirmar, ...props }: Omit<PropsCon
   return <ConfirmarPagoPersonal {...props} porProduccion={false} incierto={false} sueldoId={id} onConfirmar={onConfirmar} />
 }
 
-function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, medio, fechaInicial, ocupado, incierto, error, onClose, onConfirmar, sueldoId, descuento }: Omit<PropsConfirmarPago, 'onConfirmar'> & {
+function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, medio, fechaInicial, ocupado, incierto, error, onClose, onConfirmar, sueldoId, descuento, reparto }: Omit<PropsConfirmarPago, 'onConfirmar'> & {
   sueldoId?: string
   onConfirmar: (fecha: string, motivo: string) => Promise<void>
 }) {
@@ -95,6 +99,7 @@ function ConfirmarPagoPersonal({ nombre, monto, fechaTrabajo, porProduccion, med
         {redondeo && descuento?.datos && <BloqueRedondeo r={redondeo} neto={descuento.datos.neto} medio={medio}
           etiquetaNeto={sueldo ? 'Sueldo' : descuento.datos.descuento > 0 ? 'Neto después de deudas' : 'Comisión del día'}
           registro={sueldo ? 'La nómina' : 'La comisión'} fueraDeCaja={fueraDeCaja} />}
+        {reparto && saleDeCaja !== undefined && <RepartoSellador reparto={reparto} selladorNombre={nombre} entregado={saleDeCaja} efectivo={efectivo} />}
         <p className="text-xs text-slate-500">{sueldo ? 'El período salarial se conserva.' : 'El día trabajado se conserva.'} La fecha y hora en que haces este registro se guardan por separado.</p>
         {valida && <div className={`rounded-xl border p-3 text-sm ${efectivo ? 'border-blue-100 bg-blue-50 text-blue-900' : 'border-green-100 bg-green-50 text-green-900'}`}>
           <p className="font-bold">{efectivo ? `Sale de la caja del ${mostrarDia(fecha)}${saleDeCaja !== undefined ? `: ${formatCurrency(saleDeCaja)}` : ''}` : 'No se descuenta del efectivo de la caja'}</p>

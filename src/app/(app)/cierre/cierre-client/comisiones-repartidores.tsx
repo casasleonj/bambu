@@ -10,9 +10,14 @@ import { todayStringBogota } from '@/lib/dates'
 import { calcularEntregaRedondeo } from '@/lib/redondeo-pago'
 import { ConfirmarPagoComision, leyendaSaldoQueda, type VistaDescuento, type VistaRedondeo } from './confirmar-pago-comision'
 import type { CierreData } from './types'
+import { RepartoSellador } from './reparto-sellador'
 
 // #630 F4B-2: en la lista de producción una fila puede traer con quién trabajó (equipo del sellador).
-type Repartidor = NonNullable<CierreData['comisionesAuto']>['repartidores'][number] & { equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo'] }
+// Refs #630: en «el sellador reparte» la fila del sellador puede traer el reparto informativo del día.
+type Repartidor = NonNullable<CierreData['comisionesAuto']>['repartidores'][number] & {
+  equipo?: import('@/lib/comision-pagada').ComisionSelladorDia['equipo']
+  reparto?: import('@/lib/comision-pagada').ComisionSelladorDia['reparto']
+}
 
 /** Cómo se presenta una fila de producción: sellador solo, sellador de un equipo o acompañante pagado por la oficina. */
 export function etiquetaProduccion(equipo: Repartidor['equipo']): string {
@@ -271,6 +276,7 @@ export function ComisionesRepartidores({
               </div>
             </div>
             {r.tarifas && r.fuentes && r.revisiones && <ComisionRepartidorDetalle calculo={r as ComisionRepartidor} />}
+            {esSellador && r.reparto && <RepartoSellador reparto={r.reparto} selladorNombre={r.nombre} />}
             {porConciliar && r.pendiente > 0 && (
               <p className="mt-2 text-xs text-red-800" data-testid="comision-pendiente">Pendiente identificado {formatCurrency(r.pendiente)}. Un administrador debe revisar las entregas antes de pagar.</p>
             )}
@@ -328,6 +334,7 @@ export function ComisionesRepartidores({
         medio={etiquetaMedio(revision.medio)} fechaInicial={revision.fechaInicial} ocupado={!!pagando}
         incierto={!pagando && revision.incierto} error={errorPago}
         descuento={{ ...vista, onReintentar: () => void cargarDescuento(revision.r.trabajadorId, revision.r.pendiente, revision.medio) }}
+        reparto={revision.concepto === 'PRODUCCION' && revision.r.reparto && revision.r.pagado === 0 ? revision.r.reparto : undefined}
         onClose={() => { setRevision(null); if (errorPago) onPagado() }} onConfirmar={confirmarPago} />}
     </div>
   )
