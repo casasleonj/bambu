@@ -43,13 +43,15 @@ export function estimarTotalOffline(
   canal: 'PUNTO' | 'DOMICILIO',
   tabla: Record<string, Tier[]>,
   _configs: ProductoConfig[],
+  /** #1252: al editar, precio guardado de una línea sin cambio (manda sobre la tabla); `null` = usar la tabla. */
+  precioFijo?: (item: DraftItem) => number | null,
 ): number | null {
   const conCantidad = items.filter((i) => i.cantidad > 0)
   if (conCantidad.length === 0) return null
   let total = 0
   for (const item of conCantidad) {
     // El precio por volumen es final: ya incluye el domicilio (#493).
-    const unitario = precioUnitarioReferencia(item, canal, tabla)
+    const unitario = precioFijo?.(item) ?? precioUnitarioReferencia(item, canal, tabla)
     if (unitario === null) return null
     const linea = importeLineaEditable(unitario, item.cantidad)
     if (!Number.isFinite(linea)) return null

@@ -24,6 +24,7 @@ import type { FiadoStatus } from '@/modules/pedidos/domain/types'
 import type { Cliente, Tier } from './types'
 import { fetchClienteDetailFresh } from '@/lib/cliente-detail-cache'
 import { tramosDelCanal } from '@/lib/precios-rangos'
+import { guardadasPorProducto, precioGuardadoVigente, type LineaGuardada } from '@/lib/pedido-edicion-items'
 import type { VioladorPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
 import {
   evaluarPrecioMinimoFormulario,
@@ -49,6 +50,9 @@ export interface PedidoInicialItem {
   cantidad: number
   cantidadRegalo?: number
   precioManual?: number
+  /** #1252: precio unitario y origen que la línea tiene guardados (solo al editar). */
+  precio?: number
+  precioOrigen?: string
 }
 
 export interface PatronConsumo {
@@ -549,8 +553,24 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
     return precio
   }
 
+  // #1252: al editar, las líneas guardadas con su precio. Una línea sin cambio se muestra (y se suma)
+  // con ese precio, igual que lo guarda el servidor (`lineaSinCambio`); las demás, con el de hoy.
+  const guardadas = useMemo(() => guardadasPorProducto(pedidoInicial?.id
+    ? pedidoInicial.items.flatMap((i): LineaGuardada[] => i.precio !== undefined && i.precioOrigen !== undefined
+      ? [{ producto: i.producto, cantidad: i.cantidad, precio: i.precio, precioOrigen: i.precioOrigen }]
+      : [])
+    : undefined), [pedidoInicial])
+  const cantidadDe = (codigo: string): number => {
+    const prodId = Object.keys(PRODUCTO_INFO).find(k => PRODUCTO_INFO[k].codigo === codigo)
+    return prodId ? cantidades[prodId] || 0 : 0
+  }
+  const precioGuardadoDe = (codigo: string) =>
+    precioGuardadoVigente(guardadas.get(codigo), { cantidad: cantidadDe(codigo), precioManual: preciosManuales[codigo] })
+
   const getPrecio = (codigo: string) => {
     if (preciosManuales[codigo] !== undefined) return preciosManuales[codigo]
+    const guardado = precioGuardadoDe(codigo)
+    if (guardado) return guardado.precio
     return getPrecioBase(codigo)
   }
 
@@ -892,7 +912,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
         cantidad: cantidades[prodId] || 0,
         precio: getPrecio(codigo),
         precioManual: preciosManuales[codigo],
-        origenResuelto: preciosOrigen[codigo],
+        origenResuelto: precioGuardadoDe(codigo)?.precioOrigen ?? preciosOrigen[codigo],
       }
     }),
     iniciales: lineasInicialesMinimo,
@@ -1049,9 +1069,16 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
               precio: getPrecio(info.codigo),
               precioBase: getPrecioBase(info.codigo),
               precioManual: preciosManuales[info.codigo],
-              precioOrigen: preciosOrigen[info.codigo],
+              precioOrigen: precioGuardadoDe(info.codigo)?.precioOrigen ?? preciosOrigen[info.codigo],
               tiers: tramosDelCanal(tablaPrecios[info.codigo], canal),
               precioBajoConfirmado: Boolean(precioBajoConfirmado[info.codigo]),
+              // #1252: nota de la maqueta aprobada. «Hoy» solo cuando el servidor ya resolvió el precio
+              // de hoy (sin respaldo por defecto, que no es el de producción).
+              ...(precioGuardadoDe(info.codigo)
+                ? { precioGuardado: { hoy: Object.prototype.hasOwnProperty.call(preciosResueltos, info.codigo) ? preciosResueltos[info.codigo] : undefined } }
+                : guardadas.get(info.codigo) && guardadas.get(info.codigo)!.precioOrigen !== 'manual'
+                  ? { precioAntes: guardadas.get(info.codigo)!.precio }
+                  : {}),
             }
           })}
           preciosLoading={preciosLoading}

@@ -31,6 +31,9 @@ import { resolverEntrega } from '../../domain/services/entrega-suficiencia.servi
 import type { PreviewLinkResolver } from '@/lib/geo/preview-coords-resolver'
 import type { PedidoItem, RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 import { RegaloPedidoError, resolverRegaloPedido } from '../services/regalo-pedido.service'
+import { guardadasPorProducto, precioGuardadoVigente } from '@/lib/pedido-edicion-items'
+import { importeLinea } from '@/shared/domain/unit-price'
+import type { ItemPedidoResuelto } from '../../domain/types'
 
 export class ClienteNotFoundError extends Error {
   constructor(id: string) { super(`CLIENTE_NOT_FOUND: ${id}`); this.name = 'ClienteNotFoundError' }
@@ -57,6 +60,10 @@ export interface PreviewPedidoDeps {
    * romper fixtures parciales; sin él, el preview simplemente no avisa.
    */
   buscarVentaRepetida?: (q: { clienteId: string; items: Array<{ producto: string; cantidad: number }>; total: number; offlineId?: string }) => Promise<{ id: string; numero: number; haceSegundos: number } | null>
+}
+
+function esOrigenPrecioGuardado(valor: string): valor is ItemPedidoResuelto['origen'] {
+  return valor === 'manual' || valor === 'cliente' || valor === 'volumen' || valor === 'base'
 }
 
 /** Id sintético de un cliente nuevo que aún no existe (solo vive en el preview, nunca se persiste). */
@@ -157,11 +164,25 @@ export class PreviewPedidoUseCase {
     // ── Pricing (mismo port que CrearPedidoUseCase) ──
     const activeCodes = [...new Set(input.items.map(i => i.producto))] as ProductCode[]
     const pricingData = await this.deps.pricingPort.loadPricingContext(esClienteNuevo ? CANONICAL_CONSUMIDOR_FINAL_ID : clienteId, input.negocioId ?? null, activeCodes)
-    const resueltos = await this.deps.pricingPort.resolverPrecios(
+    const resueltosHoy = await this.deps.pricingPort.resolverPrecios(
       input.items.map(i => ({ codigo: i.producto as ProductCode, cantidad: i.cantidad, precioManual: i.precioManual })),
       canal,
       pricingData,
     )
+    // #1252: al editar, una línea sin cambio se guarda con el precio que ya tiene el pedido
+    // (`ActualizarPedidoUseCase`, misma regla `lineaSinCambio`). La vista previa proyecta eso mismo;
+    // solo las líneas nuevas o cambiadas llevan el precio de hoy.
+    const guardadas = guardadasPorProducto(itemsExistentes.map(i => ({
+      producto: i.producto as string, cantidad: i.cantPedido, precio: i.precio.toDecimal(), precioOrigen: i.precioOrigen,
+    })))
+    const resueltos = !esEdicion ? resueltosHoy : resueltosHoy.map(r => {
+      const g = precioGuardadoVigente(guardadas.get(r.producto), {
+        cantidad: r.cantidad,
+        precioManual: input.items.find(i => i.producto === r.producto)?.precioManual,
+      })
+      if (!g || !esOrigenPrecioGuardado(g.precioOrigen)) return r
+      return { ...r, precio: g.precio, origen: g.precioOrigen, subtotal: importeLinea(g.precio, r.cantidad) }
+    })
 
     const items: PreviewCalculationItem[] = resueltos.map(r => ({
       producto: r.producto,

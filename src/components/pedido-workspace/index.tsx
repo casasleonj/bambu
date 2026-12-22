@@ -47,6 +47,9 @@ import { tramosDelCanal } from '@/lib/precios-rangos'
 import { useItemPricing } from './use-item-pricing'
 import { usePricingSnapshot } from './use-pricing-snapshot'
 import { resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+import { guardadasPorProducto, precioGuardadoVigente, type LineaGuardada } from '@/lib/pedido-edicion-items'
+import { esOrigenPrecio } from '@/components/pedido-form-unified/precio-minimo-formulario'
+import { importeLinea } from '@/shared/domain/unit-price'
 import { useClienteContext } from './use-cliente-context'
 import { usePedidoPropuesta } from './use-pedido-propuesta'
 import type { Propuesta } from './build-propuestas'
@@ -122,7 +125,8 @@ export interface WorkspacePedidoInicial {
    * (VENTA_LIBRE/RECURRENTE siguen en el form legacy — §8.3 PENDIENTE).
    */
   origen: 'PEDIDO' | 'VENTA_RAPIDA'
-  items: Array<{ producto: ProductoCodigo; cantidad: number; precioManual?: number; cantidadRegalo?: number }>
+  /** #1252: `precio`/`precioOrigen` = lo que la línea tiene guardado; se muestra mientras no cambie. */
+  items: Array<{ producto: ProductoCodigo; cantidad: number; precioManual?: number; cantidadRegalo?: number; precio?: number; precioOrigen?: string }>
   obs?: string | null
 }
 
@@ -293,14 +297,25 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   const riesgoMostrado = state.preview ?? state.riesgoVisual
   const pagadoBorrador = state.draft.pagos.reduce((s, p) => s + (p.monto || 0), 0)
   // #1104: total de REFERENCIA con la tabla general del canal mientras no hay precio exacto (sin comprador).
+  // #1252: al editar, una línea sin cambio vale lo que el pedido tiene guardado (misma regla que el
+  // guardado, `lineaSinCambio`); solo las líneas nuevas o cambiadas llevan el precio de hoy.
+  const guardadas = useMemo(() => guardadasPorProducto(pedidoInicial?.items.flatMap((i): LineaGuardada[] =>
+    i.precio !== undefined && i.precioOrigen !== undefined
+      ? [{ producto: i.producto, cantidad: i.cantidad, precio: i.precio, precioOrigen: i.precioOrigen }]
+      : [])), [pedidoInicial])
+  const precioGuardadoDe = useCallback(
+    (i: { producto: string; cantidad: number; precioManual?: number } | undefined) =>
+      i ? precioGuardadoVigente(guardadas.get(i.producto), { cantidad: i.cantidad, precioManual: i.precioManual }) : null,
+    [guardadas],
+  )
   const totalReferencia = useMemo(
-    () => estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs),
-    [state.draft.items, state.draft.canal, tabla, configs],
+    () => estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs, (i) => precioGuardadoDe(i)?.precio ?? null),
+    [state.draft.items, state.draft.canal, tabla, configs, precioGuardadoDe],
   )
   // #925: el precio se calcula en memoria usando EXACTAMENTE el algoritmo
   // compartido con el backend. La revisión del servidor sigue habilitando
   // (o bloqueando) el registro del pedido, sin esperar para mostrar el total.
-  const preciosLocales = useMemo(() => {
+  const preciosHoy = useMemo(() => {
     if (!pricingSnapshot.data) return null
     try {
       return resolverPreciosPedido({
@@ -320,6 +335,11 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       return null
     }
   }, [pricingSnapshot.data, state.draft.items, state.draft.canal])
+  const preciosLocales = useMemo(() => preciosHoy?.map((r) => {
+    const g = precioGuardadoDe(state.draft.items.find((i) => i.producto === r.producto))
+    if (!g || !esOrigenPrecio(g.precioOrigen)) return r
+    return { ...r, precio: g.precio, origen: g.precioOrigen, subtotal: importeLinea(g.precio, r.cantidad) }
+  }) ?? null, [preciosHoy, precioGuardadoDe, state.draft.items])
   const totalLocal = useMemo(() =>
     preciosLocales === null ? null :
       preciosLocales.reduce((sum, i) => sum + Math.round(i.subtotal * 100), 0) / 100,
@@ -381,6 +401,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       const draftItem = state.draft.items.find((i) => i.producto === codigo)
       const previewItem = calc?.items.find((c) => c.producto === codigo)
       const localItem = preciosLocales?.find((c) => c.producto === codigo)
+      const guardado = precioGuardadoDe(draftItem)
+      const guardada = guardadas.get(codigo)
       // #1104: sin comprador no hay carga de precios exactos; mientras tanto se usa la tabla del canal.
       // #1075: con cantidad 0 se muestra el precio del primer tramo (nunca «$0»).
       const referencia = precioUnitarioReferencia(
@@ -408,16 +430,20 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         prodId,
         cantidad: draftItem?.cantidad ?? 0,
         cantidadRegalo: draftItem?.cantidadRegalo,
-        precio: localItem?.precio ?? previewItem?.precioUnitario ?? draftItem?.precioManual ?? referencia,
+        precio: guardado?.precio ?? localItem?.precio ?? previewItem?.precioUnitario ?? draftItem?.precioManual ?? referencia,
         precioBase,
         precioManual: draftItem?.precioManual,
-        precioOrigen: localItem?.origen ?? previewItem?.precioOrigen,
+        precioOrigen: guardado?.precioOrigen ?? localItem?.origen ?? previewItem?.precioOrigen,
+        // #1252: nota de la maqueta aprobada; «hoy» sale del cálculo local con el precio de hoy.
+        ...(guardado
+          ? { precioGuardado: { hoy: preciosHoy?.find((c) => c.producto === codigo)?.precio } }
+          : guardada && guardada.precioOrigen !== 'manual' ? { precioAntes: guardada.precio } : {}),
         // #1104: solo los tramos del canal elegido (antes salían los de ambos y se resaltaban dos).
         tiers: tramosDelCanal(tabla[codigo], state.draft.canal),
         precioBajoConfirmado: Boolean(state.precioBajoConfirmado[codigo]),
       }
     })
-  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, pricingSnapshot.data, configs, tabla, precioBaseFor])
+  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, preciosHoy, pricingSnapshot.data, configs, tabla, precioBaseFor, precioGuardadoDe, guardadas])
 
   const setCantidad = useCallback((prodId: string, cantidad: number) => {
     const codigo = PRODUCTO_INFO[prodId].codigo as ProductoCodigo
@@ -433,11 +459,11 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         return {
           prodId: CODIGO_TO_PRODID[i.producto] ?? i.producto,
           cantidad: i.cantidad,
-          precio: localItem?.precio ?? previewItem?.precioUnitario
+          precio: precioGuardadoDe(i)?.precio ?? localItem?.precio ?? previewItem?.precioUnitario
             ?? precioUnitarioReferencia(i, state.draft.canal, tabla),
         }
       }),
-    [state.draft.items, state.draft.canal, calc, preciosLocales, tabla],
+    [state.draft.items, state.draft.canal, calc, preciosLocales, tabla, precioGuardadoDe],
   )
 
   // D5 (#1060) / #1216: precio por debajo del mínimo del tramo, con la misma regla que el formulario
