@@ -122,7 +122,7 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
 
   return (
     <div data-testid="stock-tarjeta" data-cuadre={noCuadra ? 'no' : 'normal'} className={cn('rounded-lg p-4 transition-none', noCuadra ? 'bg-red-50/60' : 'bg-gray-50')}>
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
         <span className="text-lg">{icon}</span>
         <h4 className="text-sm font-semibold">{label}</h4>
         {falta ? (
