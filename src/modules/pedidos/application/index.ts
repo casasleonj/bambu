@@ -30,6 +30,7 @@ import { getConfigInt } from '@/lib/config'
 import { buscarVentaRepetida, VENTA_REPETIDA_CONFIG_KEY, VENTA_REPETIDA_VENTANA_SEG_DEFAULT } from '@/lib/venta-repetida'
 import { prepararCobroFiado } from '@/lib/fiados-cobro-server'
 import { cobroCreacionFifoActivo } from '@/lib/cobro-entrega-fifo-flag'
+import { nombresDeProductos } from '@/lib/productos-nombres'
 
 const txManager = new PrismaTransactionManager()
 const pedidoRepo = new PrismaPedidoRepository()
@@ -117,6 +118,7 @@ export const previewPedidoUseCase = new PreviewPedidoUseCase({
     const prep = await prepararCobroFiado(clienteId, undefined, undefined, { negocioId: negocioId ?? null })
     return prep ? { deudas: prep.pedidos, version: prep.version, grupoNombre: prep.grupo?.nombre ?? null } : null
   },
+  nombresProductos: nombresDeProductos,
 })
 
 // F2 (Excepciones de Crédito): ambas reutilizan la MISMA autoridad de F1

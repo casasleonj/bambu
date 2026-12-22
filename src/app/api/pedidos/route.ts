@@ -7,6 +7,7 @@ import { leerActoresFiados, puedeVerActoresFiados, type ActoresFiado } from '@/l
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedido-http'
+import { mapPrecioNoResueltoError } from '@/modules/pedidos/presentation/precio-no-resuelto-http'
 import { Prisma } from '@prisma/client'
 import * as Sentry from '@sentry/nextjs'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -519,6 +520,8 @@ export async function POST(request: NextRequest) {
         violaciones: error.violaciones,
       })
     }
+    const sinPrecio = await mapPrecioNoResueltoError(error, 'pedido')
+    if (sinPrecio) return apiError(sinPrecio.message, sinPrecio.status, { code: sinPrecio.code, productos: sinPrecio.productos })
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
     Sentry.captureException(error, {

@@ -25,6 +25,8 @@ import type { Cliente, Tier } from './types'
 import { fetchClienteDetailFresh } from '@/lib/cliente-detail-cache'
 import { tramosDelCanal } from '@/lib/precios-rangos'
 import type { VioladorPrecioMinimo } from '@/modules/pedidos/domain/services/precio-minimo.service'
+import { mensajePrecioNoResuelto } from '@/modules/pedidos/domain/services/precio-no-resuelto.service'
+import { lineasSinPrecioFormulario } from './precio-no-resuelto-formulario'
 import {
   evaluarPrecioMinimoFormulario,
   textoLineaBloqueada,
@@ -536,6 +538,9 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
 
   const getPrecioBase = (codigo: string): number => {
     if (preciosResueltos[codigo]) return preciosResueltos[codigo]
+    // #1245: el servidor respondió que este producto no tiene precio. Se muestra $0 (con su
+    // aviso) en vez de un precio de respaldo que el servidor no cobraría.
+    if (Object.prototype.hasOwnProperty.call(preciosResueltos, codigo)) return 0
     const tiers = tramosDelCanal(tablaPrecios[codigo], canal)
     const hayTramo = tiers.length > 0
     let precio = hayTramo ? tiers[0].precio : (DEFAULT_PRICES[codigo] || 0)
@@ -909,6 +914,21 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
     const prodId = prodIdDe(v.codigo)
     if (prodId) alertasPrecioMinimo[prodId] = textoLineaBloqueada(v)
   }
+  // #1245: producto sin precio configurado (misma regla del servidor; al editar, solo lo que cambia).
+  const sinPrecio = lineasSinPrecioFormulario({
+    lineas: productosActuales.map((prodId) => {
+      const codigo = PRODUCTO_INFO[prodId].codigo
+      return { codigo, cantidad: cantidades[prodId] || 0, precioResuelto: preciosResueltos[codigo], precioManual: preciosManuales[codigo] }
+    }),
+    iniciales: lineasInicialesMinimo,
+  })
+  const mensajeSinPrecio = sinPrecio.length > 0
+    ? mensajePrecioNoResuelto(sinPrecio, Object.fromEntries(Object.values(PRODUCTO_INFO).map((p) => [p.codigo, p.nombre])), 'pedido')
+    : null
+  for (const codigo of sinPrecio) {
+    const prodId = prodIdDe(codigo)
+    if (prodId && !alertasPrecioMinimo[prodId]) alertasPrecioMinimo[prodId] = 'Sin precio configurado. Configúralo en Productos o quita este producto.'
+  }
   const notasPrecioMinimo: Record<string, NotaPrecioMinimo> = {}
   for (const v of evaluacionMinimo.historicas) {
     const prodId = prodIdDe(v.codigo)
@@ -944,6 +964,12 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
                 {violacionesMinimo.length === 1 ? '1 precio está' : `${violacionesMinimo.length} precios están`} por debajo del mínimo. Corrige el precio para guardar el pedido.
               </span>
             )}
+          </div>
+        )}
+        {mensajeSinPrecio && (
+          <div role="alert" data-testid="aviso-sin-precio" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 flex gap-2">
+            <span aria-hidden="true">⚠️</span>
+            <span><strong>No se puede guardar:</strong> {mensajeSinPrecio} Lo que escribiste sigue aquí.</span>
           </div>
         )}
         {/* Edición: el canal comercial es histórico e inmutable (ADR-PEDIDO-ORIGEN-CANAL-001).
@@ -1219,7 +1245,7 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           type="button"
           onClick={() => handleSubmit()}
           data-testid="submit-pedido"
-          disabled={submitting || preciosLoading || !Number.isFinite(total) || total <= 0 || (fiadosStatus?.nivel === 'limite' && saldoPendiente > 0) || violacionesMinimo.length > 0}
+          disabled={submitting || preciosLoading || !Number.isFinite(total) || total <= 0 || (fiadosStatus?.nivel === 'limite' && saldoPendiente > 0) || sinPrecio.length > 0 || violacionesMinimo.length > 0}
           className={`w-full py-3 rounded-xl text-white font-bold text-lg shadow-lg transition ${
             canal === 'PUNTO'
               ? 'bg-green-600 hover:bg-green-700'
