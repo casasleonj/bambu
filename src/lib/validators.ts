@@ -100,7 +100,7 @@ export const PedidoCreateSchema = z.object({
   preciosEsperados: z.array(z.object({
     producto: z.enum(['PACA_AGUA', 'PACA_HIELO', 'BOTELLON', 'BOLSA_AGUA', 'BOLSA_HIELO']),
     precio: PrecioUnitarioSchema,
-    origen: z.enum(['manual', 'cliente', 'volumen', 'base']),
+    origen: z.enum(['manual', 'cliente', 'volumen', 'base', 'recogida']),
   })).min(1).optional(),
   pagos: z.array(
     z.object({
@@ -112,6 +112,8 @@ export const PedidoCreateSchema = z.object({
   fechaEntrega: z.string().optional(),
   /** #836 F2b: hora acordada HH:MM (Bogotá). Solo ordena/agrupa; requiere `fechaEntrega`. */
   entregaNoAntesDe: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'La hora debe tener formato HH:MM').optional(),
+  /** #353: recoger el botellón donde el cliente; solo domicilio con botellón (lo valida el caso de uso). */
+  recogerBotellon: z.boolean().optional(),
   // Snapshot de dirección puntual del pedido (no toca Cliente/Negocio) —
   // ver CrearPedidoUseCase.
   direccionEntrega: z.string().max(200).optional(),
@@ -193,6 +195,8 @@ export const PreviewPedidoSchema = z.object({
   negocioId: z.string().trim().min(1).optional(),
   canal: z.enum(['PUNTO', 'DOMICILIO']).optional().default('DOMICILIO'),
   origen: z.enum(['PEDIDO', 'VENTA_RAPIDA']).optional().default('PEDIDO'),
+  /** #353: mismo significado que en la creación. */
+  recogerBotellon: z.boolean().optional(),
   items: z.array(PedidoItemSchema).min(1, 'Agrega al menos un producto').superRefine(itemsSinProductosDuplicados),
   pagos: z.array(
     z.object({
@@ -490,6 +494,8 @@ export const PedidoUpdateSchema = z.object({
   entregaLat: z.number().min(-90).max(90).optional().nullable(),
   entregaLng: z.number().min(-180).max(180).optional().nullable(),
   items: z.array(PedidoItemSchema).superRefine(itemsSinProductosDuplicados).optional(),
+  /** #353: marcar o quitar la recogida del botellón (solo oficina; el servidor revisa que no se haya recogido). */
+  recogerBotellon: z.boolean().optional(),
   // Offline-first: dedup si la request se encola y se reintenta
   offlineId: z.string().optional(),
 })

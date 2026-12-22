@@ -68,6 +68,7 @@ export class PedidoDTOMapper {
       fecha: pedido.fecha.toISOString(),
       fechaEntrega: pedido.fechaEntrega?.toISOString(),
       entregaNoAntesDe: pedido.entregaNoAntesDe ?? null,
+      recogerBotellon: pedido.recogerBotellon,
       obs: pedido.obs,
       direccionEntrega: pedido.direccionEntrega ?? null,
       barrioEntrega: pedido.barrioEntrega ?? null,

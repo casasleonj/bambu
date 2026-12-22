@@ -1,3 +1,4 @@
+import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -56,6 +57,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             cBotellonDomEnt: true,
             cBolsaAguaEnt: true,
             cBolsaHieloEnt: true,
+            // #353: solo los pedidos con recogida marcada muestran «Botellón por recoger».
+            recogerBotellon: true,
             // Precios congelados del pedido: el cierre los usa como precio real
             // por defecto (#436). Sin ellos llegaban en 0 y el total salía $0.
             precioPacaAgua: true,
@@ -282,6 +285,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           where: { id: { in: pedidoIds } },
           include: { items: true },
         })
+        // #353: el botellón en punto no sale en un embarque; se rechaza la selección completa.
+        exigirSinBotellonEnPunto(nuevosPedidos)
         const yaAsignados = new Set(pedidosActuales.map(p => p.id))
         const unidadesNuevas = calcularPacasEmbarque(nuevosPedidos.filter(p => !yaAsignados.has(p.id)).map(pedidoParaCargaPendiente))
 
@@ -449,6 +454,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ embarque: serialized })
   } catch (error) {
+    const enPunto = respuestaBotellonEnPunto(error)
+    if (enPunto) return enPunto
     // Mapear errores thrown desde dentro del lock a HTTP responses
     if (error instanceof Error) {
       const msg = error.message

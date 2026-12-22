@@ -30,12 +30,12 @@ async function embarque(estado: 'ABIERTO' | 'EN_RUTA' | 'CERRADO' = 'EN_RUTA') {
 }
 
 /** Pedido de botellón a domicilio (recogida + devolución del mismo envase), sin pagar. */
-async function pedidoBotellon(embarqueId: string | null, cant = 1, estadoEntrega: 'PENDIENTE' | 'EN_RUTA' | 'ENTREGADO' = 'EN_RUTA') {
+async function pedidoBotellon(embarqueId: string | null, cant = 1, estadoEntrega: 'PENDIENTE' | 'EN_RUTA' | 'ENTREGADO' = 'EN_RUTA', recogerBotellon = true) {
   const total = 7_500 * cant
   const entregado = estadoEntrega === 'ENTREGADO'
   return testPrisma.pedido.create({ data: {
     clienteId, canal: 'DOMICILIO', origen: 'PEDIDO', total, totalPagado: 0, saldo: total,
-    estadoEntrega, estado: estadoEntrega, estadoPago: 'PENDIENTE', embarqueId,
+    estadoEntrega, estado: estadoEntrega, estadoPago: 'PENDIENTE', embarqueId, recogerBotellon,
     cBotellonDomPed: cant, cBotellonDomEnt: entregado ? cant : 0, precioBotellonDom: 7_500,
     items: { create: [{ producto: 'BOTELLON', cantPedido: cant, cantEntrega: entregado ? cant : 0, precio: 7_500, subtotal: total }] },
   } })
@@ -91,6 +91,15 @@ describe('#353 — botellón del cliente: recogida por pedido, sin entrega suelt
     expect(r2.status).toBe(409)
     expect((r2.body.error as { code?: string }).code).toBe('RECOGIDA_YA_REGISTRADA')
     expect(await botellonesDe(e.id)).toHaveLength(1)
+  })
+
+  it('solo se recoge el botellón de un pedido con recogida; el que ya está en la planta solo se entrega', async () => {
+    const e = await embarque()
+    const sinRecogida = await pedidoBotellon(e.id, 1, 'EN_RUTA', false)
+    const r = await post(e.id, { accion: 'RECOGIDA', cantidad: 1, pedidoId: sinRecogida.id, offlineId: unico() })
+    expect(r.status).toBe(409)
+    expect((r.body.error as { code?: string }).code).toBe('PEDIDO_SIN_RECOGIDA')
+    expect(await botellonesDe(e.id)).toHaveLength(0)
   })
 
   it('reintento con el mismo offlineId no duplica', async () => {

@@ -1,3 +1,5 @@
+import { validarRecogidaBotellon } from '../../domain/services/recogida-botellon'
+import { PRODUCTO_CON_RECOGIDA } from '../../domain/services/pricing-algorithm.service'
 import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * PreviewPedidoUseCase — prepara una creación de Pedido SIN persistir ni
@@ -175,10 +177,17 @@ export class PreviewPedidoUseCase {
     // ── Pricing (mismo port que CrearPedidoUseCase) ──
     const activeCodes = [...new Set(input.items.map(i => i.producto))] as ProductCode[]
     const pricingData = await this.deps.pricingPort.loadPricingContext(esClienteNuevo ? CANONICAL_CONSUMIDOR_FINAL_ID : clienteId, input.negocioId ?? null, activeCodes)
+    validarRecogidaBotellon({
+      recogerBotellon: input.recogerBotellon,
+      canal,
+      items: input.items,
+      precioRecogida: pricingData.productosByCode[PRODUCTO_CON_RECOGIDA]?.precioRecogidaDomicilio,
+    })
     const resueltos = await this.deps.pricingPort.resolverPrecios(
       input.items.map(i => ({ codigo: i.producto as ProductCode, cantidad: i.cantidad, precioManual: i.precioManual })),
       canal,
       pricingData,
+      { recogerBotellon: input.recogerBotellon === true },
     )
 
     const items: PreviewCalculationItem[] = resueltos.map(r => ({

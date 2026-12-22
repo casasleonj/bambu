@@ -72,6 +72,8 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
             cBotellonDomEnt: true,
             cBolsaAguaEnt: true,
             cBolsaHieloEnt: true,
+            // #353: solo los pedidos con recogida marcada muestran «Botellón por recoger».
+            recogerBotellon: true,
             items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
             negocioId: true,
             direccionEntrega: true,

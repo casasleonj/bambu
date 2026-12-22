@@ -55,6 +55,8 @@ import { usePedidoPropuesta } from './use-pedido-propuesta'
 import type { Propuesta } from './build-propuestas'
 import type { ValueOrigin } from './types'
 import type { DraftClienteNuevo, DraftPedido, ProductoCodigo, WorkspaceErrorKind } from './types'
+import { recogerBotellonEfectivo } from './preview-request'
+import { RecogerBotellonCasilla } from './workspace-recoger-botellon'
 import type { PreviewPedidoResult } from '@/modules/pedidos/application/dto'
 import type { PedidoUnifiedData } from '@/components/pedido-form-unified'
 import type { Cliente } from '@/components/pedido-form-unified/types'
@@ -127,6 +129,8 @@ export interface WorkspacePedidoInicial {
   origen: 'PEDIDO' | 'VENTA_RAPIDA'
   items: Array<{ producto: ProductoCodigo; cantidad: number; precioManual?: number; cantidadRegalo?: number }>
   obs?: string | null
+  /** #353: el pedido ya tiene marcada la recogida del botellón. */
+  recogerBotellon?: boolean
 }
 
 export interface PedidosWorkspaceProps {
@@ -212,6 +216,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           barrioEntrega: (pedidoInicial.negocioId ? pedidoInicial.negocioBarrio : pedidoInicial.clienteBarrio) ?? '',
           entregaLat: pedidoInicial.entregaLat ?? null,
           entregaLng: pedidoInicial.entregaLng ?? null,
+          recogerBotellon: pedidoInicial.recogerBotellon === true,
         }
       : intent === 'venta-rapida'
         // venta rápida = entrega inmediata: el preview proyecta lo mismo que el
@@ -323,6 +328,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     () => estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs),
     [state.draft.items, state.draft.canal, tabla, configs],
   )
+  // #353: recogida efectiva (domicilio + botellón + marca de la oficina).
+  const recogerEfectivo = recogerBotellonEfectivo(state.draft)
   // #925: el precio se calcula en memoria usando EXACTAMENTE el algoritmo
   // compartido con el backend. La revisión del servidor sigue habilitando
   // (o bloqueando) el registro del pedido, sin esperar para mostrar el total.
@@ -339,13 +346,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         clienteOverrides: pricingSnapshot.data.pricing.clienteOverrides,
         tiersByCode: pricingSnapshot.data.pricing.tiersByCode,
         productosByCode: pricingSnapshot.data.pricing.productosByCode,
+        recogerBotellon: recogerEfectivo,
       })
     } catch {
       // Cantidad insegura o precio inválido: no romper el render ni fabricar
       // un importe. El preview remoto y el commit siguen siendo obligatorios.
       return null
     }
-  }, [pricingSnapshot.data, state.draft.items, state.draft.canal])
+  }, [pricingSnapshot.data, state.draft.items, state.draft.canal, recogerEfectivo])
   const totalLocal = useMemo(() =>
     preciosLocales === null ? null :
       preciosLocales.reduce((sum, i) => sum + Math.round(i.subtotal * 100), 0) / 100,
@@ -377,6 +385,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         state.draft.negocioId,
         state.draft.canal,
         state.draft.items,
+        recogerEfectivo,
       ])
     : null
   useEffect(() => {
@@ -425,6 +434,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
             codigo, draftItem?.cantidad ?? 0, state.draft.canal, null, undefined,
             pricingSnapshot.data.pricing.tiersByCode[codigo] ?? [],
             pricingSnapshot.data.pricing.productosByCode[codigo],
+            recogerEfectivo,
           ).precio
         } catch {
           return 0 // la validación remota informará el error sin tumbar la vista
@@ -443,7 +453,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         precioBajoConfirmado: Boolean(state.precioBajoConfirmado[codigo]),
       }
     })
-  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, pricingSnapshot.data, configs, tabla, precioBaseFor])
+  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, pricingSnapshot.data, configs, tabla, precioBaseFor, recogerEfectivo])
 
   const setCantidad = useCallback((prodId: string, cantidad: number) => {
     const codigo = PRODUCTO_INFO[prodId].codigo as ProductoCodigo
@@ -788,6 +798,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       entregado: state.draft.entregado,
       ...(programacion.fechaEntrega ? { fechaEntrega: programacion.fechaEntrega, entregaNoAntesDe: programacion.entregaNoAntesDe } : {}),
       excepcionId: state.draft.excepcionId,
+      // #353: al editar viaja siempre (para poder quitar la marca); al crear, solo si aplica.
+      ...(modoEdicion || recogerEfectivo ? { recogerBotellon: recogerEfectivo } : {}),
       ...(ventaRepetida && otraVentaConfirmada ? { ventaRepetidaConfirmada: true } : {}),
       ...(guardarUbic ? { guardarUbicacion: ubicEleccion.reemplazar === true ? { reemplazar: true } : {} } : {}),
       ...(ventaEnRuta ? { vendidoPorId, promesaPagoFecha: pideFechaRuta ? promesaPagoFecha : undefined } : {}),
@@ -1047,6 +1059,17 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           }
           onConfirmarPrecioBajo={(codigo) => dispatch({ type: 'CONFIRMAR_PRECIO_BAJO', producto: codigo as ProductoCodigo })}
         />
+        {state.draft.canal === 'DOMICILIO' && cantOf('BOTELLON') > 0 && (
+          <RecogerBotellonCasilla
+            marcada={state.draft.recogerBotellon === true}
+            precioLinea={preciosLocales?.find((i) => i.producto === 'BOTELLON')?.precio
+              ?? calc?.items.find((i) => i.producto === 'BOTELLON')?.precioUnitario ?? null}
+            precioConfigurado={pricingSnapshot.data
+              ? (pricingSnapshot.data.pricing.productosByCode.BOTELLON?.precioRecogidaDomicilio ?? null)
+              : undefined}
+            onChange={(recoger) => dispatch({ type: 'SET_RECOGER_BOTELLON', recoger })}
+          />
+        )}
       </section>
 
       {/* ── Zona: Cálculo (del backend) ── */}

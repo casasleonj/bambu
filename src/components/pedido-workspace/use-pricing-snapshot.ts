@@ -30,6 +30,8 @@ const PrecioConfigSchema = z.object({
   aplicaDomicilio: z.boolean(),
   sobreCostoDomicilio: z.number().finite().min(0),
   precioBase: z.number().finite().min(0),
+  // #353: precio final «Domicilio con recogida» del botellón (null = no configurado).
+  precioRecogidaDomicilio: z.number().finite().min(0).nullable().optional(),
 })
 const PricingSnapshotSchema = z.object({
   success: z.literal(true),

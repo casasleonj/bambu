@@ -16,6 +16,48 @@ export interface ProductoConfig {
   aplicaDomicilio: boolean
   sobreCostoDomicilio: number
   precioBase: number
+  /** #353: precio final «Domicilio con recogida» (botellón). null/0 = el producto no ofrece recogida. */
+  precioRecogidaDomicilio?: number | null
+}
+
+/** #353: único producto que se recoge donde el cliente y vuelve lleno con el mismo pedido. */
+export const PRODUCTO_CON_RECOGIDA = 'BOTELLON'
+
+/**
+ * #353: precio «Domicilio con recogida». Aplica solo a domicilio, al botellón, con la recogida pedida por la
+ * oficina y si el producto la tiene configurada. No pisa un precio escrito a mano ni el especial del cliente.
+ */
+function precioConRecogida(
+  codigo: string,
+  canal: Canal,
+  recogerBotellon: boolean | undefined,
+  origen: ItemPedidoResuelto['origen'],
+  config: ProductoConfig | undefined,
+): number | null {
+  if (!recogerBotellon || canal !== 'DOMICILIO' || codigo !== PRODUCTO_CON_RECOGIDA) return null
+  if (origen === 'manual' || origen === 'cliente') return null
+  const p = config?.precioRecogidaDomicilio
+  return typeof p === 'number' && p > 0 ? p : null
+}
+
+/**
+ * #353 (para #1315): el precio unitario más alto al que se vende un producto, en cualquier canal o modalidad:
+ * el rango más caro, el precio base (con su recargo de domicilio si aplica) y, en el botellón, el precio con
+ * recogida. 0 si no hay datos.
+ */
+export function precioUnitarioMasAlto(tiers: ReadonlyArray<PrecioTier>, config: ProductoConfig | undefined): number {
+  const candidatos: number[] = tiers.map((t) => t.precio)
+  if (config) {
+    // El precio base solo se cobra en el canal que no tiene un rango que lo cubra (ver resolverPreciosPedido).
+    if (config.precioBase > 0) {
+      if (!elegirTramo([...tiers], 1, 'PUNTO')) candidatos.push(config.precioBase)
+      if (!elegirTramo([...tiers], 1, 'DOMICILIO')) {
+        candidatos.push(config.aplicaDomicilio ? sumarPreciosUnitarios(config.precioBase, config.sobreCostoDomicilio) : config.precioBase)
+      }
+    }
+    if (typeof config.precioRecogidaDomicilio === 'number' && config.precioRecogidaDomicilio > 0) candidatos.push(config.precioRecogidaDomicilio)
+  }
+  return candidatos.reduce((max, p) => (p > max ? p : max), 0)
 }
 
 export interface PricingContext {
@@ -24,6 +66,8 @@ export interface PricingContext {
   clienteOverrides: Record<string, number> | null
   tiersByCode: Record<string, PrecioTier[]>
   productosByCode: Record<string, ProductoConfig>
+  /** #353: la oficina pidió recoger el botellón donde el cliente (solo domicilio). */
+  recogerBotellon?: boolean
 }
 
 /**
@@ -77,7 +121,7 @@ export function elegirTramo(tiers: PrecioTier[], cantidad: number, canal: Canal)
  * Resolve prices for all products in a pedido using pre-loaded data.
  */
 export function resolverPreciosPedido(ctx: PricingContext): ItemPedidoResuelto[] {
-  const { items, canal, clienteOverrides, tiersByCode, productosByCode } = ctx
+  const { items, canal, clienteOverrides, tiersByCode, productosByCode, recogerBotellon } = ctx
 
   const results: ItemPedidoResuelto[] = []
 
@@ -131,6 +175,13 @@ export function resolverPreciosPedido(ctx: PricingContext): ItemPedidoResuelto[]
       }
     }
 
+    // 6. #353: domicilio con recogida del botellón (precio final, reemplaza al de domicilio).
+    const conRecogida = precioConRecogida(item.codigo, canal, recogerBotellon, origen, productosByCode[item.codigo])
+    if (conRecogida !== null) {
+      precio = conRecogida
+      origen = 'recogida'
+    }
+
     results.push({
       producto: item.codigo,
       precio,
@@ -154,6 +205,7 @@ export function resolverPrecioUnitario(
   precioManual: number | null | undefined,
   tiers: PrecioTier[],
   productoConfig: ProductoConfig | undefined,
+  recogerBotellon = false,
 ): { precio: number; origen: ItemPedidoResuelto['origen'] } {
   if (precioManual && precioManual > 0) {
     return { precio: precioManual, origen: 'manual' }
@@ -188,6 +240,9 @@ export function resolverPrecioUnitario(
   if (canal === 'DOMICILIO' && precio > 0 && origen === 'base' && productoConfig?.aplicaDomicilio) {
     precio = sumarPreciosUnitarios(precio, productoConfig.sobreCostoDomicilio)
   }
+
+  const conRecogida = precioConRecogida(codigo, canal, recogerBotellon, origen, productoConfig)
+  if (conRecogida !== null) return { precio: conRecogida, origen: 'recogida' }
 
   return { precio, origen }
 }

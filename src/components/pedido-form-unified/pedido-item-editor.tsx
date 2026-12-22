@@ -126,6 +126,9 @@ export function PedidoItemEditor({
                   {precioOrigen === 'cliente' && (
                     <span className="text-[9px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">Especial</span>
                   )}
+                  {precioOrigen === 'recogida' && (
+                    <span className="text-[9px] font-medium text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded" data-testid={`${testIdPrefix}-origen-recogida-${info.codigo}`}>Con recogida</span>
+                  )}
                 </div>
               </div>
               <div className="flex items-center justify-between">
@@ -142,7 +145,7 @@ export function PedidoItemEditor({
               </div>
               {cant > 0 && !puedeModificarPrecios && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
-                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : etiquetaPrecioTabla(canal, cant, tiers)}
+                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : precioOrigen === 'recogida' ? 'Precio «Domicilio con recogida»' : etiquetaPrecioTabla(canal, cant, tiers)}
                 </div>
               )}
               {cant > 0 && puedeModificarPrecios && (

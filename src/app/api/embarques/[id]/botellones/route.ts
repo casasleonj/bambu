@@ -150,7 +150,7 @@ export async function POST(
         tx.pedido.findUnique({
           where: { id: pedidoId },
           select: {
-            id: true, embarqueId: true, clienteId: true, estadoEntrega: true,
+            id: true, embarqueId: true, clienteId: true, estadoEntrega: true, recogerBotellon: true,
             cBotellonFabPed: true, cBotellonDomPed: true,
             items: { select: { producto: true, cantPedido: true, cantRegaloPedido: true } },
           },
@@ -166,6 +166,9 @@ export async function POST(
       const delPedido = botellonesDelPedido(pedido)
       if (delPedido <= 0 || ESTADOS_PEDIDO_CERRADOS.includes(pedido.estadoEntrega)) {
         throw new RecogidaRechazada(409, 'PEDIDO_SIN_BOTELLON_PENDIENTE', 'Ese cliente no tiene un pedido de botellón pendiente. Pide a la oficina que lo cree.')
+      }
+      if (!pedido.recogerBotellon) {
+        throw new RecogidaRechazada(409, 'PEDIDO_SIN_RECOGIDA', 'Este pedido no tiene recogida: el botellón ya está en la planta y solo se entrega.')
       }
       if (cantidad > delPedido) {
         throw new RecogidaRechazada(400, 'CANTIDAD_MAYOR_AL_PEDIDO', `El pedido es de ${delPedido} botellón(es); no se pueden recoger más.`)

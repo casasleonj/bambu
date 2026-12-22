@@ -1,3 +1,4 @@
+import { respuestaRecogidaBotellon } from '@/lib/recogida-botellon-http'
 import { formatZodError } from '@/lib/utils'
 import { AnulacionProtegidaError } from '@/lib/anulacion-comision'
 import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
@@ -389,6 +390,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       barrioEntrega: parsed.data.barrioEntrega,
       entregaLat: parsed.data.entregaLat,
       entregaLng: parsed.data.entregaLng,
+      recogerBotellon: parsed.data.recogerBotellon,
       usuarioId: getUserFromSession(authResult).id,
       usuarioRol: getUserFromSession(authResult).role,
       puedeAutorizarPrecioBajoMinimo,
@@ -424,6 +426,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (error instanceof Error && error.name === 'UbicacionEntregaInvalidaError') {
       return apiError('La ubicación del domicilio debe traer latitud y longitud válidas.', 422, { code: 'UBICACION_ENTREGA_INVALIDA' })
     }
+    const recogida = respuestaRecogidaBotellon(error)
+    if (recogida) return recogida
     if (error instanceof Error && error.name === 'UbicacionSoloDomicilioError') {
       return apiError('La ubicación de destino solo aplica a pedidos a domicilio.', 422, { code: 'UBICACION_SOLO_DOMICILIO' })
     }

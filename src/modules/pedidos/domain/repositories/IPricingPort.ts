@@ -12,6 +12,8 @@ export interface ProductoPricingConfig {
   aplicaDomicilio: boolean
   sobreCostoDomicilio: number
   precioBase: number
+  /** #353: precio «Domicilio con recogida» del botellón; null = no ofrece recogida. */
+  precioRecogidaDomicilio?: number | null
 }
 
 export interface PricingData {
@@ -40,5 +42,7 @@ export interface IPricingPort {
     items: Array<{ codigo: ProductCode; cantidad: number; precioManual?: number }>,
     canal: Canal,
     pricingData: PricingData,
+    /** #353: la oficina pidió recoger el botellón donde el cliente. */
+    opciones?: { recogerBotellon?: boolean },
   ): Promise<ItemPedidoResuelto[]>
 }

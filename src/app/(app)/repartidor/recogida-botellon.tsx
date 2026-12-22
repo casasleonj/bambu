@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
+import { MoneyDisplay } from '@/components/money-display'
 
 const ESTADOS_CERRADOS = ['ENTREGADO', 'CANCELADO', 'ANULADO']
 
@@ -14,7 +15,16 @@ export interface RecogidaBotellonProps {
   embarqueId: string
   /** Solo en ruta se recoge: el botellón se recoge en casa del cliente. */
   enRuta: boolean
-  pedido: { id: string; numero: number; cliente: string; botellones: number; estadoEntrega: string }
+  pedido: {
+    id: string; numero: number; cliente: string; botellones: number; estadoEntrega: string
+    /** #353: la oficina marcó la recogida al crear o editar el pedido. Sin marca, el botellón ya está en la planta. */
+    recogerBotellon: boolean
+    /** Precio unitario del botellón que fijó la oficina (solo lectura). */
+    precioBotellon: number | null
+  }
+  userRole?: string
+  /** La configuración oculta los precios al repartidor. */
+  preciosOcultos?: boolean
   /** Recogida ya registrada del botellón de este pedido, en este embarque o en uno anterior. */
   recogida: { recogidoAt: string; enEsteEmbarque: boolean } | null
   /** Recogida guardada sin señal que el servidor aún no confirmó. */
@@ -26,12 +36,14 @@ export interface RecogidaBotellonProps {
  * #353: el botellón es del cliente. El repartidor recoge el vacío sobre el pedido de botellón del cliente; ese mismo
  * pedido se entrega lleno después, en este u otro embarque. No crea pedidos nuevos.
  */
-export function RecogidaBotellon({ embarqueId, enRuta, pedido, recogida, pendienteEnvio, onRegistrada }: RecogidaBotellonProps) {
+export function RecogidaBotellon({ embarqueId, enRuta, pedido, recogida, pendienteEnvio, onRegistrada, userRole, preciosOcultos = false }: RecogidaBotellonProps) {
   const [confirmando, setConfirmando] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   if (pedido.botellones <= 0 || ESTADOS_CERRADOS.includes(pedido.estadoEntrega)) return null
+  // #353: sin la marca de la oficina no hay nada que recoger (el botellón ya está en la planta).
+  if (!pedido.recogerBotellon && !recogida && !pendienteEnvio) return null
 
   if (pendienteEnvio) {
     return (
@@ -88,6 +100,12 @@ export function RecogidaBotellon({ embarqueId, enRuta, pedido, recogida, pendien
   return (
     <div className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2">
       <p className="text-xs font-semibold text-amber-800">Botellón por recoger</p>
+      <p className="text-[11px] text-amber-800 mt-0.5" data-testid={`recogida-precio-${pedido.id}`}>
+        {!preciosOcultos && pedido.precioBotellon !== null && (
+          <>Precio fijado por la oficina: <MoneyDisplay value={pedido.precioBotellon} userRole={userRole} />. </>
+        )}
+        Registrar la recogida no cambia el precio.
+      </p>
       {enRuta && !confirmando && (
         <button
           type="button"

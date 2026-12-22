@@ -61,13 +61,14 @@ async function setup(
   return { trabajadorId, embarqueId }
 }
 
-/** #353: pedido de botellón de un cliente nuevo, enviado al embarque (la recogida va sobre él). */
+/** #353: pedido de botellón con recogida marcada por la oficina, enviado al embarque (la recogida va sobre él). */
 async function pedidoBotellonEnEmbarque(page: Page, embarqueId: string, cantidad: number) {
   const cliente = await createCliente(page)
   const res = await apiPost(page, '/api/pedidos', {
     clienteId: cliente.cliente.id,
     canal: 'DOMICILIO',
     ventaRapida: false,
+    recogerBotellon: true,
     items: [{ producto: 'BOTELLON', cantidad }],
   })
   expect(res.ok()).toBe(true)

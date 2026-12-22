@@ -58,7 +58,7 @@ export function BotellonesPanel({ embarqueId, movimientos, pedidos, onCreated, c
   const totalRecogidos = recogidas.reduce((s, m) => s + m.cantidad, 0)
   const totalDevueltos = devueltos.reduce((s, p) => s + p.botellonesEntregados, 0)
 
-  const porRecoger = pedidos.filter((p) => p.botellones > 0 && !ESTADOS_CERRADOS.includes(p.estadoEntrega) && !recogidosPorPedido.has(p.id) && !recogidosAntes.has(p.id))
+  const porRecoger = pedidos.filter((p) => p.recogerBotellon && p.botellones > 0 && !ESTADOS_CERRADOS.includes(p.estadoEntrega) && !recogidosPorPedido.has(p.id) && !recogidosAntes.has(p.id))
   const elegido = pedidoPorId.get(pedidoId)
   const cantidadNum = Number(cantidad)
   const cantidadValida = Number.isInteger(cantidadNum) && cantidadNum > 0 && (!elegido || cantidadNum <= elegido.botellones)
@@ -145,7 +145,7 @@ export function BotellonesPanel({ embarqueId, movimientos, pedidos, onCreated, c
         </button>
       ) : porRecoger.length === 0 ? (
         <div className="space-y-2">
-          <p className="text-sm text-gray-700" data-testid="botellon-sin-pedidos">No hay pedidos de botellón por recoger en este embarque. Pide a la oficina que cree o asigne el pedido del cliente.</p>
+          <p className="text-sm text-gray-700" data-testid="botellon-sin-pedidos">No hay pedidos de botellón por recoger en este embarque. Pide a la oficina que marque «Recoger el botellón donde el cliente» en el pedido.</p>
           <button onClick={cerrar} className="min-h-[44px] px-3 border rounded-lg text-sm hover:bg-gray-50">Cerrar</button>
         </div>
       ) : (

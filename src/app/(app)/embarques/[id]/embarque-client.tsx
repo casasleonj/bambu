@@ -812,6 +812,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                 estadoEntrega: p.estadoEntrega,
                 botellones: (p.cBotellonFabPed || 0) + (p.cBotellonDomPed || 0),
                 botellonesEntregados: (p.cBotellonFabEnt || 0) + (p.cBotellonDomEnt || 0),
+                recogerBotellon: p.recogerBotellon === true,
               }))}
             />
           ) : activeTab === 'pedidos' ? (

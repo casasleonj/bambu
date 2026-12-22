@@ -95,6 +95,8 @@ interface RepartidorClientProps {
       estadoEntrega: string
       estadoPago: string
       promesaPagoFecha?: string | null
+      /** #353: la oficina marcó la recogida del botellón donde el cliente. */
+      recogerBotellon?: boolean
       origen: string
       total: number
       saldo: number
@@ -766,7 +768,11 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
                       cliente: pedido.nombreNegocioCli || [pedido.nombreCli, pedido.apellidoCli].filter(Boolean).join(' ') || 'el cliente',
                       botellones: botellonesDelPedido(pedido),
                       estadoEntrega: pedido.estadoEntrega,
+                      recogerBotellon: pedido.recogerBotellon === true,
+                      precioBotellon: (() => { const l = pedido.items.find((i) => i.producto === 'BOTELLON'); return l ? Number(l.precio) : null })(),
                     }}
+                    userRole={userRole}
+                    preciosOcultos={preciosOcultos}
                     recogida={recogidas.get(pedido.id) ?? null}
                     pendienteEnvio={recogidasOffline.has(pedido.id)}
                     onRegistrada={({ pedidoId, offline }) => {

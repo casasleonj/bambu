@@ -1174,6 +1174,10 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           barrioEntrega: data.direccionEntrega !== undefined && data.direccionEntrega === (pedidoEditando?.zonaCli ?? '') && (data.barrioEntrega ?? '') === (pedidoEditando?.barrioCli ?? '') ? undefined : data.barrioEntrega,
           // Ubicación propia: solo si cambió (undefined = no tocar; null = quitar).
           ...(ubicacionCambio(data, pedidoEditando) ? { entregaLat: data.entregaLat ?? null, entregaLng: data.entregaLng ?? null } : {}),
+          // #353: la marca de recogida solo viaja si la oficina la cambió.
+          recogerBotellon: data.recogerBotellon !== undefined && data.recogerBotellon !== (pedidoEditando?.recogerBotellon === true)
+            ? data.recogerBotellon
+            : undefined,
         }
         if (Object.values(cuerpo).every((v) => v === undefined)) {
           // Nada que pedir: no se llama al servidor ni se aparenta haber guardado.
@@ -2799,6 +2803,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
                     obs: pedidoEditando.obs,
                     entregaLat: pedidoEditando.entregaLat ?? null,
                     entregaLng: pedidoEditando.entregaLng ?? null,
+                    recogerBotellon: pedidoEditando.recogerBotellon === true,
                   }}
                 />
               ) : (

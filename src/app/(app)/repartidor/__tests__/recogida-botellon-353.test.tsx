@@ -9,7 +9,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), info: (...a: unknown[]) =>
 
 import { RecogidaBotellon, type RecogidaBotellonProps } from '../recogida-botellon'
 
-const PEDIDO = { id: 'p1', numero: 41, cliente: 'Doña Marta', botellones: 2, estadoEntrega: 'EN_RUTA' }
+const PEDIDO = { id: 'p1', numero: 41, cliente: 'Doña Marta', botellones: 2, estadoEntrega: 'EN_RUTA', recogerBotellon: true, precioBotellon: 10_000 }
 
 function pintar(over: Partial<RecogidaBotellonProps> = {}) {
   const onRegistrada = vi.fn()
@@ -108,6 +108,27 @@ describe('RecogidaBotellon (#353)', () => {
     pintar({ pendienteEnvio: true })
     expect(screen.getByTestId('botellon-recogida-pendiente-p1')).toBeTruthy()
     expect(screen.queryByTestId('btn-recoger-p1')).toBeNull()
+  })
+
+  it('sin la marca de recogida de la oficina no hay botellón por recoger (ya está en la planta)', () => {
+    const { container } = pintar({ pedido: { ...PEDIDO, recogerBotellon: false } })
+    expect(container.textContent).toBe('')
+  })
+
+  it('muestra el precio que fijó la oficina, sin opción de cambiarlo', () => {
+    pintar({ userRole: 'ADMIN' })
+    const precio = screen.getByTestId('recogida-precio-p1').textContent ?? ''
+    expect(precio).toContain('Precio fijado por la oficina')
+    expect(precio).toMatch(/10\.000/)
+    expect(precio).toContain('Registrar la recogida no cambia el precio.')
+    expect(screen.queryByRole('spinbutton')).toBeNull()
+  })
+
+  it('con precios ocultos al repartidor no muestra el valor', () => {
+    pintar({ preciosOcultos: true })
+    const precio = screen.getByTestId('recogida-precio-p1').textContent ?? ''
+    expect(precio).not.toMatch(/10\.000/)
+    expect(precio).toContain('Registrar la recogida no cambia el precio.')
   })
 
   it('antes de salir a ruta no deja registrar la recogida', () => {

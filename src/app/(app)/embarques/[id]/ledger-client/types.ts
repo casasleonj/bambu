@@ -64,4 +64,6 @@ export interface PedidoBotellonOption {
   estadoEntrega: string
   botellones: number
   botellonesEntregados: number
+  /** #353: solo con la marca de la oficina hay botellón por recoger. */
+  recogerBotellon: boolean
 }
