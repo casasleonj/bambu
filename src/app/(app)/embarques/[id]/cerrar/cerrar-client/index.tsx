@@ -3,7 +3,7 @@
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 import { ComisionRepartidorDetalle } from '@/components/comision-repartidor-detalle'
 import type { ComisionRepartidor } from '@/lib/comision-repartidor-calculo'
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { fetchResilient } from '@/lib/fetch-resilient'
@@ -13,13 +13,13 @@ import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
 import { getCapacidadInfo, calcularPesoDesdeCarga, type CargaSnapshot, emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import type { Cliente, PagoItem, Embarque, EmbarqueAbierto, CuadrePedido, VentaLibre, ProductoRetorno, GastoItem } from './types'
-import { calcularMontoPagado, calcularTotalEntregado } from './types'
+import { calcularMontoPagado } from './types'
 import { PedidoCuadre } from './pedido-cuadre'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cambiosPorProducto, clasificarErrorPreview, conciliar, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -73,18 +73,18 @@ export default function CerrarEmbarqueClient() {
   }, [v2, embarqueId, sustVersion])
   // #1224: lo que el repartidor ya recibió en la calle (hoja «Entregar») y lo que cada cliente debía de antes. Entra
   // en «Debe entregar» para que la pantalla y la caja del servidor den lo mismo.
-  const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta> } | null>(null)
+  const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta>; previas: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados: Partial<CuadrePedido['productosEntregados']> | null } | null>(null)
   const [rutaEstado, setRutaEstado] = useState<'cargando' | 'ok' | 'error'>('cargando')
   const [rutaVersion, setRutaVersion] = useState(0)
   useEffect(() => {
     let cancelled = false
     fetch(`/api/embarques/${embarqueId}/cerrar/recibido`, { credentials: 'include' })
       .then((res) => (res.ok
-        ? (res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta> }>)
+        ? (res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta>; previas?: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados?: Partial<CuadrePedido['productosEntregados']> }>)
         : Promise.reject(new Error(String(res.status)))))
       .then((data) => {
         if (cancelled) return
-        setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {} } : null)
+        setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {}, previas: data.previas ?? {}, soltados: data.soltados ?? null } : null)
         setRutaEstado('ok')
       })
       .catch(() => {
@@ -155,6 +155,50 @@ export default function CerrarEmbarqueClient() {
       cancelled = true
     }
   }, [v2, productosDomicilio])
+
+  // #447 (QA ronda 3, C3.2b): el precio real de cada venta libre (volumen y cliente) lo resuelve el servidor, igual
+  // que al guardar. Sin esto la venta al paso pedía pagar el precio base y no se podía cerrar.
+  const [preciosVL, setPreciosVL] = useState<Record<string, PreciosVentaLibre>>({})
+  const [fallidosVL, setFallidosVL] = useState<Record<string, true>>({})
+  const clavesVL = useMemo(() => [...new Set(ventasLibres
+    .map((v) => pedidoPrecioVentaLibre(v))
+    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .map((r) => JSON.stringify(r)))], [ventasLibres])
+  const pedidosVL = useRef(new Set<string>())
+  useEffect(() => {
+    if (!v2) return
+    const faltan = clavesVL.filter((k) => !pedidosVL.current.has(k))
+    if (faltan.length === 0) return
+    const t = setTimeout(() => {
+      for (const k of faltan) {
+        pedidosVL.current.add(k)
+        fetch('/api/precios/resolver', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: k })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { precios?: Record<string, { precio: number | string }> } | null) => {
+            if (!data?.precios) throw new Error('sin precios')
+            const resueltos = preciosDesdeResolver(data.precios)
+            setPreciosVL((prev) => ({ ...prev, [k]: resueltos }))
+          })
+          // Sin respuesta queda el estimado (el servidor fija el precio al guardar) y la fila lo dice.
+          .catch(() => { setFallidosVL((prev) => ({ ...prev, [k]: true })) })
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [v2, clavesVL])
+  // QA ronda 4: mientras llega el precio real no se muestra ni se cobra el estimado (antes «Cobrar el total» fijaba
+  // $13.000 en una venta al paso de $5.600).
+  const precioPendienteDe = useCallback((v: VentaLibre): boolean => {
+    if (!v2) return false
+    const req = pedidoPrecioVentaLibre(v)
+    if (!req) return false
+    const k = JSON.stringify(req)
+    return !(k in preciosVL) && !(k in fallidosVL)
+  }, [v2, preciosVL, fallidosVL])
+  const preciosDe = useCallback((v: VentaLibre): PreciosVentaLibre => {
+    const req = pedidoPrecioVentaLibre(v)
+    const resueltos = req ? preciosVL[JSON.stringify(req)] : undefined
+    return resueltos ? { ...precios, ...resueltos } : precios
+  }, [precios, preciosVL])
 
   useEffect(() => {
     async function fetchData() {
@@ -426,28 +470,34 @@ export default function CerrarEmbarqueClient() {
     const entregado: StockSnapshot = emptyStock()
     let totalFiado = 0
     let totalCobrado = 0
+    let totalVendido = 0
     let noEntregados = 0
     let parciales = 0
 
     for (const pedido of embarque.pedidos) {
       const cuadre = cuadres[pedido.id]
       if (!cuadre) continue
-      if (cuadre.entregado === 'NO_ENTREGADO') { noEntregados++; continue }
-      if (cuadre.entregado === 'PARCIAL') parciales++
-
-      const p = cuadre.productosEntregados
+      const noEntregado = cuadre.entregado === 'NO_ENTREGADO'
+      // #437: como el servidor, la conciliación cuenta lo que el pedido ya tenía entregado (también en la calle).
+      // #447: sin lo que el pedido traía de misiones anteriores (parcial reprogramado).
+      const previas = ruta?.previas[pedido.id] ?? null
+      const p = entregadoAcumulado(pedido, noEntregado ? { cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 } : cuadre.productosEntregados, previas)
       entregado.PACA_AGUA += p.cPacaAguaEnt
       entregado.PACA_HIELO += p.cPacaHieloEnt
       entregado.BOTELLON += p.cBotellonFabEnt + p.cBotellonDomEnt
       entregado.BOLSA_AGUA += p.cBolsaAguaEnt
       entregado.BOLSA_HIELO += p.cBolsaHieloEnt
+      if (noEntregado) { noEntregados++; continue }
+      if (cuadre.entregado === 'PARCIAL') parciales++
 
-      const totalReal = calcularTotalEntregado(cuadre)
-      const pagado = calcularMontoPagado(cuadre.pagos)
-      totalCobrado += pagado
-      const saldo = totalReal - pagado
-      if (saldo > 0) totalFiado += saldo
+      totalCobrado += calcularMontoPagado(cuadre.pagos)
+      const ingresos = ingresosPedidoCierre(pedido, cuadre, { deudas: ruta?.deudas[pedido.id] ?? null, previas })
+      totalVendido += ingresos.vendido
+      totalFiado += ingresos.fiado
     }
+
+    // QA ronda 4 (R4.2): pedidos que una entrega parcial en la calle soltó del embarque; sus unidades sí salieron.
+    sumarSoltados(entregado, ruta?.soltados)
 
     for (const v of ventasLibres) {
       if (!v.clienteId) continue
@@ -456,10 +506,10 @@ export default function CerrarEmbarqueClient() {
       entregado.BOTELLON += v.cBotellonFab + v.cBotellonDom
       entregado.BOLSA_AGUA += v.cBolsaAgua
       entregado.BOLSA_HIELO += v.cBolsaHielo
-      const totalV = ventasLibreTotal(v)
-      const pagadoV = v.pagos.reduce((s, p) => s + p.monto, 0)
-      totalCobrado += pagadoV
-      if (totalV > pagadoV) totalFiado += totalV - pagadoV
+      const ingresosV = ingresosVentaLibreCierre(v, preciosDe(v), ventasLibreTotal(v))
+      totalCobrado += v.pagos.reduce((s, p) => s + p.monto, 0)
+      totalVendido += ingresosV.vendido
+      totalFiado += ingresosV.fiado
     }
 
     const devueltas: StockSnapshot = emptyStock()
@@ -489,7 +539,7 @@ export default function CerrarEmbarqueClient() {
     // El efectivo esperado es solo lo cobrado en efectivo; fiado y pagos
     // electrónicos no son dinero físico que el repartidor debe entregar.
     const efectivoEsperado = totalEfectivoRecibido
-    const debeEntregar = efectivoEsperado - totalGastos + (embarque.baseDinero || 0)
+    const debeEntregar = debeEntregarEnEfectivo(efectivoEsperado, totalGastos, embarque.baseDinero)
     const faltanteSobrante = dineroEntregado - debeEntregar
     const faltanteEfectivo = faltanteSobrante < 0 ? Math.abs(faltanteSobrante) : 0
     const generaraDeuda = faltanteEfectivo >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim()
@@ -513,14 +563,14 @@ export default function CerrarEmbarqueClient() {
       entregado, devueltas, cambios, rotas,
       totalDevueltas, totalCambios, totalRotas,
       discrepancias, totalDiscrepancia,
-      totalCobrado, totalFiado, totalGastos,
+      totalCobrado, totalFiado, totalVendido, totalGastos,
       totalRecibido: totalRecibidoConRuta(totalCobrado, ruta?.recibido.porMetodo),
       totalEfectivoRecibido, efectivoEsperado, debeEntregar, faltanteSobrante, faltanteEfectivo, generaraDeuda,
       totalEntregadoUnidades,
       pagosPorMetodo,
       noEntregados, parciales,
     }
-  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta])
+  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta, preciosDe])
 
   // A.3.4: shape del payload compartido entre el envío real y el preview
   // dry-run — evita que ambos diverjan por copy-paste.
@@ -718,7 +768,9 @@ export default function CerrarEmbarqueClient() {
   const pasoValidez: PasoValidez[] = [
     v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
     v2
-      ? pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, precios)))
+      ? (ventasLibres.some(precioPendienteDe)
+        ? { valido: false, motivos: ['Calculando el precio de la venta libre…'] }
+        : pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, preciosDe(vl)))))
       : { valido: erroresFechaLegacy.length === 0, motivos: erroresFechaLegacy },
     pasoFisicoValido(calculos.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok'),
     { valido: true, motivos: [] },
@@ -871,7 +923,8 @@ export default function CerrarEmbarqueClient() {
                 venta={venta}
                 index={i}
                 clientes={clientes}
-                precios={precios}
+                precios={preciosDe(venta)}
+                precioPendiente={precioPendienteDe(venta)}
                 onUpdate={updateVentaLibre}
                 onAgregarPago={agregarPagoVentaLibre}
                 onEliminarPago={eliminarPagoVentaLibre}
@@ -1067,7 +1120,7 @@ export default function CerrarEmbarqueClient() {
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
                 <div className="p-3 bg-green-50 rounded-lg">
                   <p className="text-xs text-green-600">Total vendido</p>
-                  <p className="text-xl font-bold text-green-700">{formatCurrency(calculos.totalCobrado + calculos.totalFiado)}</p>
+                  <p className="text-xl font-bold text-green-700">{formatCurrency(calculos.totalVendido)}</p>
                 </div>
                 <div className="p-3 bg-blue-50 rounded-lg">
                   <p className="text-xs text-blue-600">Recibido</p>

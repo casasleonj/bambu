@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth-check'
 import EmbarquesClient from './embarques-client'
+import { canRevisarCasos } from '@/lib/permissions'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { getStockEstimadoHoy, getStockDisponible } from '@/lib/stock'
 import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
@@ -11,6 +12,7 @@ export default async function EmbarquesPage() {
 
   const session = authResult as { user?: { id?: string; role?: string } }
   const isAdmin = session.user?.role === 'ADMIN'
+  const puedeRevisarCasos = canRevisarCasos(session.user?.role)
 
   // FIX prod-performance: limitar listado inicial a 100 embarques recientes.
   // El detalle de un embarque específico carga sus pedidos completos en su
@@ -100,5 +102,5 @@ export default async function EmbarquesPage() {
     stockBajo,
   }))
 
-  return <EmbarquesClient initialData={initialData} isAdmin={isAdmin} />
+  return <EmbarquesClient initialData={initialData} isAdmin={isAdmin} puedeRevisarCasos={puedeRevisarCasos} />
 }

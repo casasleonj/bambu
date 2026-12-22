@@ -1023,6 +1023,8 @@ export const GpsTrackCreateSchema = z.object({
  */
 const MAX_MONTO_CIERRE = 99_999_999
 const MAX_CANTIDAD_CIERRE = 100_000
+/** #444: un medio que no existe en `MetodoPago` se rechaza con 400 (antes llegaba a Prisma y respondía 500). */
+const MetodoPagoCierreSchema = z.enum(['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'])
 
 export const CerrarEmbarqueSchema = z.object({
   pedidos: z.array(z.object({
@@ -1046,7 +1048,7 @@ export const CerrarEmbarqueSchema = z.object({
     }).nullish(),
     pagado: z.enum(['COMPLETO', 'PARCIAL', 'NO_PAGADO']),
     pagos: z.array(z.object({
-      metodo: z.string(),
+      metodo: MetodoPagoCierreSchema,
       monto: z.number().min(0).max(MAX_MONTO_CIERRE).nullish().default(0),
     })).max(10, 'Demasiados pagos en un pedido').default([]),
     nuevoEmbarqueId: z.string().nullish(),
@@ -1060,7 +1062,7 @@ export const CerrarEmbarqueSchema = z.object({
     cBolsaAgua: z.number().int().min(0).max(MAX_CANTIDAD_CIERRE).nullish().default(0),
     cBolsaHielo: z.number().int().min(0).max(MAX_CANTIDAD_CIERRE).nullish().default(0),
     pagos: z.array(z.object({
-      metodo: z.string(),
+      metodo: MetodoPagoCierreSchema,
       monto: z.number().min(0).max(MAX_MONTO_CIERRE).nullish().default(0),
     })).max(10, 'Demasiados pagos en una venta libre').default([]),
     obs: z.string().max(500).optional(),

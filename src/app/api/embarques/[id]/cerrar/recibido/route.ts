@@ -10,6 +10,7 @@ import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { leerDeudasRuta, repartoEnRutaActivo } from '@/lib/cobro-ruta-deudas'
 import { leerRecibidoMision } from '@/lib/cierre-recibido-ruta'
+import { leerEntregadoMisionesAnteriores, leerEntregadoPedidosSoltados } from '@/lib/entregado-misiones-anteriores'
 import { logger } from '@/lib/logger'
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -26,13 +27,18 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const pedidos = await prisma.pedido.findMany({
       where: { embarqueId: id },
       select: { id: true, clienteId: true, fecha: true, numero: true, entregaOfflineId: true,
-        estado: true, estadoEntrega: true },
+        estado: true, estadoEntrega: true,
+        cPacaAguaEnt: true, cPacaHieloEnt: true, cBotellonFabEnt: true, cBotellonDomEnt: true, cBolsaAguaEnt: true, cBolsaHieloEnt: true },
     })
     const recibido = await leerRecibidoMision(prisma, id, pedidos)
     // Deudas solo de pedidos que el cierre todavía puede cobrar (los anulados no van en el cierre).
     const cobrables = pedidos.filter((p) => !['ANULADO', 'CANCELADO'].includes(p.estadoEntrega) && !['ANULADO', 'CANCELADO'].includes(p.estado))
     const deudas = repartoEnRutaActivo() ? await leerDeudasRuta(cobrables) : {}
-    return apiSuccess({ recibido, deudas, reparto: repartoEnRutaActivo() })
+    // #447: lo que cada pedido ya traía de misiones anteriores; la pantalla no lo cuenta como de esta misión.
+    const previas = Object.fromEntries(await leerEntregadoMisionesAnteriores(prisma, id, pedidos))
+    // QA ronda 4 (R4.2): lo que se llevaron los pedidos que una entrega parcial en la calle soltó de este embarque.
+    const soltados = await leerEntregadoPedidosSoltados(prisma, id, pedidos.map((p) => p.id))
+    return apiSuccess({ recibido, deudas, reparto: repartoEnRutaActivo(), previas, soltados })
   } catch (error) {
     logger.error({ err: error, embarqueId: id }, 'Error leyendo lo recibido en ruta para el cierre')
     return apiError('No se pudo leer lo recibido en ruta')
