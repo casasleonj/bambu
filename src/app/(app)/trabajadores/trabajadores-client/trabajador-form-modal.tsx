@@ -5,6 +5,14 @@ import { rolOptions, rolLabels, tipoPagoOptions, tipoPagoLabels, frecuenciaLabel
 import { TelefonoInput } from '@/components/telefono-input'
 import { normalizarTelefono } from '@/lib/telefono'
 import { comisionaProduccion } from '@/lib/roles-produccion'
+import { cambiaTarifa, type ImpactoTarifaHoy, type MotivoSoloManana, type VigenciaTarifa } from '@/lib/tarifa-vigencia-tipos'
+import { ConfirmarVigenciaTarifa, MOTIVO_SOLO_MANANA } from './confirmar-vigencia-tarifa'
+
+/** Huella de lo que decide la vigencia (rol, tipo, moto y tarifas): si cambia, lo que dijo el servidor ya no aplica. */
+const huellaTarifa = (f: TrabajadorFormData) => JSON.stringify([f.rol, f.tipoPago, f.usaMoto, f.comPacaAgua, f.comPacaHielo, f.comBotellon, f.comRepartAgua, f.comRepartHielo, f.comRepartBotellon])
+
+/** «sábado 19 de diciembre» (hoy en Bogotá). */
+const hoyLegible = () => new Date().toLocaleDateString('es-CO', { timeZone: 'America/Bogota', weekday: 'long', day: 'numeric', month: 'long' })
 
 export function TrabajadorFormModal({
   open,
@@ -26,6 +34,10 @@ export function TrabajadorFormModal({
   const [submitting, setSubmitting] = useState(false)
   const [prevInitialData, setPrevInitialData] = useState(initialData)
   const [prevOpen, setPrevOpen] = useState(open)
+  // Cambio de tarifa que toca lo de hoy: la API pide confirmar desde cuándo rige (409 CONFIRMAR_VIGENCIA_TARIFA).
+  const [confirmacion, setConfirmacion] = useState<ImpactoTarifaHoy | null>(null)
+  // Si el servidor dijo que este cambio solo puede regir desde mañana y la persona canceló, el aviso lo dice (QA PR 1274).
+  const [soloManana, setSoloManana] = useState<{ huella: string; motivo: MotivoSoloManana } | null>(null)
 
   // Reinicia el form durante el render cuando cambia initialData/open, en
   // vez de en un efecto — ver https://react.dev/learn/you-might-not-need-an-effect
@@ -34,6 +46,8 @@ export function TrabajadorFormModal({
     setPrevOpen(open)
     setFormData(initialData)
     setFormError('')
+    setConfirmacion(null)
+    setSoloManana(null)
   }
 
   // #644: sin sueldo fijo no hay plan de pago.
@@ -42,27 +56,53 @@ export function TrabajadorFormModal({
       ? { ...f, frecuenciaPago: null, diasPago: [], pagoFueraDeCaja: false }
       : f
 
+  const cambiaTarifaHoy = isEdit && cambiaTarifa(initialData, formData)
+  const motivoSoloManana = soloManana && soloManana.huella === huellaTarifa(formData) ? soloManana.motivo : null
+
+  const enviarEdicion = async (vigenciaTarifa?: VigenciaTarifa) => {
+    if (!editingId) return
+    const res = await fetch(`/api/trabajadores/${editingId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...cuerpoPlan(formData),
+        telefono: formData.telefono ? normalizarTelefono(formData.telefono) : formData.telefono,
+        ...(vigenciaTarifa ? { vigenciaTarifa } : {}),
+      }),
+    })
+    if (res.ok) {
+      setConfirmacion(null)
+      onSaved()
+      onClose()
+      return
+    }
+    const data = await res.json().catch(() => ({}))
+    if (res.status === 409 && data.error?.code === 'CONFIRMAR_VIGENCIA_TARIFA' && data.error.vigenciaTarifa) {
+      setConfirmacion(data.error.vigenciaTarifa as ImpactoTarifaHoy)
+      return
+    }
+    setFormError(data.error?.formErrors?.[0] || data.error?.message || 'Error al actualizar trabajador')
+  }
+
+  const elegirVigencia = async (vigencia: VigenciaTarifa) => {
+    setFormError('')
+    setSubmitting(true)
+    try {
+      await enviarEdicion(vigencia)
+    } catch {
+      setFormError('Error de conexión al guardar')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setFormError('')
     setSubmitting(true)
     try {
       if (isEdit && editingId) {
-        const res = await fetch(`/api/trabajadores/${editingId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...cuerpoPlan(formData),
-            telefono: formData.telefono ? normalizarTelefono(formData.telefono) : formData.telefono,
-          }),
-        })
-        if (res.ok) {
-          onSaved()
-          onClose()
-        } else {
-          const data = await res.json().catch(() => ({}))
-          setFormError(data.error?.formErrors?.[0] || data.error?.message || 'Error al actualizar trabajador')
-        }
+        await enviarEdicion()
       } else {
         const res = await fetch('/api/trabajadores', {
           method: 'POST',
@@ -92,6 +132,20 @@ export function TrabajadorFormModal({
       <h2 className="text-xl font-bold mb-4">
         {isEdit ? 'Editar Trabajador' : 'Nuevo Trabajador'}
       </h2>
+      {confirmacion ? (
+        <ConfirmarVigenciaTarifa
+          impacto={confirmacion}
+          nombre={formData.nombre}
+          enviando={submitting}
+          error={formError}
+          onElegir={elegirVigencia}
+          onCancelar={() => {
+            if (!confirmacion.permiteHoy) setSoloManana({ huella: huellaTarifa(formData), motivo: confirmacion.motivoSoloManana ?? 'CAJA_CERRADA' })
+            setConfirmacion(null)
+            setFormError('')
+          }}
+        />
+      ) : (<>
       {formError && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-600 text-sm mb-4">
           {formError}
@@ -469,6 +523,16 @@ export function TrabajadorFormModal({
           </div>
         )}
 
+        {cambiaTarifaHoy && (motivoSoloManana ? (
+          <div data-testid="aviso-tarifa-hoy" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            Este cambio rige desde mañana. {MOTIVO_SOLO_MANANA[motivoSoloManana]}
+          </div>
+        ) : (
+          <div data-testid="aviso-tarifa-hoy" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+            La tarifa nueva rige desde hoy, {hoyLegible()}, salvo que la caja de hoy ya esté cerrada o ya se le haya pagado más de lo que daría la tarifa nueva, o que no alcance para lo de los ayudantes del turno.
+          </div>
+        ))}
+
         <div className="flex gap-3 pt-4">
           <button
             type="button"
@@ -486,6 +550,7 @@ export function TrabajadorFormModal({
           </button>
         </div>
       </form>
+      </>)}
     </Modal>
   )
 }

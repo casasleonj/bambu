@@ -86,3 +86,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #759: teléfono único compatible con duplicados históricos y evidencia de unificación.
 20261218_cliente_telefono_unico_759
+
+# Cambio de tarifa o rol que rige desde hoy (marca de transacción bambu.tarifa_vigencia).
+20261219_tarifa_rige_desde_hoy
