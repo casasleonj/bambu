@@ -3,6 +3,7 @@ import {
   calcularInventarioCalculado,
   consultaHipotetica,
   diferenciasPropiasPorTurno,
+  horaDelConteo,
   leerNumeroConsulta,
 } from '@/lib/inventario-calculado'
 
@@ -69,5 +70,16 @@ describe('consultaHipotetica', () => {
   })
   it('con debería haber negativo, escribir ese mismo negativo cuadraría', () => {
     expect(consultaHipotetica({ numero: -3, esperado: -3, producido: 400 })).toEqual({ producidoEstimado: 400, diferencia: 0, cuadraria: true })
+  })
+})
+
+describe('horaDelConteo', () => {
+  const inicio = new Date('2026-12-20T05:00:00.000Z') // 20-dic 00:00 Bogotá
+  it('hoy: la hora de ahora', () => {
+    const ahora = new Date('2026-12-20T15:00:00.000Z')
+    expect(horaDelConteo(ahora, inicio)).toBe(ahora)
+  })
+  it('día anterior registrado tarde: el último instante de ese día', () => {
+    expect(horaDelConteo(new Date('2026-12-22T15:00:00.000Z'), inicio).toISOString()).toBe('2026-12-21T04:59:59.999Z')
   })
 })

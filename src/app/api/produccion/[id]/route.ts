@@ -32,6 +32,7 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
+import { horaDelConteo } from '@/lib/inventario-calculado'
 import { resolverTarifaProduccion, resumenTarifa, TarifaNoInterpretableError, type ResumenTarifaProduccion } from '@/lib/produccion-tarifa'
 import { startOfDayInBogota, todayInBogota, dayInBogota } from '@/lib/date-helpers'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
@@ -200,10 +201,21 @@ export async function PUT(
         const prodHielo = Math.round((itemHielo.conteoA + itemHielo.conteoB) / 2)
         itemAgua.producido = prodAgua
         itemHielo.producido = prodHielo
-        itemAgua.ventas = ventas.aguaVendida
-        itemHielo.ventas = ventas.hieloVendido
-        itemAgua.stockFinEsperado = stockIniAgua + prodAgua - ventas.aguaVendida
-        itemHielo.stockFinEsperado = stockIniHielo + prodHielo - ventas.hieloVendido
+        // #1029 HU-03-B: la foto de ventas es la del momento del conteo final. Solo un conteo nuevo (otro número, o
+        // contar donde no había) la renueva junto con su hora; corregir producido o pérdidas ya no la mueve.
+        const ahoraConteo = horaDelConteo(new Date(), startOfDayInBogota(diaProduccion))
+        const recontado = (producto: string, nuevo: number | null) => {
+          const antes = existing.items.find((i) => i.producto === producto)
+          return !antes || (antes.stockFinFisico ?? null) !== nuevo
+        }
+        for (const [it, vendidoAhora] of [[itemAgua, ventas.aguaVendida], [itemHielo, ventas.hieloVendido]] as const) {
+          if (recontado(it.producto, it.stockFinFisico ?? null)) {
+            it.ventas = vendidoAhora
+            it.conteoFinalAt = it.stockFinFisico == null ? null : ahoraConteo
+          }
+        }
+        itemAgua.stockFinEsperado = stockIniAgua + prodAgua - itemAgua.ventas
+        itemHielo.stockFinEsperado = stockIniHielo + prodHielo - itemHielo.ventas
         const perdidasAgua = itemAgua.rotas + itemAgua.filtradas + itemAgua.consumoInterno
         const perdidasHielo = itemHielo.rotas + itemHielo.filtradas + itemHielo.consumoInterno
         itemAgua.diferencia = diferenciaFisica(itemAgua.stockFinEsperado, itemAgua.stockFinFisico, perdidasAgua)
@@ -215,7 +227,10 @@ export async function PUT(
         const llenados = parsed.data.botellonesLlenados ?? itemBot?.producido ?? 0
         // #740: el inicial de botellones también sale del vigente, no del snapshot.
         const stockIniBot = inicialVigente.stockIniBotellon
-        const esperadoBot = stockIniBot + llenados - ventas.botellonVendido
+        // #1029 HU-03-B: misma regla que agua y hielo: solo un conteo nuevo renueva la foto de ventas y su hora.
+        const recontadoBot = !itemBot || (parsed.data.stockFinBotellones !== undefined && parsed.data.stockFinBotellones !== itemBot.stockFinFisico)
+        const vendidoBot = recontadoBot ? ventas.botellonVendido : itemBot?.ventas ?? ventas.botellonVendido
+        const esperadoBot = stockIniBot + llenados - vendidoBot
         const finBot = parsed.data.stockFinBotellones ?? itemBot?.stockFinFisico ?? esperadoBot
         const diferenciaBot = esperadoBot - finBot
 
@@ -280,7 +295,8 @@ export async function PUT(
           itemBot.conteoA = llenados
           itemBot.conteoB = llenados
           itemBot.producido = llenados
-          itemBot.ventas = ventas.botellonVendido
+          itemBot.ventas = vendidoBot
+          if (recontadoBot) itemBot.conteoFinalAt = parsed.data.stockFinBotellones === undefined ? null : ahoraConteo
           itemBot.stockFinEsperado = esperadoBot
           itemBot.stockFinFisico = finBot
           itemBot.diferencia = diferenciaBot
@@ -307,6 +323,7 @@ export async function PUT(
             consumoInterno: it.consumoInterno,
             comSellador: new Prisma.Decimal(Number(it.comSellador)),
             ventas: it.ventas,
+            conteoFinalAt: it.conteoFinalAt,
           },
         }))
 

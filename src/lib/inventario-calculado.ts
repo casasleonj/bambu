@@ -54,3 +54,13 @@ export function consultaHipotetica(p: { numero: number; esperado: number; produc
   const diferencia = p.numero - p.esperado
   return { producidoEstimado: p.producido + diferencia, diferencia, cuadraria: diferencia === 0 }
 }
+
+/**
+ * Hora que se guarda como «momento del conteo final». Un conteo de hoy es «ahora». Un conteo registrado tarde para un
+ * día anterior (cierre atrasado, #645) no tiene hora real: se toma el último instante de ese día, así no se le resta
+ * nada que haya salido después y el cálculo queda igual al conteo, como antes de HU-03-B.
+ */
+export function horaDelConteo(ahora: Date, inicioDia: Date): Date {
+  const ultimoInstante = new Date(inicioDia.getTime() + 86_400_000 - 1)
+  return ahora.getTime() < ultimoInstante.getTime() ? ahora : ultimoInstante
+}

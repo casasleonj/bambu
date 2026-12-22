@@ -12,6 +12,7 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
+import { horaDelConteo } from '@/lib/inventario-calculado'
 import { resolverTarifaProduccion, resolverTarifasProduccionLote, resumenTarifa, TarifaNoInterpretableError } from '@/lib/produccion-tarifa'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
@@ -249,6 +250,8 @@ export async function POST(request: NextRequest) {
           const baseTx = await resolverStockInicial(tx, parsed.data.fecha ? fechaProduccion : undefined)
           const ventasTx = await getVentasDelDia(new Date(fechaProduccion.getTime() + 12 * 3_600_000), tx)
           const cuadre = cuadrar(previasTx, baseTx, ventasTx)
+          // #1029 HU-03-B: el conteo final y la foto de ventas son del mismo instante (el de esta transacción).
+          const conteoAt = horaDelConteo(new Date(), fechaProduccion)
           if (cuadre.hayDiferencia && obsTrim === '') throw new Error('OBS_REQUERIDA')
 
           const trabajador = await tx.trabajador.findUnique({
@@ -338,6 +341,7 @@ export async function POST(request: NextRequest) {
                     ventas: ventasTx.aguaVendida,
                     stockFinEsperado: cuadre.stockFinEsperadoAgua,
                     stockFinFisico: itemAgua.stockFinFisico,
+                    conteoFinalAt: itemAgua.stockFinFisico == null ? null : conteoAt,
                     diferencia: cuadre.diferenciaAgua,
                     filtradas: itemAgua.filtradas,
                     rotas: itemAgua.rotas,
@@ -353,6 +357,7 @@ export async function POST(request: NextRequest) {
                     ventas: ventasTx.hieloVendido,
                     stockFinEsperado: cuadre.stockFinEsperadoHielo,
                     stockFinFisico: itemHielo.stockFinFisico,
+                    conteoFinalAt: itemHielo.stockFinFisico == null ? null : conteoAt,
                     diferencia: cuadre.diferenciaHielo,
                     filtradas: itemHielo.filtradas,
                     rotas: itemHielo.rotas,
@@ -360,7 +365,8 @@ export async function POST(request: NextRequest) {
                     comSellador: comSell.comHielo,
                   },
                   // #645: botellones llenados (los vendidos del día quedan como referencia; sin ciclo de stock).
-                  { ...cuadre.itemBot, comSellador: comSell.comBotellon },
+                  { ...cuadre.itemBot, comSellador: comSell.comBotellon,
+                    conteoFinalAt: parsed.data.stockFinBotellones === undefined ? null : conteoAt },
                 ],
               },
             },
