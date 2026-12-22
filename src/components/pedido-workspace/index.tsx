@@ -625,6 +625,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     : null
   // #1088: sin conexión no se guarda una venta sin cliente que quedaría con saldo.
   const anonimaConSaldoOffline = sinConexion && !modoEdicion && ventaAnonimaConSaldo(state.draft, totalLocal ?? totalEstimado)
+  // #1245: el preview del servidor avisa si un producto cobrado no tiene precio configurado.
+  const avisoSinPrecio = state.preview?.warnings.find((w) => w.code === 'PRECIO_NO_RESUELTO')
   const commitEnabled = !precioDesactualizado && !anonimaConSaldoOffline && violacionesMinimo.length === 0 && canCommit(state, accionCommit)
     && (state.phase === 'PREVIEW_READY' || (sinConexion && state.phase === 'DRAFTING'))
     && !faltaCompradorParaDespues
@@ -633,6 +635,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     && !faltaElegirUbicacion
   const blockedReason = precioDesactualizado
     ? 'Los precios cambiaron. Espera la actualización antes de registrar el pedido.'
+    : avisoSinPrecio
+    ? avisoSinPrecio.message
     : anonimaConSaldoOffline
     ? 'Con saldo pendiente hace falta elegir un cliente. Elige un cliente o cobra el total.'
     : compradorSinResolver
@@ -791,6 +795,12 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
               {violacionesMinimo.length === 1 ? '1 precio está' : `${violacionesMinimo.length} precios están`} por debajo del mínimo. Corrige el precio para guardar el pedido.
             </span>
           )}
+        </div>
+      )}
+      {avisoSinPrecio && (
+        <div role="alert" data-testid="workspace-aviso-sin-precio" className="flex gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span aria-hidden="true">⚠️</span>
+          <span><strong>No se puede guardar:</strong> {avisoSinPrecio.message} Lo que escribiste sigue aquí.</span>
         </div>
       )}
       {ventaEnRuta && (

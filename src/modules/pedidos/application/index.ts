@@ -28,6 +28,7 @@ import { resolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { createPreviewCoordsResolver } from '@/lib/geo/preview-coords-resolver'
 import { getConfigInt } from '@/lib/config'
 import { buscarVentaRepetida, VENTA_REPETIDA_CONFIG_KEY, VENTA_REPETIDA_VENTANA_SEG_DEFAULT } from '@/lib/venta-repetida'
+import { nombresDeProductos } from '@/lib/productos-nombres'
 
 const txManager = new PrismaTransactionManager()
 const pedidoRepo = new PrismaPedidoRepository()
@@ -108,6 +109,7 @@ export const previewPedidoUseCase = new PreviewPedidoUseCase({
     const ventanaSeg = await getConfigInt(VENTA_REPETIDA_CONFIG_KEY, VENTA_REPETIDA_VENTANA_SEG_DEFAULT)
     return buscarVentaRepetida({ ...q, ventanaSeg })
   },
+  nombresProductos: nombresDeProductos,
 })
 
 // F2 (Excepciones de Crédito): ambas reutilizan la MISMA autoridad de F1
