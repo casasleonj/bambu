@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { buildDateRangeFilter } from '@/lib/dates'
+import { rangoFechasBogota } from '@/lib/dates'
 
 export const FACTURA_ESTADOS = ['EMITIDA', 'PARCIAL', 'PAGADA', 'ANULADA'] as const
 export type FacturaEstado = (typeof FACTURA_ESTADOS)[number]
@@ -58,7 +58,7 @@ export function parseFacturasOrden(searchParams: URLSearchParams): FacturasOrden
  */
 export function buildFacturasBaseWhere(f: FacturasFiltros): Prisma.FacturaWhereInput {
   const where: Prisma.FacturaWhereInput = {}
-  const fecha = buildDateRangeFilter(f.desde, f.hasta)
+  const fecha = rangoFechasBogota(f.desde, f.hasta) // #746: día semiabierto
   if (fecha) where.fecha = fecha
   if (f.clienteId) where.clienteId = f.clienteId
   if (f.facturaId) where.id = f.facturaId
