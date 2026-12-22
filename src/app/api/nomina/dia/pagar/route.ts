@@ -16,6 +16,7 @@ import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equip
 import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
 import { centavosComision, construirEvidenciaComision, evidenciaReparto, evidenciaProduccion } from '@/lib/comision-evidencia'
 import { calcularEntregaRedondeo, entregadoPagoCentavos, saldoRedondeoTrabajadorCentavos } from '@/lib/redondeo-pago'
+import { ObservacionOpcionalSchema } from '@/lib/observacion-pago'
 
 /**
  * POST /api/nomina/dia/pagar — el ADMIN/CONTADOR marca que le pagó al repartidor la comisión
@@ -46,6 +47,9 @@ const PagarComisionSchema = z.object({
   // #1029 HU-06: saldo de redondeo que mostró la pantalla (positivo: a favor del trabajador) y lo que dijo que se entrega.
   saldoEsperado: z.coerce.number().min(-1_000).max(1_000).optional(),
   entregadoEsperado: z.coerce.number().min(0).optional(),
+  // #1264: observación interna opcional del pago. Texto plano <=500; `trim`, vacío/espacios = sin nota.
+  // Opcional: un cliente anterior que no la manda obtiene `null` y un reintento viejo no choca.
+  observacion: ObservacionOpcionalSchema,
 }).refine(d => (d.saldoEsperado === undefined) === (d.entregadoEsperado === undefined), {
   message: 'saldoEsperado y entregadoEsperado van juntos', path: ['entregadoEsperado'],
 })
@@ -76,7 +80,7 @@ export async function POST(request: NextRequest) {
   }
   const parsed = PagarComisionSchema.safeParse(body)
   if (!parsed.success) return apiError(formatZodError(parsed.error), 400)
-  const { trabajadorId, fecha, fechaPagoReal, offlineId, montoEsperado, descuentoEsperado, metodo, concepto: conceptoPedido, saldoEsperado, entregadoEsperado } = parsed.data
+  const { trabajadorId, fecha, fechaPagoReal, offlineId, montoEsperado, descuentoEsperado, metodo, concepto: conceptoPedido, saldoEsperado, entregadoEsperado, observacion } = parsed.data
 
   const dia = startOfDayBogota(fecha)
   if (Number.isNaN(dia.getTime())) return apiError('Fecha inválida', 400)
@@ -97,7 +101,10 @@ export async function POST(request: NextRequest) {
           || (conceptoPedido !== undefined && previo.concepto !== conceptoPedido)
           || (fechaPagoReal !== undefined && (!previo.fechaPagoReal || dayInBogota(previo.fechaPagoReal) !== fechaPagoReal))
           || (montoEsperado !== undefined && Math.round(Number(previo.monto) * 100) !== Math.round(montoEsperado * 100))
-          || (entregadoEsperado !== undefined && entregadoPagoCentavos(previo) !== Math.round(entregadoEsperado * 100))) {
+          || (entregadoEsperado !== undefined && entregadoPagoCentavos(previo) !== Math.round(entregadoEsperado * 100))
+          // #1264: la nota viaja con el intento; si la petición no la manda (cliente anterior), no se compara.
+          // Un reintento con otro texto para la misma clave es un conflicto: la nota ya escrita no se reescribe.
+          || (observacion !== undefined && (previo.observacion ?? null) !== observacion)) {
           throw new PagoComisionError(409, 'Esa clave de reintento ya se usó para otro pago', 'OFFLINE_ID_EN_USO')
         }
         return { pago: previo, deduped: true as const, saldoRedondeoCentavos: await saldoRedondeoTrabajadorCentavos(tx, trabajadorId) }
@@ -162,7 +169,7 @@ export async function POST(request: NextRequest) {
       }
       const ajusteCentavos = entrega?.ajusteCentavos ?? 0
       const pago = await tx.pagoComisionRepartidor.create({
-        data: { trabajadorId, fecha: dia, fechaPagoReal: diaPago, monto: fila.pendiente, descuentoDeuda: descuento.descuentoCentavos / 100, ajusteRedondeo: ajusteCentavos / 100, metodo, concepto, pagadoPorId: userId ?? null, offlineId },
+        data: { trabajadorId, fecha: dia, fechaPagoReal: diaPago, monto: fila.pendiente, descuentoDeuda: descuento.descuentoCentavos / 100, ajusteRedondeo: ajusteCentavos / 100, metodo, concepto, pagadoPorId: userId ?? null, offlineId, observacion: observacion ?? null },
       })
       if (descuento.deducciones.length > 0) await aplicarDeducciones(tx, { pagoComisionId: pago.id }, descuento.deducciones)
       // Una única evidencia por pago. Si no se puede guardar, la transacción completa revierte.
@@ -177,7 +184,9 @@ export async function POST(request: NextRequest) {
         entidad: 'PagoComisionRepartidor', registroId: pago.id, accion: 'CREATE',
         datos: { trabajadorId, fecha, fechaPagoReal, monto: Number(pago.monto), descuentoDeuda: Number(pago.descuentoDeuda),
           ajusteRedondeo: ajusteCentavos / 100, entregado: entregadoPagoCentavos(pago) / 100, saldoRedondeoAnterior: saldoAnteriorCentavos / 100,
-          saldoRedondeoQueda: (saldoAnteriorCentavos - ajusteCentavos) / 100, metodo: pago.metodo, concepto, registradoAt: pago.createdAt.toISOString(), evidenciaVersion: evidencia.version, evidenciaDesgloseCuadra: evidencia.desgloseCuadra },
+          saldoRedondeoQueda: (saldoAnteriorCentavos - ajusteCentavos) / 100, metodo: pago.metodo, concepto, registradoAt: pago.createdAt.toISOString(), evidenciaVersion: evidencia.version, evidenciaDesgloseCuadra: evidencia.desgloseCuadra,
+          // #1264: solo se registra si hay nota; el texto no va a la auditoría.
+          observacionPresente: pago.observacion !== null },
         usuarioId: userId,
       }, tx)
       return { pago, deduped: false as const, saldoRedondeoCentavos: saldoAnteriorCentavos - ajusteCentavos }
@@ -187,6 +196,7 @@ export async function POST(request: NextRequest) {
       pago: { id: resultado.pago.id, monto: Number(resultado.pago.monto), descuentoDeuda: Number(resultado.pago.descuentoDeuda), neto: Math.round((Number(resultado.pago.monto) - Number(resultado.pago.descuentoDeuda)) * 100) / 100,
         ajusteRedondeo: Number(resultado.pago.ajusteRedondeo), entregado: entregadoPagoCentavos(resultado.pago) / 100, metodo: resultado.pago.metodo, fecha,
         fechaPagoReal: resultado.pago.fechaPagoReal ? dayInBogota(resultado.pago.fechaPagoReal) : null,
+        observacion: resultado.pago.observacion ?? null,
         createdAt: resultado.pago.createdAt },
       // Saldo de redondeo que le queda al trabajador ahora (positivo: a favor de él).
       saldoRedondeo: resultado.saldoRedondeoCentavos / 100,

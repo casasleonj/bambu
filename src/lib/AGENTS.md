@@ -9,4 +9,4 @@
 - **Realtime:** emisión de eventos, Redis/SSE, autorización de suscripción, reconexión y costes; evitar refetch/bucles infinitos. No publicar payloads sensibles.
 - **XMOD obligatorio por consecuencia:** para estados/moneda compartidos, identificar productores, transformaciones, consumidores directos e indirectos y pruebas de conciliación, incluidas anulaciones e históricos.
 
-Referencia histórica íntegra: [arquitectura original](../../docs/agentes/fuente-original/01-arquitectura-tecnica.md); fuente técnica actual: `main`, no el snapshot.
+Referencia histórica íntegra: [arquitectura original](../../docs/agentes/fuente-original/01-arquitectura-tecnica.md); para estado técnico aplica la regla de SHA del `AGENTS.md` raíz, no el snapshot.

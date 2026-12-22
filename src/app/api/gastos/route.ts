@@ -1,4 +1,5 @@
 import { formatZodError } from '@/lib/utils'
+import { proyectarGasto, resumenGastosVigentes } from '@/lib/gastos-correcciones'
 import { NextRequest } from 'next/server'
 import { createHash } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
@@ -68,15 +69,14 @@ export async function GET(request: NextRequest) {
     // #755: paginar filas NO debe paginar el importe total del período.
     // El mismo snapshot PostgreSQL garantiza que lista, cantidad e importe
     // coincidan aunque se registre un gasto mientras se ejecuta la consulta.
-    const [gastos, total, importes] = await prisma.$transaction([
-      prisma.gasto.findMany({
-        where,
-        orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
-        ...prismaPagination,
-      }),
-      prisma.gasto.count({ where }),
-      prisma.gasto.aggregate({ where, _sum: { monto: true } }),
-    ], { isolationLevel: 'RepeatableRead' })
+    const { gastos, total, montoTotal } = await prisma.$transaction(async tx => {
+      const [filas, total, resumen] = await Promise.all([
+        tx.gasto.findMany({ where, orderBy: [{ fecha: 'desc' }, { id: 'desc' }], ...prismaPagination }),
+        tx.gasto.count({ where }),
+        resumenGastosVigentes(tx, where),
+      ])
+      return { gastos: filas.map(g => proyectarGasto(g, resumen.ultimas)), total, montoTotal: resumen.total.toNumber() }
+    }, { isolationLevel: 'RepeatableRead' })
 
     const consultaMs = Math.round(performance.now() - consultaInicio)
     const peticionMs = Math.round(performance.now() - peticionInicio)
@@ -85,7 +85,6 @@ export async function GET(request: NextRequest) {
       // La API mantiene la transacción que concilia filas, conteo y suma.
       logger.warn({ consultaMs, peticionMs, filas: gastos.length, pagina: pagination.page, origenOperativo: searchParams.get('origen') === 'OPERATIVO' }, 'Consulta de Gastos lenta')
     }
-    const montoTotal = Number(importes._sum.monto ?? 0)
     const respuesta = apiSuccess(
       pagination.all
         ? { gastos, total, montoTotal }

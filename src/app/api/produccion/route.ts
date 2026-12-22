@@ -13,10 +13,9 @@ import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
 import { resolverTarifaProduccion, resolverTarifasProduccionLote, resumenTarifa, TarifaNoInterpretableError } from '@/lib/produccion-tarifa'
-import { getDateRange } from '@/lib/dates'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
-import { dayInBogota, startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
+import { dateRangeForDay, dayInBogota, startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
 import { captureApiError, addApiBreadcrumb } from '@/lib/sentry-helpers'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
@@ -44,7 +43,7 @@ export async function GET(request: NextRequest) {
       include: {
         trabajador: true, items: true,
         // #630 F4B-2: quién acompañó al sellador (para «con Ana y Luis» y para corregir el equipo).
-        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, comision: true, trabajador: { select: { nombre: true } } } },
+        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, montoPacaHielo: true, extraPacaHielo: true, comision: true, trabajador: { select: { nombre: true } } } },
       },
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
@@ -110,7 +109,9 @@ export async function POST(request: NextRequest) {
   // La ventana de 30 días solo aplica a ALTAS NUEVAS: dedup primero bajo
   // lock para no rechazar reintentos offline de hechos históricos intactos.
   const fechaProduccion = startOfDayInBogota(diaProduccion)
-  const { startDate: startOfDay, endDate: endOfDay } = getDateRange(diaProduccion, diaProduccion)
+  // #746 / #630 F1: día semiabierto [inicio, inicio del siguiente) en Bogotá.
+  // El fin inclusivo 23:59:59.999 con `lt` dejaba fuera el último instante.
+  const { gte: startOfDay, lt: endOfDay } = dateRangeForDay(diaProduccion)
 
   // La comprobación de Cierre se realiza DENTRO de la transacción, bajo
   // CIERRE:fecha. El precheck externo permitía una carrera con Cierre.

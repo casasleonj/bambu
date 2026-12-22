@@ -1,5 +1,7 @@
 # F10b — Retiro de la UI legacy del formulario de pedidos (plan para aprobación del PO)
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 Issue: #312. Decisiones vigentes: soak cerrado y `/repartidor` no se toca (comentarios del 2026-11-02 en #312 y #315).
 Estado: **PLAN, sin implementar.** Una fase = una rama = un PR, con el flag fijo en `true`.
 

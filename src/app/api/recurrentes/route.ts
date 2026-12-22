@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -11,47 +12,8 @@ import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { leerCatalogoRecurrentes } from '@/lib/recurrentes-catalogo'
 
-export const RecurrenteCreateSchema = z.object({
-  // Fase 8 (Q4): la recurrencia pertenece a UN contexto comercial concreto —
-  // `clienteId` XOR `negocioId`. Regla determinista, sin fallback silencioso:
-  // si el Pedido tiene negocio → contexto = Negocio; si no → Cliente.
-  clienteId: z.string().min(1).optional(),
-  negocioId: z.string().min(1).optional(),
-  // `tipo` removido del contrato (G6, ADR-PEDIDO-ORIGEN-CANAL-001):
-  // `canal` es el campo canónico. Antes el form aceptaba ambos como
-  // controles independientes sin sincronizar, permitiendo combinaciones
-  // contradictorias (p.ej. tipo=PUNTO + canal=DOMICILIO).
-  canal: z.enum(['PUNTO', 'DOMICILIO']).default('DOMICILIO'),
-  cadaNDias: z.coerce.number().int().min(1).default(7),
-  proxGeneracion: z.string().datetime().optional(),
-  horaPreferida: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:mm').optional().nullable(),
-  productos: z.object({
-    pacaAgua: z.coerce.number().int().min(0).optional(),
-    pacaHielo: z.coerce.number().int().min(0).optional(),
-    botellon: z.coerce.number().int().min(0).optional(),
-    bolsaAgua: z.coerce.number().int().min(0).optional(),
-    bolsaHielo: z.coerce.number().int().min(0).optional(),
-  }).optional(),
-  notas: z.string().max(500).optional(),
-}).refine(
-  // FIX MEDIUM (C-VAL-6): El cliente enforcea min 3 productos sumados,
-  // pero el server aceptaba cualquier cosa. Un atacante podía crear
-  // plantillas con 0 productos y nunca se generaban pedidos.
-  (data) => {
-    if (!data.productos) return false
-    const total = (data.productos.pacaAgua || 0)
-      + (data.productos.pacaHielo || 0)
-      + (data.productos.botellon || 0)
-      + (data.productos.bolsaAgua || 0)
-      + (data.productos.bolsaHielo || 0)
-    return total >= 3
-  },
-  { message: 'Mínimo 3 productos por entrega (suma de pacaAgua + pacaHielo + botellon + bolsaAgua + bolsaHielo)', path: ['productos'] }
-).refine(
-  // Q4: exactamente UNO de clienteId / negocioId.
-  (data) => Boolean(data.clienteId) !== Boolean(data.negocioId),
-  { message: 'Debe indicarse exactamente uno: clienteId o negocioId', path: ['clienteId'] },
-)
+import { RecurrenteCreateSchema } from '@/lib/recurrentes-create-schema'
+import { resolverFechaEdicionHabitual } from '@/lib/recurrentes-fecha-edicion'
 
 const RecurrenteUpdateSchema = z.object({
   cadaNDias: z.coerce.number().int().min(1).optional(),
@@ -67,6 +29,8 @@ const RecurrenteUpdateSchema = z.object({
   saltos: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
   notas: z.string().max(500).optional().nullable(),
   activo: z.boolean().optional(),
+  fechaInicio: z.iso.date().optional(),
+  versionEsperada: z.iso.datetime().optional(),
 })
 
 // (productosToJson eliminado en Fase 3: los productos ahora viven en PlantillaProducto)
@@ -207,6 +171,8 @@ export async function POST(request: NextRequest) {
       recurrente: { ...plantilla, productos: hydrateProductos(plantilla.productos) },
     }, 201)
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     // FIX F-26a: mapear error thrown desde la tx
     if (error instanceof Error && error.message === 'PLANTILLA_YA_EXISTE') {
       return apiError('Este cliente o negocio ya tiene un pedido habitual', 409)
@@ -256,11 +222,24 @@ export async function PUT(request: NextRequest) {
     const existente = await prisma.plantillaRecurrente.findUnique({ where: { id } })
     if (!existente) return apiError('Plantilla no encontrada', 404)
 
+    if (parsed.data.versionEsperada && parsed.data.versionEsperada !== existente.updatedAt.toISOString()) {
+      return apiError('La plantilla cambió desde que la abriste. Recarga y vuelve a intentar.', 409)
+    }
+
     const data: Record<string, unknown> = {}
-    if (parsed.data.cadaNDias !== undefined) {
-      data.cadaNDias = parsed.data.cadaNDias
-      const base = existente.ultimaGeneracion ? new Date(existente.ultimaGeneracion) : new Date()
-      data.proxGeneracion = calcularProxGeneracion(base, parsed.data.cadaNDias)
+    const { cadaNDias, fechaInicio } = parsed.data
+    if (fechaInicio !== undefined) {
+      const nuevaFecha = resolverFechaEdicionHabitual(fechaInicio, existente.ultimaGeneracion)
+      if (!nuevaFecha) return apiError('Elige una fecha válida desde mañana (Bogotá) y posterior a la última generación.', 400)
+      data.proxGeneracion = nuevaFecha.fecha
+    }
+    if (cadaNDias !== undefined && cadaNDias !== existente.cadaNDias) {
+      data.cadaNDias = cadaNDias
+      // Una fecha elegida prevalece. Antes de la primera generación se conserva
+      // la fecha de inicio; la nueva frecuencia aplica a las siguientes entregas.
+      if (fechaInicio === undefined && (existente.ultimaGeneracion || !existente.proxGeneracion)) {
+        data.proxGeneracion = calcularProxGeneracion(existente.ultimaGeneracion ?? new Date(), cadaNDias)
+      }
     }
     if (parsed.data.canal) data.canal = parsed.data.canal
     if (parsed.data.horaPreferida !== undefined) data.horaPreferida = parsed.data.horaPreferida
@@ -323,7 +302,13 @@ export async function PUT(request: NextRequest) {
       entidad: 'PlantillaRecurrente',
       registroId: plantilla.id,
       accion: 'UPDATE',
-      datos: { cadaNDias: parsed.data.cadaNDias },
+      datos: {
+        cadaNDias,
+        ...(data.proxGeneracion ? {
+          proxGeneracionAnterior: existente.proxGeneracion?.toISOString() ?? null,
+          proxGeneracionNueva: plantilla.proxGeneracion?.toISOString() ?? null,
+        } : {}),
+      },
       usuarioId: (authResult.user as { id: string }).id,
     })
 
@@ -331,6 +316,8 @@ export async function PUT(request: NextRequest) {
       recurrente: { ...plantilla, productos: hydrateProductos(plantilla.productos) },
     })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error updating plantilla recurrente:')
     return apiError('Error al actualizar', 500)
   }
@@ -362,6 +349,8 @@ export async function DELETE(request: NextRequest) {
 
     return apiSuccess({ recurrente: plantilla })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error deleting plantilla recurrente:')
     return apiError('Error al eliminar', 500)
   }

@@ -12,7 +12,7 @@ import { resolverLimiteFiados } from '@/lib/pedido-utils'
 import { leerIntentoRecurrentes, estadoIntentoRecurrentes, ConflictoIntentoRecurrentes } from '@/lib/recurrentes-intento'
 
 
-export async function GET(request?: NextRequest) {
+export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
   const permission = await requirePermission('view:recurrentes', authResult)

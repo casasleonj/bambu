@@ -1,5 +1,7 @@
 # Fase 8 — Recurrentes integrado en el Pedido Hub
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 > **For agentic workers:** slices F8-0 → F8-i → F8-ii → F8-iii → F8-iv. TDD, commits frecuentes. Detrás de `NEXT_PUBLIC_PEDIDOS_V2` (OFF). **Base:** `feat/pedidos-fase7-peek-riesgo` (PR #233). Rebasar sobre `main` cuando #233 mergee.
 
 > **Revisión del equipo (2026-09-08) — INCORPORADA.** Q1/Q2/Q3/Q5 resueltas (§1). Q4 = **BRECHA PLAN↔CÓDIGO** de contexto cliente/negocio (§1bis) — debe cerrarse **antes** de F8-0. Además el equipo incorporó **AHORA** un requisito transversal del Hub: **resolución + suficiencia de la información de entrega** → spec dedicada `docs/pedidos/entrega-suficiencia-plan.md`, **prerrequisito de F8-0** (F8-ii/F8-iv preparan pedidos DOMICILIO → dependen de esa autoridad).

@@ -1,5 +1,7 @@
 # Fase Composición — `PedidosWorkspace` (captura rediseñada) · Implementation Plan
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development o superpowers:executing-plans, tarea por tarea. Steps con checkbox (`- [ ]`).
 
 **Goal:** Que la captura de pedido deje de ser un **formulario** (`pedido-form-unified/index.tsx`, 1045 líneas, 28 `useState`, `resolverPrecios` client-side) y pase a ser un **workspace adaptativo**: `intención → contexto → propuesta del sistema → ajuste mínimo → revisión (solo si hace falta) → confirmación`. El backend (`POST /api/pedidos/preview`, ya en `main`) es la autoridad de cálculo/riesgo/acciones; el workspace **muestra y compone**, no recalcula.

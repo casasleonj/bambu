@@ -9,7 +9,7 @@ import { fijarUsuarioDeCambio } from '@/lib/precios-escritura'
 import { buscarCruce, etiquetaRango, type RangoPrecio } from '@/lib/precios-rangos'
 import type { CanalTarifa } from '@/modules/pedidos/domain/types'
 import { logger } from '@/lib/logger'
-import { revalidatePrecioMinimosCache } from '@/app/api/alertas/precio-minimos/route'
+import { revalidatePrecioMinimosCache } from '@/lib/precio-minimos-cache'
 
 /** Format currency for API messages (COP) */
 function formatCOP(value: number): string {

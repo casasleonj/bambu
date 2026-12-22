@@ -4,6 +4,7 @@ import {
   fetchClienteDetailFresh,
   warmClienteDetail,
   __resetClienteDetailCache,
+  invalidateClienteDetailCache,
 } from '../cliente-detail-cache'
 
 const mockFetch = vi.fn()
@@ -21,6 +22,19 @@ describe('cliente-detail-cache', () => {
 
   afterEach(() => {
     __resetClienteDetailCache()
+  })
+
+  it('#759: una respuesta anterior a la invalidación no repuebla la ficha', async () => {
+    let resolver: (valor: Response) => void = () => undefined
+    mockFetch.mockReturnValueOnce(new Promise<Response>(r => { resolver = r }))
+    const anterior = loadClienteDetail('retirado')
+    invalidateClienteDetailCache()
+    mockFetch.mockResolvedValueOnce(jsonResponse(200, { success: true, cliente: { id: 'vigente', nombre: 'Actual' } }))
+    const actual = await loadClienteDetail('retirado')
+    resolver(jsonResponse(200, { success: true, cliente: { id: 'retirado', nombre: 'Anterior' } }))
+    expect(await anterior).toMatchObject({ ok: false, status: 409 })
+    expect(await loadClienteDetail('retirado')).toEqual(actual)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
   })
 
   it('loadClienteDetail devuelve {ok:true, cliente} en éxito y cachea el resultado', async () => {

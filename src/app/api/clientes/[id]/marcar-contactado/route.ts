@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 /**
  * POST /api/clientes/[id]/marcar-contactado
  *
@@ -78,6 +79,8 @@ export async function POST(
       mensaje: 'Marcado como contactado. El score sigue acumulando si no hay pedido nuevo.',
     })
   } catch (_err) {
+    const rechazoCliente = respuestaErrorCliente(_err)
+    if (rechazoCliente) return rechazoCliente
     return apiError('Error al marcar contactado', 500)
   }
 }

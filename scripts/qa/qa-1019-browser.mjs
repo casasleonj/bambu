@@ -48,8 +48,9 @@ async function recorrido(label, viewport) {
     assert.equal(filas.length,2)
     assert.equal(Number(filas[0].datos.comPacaAgua),300)
     assert.equal(Number(filas[1].datos.comPacaAgua),330)
+    // Decisión del PO del 2026-12-19 (PR 1274): desde la pantalla, un cambio sin producción ni pagos del día rige desde HOY
+    // (antes regía mañana). Un cambio directo en la base, sin la marca de la pantalla, sigue rigiendo mañana.
     const fecha=new Date(filas[1].registradoAt.toLocaleDateString('en-CA',{timeZone:'America/Bogota'})+'T00:00:00Z')
-    fecha.setUTCDate(fecha.getUTCDate()+1)
     assert.equal(filas[1].fechaVigencia.toISOString(),fecha.toISOString())
     assert.equal(await db.pagoComisionRepartidor.count({where:{trabajadorId:t.id}}),0)
     assert.equal(await db.nomina.count({where:{trabajadorId:t.id}}),0)

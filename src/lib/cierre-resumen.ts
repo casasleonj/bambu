@@ -1,3 +1,4 @@
+import { proyectarGasto, ultimasCorreccionesGastos } from './gastos-correcciones'
 import { Prisma, EstadoEntrega, EstadoFactura, MetodoPago } from '@prisma/client'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
 import { saldosRedondeoCentavos } from '@/lib/redondeo-pago'
@@ -6,9 +7,11 @@ import { whereEmbarquesPendientesCierreDia } from '@/lib/cierre-dia-embarques'
 import { comisionesDelCierre } from '@/lib/comision-pagada'
 import { resumirAbonosDelDia } from '@/lib/cobro-cartera'
 import { leerAbonosDeudaDelDia } from '@/lib/abono-deuda-caja'
-import { resumirVentasCierre } from '@/lib/cierre-totales'
+import { resumirEntregadoCierre, resumirVentasCierre } from '@/lib/cierre-totales'
 import { logger } from '@/lib/logger'
-import { unidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
+import { detalleUnidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
+import { leerVentasEntregadasDiaPorPedido } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
+import { leerEntregasConsulta } from '@/lib/entregas-consulta'
 import { resolverStockInicial } from '@/lib/stock-inicial'
 import { PAGO_DE_PEDIDO_VIGENTE } from '@/lib/pago-confirmacion'
 import { desglosarCobros, detallarPorConfirmar, listarGastosDelDia } from '@/lib/cierre-desglose-cobros'
@@ -96,7 +99,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         // #1207: mismo orden que el cierre usa para leer la última producción (desempate por id).
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
-      prisma.notaCredito.findMany({ where: { fecha: dateRange }, include: { pedido: { select: { fecha: true } } } }),
+      // #885: `entregadoAt` y la reducción comercial deciden si la nota corrige una entrega de un día anterior.
+      prisma.notaCredito.findMany({ where: { fecha: dateRange }, include: { pedido: { select: { fecha: true, entregadoAt: true } }, reduccionComercial: { select: { id: true } } } }),
       prisma.factura.findMany({
         where: { fecha: dateRange },
         include: { cliente: { select: { nombre: true } } },
@@ -156,7 +160,9 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         // físicamente. `null` = la oficina; con trabajador = se cobró en la calle y puede no
         // haber llegado al cajón todavía. El modelo SÍ distingue oficina de reparto; antes
         // el cierre no lo consultaba y sumaba todo como si ya estuviera en la caja.
-        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, pedido: { select: { fecha: true, numero: true } } },
+        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true } } },
+        // #885: orden estable; el pago por adelantado se toma de los últimos pagos del pedido.
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
       // #631: detalle de los REPORTADO de días anteriores (los más recientes; el total sigue siendo el agregado).
       prisma.pago.findMany({
@@ -168,7 +174,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       // #646: cada gasto del día (descripción, categoría, hora, quién lo registró e importe) para el desplegable del cierre.
       prisma.gasto.findMany({
         where: { fecha: dateRange },
-        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, createdBy: { select: { nombre: true, username: true } } },
+        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, nominaId: true, createdBy: { select: { nombre: true, username: true } } },
         orderBy: [{ fecha: 'asc' }, { id: 'asc' }],
       }),
     ])
@@ -176,8 +182,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     // #499: comisiones del día calculadas por el servidor (repartidores con lo pagado/pendiente + sellador).
     const comisionesAuto = await comisionesDelCierre(prisma, fechaStr, startOfDay, endOfDay)
 
+    // Valor comercial y lo ya entregado de los pedidos CREADOS hoy (informativo: «Pedidos de hoy que aún no salen»).
     const ventas = resumirVentasCierre(pedidos, notasCredito, startOfDay)
-    const { totalVentas, totalNotasCredito: totalNC } = ventas
     const cobrado = pedidos.reduce((acc, p) => acc + Number(p.totalPagado), 0)
     const exigibles = await leerExigibles(prisma, { id: { in: pedidos.map(p => p.id) } })
     const fiadosDelDia = await leerFiadosDeEntregasDelDia(prisma, dateRange)
@@ -213,11 +219,18 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const bono = cajaPorMetodo[MetodoPago.BONO]
 
     // #650 (2b): unidades vendidas = entregadas ese día (no creadas ese día). Misma función que Producción y dashboard.
-    // Si el reparto por día falla, el cierre no se cae: usa lo acumulado por fecha de creación y lo avisa.
+    // Si el reparto por día falla, las unidades usan lo acumulado por fecha de creación y lo avisan.
+    // #885: la misma lectura valora «Entregado hoy». Sin ella no hay una cifra verificable de lo que salió:
+    // el cierre falla (la pantalla muestra «No se pudo cargar» y nada se guarda) en vez de inventar una venta.
     let unidadesError = false
-    const unidades = await unidadesEntregadasDelDia(prisma, { desde: startOfDay, hasta: endOfDay }).catch((err) => {
+    let errorEntregas: unknown = null
+    const detalleDia = await detalleUnidadesEntregadasDelDia(prisma, { desde: startOfDay, hasta: endOfDay }).catch((err: unknown) => {
       unidadesError = true
+      errorEntregas = err
       logger.error({ err, fechaStr }, 'cierre: no se pudo repartir las unidades por día de entrega')
+      return null
+    })
+    const unidades = detalleDia?.unidades ?? (() => {
       const acumulados = pedidos.map(unidadesFisicasEntregadas)
       return {
         agua: acumulados.reduce((t, p) => t + p.agua, 0),
@@ -227,7 +240,31 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         bolsaHielo: acumulados.reduce((t, p) => t + p.bolsaHielo, 0),
         aproximados: [],
       }
+    })()
+    if (!detalleDia) throw new Error('CIERRE_ENTREGADO_NO_VERIFICABLE', { cause: errorEntregas })
+    const valorEntregado = await leerVentasEntregadasDiaPorPedido(prisma, { start: startOfDay, end: endOfDay }, detalleDia)
+    // #885: una nota corrige una entrega anterior si su pedido tuvo alguna entrega antes del inicio del día.
+    const idsNotas = [...new Set(notasCredito.map(n => n.pedidoId))]
+    const eventosNotas = idsNotas.length ? await leerEntregasConsulta(prisma, { ids: idsNotas }) : []
+    const pedidosEntregadosAntes = new Set<string>(eventosNotas.filter(e => e.fecha < startOfDay).map(e => e.pedidoId))
+    for (const n of notasCredito) if (n.pedido.entregadoAt && n.pedido.entregadoAt < startOfDay) pedidosEntregadosAntes.add(n.pedidoId)
+    const entregado = resumirEntregadoCierre({
+      porPedidoCentavos: valorEntregado.porPedidoCentavos,
+      pedidosDelDia: new Set(pedidos.map(p => p.id)),
+      notas: notasCredito.map(n => ({ pedidoId: n.pedidoId, monto: n.monto, reduccionComercial: n.reduccionComercial !== null })),
+      pedidosEntregadosAntes,
     })
+    const { totalVentas, totalNotasCredito: totalNC } = entregado
+    // #885: unidades que salieron hoy y no se pudieron valorar (se avisan; no bloquean el cierre).
+    const unidadesSinPrecio = new Map<string, number>()
+    for (const l of detalleDia.detalle) {
+      if (l.cantidad > 0 && valorEntregado.pedidosSinPrecio.has(l.pedidoId))
+        unidadesSinPrecio.set(l.pedidoId, (unidadesSinPrecio.get(l.pedidoId) ?? 0) + l.cantidad)
+    }
+    const numerosSinPrecio = unidadesSinPrecio.size ? await prisma.pedido.findMany({
+      where: { id: { in: [...unidadesSinPrecio.keys()] } }, select: { id: true, numero: true }, orderBy: { numero: 'asc' },
+    }) : []
+    const entregadoSinPrecio = numerosSinPrecio.map(p => ({ pedidoId: p.id, numero: p.numero, unidades: unidadesSinPrecio.get(p.id) ?? 0 }))
     const aguaVendida = unidades.agua
     const hieloVendido = unidades.hielo
     const botellonVendido = unidades.botellon
@@ -276,13 +313,16 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       pagosCapturadosHoy.map((pg) => {
         const c = clasificados.porCobro.get(pg.id)
         return {
-          metodo: pg.metodo, monto: pg.monto, pedidoFecha: pg.pedido.fecha, pedidoNumero: pg.pedido.numero,
+          metodo: pg.metodo, monto: pg.monto, pedidoFecha: pg.pedido.fecha, pedidoNumero: pg.pedido.numero, pedidoId: pg.pedidoId,
           ...(c ? { clasificacion: { ventaDiaCentavos: c.ventaDiaCentavos, carteraCentavos: c.carteraCentavos, aproximado: c.aproximado } } : {}),
         }
       }),
       startOfDay, endOfDay, abonos, cobroVentasHoy + cobroCartera,
+      // #885: separa el pago por adelantado (producto que aún no sale) del cobro de lo entregado hoy.
+      { entregadoHoyPorPedidoCentavos: valorEntregado.porPedidoCentavos, pedidosSinPrecio: valorEntregado.pedidosSinPrecio },
     )
-    const gastosDelDia = listarGastosDelDia(gastosLista)
+    const ajustesGastos = await ultimasCorreccionesGastos(prisma, { id: { in: gastosLista.map(g => g.id) } })
+    const gastosDelDia = listarGastosDelDia(gastosLista.map(g => proyectarGasto(g, ajustesGastos)))
     const gastosPorMedio = resumirGastosPorMedio(gastosDelDia)
     const categoriasGastos = new Map<string, { centavos: number; cantidad: number }>()
     for (const gasto of gastosDelDia) {
@@ -394,10 +434,20 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         parcialesPorConciliar: pedidos.filter(p => importesEntregaPedido({ ...p, exigible: exigibles.get(p.id) ?? 0 }).porConciliar)
           .map(p => ({ pedidoId: p.id, numero: p.numero })),
         totalNotasCredito: totalNC,
+        // #885 / #1029 HU-01: `totalVentas` es «Entregado hoy» (lo que salió hoy, por fecha de entrega).
+        // La marca distingue estos cierres de los guardados con la regla anterior (por fecha del pedido).
+        reglaVentas: 'ENTREGA' as const,
+        entregadoPedidosDelDia: entregado.entregadoPedidosDelDia,
+        entregadoPedidosAnteriores: entregado.entregadoPedidosAnteriores,
+        notasCreditoEntregasAnteriores: entregado.notasCreditoEntregasAnteriores,
+        notasCreditoSinAjusteVentas: entregado.notasCreditoSinAjusteVentas,
+        // Pedidos creados hoy que aún no salen (no suman). Informativo.
+        pendientePedidosDelDia: Math.max(0, Math.round((ventas.valorComercialPedidosDelDia - ventas.ventasDePedidosDelDia) * 100) / 100),
+        entregadoSinPrecio,
+        // Desglose por precio y canal de lo entregado (lo guarda el cierre para el Reporte Jefes, #1183).
+        entregadoPorPrecio: { desglose: valorEntregado.desglose, sinPrecio: valorEntregado.sinPrecio },
         ventasDePedidosDelDia: ventas.ventasDePedidosDelDia,
         valorComercialPedidosDelDia: ventas.valorComercialPedidosDelDia,
-        notasCreditoVentasAnteriores: ventas.notasCreditoVentasAnteriores,
-        notasCreditoSinAjusteVentas: ventas.notasCreditoSinAjusteVentas,
 
         // ADR-PAGO-REPORTADO-CONFIRMADO-001 §6 — informativo, no altera netoCaja.
         porConfirmar,

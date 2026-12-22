@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - dev
   pull_request:
     branches:
       - main
+      - dev
     # Con CI progresivo: no repetir E2E en cada commit apto de borrador;
     # al salir del draft certificamos la suite completa del candidato actual.
     # Apertura, actualización y reapertura también conservan su validación.
@@ -311,11 +313,11 @@ jobs:
             -e POSTGRES_PASSWORD=bambu_dev \
             -e POSTGRES_DB=bambu \
             -p 5432:5432 \
-            postgres:17.10-alpine
+            mirror.gcr.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
           docker run -d \
             --name redis \
             -p 6379:6379 \
-            redis:8-alpine
+            mirror.gcr.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 
           for i in $(seq 1 30); do
             if docker exec postgres pg_isready -U bambu &>/dev/null; then
@@ -441,11 +443,11 @@ jobs:
             -e POSTGRES_PASSWORD=bambu_dev \
             -e POSTGRES_DB=bambu \
             -p 5432:5432 \
-            postgres:17.10-alpine
+            mirror.gcr.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
           docker run -d \
             --name redis \
             -p 6379:6379 \
-            redis:8-alpine
+            mirror.gcr.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 
           # Wait for PostgreSQL
           for i in $(seq 1 30); do
@@ -743,11 +745,11 @@ jobs:
             -e POSTGRES_PASSWORD=bambu_dev \
             -e POSTGRES_DB=bambu \
             -p 5432:5432 \
-            postgres:17.10-alpine
+            mirror.gcr.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
           docker run -d \
             --name redis \
             -p 6379:6379 \
-            redis:8-alpine
+            mirror.gcr.io/library/redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 
           for i in $(seq 1 30); do
             if docker exec postgres pg_isready -U bambu &>/dev/null; then

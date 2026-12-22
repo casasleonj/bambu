@@ -2,12 +2,12 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
-import { formatCurrency } from '@/lib/utils'
 import { getTodayString } from '@/lib/dates'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
 import { DateRangeFilter } from '@/components/date-range-filter'
 import type { Gasto } from './types'
+import { CorreccionesGasto, monedaGasto } from './correcciones-gasto'
 import { categorias } from './types'
 import { Modal } from '@/components/modal'
 import { CamposGasto, type DatosFormularioGasto } from './campos-gasto'
@@ -56,6 +56,8 @@ export default function GastosPage() {
   const [motivoOrigen, setMotivoOrigen] = useState<'REGISTRO_DUPLICADO' | 'DINERO_NO_SALIO'>('REGISTRO_DUPLICADO')
   const [confirmarOperacionNoReal, setConfirmarOperacionNoReal] = useState(false)
   const [guardandoDetalle, setGuardandoDetalle] = useState(false)
+  const [ajusteActivo, setAjusteActivo] = useState(false)
+  const [ajusteGuardando, setAjusteGuardando] = useState(false)
 
   const fetchGastos = useCallback(async (mostrarCarga = false) => {
     // Cada filtro/página invalida respuestas antiguas, incluso las del polling.
@@ -264,6 +266,7 @@ export default function GastosPage() {
   function cerrarDetalleDirecto() {
     ++detalleSequence.current
     setDetalle(null)
+    setAjusteActivo(false)
     setDetalleCargando(false)
     setDetalleError(null)
     setModoDetalle('VER')
@@ -273,8 +276,8 @@ export default function GastosPage() {
   }
 
   function cerrarDetalle() {
-    if (guardandoDetalle) return
-    if (detalleModificado || (modoDetalle === 'ANULAR' && (motivo || confirmarOperacionNoReal))) {
+    if (guardandoDetalle || ajusteGuardando) return
+    if (ajusteActivo || detalleModificado || (modoDetalle === 'ANULAR' && (motivo || confirmarOperacionNoReal))) {
       setDescartePendiente('CERRAR_DETALLE')
       return
     }
@@ -466,19 +469,19 @@ export default function GastosPage() {
           <div>
             {detalleCerrado && <p className="mx-4 mt-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
               <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-              Esta jornada ya tiene cierre. El registro original es de solo lectura; los ajustes se gestionan por separado.
+              Esta jornada ya tiene cierre. El registro original y el cierre se conservan; las correcciones quedan en su historial.
             </p>}
             {detalle.anuladoAt && <p className="mx-4 mt-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-700">
-              Gasto anulado. Valor original: {formatCurrency(Number(detalle.montoAntesAnular ?? 0))}.
+              Gasto anulado. Valor original: {monedaGasto(Number(detalle.montoAntesAnular ?? 0))}.
             </p>}
 
             {modoDetalle === 'VER' ? (
               <div className="space-y-4 px-4 py-5 sm:px-6">
                 <div className="rounded-xl bg-blue-50 p-4">
-                  <span className="text-xs font-semibold text-blue-800">{etiquetaCategoriaGasto(detalle.categoria)}</span>
+                  <span className="text-xs font-semibold text-blue-800">{detalleCerrado ? 'Registro original · ' : ''}{etiquetaCategoriaGasto(detalle.categoria)}</span>
                   <h3 className="mt-1 break-words text-lg font-semibold text-slate-900">{detalle.descripcion}</h3>
                   <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
-                    {detalle.anuladoAt ? 'Anulado' : formatCurrency(Number(detalle.monto))}
+                    {detalle.anuladoAt ? 'Anulado' : monedaGasto(Number(detalle.monto))}
                   </p>
                 </div>
                 <p className="text-sm text-slate-700"><strong>Método de pago:</strong> {etiquetaMetodoGasto(detalle.metodoPago)}</p>
@@ -488,6 +491,7 @@ export default function GastosPage() {
                 {detalle.notas && <p className="break-words text-sm text-slate-700">
                   <strong>Notas:</strong> {detalle.notas}
                 </p>}
+                {detalleCerrado && <CorreccionesGasto key={detalle.id} gastoId={detalle.id} onChanged={() => void fetchGastos(false)} onDirtyChange={setAjusteActivo} onSavingChange={setAjusteGuardando} />}
                 <div className="flex flex-wrap gap-2">
                   {!detalleCerrado && !detalle.anuladoAt && <>
                     <Button type="button" onClick={() => { setModoDetalle('EDITAR'); setDetalleError(null) }}>
@@ -566,7 +570,7 @@ export default function GastosPage() {
           Total de gastos operativos del período
         </div>
         <p className="mt-2 text-3xl font-bold tabular-nums tracking-tight text-slate-900"
-          data-testid="gastos-monto-total">{formatCurrency(montoTotal)}</p>
+          data-testid="gastos-monto-total">{monedaGasto(montoTotal)}</p>
         <p className="mt-1 text-sm text-slate-600">
           {totalRegistros} registros en el período, incluidos anulados. No equivale al efectivo de caja.
         </p>
@@ -619,11 +623,12 @@ export default function GastosPage() {
                   <p className="mt-1 break-words text-xs text-slate-600">
                     {etiquetaCategoriaGasto(gasto.categoria)} · {fechaGasto(gasto.fecha)}
                   </p>
-                  {gasto.anuladoAt && (
+                  {(gasto.anuladoAt || gasto.anuladoPorAjuste) && (
                     <span className="mt-2 inline-flex rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
                       Anulado
                     </span>
                   )}
+                  {(gasto.revisionAjuste ?? 0) > 0 && <span className="mt-2 inline-flex rounded-lg bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900">Ajuste documentado · importe vigente</span>}
                   <p className="text-sm text-slate-600">{etiquetaMetodoGasto(gasto.metodoPago)}</p>
                   {gasto.responsable && (
                     <p className="mt-2 break-words text-xs text-slate-600 [overflow-wrap:anywhere]">
@@ -633,16 +638,16 @@ export default function GastosPage() {
                 </div>
               </div>
               <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
-                {gasto.anuladoAt ? (
+                {(gasto.anuladoAt || gasto.anuladoPorAjuste) ? (
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-600">Importe original (anulado)</p>
                     <p className="break-words text-xl font-semibold tabular-nums text-slate-500 line-through">
-                      {formatCurrency(Number(gasto.montoAntesAnular ?? 0))}
+                      {monedaGasto(Number(gasto.montoAntesAnular ?? gasto.montoOriginal ?? 0))}
                     </p>
                   </div>
                 ) : (
                   <p className="min-w-0 break-words text-xl font-bold tabular-nums text-slate-900">
-                    {formatCurrency(Number(gasto.monto))}
+                    {monedaGasto(Number(gasto.monto))}
                   </p>
                 )}
                 <div className={`grid w-full gap-2 sm:flex sm:w-auto sm:shrink-0 sm:flex-wrap sm:justify-end ${gasto.anuladoAt ? 'grid-cols-1' : 'grid-cols-2'}`}>
@@ -651,7 +656,7 @@ export default function GastosPage() {
                     onClick={() => void abrirDetalle(gasto.id)}>
                     <Eye aria-hidden="true" className="mr-1 h-4 w-4 shrink-0" /> Ver detalle
                   </Button>
-                  {!gasto.anuladoAt && (
+                  {!(gasto.anuladoAt || gasto.anuladoPorAjuste) && (
                     <Button type="button" variant="outline" size="sm"
                       className="min-h-11 min-w-0 whitespace-nowrap px-2 sm:px-3"
                       onClick={() => void abrirDetalle(gasto.id, 'EDITAR')}>

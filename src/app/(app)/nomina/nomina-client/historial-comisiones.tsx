@@ -7,6 +7,7 @@ import { FechaColombia } from '@/components/ui/fecha-colombia'
 import { mostrarDiaColombia } from '@/lib/fecha-local'
 import { getTodayString } from '@/lib/dates'
 import { DetalleHistorial } from './historial-detalle'
+import { RegistrarComisionNomina } from './registrar-comision'
 import { conceptoComision, consultaHistorial, errorRango, filtrosIniciales, guardarFiltro, importeComision,
   leerLista, leerTrabajadores, medioComision, useLecturaComisiones, type FiltrosComisiones,
   type JornadaComision, type TrabajadorHistorial } from './historial-datos'
@@ -65,6 +66,7 @@ export function HistorialComisiones() {
   function cambiarPagina(n: number) { setPagina(n); guardarFiltro(filtros, n) }
   const actualizar = () => lectura.reintentar()
   return <section aria-label="Comisiones pagadas" className="space-y-4 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-blue-600 [&_button:focus-visible]:outline-offset-2 [&_summary:focus-visible]:outline-2 [&_summary:focus-visible]:outline-blue-600">
+    <RegistrarComisionNomina onPagado={actualizar} />
     <Card className="border-gray-200 bg-white p-3 sm:p-4">
       <button className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm font-semibold sm:hidden" aria-expanded={filtrosAbiertos} aria-controls={filtrosId} onClick={() => setFiltrosAbiertos(v => !v)}>⚙ Filtros · trabajador, concepto y fechas <span aria-hidden="true">{filtrosAbiertos ? '⌃' : '⌄'}</span></button>
       <form id={filtrosId} className={`${filtrosAbiertos ? 'block pt-3' : 'hidden'} sm:block sm:pt-0`} onSubmit={e => { e.preventDefault(); aplicar(borrador) }}>
@@ -94,6 +96,6 @@ export function HistorialComisiones() {
         <nav className="flex flex-wrap items-center justify-between gap-3" aria-label="Páginas de comisiones"><p className="text-sm text-slate-500">Página {pagina} de {lectura.datos.totalPaginas}</p><div className="flex gap-2"><Button variant="outline" disabled={pagina <= 1} onClick={() => cambiarPagina(pagina - 1)}>Anterior</Button><Button variant="outline" disabled={pagina >= lectura.datos.totalPaginas} onClick={() => cambiarPagina(pagina + 1)}>Siguiente</Button>{pagina > lectura.datos.totalPaginas && <Button variant="outline" onClick={() => cambiarPagina(1)}>Primera página</Button>}</div></nav>
       </> : <Card className="space-y-3 border-gray-200 bg-white p-6 text-center"><p aria-hidden="true" className="text-3xl">📭</p><h2 className="font-semibold">No hay pagos en este rango</h2><p className="text-sm text-slate-500">Prueba otras fechas, otro concepto o todos los trabajadores. Esta consulta no genera una liquidación.</p></Card>}
     </>}
-    <p className="text-xs text-slate-500">Pagos diarios registrados desde Cierre. Las liquidaciones de período se consultan en su propia vista; sus importes no se suman aquí.</p>
+    <p className="text-xs text-slate-500">Pagos diarios registrados desde Cierre o Nómina; cada pago aparece una sola vez. Las liquidaciones de período se consultan en su propia vista; sus importes no se suman aquí.</p>
   </section>
 }

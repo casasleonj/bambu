@@ -5,7 +5,7 @@ import { getVentasDelDia } from '@/lib/ventas'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { resolverStockInicial } from '@/lib/stock-inicial'
-import { startOfDayInBogota, endOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
+import { startOfDayInBogota, dateRangeForDay, todayInBogota } from '@/lib/date-helpers'
 import { netoPrevioDelDia } from '@/lib/produccion-previas'
 
 export async function GET(request: NextRequest) {
@@ -20,7 +20,9 @@ export async function GET(request: NextRequest) {
     const fechaParam = request.nextUrl.searchParams.get('fecha')
     const fechaStr = fechaParam ? fechaParam.split('T')[0] : todayInBogota()
     const startOfDay = startOfDayInBogota(fechaStr)
-    const endOfDay = endOfDayInBogota(fechaStr)
+    // #746 / #630 F1: [inicio del día, inicio del siguiente) en Bogotá. Con el
+    // fin inclusivo 23:59:59.999 y `lt` se perdía un embarque del último instante.
+    const diaComercial = dateRangeForDay(fechaStr)
 
     const [stockInicial, ventas, previas, embarquesCerrados, embarquesDelDia] = await Promise.all([
       // #645: para un día atrasado, el último cierre ANTERIOR a ese día
@@ -33,7 +35,7 @@ export async function GET(request: NextRequest) {
       }),
       prisma.embarque.findMany({
         where: {
-          fecha: { gte: startOfDay, lt: endOfDay },
+          fecha: diaComercial,
           estado: 'CERRADO',
         },
         include: {
@@ -49,7 +51,7 @@ export async function GET(request: NextRequest) {
       }),
       prisma.embarque.findMany({
         where: {
-          fecha: { gte: startOfDay, lt: endOfDay },
+          fecha: diaComercial,
           estado: 'ABIERTO',
         },
         select: { id: true },

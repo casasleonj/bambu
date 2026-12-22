@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client'
 import { comisionRepartidoresDelDia, type ComisionRepartidorDia, type TxComision } from '@/lib/comision-repartidor'
 import { startOfDayBogota } from '@/lib/dates'
 import { dayInBogota } from '@/lib/date-helpers'
-import { partesDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
+import { partesDeProduccion, repartoInformativoDeProduccion, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { entregadoPagoCentavos, leerRedondeoDelDia, type RedondeoTrabajadorDia } from '@/lib/redondeo-pago'
 
 /**
@@ -249,8 +249,20 @@ export interface ComisionSelladorDia {
    * como ayudante; `oficinaPaga` si la oficina le paga a cada uno. `companeros`: con quién trabajó (sin repetir).
    */
   equipo?: { papel: 'SELLADOR' | 'AYUDANTE'; oficinaPaga: boolean; selladorNombre: string; companeros: string[] }
+  /**
+   * Refs #630 · «el sellador reparte»: solo informativo, no cambia `total` ni lo que se paga. Cuánto le toca a cada ayudante
+   * ese día según el monto por paca escrito en Producción (`monto` null = sin monto en ningún turno: lo decide el sellador;
+   * `incompleto` = en algún turno no tenía monto). `queda` = su comisión del día menos lo que tiene que darles.
+   */
+  reparto?: RepartoSelladorDia
   /** #1029 HU-06: saldo de redondeo y lo entregado ese día. Solo lo agrega la vista del cierre. */
   redondeo?: RedondeoTrabajadorDia
+}
+
+export interface RepartoSelladorDia {
+  partes: { trabajadorId: string; nombre: string; monto: number | null; incompleto: boolean }[]
+  queda: number
+  incompleto: boolean
 }
 
 /**
@@ -271,7 +283,20 @@ export async function comisionSelladoresDia(
   if (producciones.length === 0) return []
   type Acumulado = ComisionSelladorDia & { centavos: number; detalleCentavos: Map<string, { unidades: number; centavos: number }> }
   const porTrabajador = new Map<string, Acumulado>()
+  // Reparto informativo por sellador → ayudante (suma de los turnos del día con monto, y si faltó en alguno).
+  const repartos = new Map<string, Map<string, { nombre: string; centavos: number; conMonto: boolean; sinMonto: boolean }>>()
   for (const pr of producciones) {
+    const info = repartoInformativoDeProduccion(pr)
+    if (info) {
+      const delSellador = repartos.get(pr.trabajadorId) ?? new Map()
+      for (const x of info.partes) {
+        const a = delSellador.get(x.trabajadorId) ?? { nombre: x.nombre, centavos: 0, conMonto: false, sinMonto: false }
+        if (x.centavos === null) a.sinMonto = true
+        else { a.centavos += x.centavos; a.conMonto = true }
+        delSellador.set(x.trabajadorId, a)
+      }
+      repartos.set(pr.trabajadorId, delSellador)
+    }
     for (const parte of partesDeProduccion(pr)) {
       const fila: Acumulado = porTrabajador.get(parte.trabajadorId) ?? { trabajadorId: parte.trabajadorId, nombre: parte.nombre, total: 0, pagado: 0, pendiente: 0, detalle: [], centavos: 0, detalleCentavos: new Map() }
       fila.centavos += parte.totalCentavos
@@ -304,7 +329,16 @@ export async function comisionSelladoresDia(
     const pagado = pagadoPor.get(f.trabajadorId) ?? 0
     const total = centavos / 100
     const detalle = [...detalleCentavos.entries()].map(([producto, d]) => ({ producto, unidades: d.unidades, comision: d.centavos / 100 }))
-    return { ...f, total, detalle, pagado, pendiente: Math.max(0, Math.round((total - pagado) * 100) / 100) }
+    const delSellador = repartos.get(f.trabajadorId)
+    let reparto: RepartoSelladorDia | undefined
+    if (delSellador) {
+      const partes = [...delSellador.entries()].map(([trabajadorId, a]) => ({
+        trabajadorId, nombre: a.nombre, monto: a.conMonto ? a.centavos / 100 : null, incompleto: a.sinMonto,
+      }))
+      const suma = [...delSellador.values()].reduce((s, a) => s + a.centavos, 0)
+      reparto = { partes, queda: Math.max(0, centavos - suma) / 100, incompleto: partes.some((x) => x.incompleto) }
+    }
+    return { ...f, total, detalle, pagado, pendiente: Math.max(0, Math.round((total - pagado) * 100) / 100), ...(reparto ? { reparto } : {}) }
   })
 }
 
@@ -328,20 +362,22 @@ export interface ComisionesDelCierre {
  * Las comisiones que el cierre de caja resta para un día. Las calcula el SERVIDOR
  * (el cliente ya no teclea la cifra): `desde`/`hasta` son los límites del día de caja.
  */
+export async function comisionesRepartoParaPago(tx: TxPagoComision, fecha: string): Promise<ComisionDiaConEstado[]> {
+  const repartidores = await comisionDiaConEstado(tx, fecha)
+  const redondeo = await leerRedondeoDelDia(tx, repartidores.map((r) => r.trabajadorId), startOfDayBogota(fecha), 'REPARTO')
+  return repartidores.map((fila) => ({ ...fila, redondeo: redondeo.get(fila.trabajadorId) }))
+}
+
 export async function comisionesDelCierre(tx: TxPagoComision, fecha: string, desde: Date, hasta: Date): Promise<ComisionesDelCierre> {
   const [repartidores, sellador, selladores, caja] = await Promise.all([
-    comisionDiaConEstado(tx, fecha),
+    comisionesRepartoParaPago(tx, fecha),
     comisionSelladorDia(tx, desde, hasta),
     comisionSelladoresDia(tx, fecha, desde, hasta),
     leerPagosComisionCaja(tx, desde, hasta),
   ])
   // #1029 HU-06: etiquetas de saldo de redondeo de cada fila (solo lectura; el pago recalcula todo en su transacción).
   const dia = startOfDayBogota(fecha)
-  const [redReparto, redProduccion] = await Promise.all([
-    leerRedondeoDelDia(tx, repartidores.map((r) => r.trabajadorId), dia, 'REPARTO'),
-    leerRedondeoDelDia(tx, selladores.map((r) => r.trabajadorId), dia, 'PRODUCCION'),
-  ])
-  for (const r of repartidores) r.redondeo = redReparto.get(r.trabajadorId)
+  const redProduccion = await leerRedondeoDelDia(tx, selladores.map((r) => r.trabajadorId), dia, 'PRODUCCION')
   for (const r of selladores) r.redondeo = redProduccion.get(r.trabajadorId)
   // #645: lo único que resta de la caja es lo PAGADO en efectivo (repartidores y selladores); la comisión generada
   // pero no pagada se paga con «Pagar» o por la nómina, nunca se resta sola (antes se contaba dos veces).

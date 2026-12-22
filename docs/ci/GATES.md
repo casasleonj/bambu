@@ -1,21 +1,23 @@
 # Gates de merge y producción (#703)
 
-## Estado vigente verificado — 2026-11-22 (supersede afirmaciones de 08–09/11)
+## Estado verificado — 2026-12-19 (el resto es historial)
 
-**ESTADO TÉCNICO ACTUAL:** El ruleset de repositorio [«Protección main - CI obligatorio.»](https://github.com/casasleonj/bambu/rules/27807059), creado el 21/11, está activo sobre la rama predeterminada y exige el status `CI gate (resumen)` con `strict_required_status_checks_policy: true`. También impide borrado y actualizaciones no fast-forward, y exige PR. La API heredada `branches/main/protection` devuelve 403 a esta integración; **ese 403 no significa que no haya ruleset**. Verificado mediante la lectura de `repos/casasleonj/bambu/rulesets/27807059` el 22/11. **La tabla histórica «Qué existe hoy» de abajo describe únicamente la fotografía del 08/11 y NO la configuración vigente.**
+**Vigente para `dev` y `main`:** el [ruleset del repositorio](https://github.com/casasleonj/bambu/rules/27807059) exige PR y `CI gate (resumen)` estricto en ambas ramas; no exige un mínimo de revisores, por lo que la aprobación del responsable de liberar se comprueba aparte. Verificación del ruleset activo el 19/12/2026 vía API; no certifica que CI esté verde. [PR #1265](https://github.com/casasleonj/bambu/pull/1265) fue incorporado a `dev`; el [CI posterior](https://github.com/casasleonj/bambu/actions/runs/50451256281) pasó para `b180fb5`. El workflow de migraciones productivo y el `Production migration gate` se mantienen solo en `main`. El panel de Vercel muestra `main` en [Branch Tracking de producción](https://vercel.com/casasleonjs-projects/bambu_demo_multimodelo/settings/environments/production#branch-tracking) y los dos [Deployment Checks](https://vercel.com/casasleonjs-projects/bambu_demo_multimodelo/settings/build-and-deployment#deployment-checks) de GitHub, `CI gate (resumen)` y `Production migration gate`, seleccionados para Production. Auto-Assign Custom Production Domains está activo; no confundir compilar con promover. Verificación de configuración el 19/12/2026; no se indujo una falla ni se desplegó para probarla. [Flujo vigente](../agentes/flujo-entrega.md). Los apartados fechados de abajo son evidencia histórica, no instrucciones operativas.
 
-**HECHO:** `.github/workflows/ci.yml` conserva CI para `pull_request` y `push` a `main`, con ocho shards E2E y un job E2E Hub (V2 ON). Cada shard y el Hub ejecutan `npm run build` por separado en sus runners. El modo sombra `ci-impact-shadow.yml` no autoriza omitir gates. El resumen del CI actual exige resultado real de integración (`suite_ok=true`) aunque su job se configure como informativo, por lo que la tabla histórica de «lint, integration» tampoco es autoridad vigente.
+**HECHO:** `.github/workflows/ci.yml` conserva CI para `pull_request` y `push` a `dev` y `main`, con ocho shards E2E y un job E2E Hub (V2 ON). Cada shard y el Hub ejecutan `npm run build` por separado en sus runners. El modo sombra `ci-impact-shadow.yml` no autoriza omitir gates. El resumen del CI actual exige resultado real de integración (`suite_ok=true`) aunque su job se configure como informativo, por lo que la tabla histórica de «lint, integration» tampoco es autoridad vigente.
 
 **BRECHA DOCUMENTAL CORREGIDA:** esta sección declara explícitamente la evidencia más reciente; se conservan intactos los antecedentes y decisiones anteriores con fecha para mantener trazabilidad.
 
 **PROPUESTA NO IMPLEMENTADA:** [#896](https://github.com/casasleonj/bambu/issues/896) analiza reducción de CI repetido y PRs concurrentes. Ver [plan de integración concurrente](./integracion-concurrente-896.md). Ningún cambio de este documento habilita merges sin checks, reemplaza el ruleset ni certifica el despliegue en Vercel.
+
+**Piloto de costo, no cambio de política:** medir en #896 un build reutilizable por perfil exacto dentro de la misma ejecución (ocho shards compatibles y un Hub separado). Conservar PostgreSQL, Redis, fixtures y resultados independientes por shard. La equivalencia exige mismo árbol, SHA candidato, lockfile, plataforma y flags, incluidos los públicos embebidos al compilar. No incluir `.env` ni secretos en artefactos. Comparar tiempo p50/p95, minutos de runner, tamaño y tiempo de transferencia, reintentos y cobertura. No reutilizar checks entre PR y postmerge ni activar cola de merge con base en este piloto. En nueve corridas completas exitosas de `main` del 14 al 18 de diciembre se observaron 97–118 minutos sumados de jobs y 13–25 minutos de reloj; estimar 8–10 minutos de runner brutos menos por corrida al eliminar siete builds del perfil compartido, antes de medir artefactos. Integración estuvo en la ruta crítica en 5 de 9; no prometer reducir la espera ni equiparar esta muestra con facturación. Consultar un [run de referencia](https://github.com/casasleonj/bambu/actions/runs/50404713365).
 
 ---
 
 
 Estado verificado el 2026-11-08 con `gh api` (solo lectura).
 
-## Qué existe hoy
+## Qué existía al 8 de noviembre de 2026 (histórico)
 
 | Pieza | Comportamiento |
 |---|---|
@@ -60,7 +62,7 @@ La sesión de Claude **no puede escribir** la protección (GitHub responde 403 �
 2. Verificar con seguridad que `prisma migrate deploy` contra producción es correcto: si las migraciones posteriores a julio se aplicaron a mano (MCP) y no figuran en `_prisma_migrations`, el workflow intentaría reaplicarlas. Comparar `_prisma_migrations` con `prisma/migrations/` (consulta de solo lectura) y, si difieren, registrar con `prisma migrate resolve --applied <nombre>`.
 3. Entonces agregar a `vercel.json`: `"ignoreCommand": "node scripts/vercel-ignore-build.mjs"` (opcionalmente `GITHUB_TOKEN` de solo lectura en Vercel para no depender del límite anónimo de la API de GitHub).
 
-Hasta entonces sigue vigente la regla manual de AGENTS.md (Flujo de Entrega, paso 7): aplicar la migración en producción **antes** de fusionar.
+Nota vigente: para cualquier liberación con migraciones, seguir el [control de publicación del lote](../agentes/flujo-entrega.md#liberación-de-lote-dev--main). Este apartado queda como evidencia histórica.
 
 
 ## #896 — fase piloto: feedback de borrador y certificación (propuesto para esta rama)

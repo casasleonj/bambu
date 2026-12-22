@@ -1,6 +1,9 @@
 'use client'
 
+import { claveTelefonoCliente } from '@/lib/clientes-telefono'
+
 import { generateUUID } from '@/lib/uuid'
+import { useSession } from 'next-auth/react'
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -42,7 +45,7 @@ import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { useRealtimeListener } from '@/hooks/use-realtime-listener'
 import { prefetchClientePanel, invalidateClientePanelCaches } from './panel-prefetch'
 import { useRouter, usePathname, useSearchParams } from 'next/navigation'
-import { warmPedidoFormAssets } from '@/lib/cliente-detail-cache'
+import { invalidateClienteDetailCache, warmPedidoFormAssets } from '@/lib/cliente-detail-cache'
 import { tramosDelCanal } from '@/lib/precios-rangos'
 
 // Detail cache: cache de sesión en cliente para evitar re-descargar la ficha
@@ -130,8 +133,12 @@ async function fetchClienteDetail(id: string): Promise<{ ok: false; status: numb
   }
 }
 
+let detailGeneration = 0
+
 async function fetchAndCacheDetail(id: string) {
+  const revision = detailGeneration
   const result = await fetchClienteDetail(id)
+  if (revision !== detailGeneration) return { ok: false as const, status: 409, error: 'La ficha cambió. Vuelve a abrirla.' }
   if (result.ok) {
     setDetailCacheEntry(id, result.cliente)
   } else {
@@ -208,20 +215,31 @@ function buildPendingCliente(offlineId: string, body: Record<string, unknown>): 
     activo: true,
     _pendingSync: true,
     _pendingOfflineId: offlineId,
+    _pendingBody: body,
   }
 }
 
 /** Lee requestQueue y reconstruye las filas pendientes de "crear-cliente". */
-async function loadPendingClientesFromQueue(): Promise<Cliente[]> {
-  const items = await offlineDb.requestQueue.where('localEndpoint').equals('crear-cliente').toArray()
-  return items.map((item) => {
+async function loadPendingClientesFromQueue(ownerId?: string): Promise<Cliente[]> {
+  const [pendientes, fallidos] = await Promise.all([
+    offlineDb.requestQueue.where('localEndpoint').equals('crear-cliente').toArray(),
+    offlineDb.failedItems.where('localEndpoint').equals('crear-cliente').toArray(),
+  ])
+  const items = [...pendientes, ...fallidos]
+  const vistos = new Set<string>()
+  return items.filter(item => Boolean(ownerId) && item.ownerId === ownerId).flatMap(item => {
+    if (vistos.has(item.offlineId)) return []
+    vistos.add(item.offlineId)
     let body: Record<string, unknown> = {}
     try {
-      body = JSON.parse(item.body)
-    } catch {
-      // body corrupto: fila pendiente igual se muestra con campos vacíos
+      const valor: unknown = JSON.parse(item.body)
+      if (valor && typeof valor === 'object' && !Array.isArray(valor)) body = valor as Record<string, unknown>
+    } catch { /* La evidencia corrupta permanece en IndexedDB para revisión. */ }
+    const draft = item.localDraft
+    if (draft && typeof draft === 'object' && 'contactos' in draft && Array.isArray(draft.contactos)) {
+      body.contactos = draft.contactos.filter((c: unknown) => Boolean(c) && typeof c === 'object' && c !== null && 'nombre' in c && typeof c.nombre === 'string' && 'telefono' in c && typeof c.telefono === 'string')
     }
-    return buildPendingCliente(item.offlineId, body)
+    return [{ ...buildPendingCliente(item.offlineId, body), ...('failedAt' in item ? { _syncError: item.lastError } : {}) }]
   })
 }
 
@@ -237,6 +255,7 @@ export default function ClientesClient({
   filtroActivo,
   filtrosActivos,
 }: ClientesClientProps) {
+  const actorId = useSession().data?.user?.id ?? undefined
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -266,7 +285,7 @@ export default function ClientesClient({
 
   useEffect(() => {
     let cancelled = false
-    loadPendingClientesFromQueue()
+    loadPendingClientesFromQueue(actorId)
       .then((rows) => {
         if (!cancelled) setPendingClientes(rows)
       })
@@ -276,7 +295,7 @@ export default function ClientesClient({
         console.warn('[pendingClientes] error leyendo requestQueue', error)
       })
     return () => { cancelled = true }
-  }, [])
+  }, [actorId])
 
   // Movido antes de su primer uso (handleSyncItemDone más abajo) -- estaba
   // declarado más abajo (línea ~377 original) pero ya se usaba acá arriba,
@@ -329,6 +348,11 @@ export default function ClientesClient({
     function handleSyncItemDone(e: Event) {
       const detail = (e as CustomEvent<{ offlineId: string; localEndpoint: string; status: string }>).detail
       if (!detail || detail.localEndpoint !== 'crear-cliente') return
+      if (detail.status === 'dlq') {
+        void loadPendingClientesFromQueue(actorId).then(setPendingClientes)
+        toast.error('No se creó la ficha. Conservamos el borrador para revisarlo.')
+        return
+      }
       setPendingClientes((prev) => prev.filter((c) => c._pendingOfflineId !== detail.offlineId))
       // El item pudo haber creado un cliente nuevo en el server (synced) o
       // deduplicado contra uno existente (conflict) — en ambos casos hay
@@ -339,7 +363,7 @@ export default function ClientesClient({
     }
     window.addEventListener(SYNC_ITEM_DONE_EVENT, handleSyncItemDone)
     return () => window.removeEventListener(SYNC_ITEM_DONE_EVENT, handleSyncItemDone)
-  }, [loadAllClientes])
+  }, [loadAllClientes, actorId])
 
   // Sincronizar input de búsqueda cuando la URL cambia por navegación
   // externa (back/forward) o carga inicial con ?search=... en el URL.
@@ -427,6 +451,8 @@ export default function ClientesClient({
   const [isEdit, setIsEdit] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const [formError, setFormError] = useState('')
+  const draftOfflineId = useRef<string | null>(null)
+  const [telefonoOcupado, setTelefonoOcupado] = useState<{ clave: string; existente?: { id: string; nombre: string; activo: boolean } } | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [alertasKey, setAlertasKey] = useState(0)
   const [formData, setFormData] = useState<FormData>({
@@ -754,7 +780,10 @@ export default function ClientesClient({
   // pago y al abrir el panel ver totales viejos hasta 60s (TTL).
   // Nota: facturas/abonos/NC no tienen eventos realtime (ver RealtimeEntity);
   // su staleness queda acotado por el TTL de la caché.
-  useRealtimeListener(['pedido.*', 'pago.*', 'embarque.*'], () => {
+  useRealtimeListener(['pedido.*', 'pago.*', 'embarque.*', 'cliente.*'], () => {
+    detailGeneration++
+    detailCache.clear()
+    invalidateClienteDetailCache()
     invalidateClientePanelCaches()
   })
 
@@ -926,6 +955,8 @@ export default function ClientesClient({
   }
 
   function openCreateModal() {
+    draftOfflineId.current = generateUUID()
+    setTelefonoOcupado(null)
     setFormData({
       nombre: '',
       apellido: '',
@@ -972,6 +1003,7 @@ export default function ClientesClient({
     })
     setPreciosEspecialesMap(parsePreciosEspeciales(selectedCliente.preciosEspeciales))
     setCanalActivo('DOMICILIO')
+    setTelefonoOcupado(null)
     setIsEdit(true)
     setIsEditing(true)
     // Mismo criterio que en create: background, sin bloquear la UI.
@@ -1121,8 +1153,9 @@ export default function ClientesClient({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (saving || (telefonoOcupado && telefonoOcupado.clave === claveTelefonoCliente(formData.telefono))) return
     setFormError('')
-    if (saving) return
+    if (!actorId) { setFormError('Espera a que se confirme tu sesión antes de guardar.'); return }
 
     // Validación local antes de enviar
     if (!formData.nombre.trim()) {
@@ -1158,7 +1191,7 @@ export default function ClientesClient({
         const res = await fetch(`/api/clientes/${selectedCliente.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, updatedAt: selectedCliente.updatedAt }),
         })
         if (res.ok) {
           const data = await res.json().catch(() => ({}))
@@ -1183,6 +1216,7 @@ export default function ClientesClient({
           if (updatedCliente) {
             const clienteId = selectedCliente.id
             const mergePatch: Partial<Cliente> = {
+              updatedAt: updatedCliente.updatedAt,
               nombre: updatedCliente.nombre,
               apellido: updatedCliente.apellido,
               telefono: updatedCliente.telefono,
@@ -1221,8 +1255,8 @@ export default function ClientesClient({
           if (sync.ok) toast.success('Cliente actualizado')
         } else {
           const data = await res.json().catch(() => ({}))
+          if (data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO') setTelefonoOcupado({ clave: claveTelefonoCliente(body.telefono) ?? '', existente: data.error.clienteExistente })
           setFormError(data.error?.formErrors?.[0] || data.error?.message || 'Error al guardar cliente')
-          toast.error(data.error?.formErrors?.[0] || data.error?.message || 'Error al guardar cliente')
         }
       } else {
         // POST: usa fetchResilient para offline-first (repartidor field use).
@@ -1235,7 +1269,7 @@ export default function ClientesClient({
         // de fetchResilient sube a 60s para mutaciones, suficiente para
         // cold-start + handshake TLS. El timeout real del server (Vercel
         // maxDuration=60) cubre el resto.
-        const offlineId = generateUUID()
+        const offlineId = draftOfflineId.current ?? (draftOfflineId.current = generateUUID())
         const result = await fetchResilient<{
           success: boolean
           deduped?: boolean
@@ -1245,6 +1279,8 @@ export default function ClientesClient({
           method: 'POST',
           body: { ...body, offlineId },
           localEndpoint: 'crear-cliente',
+          ownerId: actorId,
+          localDraft: { contactos: formData.contactos },
           timeoutMs: 60_000, // cubre cold-start Vercel Hobby (~30-50s)
         })
 
@@ -1260,8 +1296,8 @@ export default function ClientesClient({
             // NO cerrar modal. Mostrar error inline + toast.error.
             // El usuario decide: Reintentar (vuelve a clic Submit) o
             // Cancelar. No se simula éxito.
-            setFormError('El servidor tardó demasiado en responder. El cliente NO fue guardado. Reintentá o volvé en unos minutos.')
-            toast.error('El servidor tardó demasiado. El cliente NO se guardó. Reintentá.')
+            setFormError('No se pudo confirmar la respuesta del servidor. Conservamos el borrador y la misma referencia para comprobarlo sin duplicar la ficha.')
+            toast.error('No se pudo confirmar el guardado. Reintenta con este mismo borrador.')
             return
           }
           // Offline real (mobile sin señal): toast info y modal-cierra
@@ -1277,12 +1313,24 @@ export default function ClientesClient({
         }
 
         if (result.status === 'error') {
+          if (result.code === 'CLIENTE_TELEFONO_DUPLICADO') setTelefonoOcupado({ clave: claveTelefonoCliente(body.telefono) ?? '', existente: result.clienteExistente })
           setSaving(false)
           setFormError(result.error || 'Error al guardar cliente')
-          toast.error(result.error || 'Error al guardar cliente')
           return
         }
 
+        try {
+          const pendientesAnteriores = await offlineDb.requestQueue.where('offlineId').equals(offlineId).toArray()
+          const fallidosAnteriores = await offlineDb.failedItems.where('offlineId').equals(offlineId).toArray()
+          for (const item of pendientesAnteriores) if (item.ownerId === actorId && item.id !== undefined) await offlineDb.requestQueue.delete(item.id)
+          for (const item of fallidosAnteriores) if (item.ownerId === actorId && item.id !== undefined) await offlineDb.failedItems.delete(item.id)
+        } catch {
+          // La respuesta del servidor ya confirmó el alta. Un fallo de
+          // almacenamiento local no convierte ese resultado en un rechazo.
+          console.warn('[clientes] Alta confirmada; no se pudo limpiar el borrador local.')
+        }
+        setPendingClientes(prev => prev.filter(c => c._pendingOfflineId !== offlineId))
+        draftOfflineId.current = null
         // status === 'ok' (puede ser deduped o freshly created)
         const data = result.data
         const newCliente = data.cliente || null
@@ -1560,6 +1608,36 @@ export default function ClientesClient({
         }}
         fetchError={fetchError}
         onRetry={() => refreshList()}
+        onReviewPending={(cliente) => {
+          if (!cliente._syncError) return
+          openCreateModal()
+          draftOfflineId.current = cliente._pendingOfflineId ?? null
+          const body = cliente._pendingBody ?? {}
+          const texto = (key: string) => typeof body[key] === 'string' ? body[key] as string : ''
+          setFormData(prev => ({ ...prev, nombre: texto('nombre'), apellido: texto('apellido'), telefono: texto('telefono'),
+            direccion: texto('direccion'), barrio: texto('barrio'), barrioId: texto('barrioId') || undefined,
+            fuente: texto('fuente'), referencia: texto('referencia'), linkUbicacion: texto('linkUbicacion'), notas: texto('notas'),
+            contactos: Array.isArray(body.contactos) ? body.contactos.filter((c): c is { nombre: string; telefono: string; relacion?: string } => Boolean(c) && typeof c === 'object' && c !== null && 'nombre' in c && typeof c.nombre === 'string' && 'telefono' in c && typeof c.telefono === 'string') : [],
+            preciosEspeciales: texto('preciosEspeciales'),
+            limitePedidosFiados: typeof body.limitePedidosFiados === 'number' ? body.limitePedidosFiados : undefined,
+          }))
+          if (typeof body.preciosEspeciales === 'string') {
+            try {
+              const valor: unknown = JSON.parse(body.preciosEspeciales)
+              if (valor && typeof valor === 'object' && !Array.isArray(valor)) {
+                const canales: Record<Canal, Record<string, number | undefined>> = { DOMICILIO: {}, PUNTO: {} }
+                for (const canal of ['DOMICILIO', 'PUNTO'] as const) {
+                  const precios = (valor as Record<string, unknown>)[canal]
+                  if (precios && typeof precios === 'object') for (const [codigo, precio] of Object.entries(precios)) {
+                    if (typeof precio === 'number' && Number.isFinite(precio)) canales[canal][codigo] = precio
+                  }
+                }
+                setPreciosEspecialesMap(canales)
+              }
+            } catch { /* El cuerpo original sigue conservado para revisión. */ }
+          }
+          setFormError(cliente._syncError)
+        }}
         onCreateClick={openCreateModal}
         onViewCliente={viewCliente}
         onPrefetchCliente={warmClienteDetail}
@@ -1585,8 +1663,12 @@ export default function ClientesClient({
         onClose={() => setShowModal(false)}
         isEdit={isEdit}
         formData={formData}
-        onFormDataChange={setFormData}
+        onFormDataChange={(data) => {
+          if (claveTelefonoCliente(data.telefono) !== claveTelefonoCliente(formData.telefono)) { setTelefonoOcupado(null); setFormError('') }
+          setFormData(data)
+        }}
         formError={formError}
+        telefonoOcupado={telefonoOcupado?.clave === claveTelefonoCliente(formData.telefono) ? telefonoOcupado : undefined}
         saving={saving}
         onSubmit={handleSubmit}
         canalActivo={canalActivo}
@@ -1691,8 +1773,12 @@ export default function ClientesClient({
                   formId="cliente-form-inline"
                   isEdit={true}
                   formData={formData}
-                  onFormDataChange={setFormData}
+                  onFormDataChange={(data) => {
+          if (claveTelefonoCliente(data.telefono) !== claveTelefonoCliente(formData.telefono)) { setTelefonoOcupado(null); setFormError('') }
+          setFormData(data)
+        }}
                   formError={formError}
+        telefonoOcupado={telefonoOcupado?.clave === claveTelefonoCliente(formData.telefono) ? telefonoOcupado : undefined}
                   saving={saving}
                   onSubmit={handleSubmit}
                   canalActivo={canalActivo}

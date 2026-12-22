@@ -240,7 +240,7 @@ export function OperacionConsulta({
                   Pedido #{p.numero} ·{" "}
                   {p.negocioId ? `Negocio de ${p.nombreCli}` : "Persona"}
                 </p>
-                <FiadosAnterioresBadge resumen={p.fiadosAnteriores} pedidoId={p.id} clienteId={p.clienteId} titular={nombreTitular(p)} consultaError={p.fiadosConsultaError} />
+                <FiadosAnterioresBadge resumen={p.fiadosAnteriores} pedidoId={p.id} clienteId={p.clienteId} negocioId={p.negocioId ?? null} titular={nombreTitular(p)} consultaError={p.fiadosConsultaError} />
                 {arrastre && (
                   <p
                     className="mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900"
