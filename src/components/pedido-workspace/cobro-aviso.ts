@@ -58,3 +58,67 @@ export function textoAvisoCobro(numero: number | null, r: ResumenCobro): { titul
   if (r.pendiente > 0) partes.push(`Pendiente ${formatCurrency(r.pendiente)}`)
   return { titulo: numero != null ? `Venta cobrada · #${numero}` : 'Venta cobrada', detalle: partes.join(' · ') }
 }
+
+/** «3 dic»: día y mes corto en hora de Bogotá, sin el punto que agrega `es-CO`. */
+export function fechaCortaFiado(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  // Por partes: según el motor, `es-CO` arma «3 de dic.»; aquí siempre «3 dic».
+  const partes = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', timeZone: 'America/Bogota' }).formatToParts(d)
+  const dia = partes.find((p) => p.type === 'day')?.value ?? ''
+  const mes = (partes.find((p) => p.type === 'month')?.value ?? '').replace('.', '')
+  return `${dia} ${mes}`.trim()
+}
+
+/** Lo que devuelve el servidor cuando el pago abonó primero fiados anteriores (#1243). */
+export interface CobroFiadosAnteriores {
+  pagados: Array<{ pedidoId: string; numero: number; fecha: string; montoAplicado: number; saldoRestante: number }>
+  montoRecibido: number
+  alPedidoNuevo: number
+  saldoPedidoNuevo: number
+  saldoFavorAcreditado: number
+}
+
+const MEDIO_TEXTO: Record<string, string> = {
+  EFECTIVO: 'en efectivo', TRANSFERENCIA: 'por transferencia', NEQUI: 'por Nequi', DAVIPLATA: 'por Daviplata', BONO: 'en bono',
+}
+
+/**
+ * #1243 (maqueta aprobada): aviso final cuando el pago fue primero a fiados anteriores. Dice a qué pedidos fue el
+ * dinero y cuánto queda por cobrar del pedido nuevo, con el reparto REAL del servidor (no el de la vista previa).
+ * `recibido`/`cambio` son la ayuda de caja de siempre (no se guardan); sin ellos, solo el reparto.
+ */
+export function textoAvisoCobroFiados(
+  numero: number | null,
+  cobro: CobroFiadosAnteriores,
+  opciones: { esVenta: boolean; pagos?: readonly PagoAplicado[]; caja?: { recibido: number; cambio: number } },
+): { titulo: string; detalle: string } {
+  const titulo = `${opciones.esVenta ? 'Venta guardada' : 'Pedido creado'}${numero != null ? ` · #${numero}` : ''}`
+  const partes: string[] = []
+  const metodos = [...new Set((opciones.pagos ?? []).filter((p) => p.monto > 0).map((p) => p.metodo))]
+  if (opciones.caja) {
+    const medio = metodos.length === 1 ? ` ${MEDIO_TEXTO[metodos[0]] ?? ''}`.trimEnd() : ''
+    const cambio = metodos.includes('EFECTIVO') ? ` · Cambio ${formatCurrency(opciones.caja.cambio)}` : ''
+    partes.push(`Recibido ${formatCurrency(opciones.caja.recibido)}${medio}${cambio}.`)
+  }
+  const pedidoTxt = (p: CobroFiadosAnteriores['pagados'][number]) => {
+    const fecha = fechaCortaFiado(p.fecha)
+    return `pedido #${p.numero}${fecha ? ` (${fecha})` : ''}`
+  }
+  const [unico] = cobro.pagados
+  if (cobro.pagados.length === 1 && unico.saldoRestante <= 0) {
+    partes.push(`${formatCurrency(unico.montoAplicado)} pagaron el ${pedidoTxt(unico)}.`)
+  } else if (cobro.pagados.length > 0) {
+    const abonos = cobro.pagados.map((p) => `${formatCurrency(p.montoAplicado)} al ${pedidoTxt(p)}`)
+    const lista = abonos.length === 1 ? abonos[0] : `${abonos.slice(0, -1).join(', ')} y ${abonos[abonos.length - 1]}`
+    partes.push(`Se abonaron ${lista}.`)
+    for (const p of cobro.pagados.filter((x) => x.saldoRestante > 0)) {
+      partes.push(`El pedido #${p.numero} sigue debiendo ${formatCurrency(p.saldoRestante)}.`)
+    }
+  }
+  partes.push(cobro.saldoPedidoNuevo > 0
+    ? `Este pedido queda por cobrar ${formatCurrency(cobro.saldoPedidoNuevo)}.`
+    : 'Este pedido queda pagado.')
+  if (cobro.saldoFavorAcreditado > 0) partes.push(`Quedan ${formatCurrency(cobro.saldoFavorAcreditado)} como saldo a favor.`)
+  return { titulo, detalle: partes.join(' ') }
+}
