@@ -17,11 +17,12 @@ import type { Prisma } from '@prisma/client'
 import { dateRangeForDay, dayInBogota } from './date-helpers'
 import { netoPrevioDelDia } from './produccion-previas'
 import { resolverStockInicialDetallado, type StockInicialDetallado } from './stock-inicial'
+import { ajustesInventarioEntre } from './ajustes-inventario'
 import type { FuenteStockInicial } from './stock-inicial-sin-cierre'
 import { PRODUCTOS_ARRASTRE, type ProductoArrastre } from './stock-arrastre-diagnostico'
 import { unidadesEntregadasDelDia, type UnidadesEntregadasDelDia } from './unidades-entregadas-dia'
 
-type Db = Pick<Prisma.TransactionClient, 'config' | 'cierreDia' | 'produccion' | 'historial' | 'embarqueMovimiento' | 'pedido'>
+type Db = Pick<Prisma.TransactionClient, 'config' | 'cierreDia' | 'produccion' | 'historial' | 'embarqueMovimiento' | 'pedido' | 'embarque' | 'ajusteInventario'>
 
 /** `CIERRE_DEL_DIA`: conteo físico del cierre del mismo día. El resto viene del inicial (#630 F2-C). */
 export type FuenteInventario = FuenteStockInicial | 'CIERRE_DEL_DIA'
@@ -78,12 +79,14 @@ export interface DatosInventario {
   producciones: { items: { producto: string; producido: number; rotas: number; filtradas: number; consumoInterno: number }[] }[]
   entregas: Pick<UnidadesEntregadasDelDia, 'agua' | 'hielo' | 'botellon'>
   cierreDelDia: { stockFinAgua: number; stockFinHielo: number; stockFinBotellon: number | null; createdAt: Date } | null
+  /** #1029 HU-03-B: ajustes de revisión que entraron en este día (suman al estimado). */
+  ajustes?: Record<ProductoArrastre, number>
 }
 
 /** Puro: arma la cifra del tablero a partir de los datos leídos. */
-export function componerInventario({ dia, inicial, producciones, entregas, cierreDelDia }: DatosInventario): InventarioTablero {
+export function componerInventario({ dia, inicial, producciones, entregas, cierreDelDia, ajustes }: DatosInventario): InventarioTablero {
   const estimado = (p: ProductoArrastre) =>
-    inicial[CAMPO_INI[p]] + netoPrevioDelDia(producciones, p) - entregas[ENTREGA[p]]
+    inicial[CAMPO_INI[p]] + (ajustes?.[p] ?? 0) + netoPrevioDelDia(producciones, p) - entregas[ENTREGA[p]]
 
   if (cierreDelDia) {
     // #618: un cierre anterior a registrar botellones no trae su conteo: ese producto sigue estimado.
@@ -127,7 +130,7 @@ export function componerInventario({ dia, inicial, producciones, entregas, cierr
 /** Lee y arma el inventario del tablero para `dia` (YYYY-MM-DD, Bogotá). */
 export async function leerInventarioTablero(db: Db, dia: string): Promise<InventarioTablero> {
   const { gte: inicio, lt: fin } = dateRangeForDay(dia)
-  const [cierreDelDia, inicial, producciones, entregas] = await Promise.all([
+  const [cierreDelDia, inicial, producciones, entregas, ajustes] = await Promise.all([
     db.cierreDia.findFirst({
       where: { fecha: { gte: inicio, lt: fin } },
       orderBy: { fecha: 'desc' },
@@ -139,6 +142,7 @@ export async function leerInventarioTablero(db: Db, dia: string): Promise<Invent
       select: { items: { select: { producto: true, producido: true, rotas: true, filtradas: true, consumoInterno: true } } },
     }),
     unidadesEntregadasDelDia(db, { desde: inicio, hasta: fin }),
+    ajustesInventarioEntre(db, { desde: inicio, hasta: fin }),
   ])
-  return componerInventario({ dia, inicial, producciones, entregas, cierreDelDia })
+  return componerInventario({ dia, inicial, producciones, entregas, cierreDelDia, ajustes })
 }

@@ -13,6 +13,8 @@ import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
 import { horaDelConteo } from '@/lib/inventario-calculado'
+import { ajustesInventarioEntre } from '@/lib/ajustes-inventario'
+import type { PorProducto } from '@/lib/salidas-fabrica'
 import { resolverTarifaProduccion, resolverTarifasProduccionLote, resumenTarifa, TarifaNoInterpretableError } from '@/lib/produccion-tarifa'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
@@ -133,17 +135,18 @@ export async function POST(request: NextRequest) {
   // pasa a ser parte del stock inicial de esta, para que el cuadre del día no cuente dos veces ni olvide nada.
   // #668: se calcula DOS veces — acá para avisar pronto, y otra vez dentro del lock con lo que haya en ese momento, que es lo
   // que se guarda. Si no, dos selladores a la vez guardarían el mismo inicial sin ver lo del otro.
-  const cuadrar = (prev: PreviaTurno[], base: Awaited<ReturnType<typeof resolverStockInicial>>, ventas: VentasDelDia) => {
+  // #1029 HU-03-B: `ajustes` = correcciones de revisión que entraron en este día; suman al esperado, no al inicial.
+  const cuadrar = (prev: PreviaTurno[], base: Awaited<ReturnType<typeof resolverStockInicial>>, ventas: VentasDelDia, ajustes: PorProducto) => {
     const stockIniAgua = base.stockIniAgua + netoPrevioDelDia(prev, 'PACA_AGUA')
     const stockIniHielo = base.stockIniHielo + netoPrevioDelDia(prev, 'PACA_HIELO')
     // #618: botellones llenos (sin pérdidas): lo llenado por las producciones anteriores del día suma al inicial.
     const stockIniBotellon = base.stockIniBotellon + netoPrevioDelDia(prev, 'BOTELLON')
-    const stockFinEsperadoAgua = stockIniAgua + prodAgua - ventas.aguaVendida
-    const stockFinEsperadoHielo = stockIniHielo + prodHielo - ventas.hieloVendido
+    const stockFinEsperadoAgua = stockIniAgua + ajustes.PACA_AGUA + prodAgua - ventas.aguaVendida
+    const stockFinEsperadoHielo = stockIniHielo + ajustes.PACA_HIELO + prodHielo - ventas.hieloVendido
     const diferenciaAgua = diferenciaFisica(stockFinEsperadoAgua, itemAgua.stockFinFisico, perdidasAgua)
     const diferenciaHielo = diferenciaFisica(stockFinEsperadoHielo, itemHielo.stockFinFisico, perdidasHielo)
     // #618: inventario de botellones llenos. Sin conteo se asume que cuadra (clientes anteriores).
-    const stockFinEsperadoBotellon = stockIniBotellon + parsed.data.botellonesLlenados - ventas.botellonVendido
+    const stockFinEsperadoBotellon = stockIniBotellon + ajustes.BOTELLON + parsed.data.botellonesLlenados - ventas.botellonVendido
     const stockFinFisicoBotellon = parsed.data.stockFinBotellones ?? stockFinEsperadoBotellon
     const itemBot = itemBotellon(parsed.data.botellonesLlenados, 0, ventas.botellonVendido, { stockIni: stockIniBotellon, stockFinFisico: stockFinFisicoBotellon })
     const diferenciaBotellon = stockFinEsperadoBotellon - stockFinFisicoBotellon
@@ -249,7 +252,8 @@ export async function POST(request: NextRequest) {
           if (conflictoJornada(previasTx)) throw new Error('JORNADA_CON_OTRO_TURNO')
           const baseTx = await resolverStockInicial(tx, parsed.data.fecha ? fechaProduccion : undefined)
           const ventasTx = await getVentasDelDia(new Date(fechaProduccion.getTime() + 12 * 3_600_000), tx)
-          const cuadre = cuadrar(previasTx, baseTx, ventasTx)
+          const ajustesTx = await ajustesInventarioEntre(tx, { desde: fechaProduccion, hasta: new Date(fechaProduccion.getTime() + 86_400_000) })
+          const cuadre = cuadrar(previasTx, baseTx, ventasTx, ajustesTx)
           // #1029 HU-03-B: el conteo final y la foto de ventas son del mismo instante (el de esta transacción).
           const conteoAt = horaDelConteo(new Date(), fechaProduccion)
           if (cuadre.hayDiferencia && obsTrim === '') throw new Error('OBS_REQUERIDA')

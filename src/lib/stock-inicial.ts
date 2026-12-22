@@ -9,6 +9,8 @@ import {
 } from './stock-inicial-sin-cierre'
 import type { ProductoArrastre } from './stock-arrastre-diagnostico'
 import { leerArrastreCorregidoAgua } from './stock-arrastre-correccion'
+import { movimientoFabrica } from './salidas-fabrica'
+import { ajustesInventarioEntre } from './ajustes-inventario'
 
 export interface StockInicial {
   stockIniAgua: number
@@ -28,7 +30,7 @@ export interface StockInicialDetallado extends StockInicial {
   diaAncla: Record<ProductoArrastre, string | null>
 }
 
-type Db = Pick<Prisma.TransactionClient, 'config' | 'cierreDia' | 'produccion' | 'historial' | 'embarqueMovimiento' | 'pedido'>
+type Db = Pick<Prisma.TransactionClient, 'config' | 'cierreDia' | 'produccion' | 'historial' | 'embarqueMovimiento' | 'pedido' | 'embarque' | 'ajusteInventario'>
 
 const CAMPO: Record<ProductoArrastre, keyof StockInicial> = {
   PACA_AGUA: 'stockIniAgua', PACA_HIELO: 'stockIniHielo', BOTELLON: 'stockIniBotellon',
@@ -55,7 +57,7 @@ export async function resolverStockInicialDetallado(
     db.cierreDia.findFirst({
       ...(antesDe ? { where: { fecha: { lt: antesDe } } } : {}),
       orderBy: { fecha: 'desc' },
-      select: { id: true, fecha: true, stockFinAgua: true, stockFinHielo: true, stockFinBotellon: true },
+      select: { id: true, fecha: true, createdAt: true, stockFinAgua: true, stockFinHielo: true, stockFinBotellon: true },
     }),
     db.config.findMany({
       where: { clave: { in: ['STOCK_INI_AGUA', 'STOCK_INI_HIELO', 'STOCK_INI_BOTELLON'] } },
@@ -75,6 +77,17 @@ export async function resolverStockInicialDetallado(
     ? await leerArrastreCorregidoAgua(db, ultimoCierre, base.stockIniAgua)
     : base.stockIniAgua
   const legado: StockInicial = { ...base, stockIniAgua, stockIniBotellon }
+  // #1029 HU-03-B: un cierre con la regla nueva guardó el inventario de ESE momento; lo que salió de la fábrica después
+  // de cerrar, el mismo día, ya no está. Nunca negativo. Los cierres anteriores a la regla no cambian, y si el agua ya
+  // trae la corrección auditada manual (V1) no se resta dos veces.
+  if (ultimoCierre && await db.cierreDia.count({ where: { id: ultimoCierre.id, reporte: { path: ['inventarioCalculadoV1'], equals: true } } }) > 0) {
+    const finDiaCierre = dateRangeForDay(dayInBogota(ultimoCierre.fecha)).lt
+    const pos = await movimientoFabrica(db, { desde: ultimoCierre.createdAt, hasta: finDiaCierre })
+    const neto = (p: 'PACA_AGUA' | 'PACA_HIELO' | 'BOTELLON') => pos.entradas[p] - pos.salidas[p]
+    if (stockIniAgua === base.stockIniAgua) legado.stockIniAgua = Math.max(0, legado.stockIniAgua + neto('PACA_AGUA'))
+    legado.stockIniHielo = Math.max(0, legado.stockIniHielo + neto('PACA_HIELO'))
+    legado.stockIniBotellon = Math.max(0, legado.stockIniBotellon + neto('BOTELLON'))
+  }
   const fuenteLegado = ultimoCierre ? 'CIERRE_PREVIO' as const : 'CONFIG' as const
   const ultimoCierreDia = ultimoCierre ? dayInBogota(ultimoCierre.fecha) : null
   const sinCambio = (): StockInicialDetallado => ({
@@ -127,7 +140,9 @@ export async function resolverStockInicialDetallado(
   for (const p of plan) {
     const entregas = entregasPorDesde.get(+p.desde)
     entregas?.aproximados.forEach((a) => aproximados.add(a.pedidoId))
-    res[CAMPO[p.producto]] = p.base + p.produccionNeta - (entregas?.[ENTREGA[p.producto]] ?? 0)
+    // #1029 HU-03-B: los ajustes de revisión que entraron en esos días sin cierre también cuentan.
+    const ajustes = await ajustesInventarioEntre(db, { desde: p.desde, hasta })
+    res[CAMPO[p.producto]] = p.base + p.produccionNeta - (entregas?.[ENTREGA[p.producto]] ?? 0) + ajustes[p.producto]
     res.fuente[p.producto] = p.fuente
     res.diaAncla[p.producto] = p.diaAncla
   }

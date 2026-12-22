@@ -37,6 +37,7 @@ const ventas = [{ id: 'venta-sintetica', entregadoAt: pedido.fecha, origen: 'PED
 const tx = {
   correccionGasto: { findMany: vi.fn(async () => []) },
   embarque: { findMany: vi.fn(async () => []) },
+  ajusteInventario: { groupBy: vi.fn(async () => []) },
   pedido: { findMany: vi.fn(async ({ where, select }: { where: { estadoEntrega?: unknown }; select?: { pagos?: unknown } }) => select?.pagos ? [pedidoClasificable] : typeof where.estadoEntrega === 'string' ? [] : ventas), groupBy: vi.fn(async () => []) },
   produccion: { findMany: vi.fn(async () => []) },
   cierreDia: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },

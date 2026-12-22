@@ -1,3 +1,4 @@
+import { ajustesInventarioEntre } from './ajustes-inventario'
 import { prisma } from './prisma'
 import { getTodayString, inicioDiaSiguienteBogota, startOfDayBogota } from './dates'
 import { EstadoEmbarque } from '@prisma/client'
@@ -162,6 +163,12 @@ export async function getStockDisponible(): Promise<StockDisponibleResult> {
       }
     }
   }
+
+  // #1029 HU-03-B: correcciones de inventario hechas hoy al revisar un caso (el conteo de un cierre estaba mal).
+  const ajustes = await ajustesInventarioEntre(prisma, { desde: startOfDay, hasta: inicioManana })
+  stockBase.PACA_AGUA += ajustes.PACA_AGUA
+  stockBase.PACA_HIELO += ajustes.PACA_HIELO
+  stockBase.BOTELLON += ajustes.BOTELLON
 
   return {
     stock: stockBase,

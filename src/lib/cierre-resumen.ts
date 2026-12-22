@@ -1,4 +1,5 @@
 import { calcularInventarioCierre } from './inventario-cierre'
+import { ajustesInventarioEntre } from './ajustes-inventario'
 import { proyectarGasto, ultimasCorreccionesGastos } from './gastos-correcciones'
 import { Prisma, EstadoEntrega, EstadoFactura, MetodoPago } from '@prisma/client'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
@@ -363,9 +364,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const hastaInventario = new Date(Math.min(Date.now(), endOfDay.getTime()))
     const inventario = await calcularInventarioCierre(prisma, produccion, hastaInventario)
     // Ajustes de la revisión de casos que entraron en este día (entran sumando al esperado, no cambian el inicial).
-    const ajustesRows = await prisma.ajusteInventario.groupBy({ by: ['producto'], where: { dia: dateRange }, _sum: { cantidad: true } })
-    const ajusteDe = (producto: string) => ajustesRows.find((a) => a.producto === producto)?._sum.cantidad ?? 0
-    const ajustesInventario = { agua: ajusteDe('PACA_AGUA'), hielo: ajusteDe('PACA_HIELO'), botellon: ajusteDe('BOTELLON') }
+    const aj = await ajustesInventarioEntre(prisma, { desde: startOfDay, hasta: endOfDay })
+    const ajustesInventario = { agua: aj.PACA_AGUA, hielo: aj.PACA_HIELO, botellon: aj.BOTELLON }
     const produccionFlat = primera
       ? {
           ...primera,

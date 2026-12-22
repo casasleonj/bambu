@@ -420,6 +420,9 @@ export async function POST(request: NextRequest) {
           ...resumenParaReporte, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
           baseDia: parsed.data.baseDia, salarios: 0, comisiones: comisiones.total,
           salariosEfectivo, salariosOtrosMedios: 0, datosReporteJefes,
+          // #1029 HU-03-B: el inventario final se calculó con la regla nueva; el día siguiente le resta lo que salió de la
+          // fábrica después de este cierre (los cierres anteriores no traen la marca y no cambian).
+          inventarioCalculadoV1: true,
           // #1029 HU-03-B: evidencia del inventario guardado: si se marcó, por qué y qué casos abrió.
           inventarioMarcado: guardarInventario.marcados.length > 0
             ? { justificacion: guardarInventario.justificacion, marcados: guardarInventario.marcados, casos: casosInventario }

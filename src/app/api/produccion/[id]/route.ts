@@ -33,6 +33,7 @@ import { logger } from '@/lib/logger'
 import { getVentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
 import { horaDelConteo } from '@/lib/inventario-calculado'
+import { ajustesInventarioEntre } from '@/lib/ajustes-inventario'
 import { resolverTarifaProduccion, resumenTarifa, TarifaNoInterpretableError, type ResumenTarifaProduccion } from '@/lib/produccion-tarifa'
 import { startOfDayInBogota, todayInBogota, dayInBogota } from '@/lib/date-helpers'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
@@ -214,8 +215,10 @@ export async function PUT(
             it.conteoFinalAt = it.stockFinFisico == null ? null : ahoraConteo
           }
         }
-        itemAgua.stockFinEsperado = stockIniAgua + prodAgua - itemAgua.ventas
-        itemHielo.stockFinEsperado = stockIniHielo + prodHielo - itemHielo.ventas
+        // #1029 HU-03-B: los ajustes de revisión del día suman al esperado (no al inicial).
+        const ajustesDia = await ajustesInventarioEntre(tx, { desde: startOfDayInBogota(diaProduccion), hasta: new Date(startOfDayInBogota(diaProduccion).getTime() + 86_400_000) })
+        itemAgua.stockFinEsperado = stockIniAgua + ajustesDia.PACA_AGUA + prodAgua - itemAgua.ventas
+        itemHielo.stockFinEsperado = stockIniHielo + ajustesDia.PACA_HIELO + prodHielo - itemHielo.ventas
         const perdidasAgua = itemAgua.rotas + itemAgua.filtradas + itemAgua.consumoInterno
         const perdidasHielo = itemHielo.rotas + itemHielo.filtradas + itemHielo.consumoInterno
         itemAgua.diferencia = diferenciaFisica(itemAgua.stockFinEsperado, itemAgua.stockFinFisico, perdidasAgua)
@@ -230,7 +233,7 @@ export async function PUT(
         // #1029 HU-03-B: misma regla que agua y hielo: solo un conteo nuevo renueva la foto de ventas y su hora.
         const recontadoBot = !itemBot || (parsed.data.stockFinBotellones !== undefined && parsed.data.stockFinBotellones !== itemBot.stockFinFisico)
         const vendidoBot = recontadoBot ? ventas.botellonVendido : itemBot?.ventas ?? ventas.botellonVendido
-        const esperadoBot = stockIniBot + llenados - vendidoBot
+        const esperadoBot = stockIniBot + ajustesDia.BOTELLON + llenados - vendidoBot
         const finBot = parsed.data.stockFinBotellones ?? itemBot?.stockFinFisico ?? esperadoBot
         const diferenciaBot = esperadoBot - finBot
 
