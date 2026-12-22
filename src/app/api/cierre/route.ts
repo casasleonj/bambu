@@ -1,3 +1,5 @@
+import { InventarioCambioError, JustificacionInventarioError, resolverInventarioAGuardar } from '@/lib/inventario-cierre-guardar'
+import { abrirCasosInventario } from '@/lib/casos-inventario'
 import { leerNovedadesGastosCierre } from '@/lib/gastos-correcciones'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
@@ -377,6 +379,27 @@ export async function POST(request: NextRequest) {
           throw new Error('EFECTIVO_ESPERADO_CAMBIO')
         }
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
+        // #1029 HU-03-B: el inventario final lo calcula el servidor (último conteo − lo que salió después + lo que volvió,
+        // nunca negativo). Si no cuadra, se cierra igual con justificación y queda un caso por producto para revisar.
+        const prodR = resumen.produccion
+        const perdidas = (f: number, r: number, c: number) => f + r + c
+        const esperadoInventario = {
+          PACA_AGUA: stockIniVigenteAgua + (prodR?.prodAgua ?? 0) - resumen.aguaVendida
+            - perdidas(prodR?.filtradasAgua ?? 0, prodR?.rotasAgua ?? 0, prodR?.consumoInternoAgua ?? 0) + resumen.ajustesInventario.agua,
+          PACA_HIELO: stockIniVigenteHielo + (prodR?.prodHielo ?? 0) - resumen.hieloVendido
+            - perdidas(prodR?.filtradasHielo ?? 0, prodR?.rotasHielo ?? 0, prodR?.consumoInternoHielo ?? 0) + resumen.ajustesInventario.hielo,
+          BOTELLON: stockIniVigenteBotellon + (prodR?.botellonesLlenados ?? 0) - resumen.botellonVendido + resumen.ajustesInventario.botellon,
+        }
+        const guardarInventario = resolverInventarioAGuardar({
+          inventario: parsed.data.sinProduccion ? {} : resumen.inventario,
+          declarado: { PACA_AGUA: parsed.data.stockFinAgua, PACA_HIELO: parsed.data.stockFinHielo, BOTELLON: parsed.data.stockFinBotellon },
+          esperado: esperadoInventario,
+          justificacion: parsed.data.justificacionInventario,
+        })
+        const casosInventario = await abrirCasosInventario(tx, {
+          fecha: fechaStr, marcados: guardarInventario.marcados, inventario: resumen.inventario,
+          justificacion: guardarInventario.justificacion,
+        })
         // #1183: lo que el Reporte Jefes necesita y el resumen no guarda: los conteos confirmados y las ventas
         // entregadas del día por precio y canal (misma valoración que el dashboard, #883). Se guarda una vez aquí;
         // la pantalla y el PDF lo leen después sin recalcular. #885: sale de la misma lectura que «Entregado hoy»;
@@ -397,6 +420,10 @@ export async function POST(request: NextRequest) {
           ...resumenParaReporte, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
           baseDia: parsed.data.baseDia, salarios: 0, comisiones: comisiones.total,
           salariosEfectivo, salariosOtrosMedios: 0, datosReporteJefes,
+          // #1029 HU-03-B: evidencia del inventario guardado: si se marcó, por qué y qué casos abrió.
+          inventarioMarcado: guardarInventario.marcados.length > 0
+            ? { justificacion: guardarInventario.justificacion, marcados: guardarInventario.marcados, casos: casosInventario }
+            : null,
         }
 
         // 8. Create cierre
@@ -420,14 +447,14 @@ export async function POST(request: NextRequest) {
             // Si el cliente no declaró nada (compatibilidad), se respeta su valor como antes.
             stockIniAgua: parsed.data.stockInicialEsperado ? stockIniVigenteAgua : parsed.data.stockIniAgua,
             prodAgua: parsed.data.prodAgua,
-            stockFinAgua: parsed.data.stockFinAgua,
+            stockFinAgua: guardarInventario.stockFin.PACA_AGUA ?? parsed.data.stockFinAgua,
             stockIniHielo: parsed.data.stockInicialEsperado ? stockIniVigenteHielo : parsed.data.stockIniHielo,
             prodHielo: parsed.data.prodHielo,
-            stockFinHielo: parsed.data.stockFinHielo,
+            stockFinHielo: guardarInventario.stockFin.PACA_HIELO ?? parsed.data.stockFinHielo,
             // #618: NULL si el cliente no manda botellones (cierre anterior a este cambio)
             stockIniBotellon: parsed.data.stockInicialEsperado && parsed.data.stockIniBotellon != null ? stockIniVigenteBotellon : (parsed.data.stockIniBotellon ?? null),
             prodBotellon: parsed.data.prodBotellon ?? null,
-            stockFinBotellon: parsed.data.stockFinBotellon ?? null,
+            stockFinBotellon: guardarInventario.stockFin.BOTELLON ?? null,
             aguaVendida: resumen.aguaVendida,
             hieloVendido: resumen.hieloVendido,
             botellonVendido: resumen.botellonVendido,
@@ -513,6 +540,17 @@ export async function POST(request: NextRequest) {
           409,
           { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
         )
+      }
+      if (error instanceof InventarioCambioError) {
+        return apiError('Salieron o volvieron pacas mientras cerrabas. Revisa el inventario calculado y confirma de nuevo.', 409, {
+          code: error.code,
+          impacto: Object.fromEntries(Object.entries(error.impacto).flatMap(([p, v]) => [[`${p}_antes`, v.antes], [`${p}_ahora`, v.ahora]])),
+        })
+      }
+      if (error instanceof JustificacionInventarioError) {
+        return apiError('El inventario no cuadra. Escribe por qué para cerrar; quedará en la lista para revisar.', 422, {
+          code: error.code, productos: error.productos,
+        })
       }
       if (error instanceof ConteoFinalFaltanteError) {
         return apiError('Falta el conteo final de la producción de este día. Agrégalo en Producción y vuelve a cerrar.', 422, { code: 'CONTEO_FINAL_FALTANTE' })

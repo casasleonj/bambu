@@ -1,3 +1,4 @@
+import { calcularInventarioCierre } from './inventario-cierre'
 import { proyectarGasto, ultimasCorreccionesGastos } from './gastos-correcciones'
 import { Prisma, EstadoEntrega, EstadoFactura, MetodoPago } from '@prisma/client'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
@@ -357,6 +358,14 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const primera = produccion[0]
     const ultima = produccion[produccion.length - 1]
     const itemDe = (p: typeof primera | undefined, producto: string) => p?.items.find(i => i.producto === producto)
+    // #1029 HU-03-B: el inventario final es el último conteo menos lo que salió de la fábrica después de contar, más lo
+    // que volvió. Hasta ahora (o el fin del día si ya pasó). Sin salidas ni entradas es el conteo, como antes.
+    const hastaInventario = new Date(Math.min(Date.now(), endOfDay.getTime()))
+    const inventario = await calcularInventarioCierre(prisma, produccion, hastaInventario)
+    // Ajustes de la revisión de casos que entraron en este día (entran sumando al esperado, no cambian el inicial).
+    const ajustesRows = await prisma.ajusteInventario.groupBy({ by: ['producto'], where: { dia: dateRange }, _sum: { cantidad: true } })
+    const ajusteDe = (producto: string) => ajustesRows.find((a) => a.producto === producto)?._sum.cantidad ?? 0
+    const ajustesInventario = { agua: ajusteDe('PACA_AGUA'), hielo: ajusteDe('PACA_HIELO'), botellon: ajusteDe('BOTELLON') }
     const produccionFlat = primera
       ? {
           ...primera,
@@ -367,8 +376,11 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
           prodAgua: sumaItems('PACA_AGUA', 'producido'),
           prodHielo: sumaItems('PACA_HIELO', 'producido'),
           // #1207: sin conteo final («Aún no se cuenta») queda null, no 0: el cierre pide completarlo en Producción.
-          stockFinAgua: itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? null,
-          stockFinHielo: itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? null,
+          // #1029 HU-03-B: el inventario final es el calculado; el conteo tal cual queda en `stockFinContado*`.
+          stockFinAgua: inventario.PACA_AGUA?.valor ?? itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? null,
+          stockFinHielo: inventario.PACA_HIELO?.valor ?? itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? null,
+          stockFinContadoAgua: itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? null,
+          stockFinContadoHielo: itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? null,
           // #645: pérdidas del día (filtradas, merma = rotas, consumo interno) por producto
           filtradasAgua: sumaItems('PACA_AGUA', 'filtradas'),
           rotasAgua: sumaItems('PACA_AGUA', 'rotas'),
@@ -379,7 +391,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
           botellonesLlenados: sumaItems('BOTELLON', 'producido'),
           // #618: inventario de botellones llenos: inicial de la primera producción, conteo final de la última
           stockIniBotellon: itemDe(primera, 'BOTELLON')?.stockIni ?? 0,
-          stockFinBotellon: itemDe(ultima, 'BOTELLON')?.stockFinFisico ?? 0,
+          stockFinBotellon: inventario.BOTELLON?.valor ?? itemDe(ultima, 'BOTELLON')?.stockFinFisico ?? 0,
           comSelladorAgua: sumaItems('PACA_AGUA', 'comSellador'),
           comSelladorHielo: sumaItems('PACA_HIELO', 'comSellador'),
           comSelladorBotellon: sumaItems('BOTELLON', 'comSellador'),
@@ -542,6 +554,9 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         unidadesError,
         produccion: produccionFlat,
         producciones: produccionesDelDia,
+        // #1029 HU-03-B: de dónde sale el inventario final de cada producto y los ajustes de revisión del día.
+        inventario,
+        ajustesInventario,
         // #545: stock inicial a mostrar cuando el día aún no tiene producción registrada
         // #668: para un cierre atrasado, solo cierres anteriores a la fecha que se cierra (no el último que exista).
         stockInicialSugerido: await resolverStockInicial(prisma, startOfDay),
