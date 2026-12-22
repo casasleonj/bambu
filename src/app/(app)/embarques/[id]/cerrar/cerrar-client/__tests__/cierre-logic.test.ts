@@ -16,6 +16,8 @@ import {
   ingresosPedidoCierre,
   debeEntregarEnEfectivo,
   ingresosVentaLibreCierre,
+  pedidoPrecioVentaLibre,
+  preciosDesdeResolver,
 } from '../cierre-logic'
 import type { Pedido, CuadrePedido, VentaLibre } from '../types'
 
@@ -316,6 +318,19 @@ describe('cuadre de la pantalla (#437)', () => {
     expect(r).toEqual({ vendido: 5600, fiado: 5600 })
   })
 
+  it('pedido parcial reprogramado (#447 ronda 3): lo de la misión anterior no cuenta en esta (5 antes + 5 ahora = 5)', () => {
+    const p = mkPedido({ cPacaAguaPed: 10, cPacaAguaEnt: 5, total: 23000, totalPagado: 0, saldo: 23000, precioPacaAgua: 2300 })
+    const previas = { ...CERO, cPacaAguaEnt: 5 }
+    expect(entregadoAcumulado(p, { ...CERO, cPacaAguaEnt: 5 }, previas).cPacaAguaEnt).toBe(5)
+    // Lo de la calle en ESTA misión sí cuenta: 5 de antes + 2 en la calle ya están en el acumulado (7).
+    expect(entregadoAcumulado({ ...p, cPacaAguaEnt: 7 }, { ...CERO, cPacaAguaEnt: 3 }, previas).cPacaAguaEnt).toBe(5)
+    // Vendido es solo lo de esta misión; el fiado sigue siendo todo lo entregado sin pagar del pedido.
+    const c = { ...cuadre(5), preciosReales: { ...precios, pacaAgua: 2300 } }
+    expect(ingresosPedidoCierre(p, c, { previas })).toEqual({ vendido: 11500, fiado: 23000 })
+    // Sin dato de misiones anteriores, como antes.
+    expect(entregadoAcumulado(p, { ...CERO, cPacaAguaEnt: 5 }).cPacaAguaEnt).toBe(10)
+  })
+
   it('debió entregar suma la base aunque llegue como texto (antes: «11200» + «0» = 112.000)', () => {
     expect(debeEntregarEnEfectivo(11200, 0, '0')).toBe(11200)
     expect(debeEntregarEnEfectivo(14000, 3000, '20000')).toBe(31000)
@@ -340,5 +355,35 @@ describe('venta libre en el cuadre (#437, QA ronda 2 C3.2b)', () => {
 
   it('lo que no se cobró queda como fiado', () => {
     expect(ingresosVentaLibreCierre(vl(2, 2000), { PACA_AGUA: 2800 }, 4600)).toEqual({ vendido: 5600, fiado: 3600 })
+  })
+})
+
+describe('precio de la venta libre igual al del servidor (#447 ronda 3, C3.2b)', () => {
+  const vl = (over: Partial<VentaLibre> = {}): VentaLibre => ({
+    clienteId: 'c9', clienteNombre: 'Tienda', cPacaAgua: 2, cPacaHielo: 0, cBotellonFab: 1, cBotellonDom: 1, cBolsaAgua: 0, cBolsaHielo: 0,
+    pagos: [], obs: '', ...over,
+  })
+
+  it('pide el precio por cantidad y cliente, como lo fija el servidor al guardar (domicilio)', () => {
+    expect(pedidoPrecioVentaLibre(vl())).toEqual({
+      items: [{ codigo: 'PACA_AGUA', cantidad: 2 }, { codigo: 'BOTELLON', cantidad: 2 }],
+      canal: 'DOMICILIO', clienteId: 'c9',
+    })
+  })
+
+  it('venta al paso: sin precios especiales de ningún cliente', () => {
+    expect(pedidoPrecioVentaLibre(vl({ anonima: true, clienteId: 'CONSUMIDOR_FINAL' }))?.clienteId).toBeUndefined()
+    expect(pedidoPrecioVentaLibre(vl({ clienteId: 'CONSUMIDOR_FINAL' }))?.clienteId).toBeUndefined()
+  })
+
+  it('sin productos no pregunta nada', () => {
+    expect(pedidoPrecioVentaLibre(vl({ cPacaAgua: 0, cBotellonFab: 0, cBotellonDom: 0 }))).toBeNull()
+  })
+
+  it('con el precio por volumen la venta al paso de 2 pacas se paga con $5.600, no con $13.000', () => {
+    const precios = preciosDesdeResolver({ PACA_AGUA: { precio: 2800, origen: 'volumen' } })
+    const v = vl({ cBotellonFab: 0, cBotellonDom: 0, anonima: true, clienteId: 'CONSUMIDOR_FINAL', pagos: [{ metodo: 'EFECTIVO', monto: 5600 }] })
+    expect(totalVentaLibre(v, precios)).toBe(5600)
+    expect(validarVentaLibre(v, totalVentaLibre(v, precios))).toEqual([])
   })
 })

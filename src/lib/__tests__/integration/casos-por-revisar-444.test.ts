@@ -91,6 +91,17 @@ describe('#444 — casos por revisar', () => {
     expect((await db.responsibilityCase.findUniqueOrThrow({ where: { id: c.id } })).estado).toBe('ABIERTA')
   })
 
+  it('el usuario técnico del sistema no aparece ni puede autorizar un descuento (QA ronda 3)', async () => {
+    const sistema = await db.user.upsert({
+      where: { username: 'system@bambu.local' }, update: { rol: 'ADMIN', activo: true },
+      create: { username: 'system@bambu.local', password: 'x', nombre: 'Sistema', rol: 'ADMIN', activo: true },
+    })
+    expect((await (await listar()).json()).autorizadores.map((a: { id: string }) => a.id)).not.toContain(sistema.id)
+    const { t, e } = await embarque('Sis')
+    const c = await caso(e.id, t.id, { tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Discrepancia conciliacion: 1 PACA_AGUA', montoEstimado: 2800 })
+    expect((await resolver(c.id, { resolucion: 'CON_CARGO', autorizadoPorId: sistema.id })).status).toBe(403)
+  })
+
   it('contador y repartidor no ven la lista', async () => {
     for (const role of ['CONTADOR', 'REPARTIDOR']) {
       actor.role = role

@@ -169,7 +169,7 @@ export function VentaLibreRowV2({
 
       <div className="space-y-2 rounded-lg bg-gray-50 p-3">
         <div className="flex justify-between text-sm"><span>Total estimado</span><b>{formatCurrency(total)}</b></div>
-        <p className="text-[11px] text-gray-500">El servidor fija el precio final (domicilio, sin precios especiales de la tienda).</p>
+        <p className="text-[11px] text-gray-500">Precio de domicilio con la cantidad y los precios especiales del cliente, el mismo que se guarda.</p>
         {venta.pagos.map((pago, pIdx) => (
           <div key={pIdx} className="flex gap-2">
             <select

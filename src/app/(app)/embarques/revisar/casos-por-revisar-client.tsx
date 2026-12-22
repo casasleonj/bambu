@@ -168,7 +168,9 @@ export function CasosPorRevisarClient() {
           </div>
 
           {visibles.length === 0 ? (
-            <div className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-600">No hay casos por revisar.</div>
+            <div className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-600">
+              {(datos?.casos.length ?? 0) > 0 ? 'Ningún caso coincide con el filtro.' : 'No hay casos por revisar.'}
+            </div>
           ) : (
             <ul className="flex flex-col gap-3" aria-label="Casos por revisar">
               {visibles.map((c) => (

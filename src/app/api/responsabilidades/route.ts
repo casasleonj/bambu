@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { TIPOS_CASO_REVISION, clasificarCaso, resumenPorRepartidor } from '@/lib/casos-revision'
+import { USUARIO_SISTEMA } from '@/lib/usuario-sistema'
 
 const DIAS_RESUMEN = 30
 
@@ -37,7 +38,8 @@ export async function GET(_request: NextRequest) {
         select: { tipo: true, descripcion: true, montoEstimado: true, trabajadorId: true, trabajador: { select: { nombre: true } } },
       }),
       prisma.user.findMany({
-        where: { rol: 'ADMIN', activo: true },
+        // El usuario técnico de los procesos automáticos no es una persona que autorice (QA ronda 3 del #447).
+        where: { rol: 'ADMIN', activo: true, NOT: { username: { equals: USUARIO_SISTEMA, mode: 'insensitive' } } },
         select: { id: true, nombre: true, apellido: true, username: true },
         orderBy: { nombre: 'asc' },
       }),

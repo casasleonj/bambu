@@ -10,6 +10,7 @@
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import type { Prisma } from '@prisma/client'
 import { leerEntregasRegalosDeMisiones } from '@/lib/entregas-consulta'
+import { leerEntregadoMisionesAnteriores, restarMisionesAnteriores } from '@/lib/entregado-misiones-anteriores'
 import {
   CAPTURA_ENTREGA_PEDIDO,
   embarqueUsaEntregaVivaPorFlag,
@@ -80,7 +81,10 @@ export class SalidasMisionService {
    * no del acumulado actual de un pedido que pudo pasar por varias misiones. La
    * PROMOCION se lee aparte del ledger por el conciliador y no se duplica aquí. */
   async entregadasLegadas(client: TxOrPrisma, embarqueId: string, pedidosRaw: PedidoRawInput[], ventasLibres: VentaLibreCantidades[]): Promise<Record<ProductCode, number>> {
-    const entregadas = this.entregadasPorAcumulado(pedidosRaw.filter(p => !p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)), ventasLibres)
+    // #447: el acumulado del pedido incluye lo de misiones anteriores (parcial reprogramado); solo cuenta lo de esta.
+    const sinRegalo = pedidosRaw.filter(p => !p.items.some(i => (i.cantRegaloPedido ?? 0) > 0))
+    const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo)
+    const entregadas = this.entregadasPorAcumulado(sinRegalo.map(p => restarMisionesAnteriores(p, previas.get(p.id))), ventasLibres)
     const hechos = await leerEntregasRegalosDeMisiones(client, [embarqueId])
     if (hechos.some(e => e.incompleto || !e.cantidades)) {
       throw new Error('REGALO_MISION_SIN_EVIDENCIA: las entregas con regalo de esta misión requieren conciliación; no se reconstruyen del acumulado del pedido.')
