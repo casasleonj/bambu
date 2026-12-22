@@ -119,12 +119,12 @@ describe('#622 detalle por pedido', () => {
     expect(screen.queryByTestId(/^comision-pedido-/)).toBeNull()
   })
 
-  it('no cambia el cálculo: tarifas, totales y aviso «Por conciliar» siguen igual', () => {
+  it('no cambia el cálculo: tarifas, totales y aviso «Revisa esto antes de pagar» siguen igual', () => {
     const c = calculo([embarque([pedidoBase({ id: 'p1' })])])
     c.revisiones = [{ embarqueId: 'e1', motivo: 'Un pedido necesita conciliación.' }]
     abrir(c)
     expect(screen.getByText(/Agua: 3 unidades/)).toBeInTheDocument()
-    expect(screen.getByText(/Por conciliar antes de pagar/)).toBeInTheDocument()
+    expect(screen.getByText(/Revisa esto antes de pagar/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Revisar embarque' })).toHaveAttribute('href', '/embarques/e1')
   })
 

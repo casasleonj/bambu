@@ -15,7 +15,7 @@ import { logger } from '@/lib/logger'
 import { PRODUCTO_INFO, getProductosForCanal } from '@/lib/prices'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { fetchResilient } from '@/lib/fetch-resilient'
-import { MoneyDisplay } from '@/components/money-display'
+import { TotalPedidoRepartidor } from './total-pedido-repartidor'
 import { useGpsCapture } from '@/hooks/use-gps-capture'
 import { formatGPSError } from '@/lib/gps'
 import { compressImage } from '@/lib/image-compress'
@@ -95,13 +95,15 @@ interface RepartidorClientProps {
   userRole?: string
   /** La config oculta precios al repartidor: no cobra desde su pantalla. */
   preciosOcultos?: boolean
+  /** #1299: productos activos y si aplican a domicilio, leídos en el servidor (sin precios). */
+  productosConfig?: Array<{ codigo: string; aplicaDomicilio: boolean }>
   /** #1224: otras deudas de cada cliente, por pedido, cargadas al abrir la ruta. */
   deudasRuta?: Record<string, DeudasRuta>
 }
 
 const METODOS_PAGO = ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'] as const
 
-export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRole, preciosOcultos = false, deudasRuta = {} }: RepartidorClientProps) {
+export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRole, preciosOcultos = false, productosConfig = [], deudasRuta = {} }: RepartidorClientProps) {
   const [showVentaLibre, setShowVentaLibre] = useState(false)
   // #836 F2b: reloj para ordenar por tiempo restante hasta la hora acordada (se refresca cada minuto).
   const ahora = useAhora()
@@ -119,20 +121,12 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
   const [fotoBase64, setFotoBase64] = useState<string | null>(null)
   const [obs, setObs] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [productosConfig, setProductosConfig] = useState<Array<{ codigo: string; aplicaDomicilio: boolean }>>([])
   const [showPagoInput, setShowPagoInput] = useState(false)
   const [pagoMetodo, setPagoMetodo] = useState<string | null>(null)
   const [pagoMonto, setPagoMonto] = useState('')
   // Ventas sin conexión que el servidor rechazó, y el id de la que se está corrigiendo ahora.
   const [ventasFallidas, setVentasFallidas] = useState<FailedItem[]>([])
   const corrigiendoFallidoIdRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    fetch(`/api/productos/configs`)
-      .then(r => r.json())
-      .then(d => { if (d.success && d.productos) setProductosConfig(d.productos) })
-      .catch(() => {})
-  }, [])
 
   const productosDomicilioIds = getProductosForCanal('DOMICILIO', productosConfig)
   const productosDomicilio = new Set(productosDomicilioIds.map(id => PRODUCTO_INFO[id].codigo))
@@ -692,12 +686,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
                         />
                       )}
                     </div>
-                    <div className="text-right">
-                      <span className="text-sm font-bold text-gray-800"><MoneyDisplay value={Number(pedido.total)} userRole={userRole} /></span>
-                      {saldo > 0 && (
-                        <p className="text-xs text-red-500 font-medium">Debe: <MoneyDisplay value={saldo} userRole={userRole} /></p>
-                      )}
-                    </div>
+                    <TotalPedidoRepartidor total={Number(pedido.total)} saldo={saldo} userRole={userRole} preciosOcultos={preciosOcultos} />
                   </div>
                   <div className="flex gap-1 flex-wrap mt-2">
                     {items.map((item) => {

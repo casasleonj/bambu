@@ -91,3 +91,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # Cambio de tarifa o rol que rige desde hoy (marca de transacción bambu.tarifa_vigencia).
 20261219_tarifa_rige_desde_hoy
+
+# #1029 HU-05: CHECK de decisión y estados de comisiones por revisar (aditiva).
+20261222_anulacion_comision_1029_additive
