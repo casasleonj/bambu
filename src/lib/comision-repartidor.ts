@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { endOfDayBogota, startOfDayBogota } from '@/lib/dates'
+import { endOfDayBogota, limiteExclusivo, startOfDayBogota } from '@/lib/dates'
 import { embarqueUsaEntregaVivaPorFlag, leerMetadata, CAPTURA_ENTREGA_PEDIDO, CAPTURA_CIERRE } from '@/lib/entrega-fisica-viva'
 import { calcularPorFuentes, tarifasRepartidor, type TarifasRepartidor, type ComisionRepartidor, type FuenteComision, type RevisionComision, type UnidadesReparto, type PedidoComision } from './comision-repartidor-calculo'
 import { leerEntregasConsulta, leerEntregasRegalosDeMisiones, type EntregaConsulta } from './entregas-consulta'
@@ -110,7 +110,7 @@ async function pedidosConCapturaModerna(tx: Pick<TxComision, 'historial'>, ids: 
 }
 
 async function fuentesSinEmbarque(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, detalle: boolean) {
-  const rango = { desde: ini, hasta: new Date(+fin + 1) }
+  const rango = { desde: ini, hasta: limiteExclusivo(fin) }
   const dentro = (fecha: Date) => fecha >= rango.desde && fecha < rango.hasta
   const eventosDelRango = await leerEntregasConsulta(tx, { rango })
   const idsConHechos = [...new Set(eventosDelRango.filter(e => e.repartidorId === trabajadorId).map(e => e.pedidoId))]
@@ -297,7 +297,8 @@ export async function comisionDeEmbarque(tx: TxComision, embarqueId: string): Pr
 /** Fuente canónica sin valorar: conserva identidad y atribución de #499/#669. */
 export async function leerFuentesComisionRepartidor(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, opciones: { detallePedidos?: boolean } = {}): Promise<{ fuentes: FuenteComision[]; revisiones: RevisionComision[] }> {
   const detalle = opciones.detallePedidos === true // #622: solo cierre y cierre de embarque; la nómina no lo necesita
-  const embarques = await tx.embarque.findMany({ where: { trabajadorId, fecha: { gte: ini, lte: fin }, estado: 'CERRADO' }, include: seleccion })
+  // #746: `fin` es inclusivo en ms; `lt fin+1ms` no pierde el embarque guardado con microsegundos en el último ms.
+  const embarques = await tx.embarque.findMany({ where: { trabajadorId, fecha: { gte: ini, lt: limiteExclusivo(fin) }, estado: 'CERRADO' }, include: seleccion })
   const { fuentes, revisiones } = await fuentesDeMisiones(tx, embarques, detalle)
   const sinEmbarque = await fuentesSinEmbarque(tx, trabajadorId, ini, fin, detalle)
   fuentes.push(...sinEmbarque.fuentes)

@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
       },
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
-    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lte: filtro.where.fecha.lte } }, select: { fecha: true } })
+    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lt: filtro.where.fecha.lt } }, select: { fecha: true } })
     // #630 F4B-1: qué tarifa le corresponde a cada registro (la vigente en su fecha). `null` = no se pudo determinar: no se muestra nada.
     const tarifas = await resolverTarifasProduccionLote(prisma, registros.map((r) => ({ trabajadorId: r.trabajadorId, dia: dayInBogota(r.fecha) })))
     const produccion = registros.map((r) => {

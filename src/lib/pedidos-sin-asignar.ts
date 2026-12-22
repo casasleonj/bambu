@@ -4,7 +4,7 @@
  * previos, aunque aún no hayan alcanzado el umbral de minutos hábiles.
  */
 import { prisma } from '@/lib/prisma'
-import { startOfDayBogota, endOfDayBogota, subDaysBogota } from '@/lib/dates'
+import { startOfDayBogota, inicioDiaSiguienteBogota, subDaysBogota } from '@/lib/dates'
 import { pickRutaId } from '@/lib/pedido-ruta'
 import type { Turno } from '@/lib/business-hours'
 import { getConfigs, getConfigNumber } from '@/lib/config'
@@ -75,7 +75,7 @@ export async function getTurnosYUmbralRiesgo(): Promise<{ turnos: Turno[]; umbra
  */
 export async function findPedidosEnRiesgo(): Promise<Map<string, RiesgoOperativo>> {
   const desde = startOfDayBogota()
-  const hasta = endOfDayBogota()
+  const hasta = inicioDiaSiguienteBogota() // #746: límite exclusivo del día
   const ahora = new Date()
 
   const camposRiesgo = {
@@ -92,7 +92,7 @@ export async function findPedidosEnRiesgo(): Promise<Map<string, RiesgoOperativo
         estadoEntrega: { in: ['PENDIENTE', 'NO_ENTREGADO'] },
         embarqueId: null,
         // Los anteriores deben seguir acumulando horas. Futuro no es pendiente hoy.
-        fecha: { lte: hasta },
+        fecha: { lt: hasta },
       },
       select: {
         ...camposRiesgo,
@@ -120,7 +120,7 @@ export async function findPedidosEnRiesgo(): Promise<Map<string, RiesgoOperativo
   // Esta segunda regla NO se calcula para pendientes de ayer: sus ciclos de
   // embarque fueron distintos. La regla temporal anterior sí cruza días.
   const pendientesHoy = candidatosPendientes.filter(p =>
-    p.fecha >= desde && p.fecha <= hasta && elegibleRiesgoOperativo(p, ahora)
+    p.fecha >= desde && p.fecha < hasta && elegibleRiesgoOperativo(p, ahora)
   )
   if (pendientesHoy.length) {
     const conRuta = pendientesHoy.map(p => ({
@@ -132,11 +132,11 @@ export async function findPedidosEnRiesgo(): Promise<Map<string, RiesgoOperativo
       rutaIds.length
         ? prisma.embarque.groupBy({
             by: ['rutaId'],
-            where: { rutaId: { in: rutaIds }, fecha: { gte: desde, lte: hasta }, estado: 'CERRADO' },
+            where: { rutaId: { in: rutaIds }, fecha: { gte: desde, lt: hasta }, estado: 'CERRADO' },
             _count: { _all: true },
           })
         : Promise.resolve([]),
-      prisma.embarque.count({ where: { fecha: { gte: desde, lte: hasta }, estado: 'CERRADO' } }),
+      prisma.embarque.count({ where: { fecha: { gte: desde, lt: hasta }, estado: 'CERRADO' } }),
     ])
     const cerradosPorRuta = new Map(porRuta.map(r => [r.rutaId as string, r._count._all]))
     for (const c of conRuta) {
