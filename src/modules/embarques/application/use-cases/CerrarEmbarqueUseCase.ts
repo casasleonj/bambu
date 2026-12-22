@@ -212,7 +212,7 @@ export class CerrarEmbarqueUseCase {
         ? await this.salidasMision.calcular(client, input.id, embarque, pedidosRaw, entregasDelCierre, input.ventasLibres ?? [])
         : null
       const entregadasLegadas = !modoVivo
-        ? await this.salidasMision.entregadasLegadas(client, input.id, pedidosRaw, input.ventasLibres ?? []) : undefined
+        ? await this.salidasMision.entregadasLegadas(client, input.id, pedidosRaw, input.ventasLibres ?? [], entregasDelCierre) : undefined
       // 5. Reconcile products
       const { totalDiscrepancia, discrepanciasPorProducto } = await this.conciliarProductos(
         client, input.id, embarque,
