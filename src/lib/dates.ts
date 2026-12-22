@@ -86,6 +86,28 @@ export function parseDateParam(value: string | undefined | null, fallback: strin
   return isValidDateString(trimmed) ? trimmed : fallback
 }
 
+/**
+ * #746: filtro Prisma semiabierto de días completos en Bogotá, [00:00 de `desde`, 00:00 del día siguiente a
+ * `hasta`). Usar en consultas a columnas `timestamptz`: el fin inclusivo 23:59:59.999 de `buildDateRangeFilter`
+ * deja fuera lo guardado en el último milisegundo del día (PostgreSQL guarda microsegundos).
+ * Mismas reglas de validación y rangos parciales que `buildDateRangeFilter`.
+ */
+export type RangoFechasSemiabierto = { gte?: Date; lt?: Date }
+
+export function rangoFechasBogota(
+  desde?: string | null,
+  hasta?: string | null
+): RangoFechasSemiabierto | undefined {
+  const validDesde = typeof desde === 'string' && desde.trim() !== '' && isValidDateString(desde.trim())
+  const validHasta = typeof hasta === 'string' && hasta.trim() !== '' && isValidDateString(hasta.trim())
+  if (!validDesde && !validHasta) return undefined
+
+  const filter: RangoFechasSemiabierto = {}
+  if (validDesde) filter.gte = startOfDayBogota(desde!.trim())
+  if (validHasta) filter.lt = new Date(startOfDayBogota(hasta!.trim()).getTime() + 86_400_000)
+  return filter
+}
+
 export type DateRangeFilter = { gte?: Date; lte?: Date }
 
 /**
