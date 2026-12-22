@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosConReferencia, gastosDeReporte, gastosSinReferencia, leerObservacionesComisionCaja, leerObservacionesNominaCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
 
 const fuente = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf-8')
 
@@ -151,5 +151,71 @@ describe('#1264 · comisión y sueldo: auditoría solo con presencia y dedupe co
     const src = fuente('src/app/api/nomina/[id]/route.ts')
     expect(src).toMatch(/updateMany\(\{\s*where: \{ id, estado: 'PENDIENTE' \},[\s\S]{0,400}?observacion: observacion \?\? null/)
     expect(src).toMatch(/observacionPresente: result\.nomina\.observacion !== null/)
+  })
+})
+
+describe('#1264 · cierre CERRADO (H1): nota del sueldo reconstruida en la respuesta de Gastos', () => {
+  it('leerObservacionesNominaCaja solo lee gastos con nominaId y nóminas con nota; no toca reversión ni otros', async () => {
+    const gastoFind = vi.fn().mockResolvedValue([
+      { id: 'g1', nominaId: 'n1' },
+      { id: 'g-rev', nominaId: null },
+    ])
+    const nominaFind = vi.fn().mockResolvedValue([
+      { id: 'n1', observacion: '  Nota de sueldo QA  ' },
+      { id: 'n2', observacion: '   ' },
+    ])
+    const prisma = {
+      gasto: { findMany: gastoFind } as unknown as Parameters<typeof leerObservacionesNominaCaja>[0]['gasto'],
+      nomina: { findMany: nominaFind } as unknown as Parameters<typeof leerObservacionesNominaCaja>[0]['nomina'],
+    }
+    const r = await leerObservacionesNominaCaja(prisma, [{ id: 'g1' }, { id: 'g-rev' }, { id: 'g1' }])
+    expect(gastoFind).toHaveBeenCalledWith({
+      where: { id: { in: ['g1', 'g-rev'] }, nominaId: { not: null } },
+      select: { id: true, nominaId: true },
+    })
+    expect(nominaFind).toHaveBeenCalledWith({
+      where: { id: { in: ['n1'] }, observacion: { not: null } },
+      select: { id: true, observacion: true },
+    })
+    expect(r.observaciones).toEqual([{ nominaId: 'n1', observacion: '  Nota de sueldo QA  ' }])
+    expect(r.porGasto).toEqual({ g1: 'n1' })
+    expect(r.porGasto['g-rev']).toBeUndefined()
+    // Sin gastos no consulta nada.
+    gastoFind.mockClear(); nominaFind.mockClear()
+    expect(await leerObservacionesNominaCaja(prisma, [])).toEqual({ observaciones: [], porGasto: {} })
+    expect(gastoFind).not.toHaveBeenCalled()
+  })
+
+  it('gastosConReferencia reinyecta nominaId solo en la copia de respuesta y deja intacto el resto e histórico', () => {
+    const snapshot = [
+      { id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA' },
+      { id: 'g-rev', descripcion: 'Reversión nómina anulada', monto: -100, categoria: 'OTRO' },
+    ]
+    const copia = gastosConReferencia(snapshot, { g1: 'n1' })
+    expect(copia[0]).toEqual({ id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA', nominaId: 'n1' })
+    expect(copia[1]).toEqual(snapshot[1])
+    expect('nominaId' in snapshot[0]).toBe(false)
+  })
+
+  it('GET /api/cierre rama CERRADO reconstruye la nota solo para ADMIN/CONTADOR y no escribe el snapshot', () => {
+    const src = fuente('src/app/api/cierre/route.ts')
+    const cerrado = src.slice(src.indexOf("if (cierreExistente?.reporte)"), src.indexOf('const resumen = await prisma.$transaction'))
+    expect(cerrado).toMatch(/leeNotas && gastosGuardados[\s\S]{0,120}leerObservacionesNominaCaja\(prisma,/)
+    expect(cerrado).toMatch(/leeNotas && notasNominaCerrado && gastosGuardados[\s\S]{0,200}gastosConReferencia\(gastosGuardados, notasNominaCerrado\.porGasto\), observacionesNomina: notasNominaCerrado\.observaciones/)
+    expect(cerrado).not.toMatch(/cierreDia\.(update|updateMany|upsert)\(/)
+    expect(cerrado).not.toMatch(/observacion:\s*parsed/)
+  })
+
+  it('gastosDeReporte acepta solo snapshots con lista de gastos con id y no inventa filas', () => {
+    expect(gastosDeReporte({ gastosDelDia: [{ id: 'g1' }, { sin: 'id' }] })).toEqual([{ id: 'g1' }])
+    expect(gastosDeReporte({ gastosPorCategoria: [] })).toBeNull()
+    expect(gastosDeReporte(null)).toBeNull()
+    expect(gastosDeReporte({ gastosDelDia: 'x' })).toBeNull()
+  })
+
+  it('el snapshot `reporte` sigue guardando gastosDelDia sin nominaId (no se escribe la referencia ni la nota)', () => {
+    const src = fuente('src/app/api/cierre/route.ts')
+    expect(src).toMatch(/const resumenParaReporte = \{[\s\S]*?gastosDelDia: gastosSinReferencia\(resumen\.gastosDelDia\)/)
+    expect(src).toMatch(/reporte: JSON\.parse\(JSON\.stringify\(reporteData\)\)/)
   })
 })

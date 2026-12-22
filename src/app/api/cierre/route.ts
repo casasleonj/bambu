@@ -27,7 +27,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
-import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosDeReporte, gastosSinReferencia, gastosConReferencia, leerObservacionesComisionCaja, leerObservacionesNominaCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -177,11 +177,22 @@ export async function GET(request: NextRequest) {
       }
       // #796 fase 2: la cifra guardada no se recalcula ni se reescribe; solo se informa lo que sigue pendiente hoy.
       const fiadoAlCorte = await resumirFiadoDeDiaPasado(prisma, fechaStr, { guardado: true })
+      // #1264: tras cerrar, la nota del sueldo pagado en caja se consulta también en Cierre → Gastos. El snapshot
+      // guarda `gastosDelDia` sin `nominaId` y no persiste la nota; se reconstruye solo en esta RESPUESTA (lectura),
+      // por id de gasto y solo para ADMIN/CONTADOR, sin tocar el JSON guardado, PDF, Reporte Jefes ni importes.
+      const gastosGuardados = gastosDeReporte(reporteGuardado)
+      const notasNominaCerrado = leeNotas && gastosGuardados
+        ? await leerObservacionesNominaCaja(prisma, gastosGuardados)
+        : null
       return apiSuccess({
         status: 'CERRADO',
         embarquesPendientes: [],
         cierre: {
           ...reporte,
+          // #1264: solo si el snapshot traía la lista de gastos; los cierres históricos sin ella conservan su forma.
+          ...(leeNotas && notasNominaCerrado && gastosGuardados
+            ? { gastosDelDia: gastosConReferencia(gastosGuardados, notasNominaCerrado.porGasto), observacionesNomina: notasNominaCerrado.observaciones }
+            : {}),
           ...(fiadoAlCorte ? { fiadoAlCorte } : {}),
           numPedidos: cierreExistente.numPedidos,
           totalVentas: Number(cierreExistente.totalVentas),
