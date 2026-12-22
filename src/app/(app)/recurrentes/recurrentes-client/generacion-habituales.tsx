@@ -16,6 +16,7 @@ const motivos: Record<string, string> = {
     'Cambió desde la revisión; revisa sus fechas y productos',
   INACTIVA_O_AUSENTE: 'Se desactivó o ya no está disponible',
   ENTREGA_INSUFICIENTE: 'Falta una ubicación de entrega utilizable',
+  PRODUCTO_SIN_PRECIO: 'Un producto no tiene precio configurado',
   DOMINGO_REPROGRAMADO: 'Reprogramado al lunes',
   LIMITE_FIADOS: 'Alcanzó el límite de fiados',
   CLIENTE_BLOQUEADO_O_INACTIVO: 'Cliente bloqueado o inactivo',

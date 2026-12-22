@@ -26,8 +26,8 @@ describe('#795 precio preciso persiste y concilia pedido/factura/entregas/fiado'
   const items = [{producto:'PACA_AGUA' as const,cantidad:63,precioManual:2190.47619}]
   const repo = new PrismaPedidoRepository()
 
-  async function crear(pagos: Array<{metodo:'EFECTIVO';monto:number}> = []) {
-    return crearPedidoUseCase.execute({clienteId,canal:'PUNTO',origen:'PEDIDO',items,pagos,
+  async function crear(pagos: Array<{metodo:'EFECTIVO';monto:number}> = [], cliente = clienteId) {
+    return crearPedidoUseCase.execute({clienteId:cliente,canal:'PUNTO',origen:'PEDIDO',items,pagos,
       createdById:adminId,createdByRole:'ADMIN',offlineId:randomUUID()})
   }
 
@@ -70,7 +70,9 @@ describe('#795 precio preciso persiste y concilia pedido/factura/entregas/fiado'
   })
 
   it('prepago exacto no deja deuda ni excedente al completar las63unidades', async () => {
-    const {pedido} = await crear([{metodo:'EFECTIVO',monto:138000}])
+    // #1243: cliente sin otras deudas; con fiados anteriores el prepago iría primero al más antiguo.
+    const limpio = (await db.cliente.create({data:{nombre:'Prueba prepago 795',telefono:randomUUID(),direccion:'Calle de prueba',barrio:'Centro'}})).id
+    const {pedido} = await crear([{metodo:'EFECTIVO',monto:138000}], limpio)
     await entregarPedidoUseCase.execute({pedidoId:pedido.id,actorId:adminId,offlineId:randomUUID(),
       itemsEntregados:[{producto:'PACA_AGUA',cantidad:63}],oficina:{fechaEntrega:new Date(),fechaEntregaGenerada:true}})
     const raw = await db.pedido.findUniqueOrThrow({where:{id:pedido.id},include:{factura:true,pagos:true}})

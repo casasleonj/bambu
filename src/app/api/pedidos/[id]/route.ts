@@ -1,6 +1,7 @@
 import { formatZodError } from '@/lib/utils'
 import { AnulacionProtegidaError } from '@/lib/anulacion-comision'
 import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
+import { mapPrecioNoResueltoError } from '@/modules/pedidos/presentation/precio-no-resuelto-http'
 import { NextRequest } from 'next/server'
 import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedido-http'
 import { Prisma } from '@prisma/client'
@@ -418,6 +419,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (error instanceof PrecioBajoMinimoError) {
       return apiError('Hay precios por debajo del mínimo de venta. Corrige el precio para guardar el cambio.', 422, { code: 'PRECIO_BAJO_MINIMO', violaciones: error.violaciones })
     }
+    const sinPrecio = await mapPrecioNoResueltoError(error, 'pedido')
+    if (sinPrecio) return apiError(sinPrecio.message, sinPrecio.status, { code: sinPrecio.code, productos: sinPrecio.productos })
     if (error instanceof Error && error.name === 'UbicacionEntregaInvalidaError') {
       return apiError('La ubicación del domicilio debe traer latitud y longitud válidas.', 422, { code: 'UBICACION_ENTREGA_INVALIDA' })
     }

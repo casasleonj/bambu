@@ -36,6 +36,7 @@ import type { ResolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import { EntregaInsuficienteError } from '../../domain/services/entrega-suficiencia.errors'
 import { PrecioBajoMinimoError, encontrarViolacionesPrecioMinimo } from '../../domain/services/precio-minimo.service'
+import { exigirPreciosResueltos } from '../../domain/services/precio-no-resuelto.service'
 import { UbicacionEntregaInvalidaError, UbicacionSoloDomicilioError } from '../../domain/services/pedido-edicion.errors'
 import {
   estadoEntregaAlCrear,
@@ -50,6 +51,8 @@ import { diaBogota } from '@/lib/gestion-admin-fecha'
 import { todayStringBogota } from '@/lib/dates'
 import { EntregaOficinaError } from '../../domain/services/entrega-oficina.errors'
 import { resolverRegaloPedido } from '../services/regalo-pedido.service'
+import { cerrarCobroCreacionFifo, repartirCobroCreacionFifo, type RepartoCreacionFifo } from '@/lib/cobro-creacion-fifo'
+import type { CobroFiadosAnterioresDTO } from '../dto'
 import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
 export class CrearPedidoUseCase {
@@ -265,6 +268,10 @@ export class CrearPedidoUseCase {
         pricingData,
       )
 
+      // #1245: una unidad cobrada nunca se guarda a $0 porque su producto no tiene precio.
+      // Va después del dedup por offlineId: un reenvío de algo ya guardado no se rechaza.
+      exigirPreciosResueltos(preciosResueltos.map(pr => ({ codigo: pr.producto, cantidad: pr.cantidad, precio: pr.precio })))
+
       // D5 (#1060): el servidor permite la excepción manual solo al administrador autorizado.
       const violaciones = encontrarViolacionesPrecioMinimo(
         preciosResueltos.map(pr => ({ codigo: pr.producto, cantidad: pr.cantidad, precio: pr.precio, origen: pr.origen })),
@@ -340,11 +347,12 @@ export class CrearPedidoUseCase {
       const totalDespuesCredito = total - montoCredito
 
       // FIX Fase 2 §3.4: el normalizarPagos ahora devuelve { pagosAplicados, excedente }
-      const { pagosAplicados: pagosNormalizados, excedente } = normalizarPagos(input.pagos || [], totalDespuesCredito)
-      const totalPagado = pagosNormalizados.reduce((sum, p) => sum + p.monto, 0) + montoCredito
+      // #1243: el reparto por antigüedad (más abajo) puede reemplazar estos cuatro valores.
+      let { pagosAplicados: pagosNormalizados, excedente } = normalizarPagos(input.pagos || [], totalDespuesCredito)
+      let totalPagado = pagosNormalizados.reduce((sum, p) => sum + p.monto, 0) + montoCredito
       // G5.1: un pedido pagado completo pero aún no entregado → ANTICIPADO.
       // Cubre venta rápida con entrega posterior (estadoEntrega = PENDIENTE).
-      const estadoPago = EstadoPagoVO.proyectar(total, totalPagado, estadoEntrega.get())
+      let estadoPago = EstadoPagoVO.proyectar(total, totalPagado, estadoEntrega.get())
 
       // P0 (HUB_REVISION_INTEGRAL §1/§5): una operación que deja saldo
       // pendiente necesita un deudor identificado. El legacy lo impedía solo
@@ -385,6 +393,29 @@ export class CrearPedidoUseCase {
       })
       if (fiadoStatus.errorDeuda) {
         throw new Error(`CLIENTE_DEBE: ${fiadoStatus.errorDeuda}`)
+      }
+
+      // #1243 (decisión PO 14-dic-2026): con fiados anteriores, el dinero recibido paga primero el más antiguo
+      // (mismo reparto que #1203/#1224) y al pedido nuevo solo le llega lo que queda, hasta su saldo. Las reglas de
+      // arriba (F1, venta en ruta, deudor requerido) ya se evaluaron con lo recibido frente al total del pedido nuevo:
+      // la deuda total del cliente no crece por pagar antes lo más viejo. Sin fiados, `null`: camino de siempre.
+      let cobroCreacion: RepartoCreacionFifo | null = null
+      if (!esConsumidorFinal) {
+        cobroCreacion = await repartirCobroCreacionFifo(tx, {
+          clienteId,
+          pagos: input.pagos || [],
+          cupoPedidoCentavos: Math.round(totalDespuesCredito * 100),
+          offlineId: input.offlineId ?? null,
+          usuarioId: input.createdById,
+          // #1039: solo fiados del mismo negocio que el pedido nuevo (o sin negocio).
+          negocioId: input.negocioId ?? null,
+        })
+      }
+      if (cobroCreacion) {
+        pagosNormalizados = cobroCreacion.pagosPedido
+        excedente = 0 // el sobrante lo acredita `cerrarCobroCreacionFifo`, con su ingreso y auditoría
+        totalPagado = (cobroCreacion.alPedidoCentavos + Math.round(montoCredito * 100)) / 100
+        estadoPago = EstadoPagoVO.proyectar(total, totalPagado, estadoEntrega.get())
       }
 
       // FIX Fase 2 §3.4: si hay excedente sobre el saldo restante, se acredita al cliente
@@ -546,10 +577,36 @@ export class CrearPedidoUseCase {
         })
       }
 
+      let cobroFiadosAnteriores: CobroFiadosAnterioresDTO | undefined
+      if (cobroCreacion) {
+        const reparto = cobroCreacion
+        const saldoPedidoNuevo = Math.round((total - totalPagado) * 100) / 100
+        const { saldoFavorAcreditado } = await cerrarCobroCreacionFifo(tx, reparto, {
+          clienteId,
+          pedidoId: saved.id.get(),
+          pedidoNumero: saved.numero,
+          saldoPedidoTras: saldoPedidoNuevo,
+          offlineId: input.offlineId ?? null,
+          usuarioId: input.createdById,
+          vendidoPorId: vendidoPorId ?? null,
+        })
+        cobroFiadosAnteriores = {
+          pagados: reparto.pagosOtros.map((p) => ({
+            pedidoId: p.pedidoId, numero: p.numero, fecha: reparto.fechas.get(p.pedidoId) ?? '',
+            montoAplicado: p.montoAplicado, saldoRestante: p.saldoRestante,
+          })),
+          montoRecibido: reparto.montoRecibidoCentavos / 100,
+          alPedidoNuevo: reparto.alPedidoCentavos / 100,
+          saldoPedidoNuevo,
+          saldoFavorAcreditado,
+        }
+      }
+
       return {
         pedido: PedidoDTOMapper.toResumen(saved),
         clienteId,
         excepcionCreditoConsumida,
+        ...(cobroFiadosAnteriores ? { cobroFiadosAnteriores } : {}),
       }
     })
   }
