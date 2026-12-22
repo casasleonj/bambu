@@ -228,6 +228,10 @@ export interface CierreData {
     comRepartidorHielo: number
     comRepartTotal: number
   } | null
+  /** #1029 HU-03-B: de dónde sale el inventario final de cada producto (último conteo − salidas + entradas). */
+  inventario?: import('@/lib/inventario-cierre').InventarioCierre
+  /** #1029 HU-03-B: ajustes de revisión de casos que entraron este día. */
+  ajustesInventario?: { agua: number; hielo: number; botellon: number }
   /** #645: una fila por producción registrada ese día */
   producciones?: { id: string; turno: string; trabajadorId: string; trabajador: string; prodAgua: number; prodHielo: number; botellonesLlenados: number }[]
   /** #545: stock inicial (último cierre o Config) para días sin producción registrada */

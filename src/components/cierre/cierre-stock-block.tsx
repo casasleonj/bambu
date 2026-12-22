@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { cn } from '@/lib/utils'
 import { consultaHipotetica, leerNumeroConsulta } from '@/lib/inventario-calculado'
+import type { InventarioProductoCierre } from '@/lib/inventario-cierre'
 
 interface CierreStockBlockProps {
   label: string
@@ -33,6 +34,10 @@ interface CierreStockBlockProps {
   aproximadas?: number
   /** #618: botellones llenos: «Llenados» en vez de «Producido» y sin pérdidas. */
   esBotellon?: boolean
+  /** #1029 HU-03-B: de dónde sale el inventario final (último conteo − salidas + entradas) según el servidor. */
+  calculo?: Omit<InventarioProductoCierre, 'producto' | 'selladorId' | 'produccionId'>
+  /** #1029 HU-03-B: ajustes de revisión que entraron este día (suman a lo que debería haber). */
+  ajustes?: number
   /**
    * #1207: con producción pero sin conteo final, enlace a Producción para completarlo. Con esto el bloque dice
    * «Falta el conteo final» y el cierre no se puede confirmar. Sin esto (día cerrado, fuera de la ventana) queda el aviso
@@ -91,8 +96,11 @@ function Insignia({ tono, children, testId }: { tono: 'ok' | 'mal' | 'aviso'; ch
   )
 }
 
-export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon, hrefConteoFinal }: CierreStockBlockProps) {
-  const esperado = ini + prod - vend - perdidas
+const TURNO: Record<string, string> = { MANANA: 'turno mañana', TARDE: 'turno tarde', NOCHE: 'turno noche', JORNADA: 'jornada completa' }
+const quien = (sellador: string | null, turno: string) => [sellador, TURNO[turno] ?? turno].filter(Boolean).join(', ')
+
+export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon, hrefConteoFinal, calculo, ajustes = 0 }: CierreStockBlockProps) {
+  const esperado = ini + ajustes + prod - vend - perdidas
   const falta = !hayProduccion && !sinProduccion
   // Sin producción reportada no hay conteo oficial que mostrar: el campo arranca vacío.
   const finOficial = falta ? null : fin
@@ -149,6 +157,15 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
           <span className="text-xs text-muted-foreground">Había al empezar</span>
           <span className="font-bold text-lg">{ini}</span>
         </div>
+        {ajustes !== 0 && (
+          <>
+            <span className="text-muted-foreground text-lg font-medium mt-4">+</span>
+            <div className="flex flex-col items-center" data-testid="stock-ajustes">
+              <span className="text-xs text-muted-foreground">Ajustes<AyudaTermino texto="Correcciones hechas al revisar un caso de inventario de un día anterior. Entran en este día; el cierre de ese día no cambia." /></span>
+              <span className="font-bold text-lg">{ajustes > 0 ? `+${ajustes}` : `−${-ajustes}`}</span>
+            </div>
+          </>
+        )}
         <span className="text-muted-foreground text-lg font-medium mt-4">+</span>
         <div className="flex flex-col items-center" data-testid="stock-producido">
           <span className="text-xs text-muted-foreground">{esBotellon ? 'Llenados' : 'Producido'}</span>
@@ -218,8 +235,37 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
             consulta ? 'border-indigo-300 bg-white' : !falta && finOficial !== null && !cuadra && 'border-red-300 bg-red-50')}
         />
         {consulta && <span className="inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800">Consulta</span>}
+        {!consulta && calculo?.esCalculado && (
+          <span className="inline-flex items-center gap-1" data-testid="stock-calculado">
+            <span className="inline-flex rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">Calculado</span>
+            <AyudaTermino texto={`El sellador contó ${calculo.conteo}. Después salieron ${calculo.salidas}${calculo.entradas ? ` y volvieron ${calculo.entradas}` : ''}. Si alguien vuelve a contar, se corrige en Producción.`} />
+          </span>
+        )}
         {diferencia !== 0 && <Diferencia valor={diferencia} />}
       </div>
+
+      {calculo?.esCalculado && (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700" data-testid="stock-calculo-detalle">
+          <div className="flex justify-between gap-3 py-0.5"><span>Conteo del sellador ({quien(calculo.sellador, calculo.turno)})</span><b>{calculo.conteo}</b></div>
+          <div className="flex justify-between gap-3 py-0.5"><span>− Salieron después de ese conteo</span><b>{calculo.salidas}</b></div>
+          {calculo.entradas > 0 && <div className="flex justify-between gap-3 py-0.5"><span>+ Volvieron a la fábrica después del conteo</span><b>{calculo.entradas}</b></div>}
+          <div className="mt-1 flex justify-between gap-3 border-t border-slate-200 pt-1 font-bold"><span>Quedan (calculado)</span><b className={calculo.calculado < 0 ? 'text-red-700' : ''}>{conMenos(calculo.calculado)}</b></div>
+        </div>
+      )}
+      {calculo && calculo.conteosDelDia.length > 1 && (
+        <ul className="mt-2 space-y-0.5 text-xs text-slate-600" data-testid="stock-conteos-turnos">
+          {calculo.conteosDelDia.map((c) => (
+            <li key={c.produccionId}>
+              {quien(c.sellador, c.turno)}: contó {c.conteo} · {c.diferenciaPropia === 0 ? 'cuadró en su turno' : c.diferenciaPropia > 0 ? `faltaban ${c.diferenciaPropia} en su turno` : `sobraban ${-c.diferenciaPropia} en su turno`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {calculo && calculo.negativoPor > 0 && (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="stock-negativo">
+          El cálculo da −{calculo.negativoPor}: después del conteo salieron {calculo.negativoPor} pacas más de las que se contaron. El inventario queda en 0 y el día pasa a la lista para revisar.
+        </p>
+      )}
 
       {faltaConteoFinal && hrefConteoFinal && (
         <div className="mt-3 space-y-2" data-testid="stock-conteo-final-en-produccion">

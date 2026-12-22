@@ -63,6 +63,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #1264: observación general del cierre (opción A: estado en CierreClient, se conserva ante fallos y refrescos
   // de la misma fecha, se limpia al cambiar de fecha y al cerrar con éxito; no se persiste al recargar).
   const [observacionCierre, setObservacionCierre] = useState('')
+  // #1029 HU-03-B: por qué no cuadra el inventario; se exige solo si no cuadra.
+  const [justificacionInventario, setJustificacionInventario] = useState('')
   const [mostrarFaltantesConteos, setMostrarFaltantesConteos] = useState(false)
   const [lastCierreDate, setLastCierreDate] = useState<string | null>(null)
   const [fecha, setFecha] = useState(() => {
@@ -114,10 +116,20 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const faltaConteoFinal = !yaCerrado && exigeConteoFinalAlCerrar({
     fecha, hoy: todayStringBogota(), hayProduccion, faltaConteoFinal: stockFinAgua === null || stockFinHielo === null,
   })
-  const esperadoAgua = stockIniAgua + prodAgua - (data?.aguaVendida || 0) - perdidasAgua
-  const esperadoHielo = stockIniHielo + prodHielo - (data?.hieloVendido || 0) - perdidasHielo
+  // #1029 HU-03-B: los ajustes de revisión que entraron este día suman a lo que debería haber.
+  const ajustesAgua = data?.ajustesInventario?.agua ?? 0
+  const ajustesHielo = data?.ajustesInventario?.hielo ?? 0
+  const ajustesBotellon = data?.ajustesInventario?.botellon ?? 0
+  const esperadoAgua = stockIniAgua + ajustesAgua + prodAgua - (data?.aguaVendida || 0) - perdidasAgua
+  const esperadoHielo = stockIniHielo + ajustesHielo + prodHielo - (data?.hieloVendido || 0) - perdidasHielo
   // #618: botellones llenos (sin pérdidas): Inicial + Llenados − Vendidos (fábrica + domicilio)
-  const esperadoBotellon = stockIniBotellon + prodBotellon - (data?.botellonVendido || 0)
+  const esperadoBotellon = stockIniBotellon + ajustesBotellon + prodBotellon - (data?.botellonVendido || 0)
+  // #1029 HU-03-B («cerrar y marcar»): si no cuadra, o el cálculo dio menos de cero, se cierra igual con una explicación.
+  const inv = sinProduccion ? undefined : data?.inventario
+  const inventarioPorMarcar = !!inv && (
+    (inv.PACA_AGUA !== undefined && (stockFinAgua !== esperadoAgua || inv.PACA_AGUA.negativoPor > 0)) ||
+    (inv.PACA_HIELO !== undefined && (stockFinHielo !== esperadoHielo || inv.PACA_HIELO.negativoPor > 0)) ||
+    (inv.BOTELLON !== undefined && (stockFinBotellon !== esperadoBotellon || inv.BOTELLON.negativoPor > 0)))
   const puedePagarComision = userRole === 'ADMIN' || userRole === 'CONTADOR'
   const puedePagarSueldos = userRole === 'ADMIN'
   const diaCerrado = yaCerrado || (statusCierre as string | null) === 'CERRADO'
@@ -291,6 +303,20 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     void fetchCierre(fecha, ctrl.signal)
   }
 
+  // #1029 HU-03-B: lo que la confirmación dice que se guarda de inventario y si queda marcado para revisar.
+  const lineasInventarioConfirmacion = () => ([
+    ['Agua', 'PACA_AGUA', stockFinAgua, esperadoAgua],
+    ['Hielo', 'PACA_HIELO', stockFinHielo, esperadoHielo],
+    ['Botellones', 'BOTELLON', stockFinBotellon, esperadoBotellon],
+  ] as const).flatMap(([nombre, clave, valor, esperado]) => {
+    const c = inv?.[clave]
+    if (!c || valor === null) return []
+    const dif = valor - esperado
+    const marca = c.negativoPor > 0 ? `el cálculo dio −${c.negativoPor}; se guarda 0`
+      : dif === 0 ? undefined : dif < 0 ? `faltan ${-dif}` : `sobran ${dif}`
+    return [{ nombre, valor, calculado: c.esCalculado, ...(marca ? { marca } : {}) }]
+  })
+
   const handleCerrar = async (e?: React.FormEvent) => {
     e?.preventDefault()
     if (cierreSolicitadoRef.current || cerrando) return
@@ -331,6 +357,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       toast.error(conteosCierre.mensaje)
       return
     }
+    if (inventarioPorMarcar && !justificacionInventario.trim()) {
+      toast.error('El inventario no cuadra: escribe por qué en la sección 2 para cerrar.')
+      document.getElementById('cierre-justificacion-inventario')?.focus()
+      return
+    }
     // Use ref to avoid race condition with React state batching
     const currentArqueo = obtenerConfirmado()
     if (!currentArqueo) {
@@ -347,6 +378,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       ...(data?.desgloseCobros ? { cobrado: { efectivo: data.desgloseCobros.efectivo, digital: data.desgloseCobros.digital } } : {}),
       ...(data?.fiadosDelDia ? { fiado: { total: data.fiadosDelDia.reduce((t, f) => t + f.saldo, 0), pedidos: data.fiadosDelDia.length } } : {}),
       ...(data?.reglaVentas === 'ENTREGA' ? { entregado: data.totalVentas } : {}),
+      ...(inv && hayProduccion ? { inventario: lineasInventarioConfirmacion() } : {}),
     })
     if (!ok) { cierreSolicitadoRef.current = false; setCerrando(false); return }
     setCerrando(true)
@@ -369,6 +401,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         conteosReporte: conteosCierre.conteos,
         // #1264: observación general opcional del cierre (texto plano, máximo 500; vacío = sin nota).
         ...(observacionCierre.trim() ? { observacion: observacionCierre.trim() } : {}),
+        ...(inventarioPorMarcar && justificacionInventario.trim() ? { justificacionInventario: justificacionInventario.trim() } : {}),
         reporte: JSON.stringify({
           cobroVentasHoy: data?.cobroVentasHoy,
           cobroCartera: data?.cobroCartera,
@@ -400,6 +433,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         // El borrador deja de existir cuando el servidor confirma el cierre.
         descartarAlCerrar()
         setObservacionCierre('')
+        setJustificacionInventario('')
         toast.success(Number(json.cierre.netoCaja) !== neto
           ? 'Cierre registrado con importes actualizados. Revisa el resultado guardado.'
           : 'Día cerrado correctamente')
@@ -444,6 +478,12 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         toast.error(json.error.message)
         const ctrl = new AbortController()
         await fetchCierre(fecha, ctrl.signal)
+      } else if (res.status === 422 && json.error?.code === 'JUSTIFICACION_INVENTARIO_REQUERIDA') {
+        // #1029 HU-03-B: el servidor ve que no cuadra (pudo cambiar mientras revisabas): se recarga y se pide el porqué.
+        toast.error(json.error.message)
+        const ctrl = new AbortController()
+        await fetchCierre(fecha, ctrl.signal)
+        document.getElementById('cierre-justificacion-inventario')?.focus()
       } else if (res.status === 422 && json.error?.code === 'BASE_FALTANTE') {
         toast.error(json.error.message)
         await base.refrescar()
@@ -914,6 +954,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               hayProduccion={hayProduccion}
               sinProduccion={sinProduccion}
               hrefConteoFinal={faltaConteoFinal && stockFinAgua === null ? hrefProduccionDelDia(fecha) : undefined}
+              calculo={inv?.PACA_AGUA}
+              ajustes={ajustesAgua}
             />
             <CierreStockBlock
               label="Hielo"
@@ -928,6 +970,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               hayProduccion={hayProduccion}
               sinProduccion={sinProduccion}
               hrefConteoFinal={faltaConteoFinal && stockFinHielo === null ? hrefProduccionDelDia(fecha) : undefined}
+              calculo={inv?.PACA_HIELO}
+              ajustes={ajustesHielo}
             />
             <CierreStockBlock
               label="Botellones"
@@ -941,8 +985,21 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               hayProduccion={hayProduccion}
               sinProduccion={sinProduccion}
               esBotellon
+              calculo={inv?.BOTELLON}
+              ajustes={ajustesBotellon}
             />
           </div>
+
+          {inventarioPorMarcar && !diaCerrado && (
+            <div data-testid="cierre-justificacion-inventario-bloque">
+              <label htmlFor="cierre-justificacion-inventario" className="mb-1 block text-xs font-semibold text-slate-700">
+                ¿Por qué no cuadra? * <span className="font-normal text-slate-500">(queda en la lista para revisar)</span>
+              </label>
+              <textarea id="cierre-justificacion-inventario" rows={2} maxLength={500} value={justificacionInventario}
+                onChange={(e) => setJustificacionInventario(e.target.value)}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+          )}
 
           {/* #1207 (decisión del PO): solo totales; la casilla «Ese día no se produjo» queda aquí. Las producciones se
               registran y corrigen en Producción. */}

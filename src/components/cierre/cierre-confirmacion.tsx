@@ -15,6 +15,8 @@ export interface ResumenConfirmacionCierre {
   fiado?: { total: number; pedidos: number }
   /** #885: «Entregado hoy», para ver las tres cifras antes de confirmar. */
   entregado?: number
+  /** #1029 HU-03-B: inventario final que se guarda; `marca` = no cuadra y queda para revisar. */
+  inventario?: { nombre: string; valor: number; calculado: boolean; marca?: string }[]
 }
 
 export function CierreConfirmacion({ resumen, onResolver }: {
@@ -64,6 +66,20 @@ export function CierreConfirmacion({ resumen, onResolver }: {
               : <>Al cerrar, ningún pedido pasa a Fiados.</>)}
           </p>
         )}
+        {resumen.inventario && resumen.inventario.length > 0 && (
+          <div className="mt-3" data-testid="cierre-confirmacion-inventario">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Inventario final que se guarda</p>
+            {resumen.inventario.map((l) => (
+              <div key={l.nombre}>
+                <div className="flex justify-between gap-4 py-1.5 text-sm">
+                  <span className="text-slate-500">{l.nombre}</span>
+                  <span className="font-semibold tabular-nums">{l.valor}{l.calculado && <span className="ml-2 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">Calculado</span>}</span>
+                </div>
+                {l.marca && <p className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">{l.nombre} no cuadra: {l.marca}. Queda en «Casos por revisar» con tu explicación.</p>}
+              </div>
+            ))}
+          </div>
+        )}
         <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-500">Después de cerrar no podrás cambiar pedidos, gastos ni el conteo de este día. El cierre se registra una sola vez.</p>
         <label className="mt-5 flex items-start gap-3 text-sm leading-relaxed text-slate-600">
           <input type="checkbox" checked={revisado} onChange={e => setRevisado(e.target.checked)} className="mt-1 accent-blue-600" />
@@ -71,7 +87,7 @@ export function CierreConfirmacion({ resumen, onResolver }: {
         </label>
         <div className="mt-5 grid grid-cols-2 gap-3 border-t pt-4">
           <Button variant="outline" onClick={() => onResolver(false)}>Volver a revisar</Button>
-          <Button disabled={!revisado} onClick={() => { if (revisado) onResolver(true) }}>Confirmar cierre</Button>
+          <Button disabled={!revisado} onClick={() => { if (revisado) onResolver(true) }}>{resumen.inventario?.some((l) => l.marca) ? 'Sí, cerrar y marcar' : 'Confirmar cierre'}</Button>
         </div>
       </div>
     </Modal>, portalRoot,

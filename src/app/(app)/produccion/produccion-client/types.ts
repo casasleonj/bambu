@@ -55,6 +55,10 @@ export interface PreviewData {
   ventasHielo: number
   stockIniBotellon: number
   ventasBotellon: number
+  /** #1029 HU-03-B: ajustes de revisión que entraron este día (suman al esperado). Ausente en un servidor anterior. */
+  ajustesAgua?: number
+  ajustesHielo?: number
+  ajustesBotellon?: number
   repartidores: RepartidorOption[]
   embarquesAbiertos: boolean
 }
