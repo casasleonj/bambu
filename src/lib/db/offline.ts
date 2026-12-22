@@ -52,6 +52,8 @@ export interface SyncQueueItem {
 }
 
 export interface OfflineRequest {
+  localDraft?: unknown
+  ownerId?: string
   id?: number
   url: string
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -78,6 +80,8 @@ export interface OfflineRequest {
  * revisión manual del admin. No se reintentan automáticamente.
  */
 export interface FailedItem {
+  localDraft?: unknown
+  ownerId?: string
   id?: number
   url: string
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'

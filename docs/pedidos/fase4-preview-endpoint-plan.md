@@ -1,5 +1,7 @@
 # `POST /api/pedidos/preview` Implementation Plan
 
+> **Referencia técnica o plan fechado.** Sus instrucciones de ramas, merge o despliegue son históricas. Para retomar trabajo, aplicar el [flujo GitHub vigente](../../docs/agentes/flujo-entrega.md). Esto no invalida las decisiones de producto que sigan aprobadas.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the read-only `POST /api/pedidos/preview` endpoint that prepares a **Pedido creation** operation (prices, virtually-projected payments/balance/state, permissions, allowed actions, warnings, risk signals, audit preview) without persisting or mutating anything — the prerequisite for the redesigned capture (`PedidosWorkspace`) and the Pedido Hub.

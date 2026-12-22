@@ -81,7 +81,7 @@ Guardar, en el artefacto de trabajo permitido por el proyecto, una ficha mínima
 
 `id | estado | bloqueo | base SHA/versión | causa y fuente | límites negativos/invariantes y fuente | pregunta/feedback pendiente y respuesta confirmada | solución/contrato reutilizado | aprobación | archivos/PR | tests/QA y evidencia | dependencias | siguiente acción`.
 
-Reanudar desde el último estado **realmente demostrado**; si cambió `main` o el contrato compartido, comprobar impacto y revalidar lo afectado antes de reutilizar evidencia. No recargar guías ajenas al issue ni repetir búsquedas ya sustentadas. Reportar `Investigados i/N · Implementados j/N · Validados k/N · Bloqueados b` y las razones concretas. Evitar prometer trabajo futuro fuera de la sesión sin un mecanismo de ejecución persistente disponible.
+Reanudar desde el último estado **realmente demostrado**; si cambió la base pertinente o el contrato compartido, comprobar impacto y revalidar lo afectado antes de reutilizar evidencia. No recargar guías ajenas al issue ni repetir búsquedas ya sustentadas. Reportar `Investigados i/N · Implementados j/N · Validados k/N · Bloqueados b` y las razones concretas. Evitar prometer trabajo futuro fuera de la sesión sin un mecanismo de ejecución persistente disponible.
 
 ## Autocrítica que evita un falso COMPLETO
 

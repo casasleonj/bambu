@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { formatZodError } from '@/lib/utils'
@@ -230,6 +231,8 @@ export async function POST(request: NextRequest) {
       result.deduped ? 200 : 201,
     )
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     if (error instanceof Error && error.message === 'OFFLINE_ID_REUSADO') {

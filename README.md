@@ -162,17 +162,11 @@ npx tsc --noEmit
 
 ---
 
-## Deploy
+## Integración y despliegue
 
-Ver `AGENTS.md` sección "Deploy to Vercel + Supabase" para variables de entorno y comandos.
-
-```bash
-# Verificar migrations antes de deploy
-npx prisma migrate status
-
-# Deploy
-vercel --prod
-```
+- Crea tu rama desde `dev` y abre el PR hacia `dev`. Valida el lote con CI y, si aplica, en un entorno aislado de QA.
+- Publica mediante un PR de lote `dev → main` solo con autorización. No es un despliegue manual por cada PR ni requiere un preview automático de Vercel.
+- Consulta el [flujo de entrega](docs/agentes/flujo-entrega.md) y la [validación de migraciones](docs/deploy-migraciones.md).
 
 ---
 

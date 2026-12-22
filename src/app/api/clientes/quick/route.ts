@@ -7,6 +7,9 @@ import { logAudit } from '@/lib/audit'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { ROLES } from '@/lib/constants'
 import { executeSerializableWithRetry } from '@/lib/serializable'
+import { exigirTelefonoClienteDisponible } from '@/lib/clientes-telefono-db'
+import { respuestaErrorCliente } from '@/lib/clientes-error'
+import { clienteDeClaveAnterior } from '@/lib/clientes-unificacion'
 
 /**
  * POST /api/clientes/quick
@@ -51,10 +54,16 @@ export async function POST(request: NextRequest) {
     const result = await executeSerializableWithRetry<
       | { kind: 'existing'; cliente: { id: string; nombre: string; telefono: string; deduped: boolean } }
       | { kind: 'created'; cliente: { id: string; nombre: string; telefono: string } }
-      | { kind: 'duplicate_phone'; existing: { id: string; nombre: string } }
     >(
       async (tx) => {
         // 1. Dedup por offlineId (F-N5: offline-first replay safety)
+        if (offlineId) {
+          const destinoId = await clienteDeClaveAnterior(tx, offlineId)
+          if (destinoId) {
+            const anterior = await tx.cliente.findUniqueOrThrow({ where: { id: destinoId }, select: { id: true, nombre: true, telefono: true } })
+            return { kind: 'existing', cliente: { ...anterior, deduped: true } }
+          }
+        }
         if (offlineId) {
           const existente = await tx.cliente.findUnique({
             where: { offlineId },
@@ -69,23 +78,7 @@ export async function POST(request: NextRequest) {
         // Antes: el findFirst estaba FUERA de la tx. Ahora corre dentro
         // de Serializable, lo que evita que dos requests simultáneos con el
         // mismo teléfono pasen el check y ambos intenten crear.
-        const duplicadoTelefono = await tx.cliente.findFirst({
-          where: {
-            activo: true,
-            OR: [
-              { telefono },
-              { contactos: { some: { telefono } } },
-            ],
-          },
-          select: { id: true, nombre: true, telefono: true },
-        })
-
-        if (duplicadoTelefono) {
-          return {
-            kind: 'duplicate_phone',
-            existing: { id: duplicadoTelefono.id, nombre: duplicadoTelefono.nombre },
-          }
-        }
+        await exigirTelefonoClienteDisponible(tx, telefono)
 
         // 3. Crear cliente
         const cliente = await tx.cliente.create({
@@ -105,13 +98,6 @@ export async function POST(request: NextRequest) {
       'clientes/quick:create',
     )
 
-    if (result.kind === 'duplicate_phone') {
-      // FIX e2e/clientes.spec.ts: quick create debe ser idempotente para
-      // teléfono duplicado y devolver el cliente existente (no 409), para
-      // no romper callers que usan el resultado para crear pedidos.
-      return apiSuccess({ cliente: result.existing }, 200)
-    }
-
     if (result.kind === 'existing') {
       return apiSuccess({ cliente: result.cliente, deduped: true }, 200)
     }
@@ -127,6 +113,8 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ cliente: result.cliente }, 201)
   } catch (error) {
+    const rechazo = respuestaErrorCliente(error, authResult.user?.role)
+    if (rechazo) return rechazo
     const msg = error instanceof Error ? error.message : 'Unknown'
     logger.error({ err: msg }, 'Error creating quick client:')
     return apiError('Error creating client', 500)

@@ -33,11 +33,9 @@ describe('F-N3: race condition fix en clientes POST', () => {
     expect(findUniqueMatch![1]).toBe('tx')
   })
 
-  it('FIX F-N3: el findFirst por teléfono usa tx (no prisma)', () => {
+  it('#759: comprueba el teléfono con la consulta compartida dentro de la transacción', () => {
     const postSection = source.split('export async function POST')[1] || ''
-    const findFirstMatch = postSection.match(/(\w+)\.cliente\.findFirst\(/)
-    expect(findFirstMatch).not.toBeNull()
-    expect(findFirstMatch![1]).toBe('tx')
+    expect(postSection).toContain('await exigirTelefonoClienteDisponible(tx, parsed.data.telefono)')
   })
 
   it('FIX F-N3: el create del cliente usa tx (no prisma)', () => {
@@ -62,8 +60,7 @@ describe('F-N3: respuestas kind-based en POST', () => {
 
   it('retorna 409 cuando hay teléfono duplicado', () => {
     const postSection = source.split('export async function POST')[1] || ''
-    expect(postSection).toMatch(/kind:\s*['"]duplicate_phone['"]/)
-    expect(postSection).toMatch(/Ya existe un cliente con ese teléfono/)
+    expect(postSection).toContain('respuestaErrorCliente(error, authResult.user?.role)')
   })
 
   it('retorna 201 cuando crea cliente nuevo', () => {

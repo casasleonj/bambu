@@ -1,3 +1,5 @@
+import { exigirTelefonoClienteDisponible } from '@/lib/clientes-telefono-db'
+import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
@@ -8,6 +10,14 @@ const mocks = vi.hoisted(() => ({
   loadPricing: vi.fn(),
 }))
 
+// El ciclo real de alias y SQL se prueba con PostgreSQL en clientes-*-759.test.ts.
+vi.mock('@/lib/clientes-telefono-db', () => ({ exigirTelefonoClienteDisponible: vi.fn() }))
+vi.mock('@/lib/clientes-unificacion', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/clientes-unificacion')>(),
+  clienteIdDeLectura: async (_db: unknown, id: string) => id,
+  exigirClienteNoUnificado: async () => undefined,
+  clienteDeClaveAnterior: async () => null,
+}))
 vi.mock('@/lib/auth-check', () => ({
   requireAuth: vi.fn().mockResolvedValue({ user: { id: 'u1', role: 'ADMIN' } }),
   requireRole: vi.fn().mockResolvedValue({ user: { id: 'u1', role: 'ADMIN' } }),
@@ -69,13 +79,11 @@ describe('#925 · POST /api/precios/cotizacion', () => {
     expect(mocks.loadPricing).not.toHaveBeenCalled()
   })
 
-  it('resuelve cliente nuevo por teléfono si ya existía, sin filtrar terceros', async () => {
-    mocks.findTelefono.mockResolvedValue({ id: 'c1' })
+  it('#759: no reutiliza precios privados de otra ficha por teléfono', async () => {
+    vi.mocked(exigirTelefonoClienteDisponible).mockRejectedValueOnce(new TelefonoClienteOcupadoError())
     const res = await POST(request({ clienteNuevoTelefono: '3001112222', canal: 'DOMICILIO' }))
-    const body = await res.json()
-    expect(res.status).toBe(200)
-    expect(body.clienteId).toBe('c1')
-    expect(body.pricing.clienteOverrides.PACA_AGUA).toBe(2700)
-    expect(mocks.loadPricing).toHaveBeenCalledWith('c1', null, expect.any(Array))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('CLIENTE_TELEFONO_DUPLICADO')
+    expect(mocks.loadPricing).not.toHaveBeenCalled()
   })
 })

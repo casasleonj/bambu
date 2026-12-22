@@ -22,7 +22,7 @@ export interface FiltroHistorial {
   tamano: number
 }
 
-async function leerPagos(tx: Tx, where: Prisma.PagoComisionRepartidorWhereInput): Promise<PagoHistorialComision[]> {
+async function leerPagos(tx: Tx, where: Prisma.PagoComisionRepartidorWhereInput, conObservacion = false): Promise<PagoHistorialComision[]> {
   const filas = await tx.pagoComisionRepartidor.findMany({
     where, take: LIMITE_PAGOS + 1, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     include: {
@@ -43,6 +43,8 @@ async function leerPagos(tx: Tx, where: Prisma.PagoComisionRepartidorWhereInput)
       correccion: c ? { anterior: c.fechaRealAnterior ? dayInBogota(c.fechaRealAnterior) : null,
         nueva: dayInBogota(c.fechaRealNueva), motivo: c.motivo, por: c.corregidoPor.nombre || c.corregidoPor.username,
         at: c.corregidoAt.toISOString() } : null,
+      // #1264: la observación solo se lee en el detalle del pago; la lista paginada no carga textos.
+      ...(conObservacion ? { observacion: p.observacion ?? null } : {}),
     }
   })
 }
@@ -114,7 +116,7 @@ export async function leerHistorialComisiones(tx: Tx, filtro: FiltroHistorial) {
 
 /** Evidencia operativa disponible ahora, nunca certificación de la tarifa o cantidad al pagar. */
 export async function leerDetalleHistorialComision(tx: Tx, grupo: Grupo) {
-  const pagos = await leerPagos(tx, whereJornada(grupo))
+  const pagos = await leerPagos(tx, whereJornada(grupo), true)
   if (!pagos.length) return null
   const evidencias = await tx.pagoComisionEvidencia.findMany({ where: { pagoId: { in: pagos.map(p => p.id) } } })
   const porPago = new Map(evidencias.map(e => [e.pagoId, e.datos]))

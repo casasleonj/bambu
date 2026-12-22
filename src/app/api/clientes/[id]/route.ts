@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest, NextResponse } from 'next/server'
@@ -11,6 +12,9 @@ import { logger } from '@/lib/logger'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { BarrioNoEncontradoError, resolverBarrioParaVinculo } from '@/lib/barrios/barrio-service'
 import { EvaluarImpactoUbicacionUseCase } from '@/modules/pedidos/application/use-cases/EvaluarImpactoUbicacionUseCase'
+import { exigirTelefonoClienteDisponible } from '@/lib/clientes-telefono-db'
+import { exigirClienteNoUnificado } from '@/lib/clientes-unificacion'
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 
 const evaluarImpactoUbicacion = new EvaluarImpactoUbicacionUseCase()
 
@@ -58,8 +62,9 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (authResult instanceof Response) return authResult
   const roleCheck = await requireRole([ROLES.ADMIN, ROLES.ASISTENTE, ROLES.CONTADOR], authResult)
   if (roleCheck instanceof Response) return roleCheck
-  const { id } = await params
+  const { id: solicitado } = await params
   try {
+    const id = await clienteIdDeLectura(prisma, solicitado)
     const cliente = await prisma.cliente.findUnique({
       where: { id, activo: true },
       include: {
@@ -190,7 +195,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       {
         err: error,
         route: 'GET /api/clientes/[id]',
-        clienteId: id,
+        clienteId: solicitado,
         pgCode: cls.pgCode,
         tableName: cls.tableName,
         summary: cls.summary,
@@ -239,11 +244,19 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     // Ahora: leer updatedAt, updateMany con condición atómica — todo
     // dentro de la misma transacción que la resolución de Barrio.
     const cliente = await prisma.$transaction(async (tx) => {
+      await exigirClienteNoUnificado(tx, id)
       const existing = await tx.cliente.findUnique({
         where: { id, activo: true },
         select: { updatedAt: true, barrioId: true, direccion: true, barrio: true },
       })
       if (!existing) throw new Error('CLIENTE_NOT_FOUND')
+      const { updatedAt: revision, ...cambios } = parsed.data
+      if (revision && new Date(revision).getTime() !== existing.updatedAt.getTime()) {
+        throw new Error('CLIENTE_MODIFICADO_POR_OTRO_USUARIO')
+      }
+      // La revisión es una precondición, nunca un valor a persistir.
+      delete parsed.data.updatedAt
+      if (cambios.telefono !== undefined) await exigirTelefonoClienteDisponible(tx, cambios.telefono, id)
 
       // F1-BARRIO-CANONICO: si llega barrioId, resuelve el Barrio y
       // sincroniza el string legacy `barrio` con su nombre canónico. Un
@@ -349,6 +362,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ cliente })
   } catch (error) {
+    const rechazo = respuestaErrorCliente(error, authResult.user?.role)
+    if (rechazo) return rechazo
     if (error instanceof Error) {
       if (error.message === 'CLIENTE_NOT_FOUND') return apiError('Not found', 404)
       if (error.message === 'BARRIO_NOT_FOUND') return apiError('El barrio seleccionado no existe', 400)
@@ -426,6 +441,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
     return apiSuccess({ cliente })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error instanceof PrismaClientKnownRequestError && error.code === 'P2025') {
       return apiError('Not found', 404)
     }
@@ -459,6 +476,8 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
 
     return apiSuccess({})
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error instanceof PrismaClientKnownRequestError && error.code === 'P2025') {
       return apiError('Not found', 404)
     }

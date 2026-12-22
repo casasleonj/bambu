@@ -909,6 +909,13 @@ export const CierreCreateSchema = z.object({
   // anteriores). Lo pagado por otro medio no resta de la caja del cierre.
   salariosEfectivo: z.coerce.number().min(0).optional(),
   reporte: z.string().optional(),
+  // #1264: observación general opcional del cierre del día. Texto plano <=500; `trim`, vacío/espacios = sin nota.
+  // Opcional a propósito: un cliente anterior no lo envía y cierra igual (null). `.strict()` se mantiene.
+  observacion: z.string().optional().transform(v => {
+    if (typeof v !== 'string') return null
+    const t = v.trim()
+    return t.length === 0 ? null : t
+  }).refine(v => v === null || v.length <= 500, { message: 'La observación no puede superar 500 caracteres' }),
 }).strict().refine( // Reject extra fields like netoCaja, totalVentas, etc.
   (d) => d.salariosEfectivo === undefined || d.salariosEfectivo <= d.salarios,
   { message: 'Los salarios pagados en efectivo no pueden superar el total de salarios', path: ['salariosEfectivo'] },

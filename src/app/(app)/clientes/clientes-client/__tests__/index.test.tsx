@@ -40,7 +40,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('next-auth/react', () => ({
-  useSession: () => ({ data: { user: { name: 'Admin', role: 'ADMIN' } } }),
+  useSession: () => ({ data: { user: { id: 'usuario-sintetico759', name: 'Admin', role: 'ADMIN' } } }),
   signOut: vi.fn(),
 }))
 
@@ -53,6 +53,7 @@ vi.mock('@/lib/fetch-resilient', () => ({
 // (ver describe "clientes pendientes de sync offline" al final del archivo).
 vi.mock('@/lib/db/offline', () => ({
   offlineDb: {
+    failedItems: { where: vi.fn(() => ({ equals: vi.fn(() => ({ toArray: vi.fn(async () => []) })) })) },
     requestQueue: {
       where: vi.fn(() => ({ equals: vi.fn(() => ({ toArray: vi.fn(async () => []) })) })),
     },
@@ -1213,7 +1214,7 @@ describe('ClientesClient — clientes pendientes de sync offline (bug Aponte)', 
 
   function mockQueueWith(items: Array<{ offlineId: string; localEndpoint: string; body: string }>) {
     vi.mocked(offlineDb.requestQueue.where).mockReturnValue({
-      equals: vi.fn().mockReturnValue({ toArray: vi.fn().mockResolvedValue(items) }),
+      equals: vi.fn().mockReturnValue({ toArray: vi.fn().mockResolvedValue(items.map(item => ({ ...item, ownerId: 'usuario-sintetico759' }))) }),
     } as unknown as ReturnType<typeof offlineDb.requestQueue.where>)
   }
 

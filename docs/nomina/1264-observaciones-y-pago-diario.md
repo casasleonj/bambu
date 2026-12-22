@@ -1,0 +1,7 @@
+# #1264: observaciones internas y comisión diaria desde Nómina
+
+- Una comisión diaria de reparto se registra en **Cierre de Caja → Pagos al personal** o en **Nómina → Comisiones pagadas → Registrar comisión**. Ambos accesos para ADMIN/CONTADOR llaman al mismo cálculo y al mismo registro de pago. No crean otra liquidación ni hacen un segundo egreso.
+- El diálogo conserva por separado el día trabajado y el día real del desembolso. El efectivo afecta ese día real de Caja; Nequi, Daviplata y transferencia no disminuyen el efectivo. Si el día de trabajo consultado está cerrado, ambas pantallas muestran consulta, no un nuevo pago. El servidor vuelve a comprobar la fecha efectiva, el cierre, la cobertura por nómina, los importes, las autorizaciones y los reintentos.
+- La nota es opcional (texto plano, hasta 500 caracteres). Se guarda con el pago, no con el trabajador ni con la fecha por separado. En Nómina se consulta desde **Ver trabajo y trazabilidad → Fechas, responsables y correcciones**. En Caja se consulta por ID de pago desde **Pagos atribuidos a esta caja**, incluso después de cerrar. La observación general del cierre es independiente.
+- Las notas de pago y de cierre son internas: no se copian al Reporte Jefes, al PDF, a los avisos al cliente ni al snapshot histórico del reporte. No cambia la liquidación periódica ni el flujo de pago de Producción.
+- Comprobar con datos sintéticos que abrir un mismo pago desde ambas entradas no permite duplicarlo; la primera nota guardada queda intacta. No escribir en producción para hacer QA.

@@ -22,6 +22,8 @@ import { logger } from './logger'
 import { AUTH_EXPIRED_EVENT } from './auth-events'
 
 export interface ResilientRequest {
+  localDraft?: unknown
+  ownerId?: string
   url: string
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body: unknown
@@ -40,6 +42,8 @@ export type ResilientResult<T> =
       code?: string
       /** #1225: `error.violaciones` del 422 de precio mínimo, sin validar (el llamador la lee). Solo si vino. */
       violaciones?: unknown
+      clienteExistente?: { id: string; nombre: string; activo: boolean }
+      clienteVigenteId?: string
     }
 
 const DEFAULT_TIMEOUT_MS = 10_000
@@ -63,9 +67,14 @@ function buildErrorDetails(error?: { formErrors?: string[]; fieldErrors?: Record
 }
 
 /** #1225: copia `code` y `violaciones` del error del servidor, solo si vinieron (sin claves vacías). */
-function detallesRechazo(error?: { code?: unknown; violaciones?: unknown }): { code?: string; violaciones?: unknown } {
+function detallesRechazo(error?: { code?: unknown; violaciones?: unknown; clienteExistente?: unknown; clienteVigenteId?: unknown }): { code?: string; violaciones?: unknown; clienteExistente?: { id: string; nombre: string; activo: boolean }; clienteVigenteId?: string } {
   if (!error) return {}
+  const c = error.clienteExistente
+  const candidato = c && typeof c === 'object' && 'id' in c && typeof c.id === 'string' && 'nombre' in c && typeof c.nombre === 'string' && 'activo' in c && typeof c.activo === 'boolean'
+    ? { id: c.id, nombre: c.nombre, activo: c.activo } : undefined
   return {
+    ...(candidato ? { clienteExistente: candidato } : {}),
+    ...(typeof error.clienteVigenteId === 'string' ? { clienteVigenteId: error.clienteVigenteId } : {}),
     ...(typeof error.code === 'string' ? { code: error.code } : {}),
     ...(error.violaciones !== undefined ? { violaciones: error.violaciones } : {}),
   }
@@ -90,14 +99,26 @@ async function encolarResilient(req: ResilientRequest): Promise<{ enqueued: bool
     )
     return { enqueued: false, queueSize: currentSize }
   }
-  await offlineDb.requestQueue.add({
-    url: req.url,
-    method: req.method,
-    body: JSON.stringify(req.body),
-    offlineId: req.offlineId,
-    localEndpoint: req.localEndpoint,
-    createdAt: new Date(),
-  })
+  const registro = {
+    ...(req.ownerId ? { ownerId: req.ownerId } : {}),
+    ...(req.localDraft !== undefined ? { localDraft: req.localDraft } : {}),
+    url: req.url, method: req.method, body: JSON.stringify(req.body),
+    offlineId: req.offlineId, localEndpoint: req.localEndpoint, createdAt: new Date(),
+  }
+  if (req.localEndpoint === 'crear-cliente') {
+    await offlineDb.transaction('rw', offlineDb.requestQueue, async () => {
+      const anterior = await offlineDb.requestQueue.where('offlineId').equals(req.offlineId).first()
+      if (anterior) {
+        if (anterior.ownerId !== req.ownerId || anterior.url !== req.url || anterior.body !== registro.body) {
+          throw new Error('Hay un guardado pendiente con esta referencia. Revisa su resultado antes de cambiar el borrador.')
+        }
+        return
+      }
+      await offlineDb.requestQueue.add(registro)
+    })
+  } else {
+    await offlineDb.requestQueue.add(registro)
+  }
   logger.info(
     { localId: req.offlineId, endpoint: req.localEndpoint, url: req.url, queueSize: currentSize + 1 },
     'Encolado offline: request reencolada para sync'
@@ -133,7 +154,7 @@ function dispatchAuthExpired(url: string, statusCode: number, endpoint: string):
  */
 export async function fetchResilient<T = unknown>(
   url: string,
-  init: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; localEndpoint: string; timeoutMs?: number }
+  init: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; localEndpoint: string; timeoutMs?: number; ownerId?: string; localDraft?: unknown }
 ): Promise<ResilientResult<T>> {
   // Si el body trae offlineId (lo generan los hooks para dedup server-side),
   // lo extraemos y lo usamos también en la cola. Si no, generamos uno nuevo.
@@ -182,7 +203,7 @@ export async function fetchResilient<T = unknown>(
     // 4xx/5xx NO son fallos de red — son respuestas del server.
     // Devolvemos error para que el hook muestre el mensaje al usuario.
     // Incluimos detalles de validación si el server los envía.
-    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: unknown; violaciones?: unknown } })?.error
+    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: unknown; violaciones?: unknown; clienteExistente?: unknown; clienteVigenteId?: unknown } })?.error
     const details = buildErrorDetails(serverError)
     const errMsg = serverError?.message
       ? `${serverError.message}${details ? ` (${details})` : ''}`
@@ -206,6 +227,8 @@ export async function fetchResilient<T = unknown>(
       //     Reintentar / Cancelar) en lugar de cerrar siempre como 'offline'
       const reason: 'network' | 'timeout' = isTimeout ? 'timeout' : 'network'
       const { enqueued, queueSize } = await encolarResilient({
+        ownerId: init.ownerId,
+        localDraft: init.localDraft,
         url,
         method,
         body: init.body,
@@ -245,7 +268,7 @@ async function fetchDirect<T>(
     const data = (await res.json()) as T
     if (res.ok) return { status: 'ok', data, statusCode: res.status }
     dispatchAuthExpired(url, res.status, 'direct')
-    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: unknown; violaciones?: unknown } })?.error
+    const serverError = (data as { error?: { message?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]>; code?: unknown; violaciones?: unknown; clienteExistente?: unknown; clienteVigenteId?: unknown } })?.error
     const details = buildErrorDetails(serverError)
     const errMsg = serverError?.message
       ? `${serverError.message}${details ? ` (${details})` : ''}`
