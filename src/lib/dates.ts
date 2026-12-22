@@ -68,6 +68,23 @@ export function endOfDayBogota(fechaStr?: string): Date {
   return new Date(`${dateStr}T23:59:59.999-05:00`)
 }
 
+/**
+ * #746: 00:00 en Bogotá del día siguiente a `fechaStr` (hoy si se omite). Es el límite `lt` del día: con
+ * `lte endOfDayBogota` (23:59:59.999) se pierde lo guardado en el último milisegundo, porque PostgreSQL
+ * guarda microsegundos.
+ */
+export function inicioDiaSiguienteBogota(fechaStr?: string): Date {
+  return new Date(startOfDayBogota(fechaStr).getTime() + 86_400_000)
+}
+
+/**
+ * #746: convierte un fin inclusivo en milisegundos (p. ej. `endOfDayBogota`, 23:59:59.999) en el límite `lt`
+ * equivalente, que además incluye los microsegundos de ese último milisegundo.
+ */
+export function limiteExclusivo(finInclusivo: Date): Date {
+  return new Date(finInclusivo.getTime() + 1)
+}
+
 function isValidDateString(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const d = new Date(`${value}T00:00:00Z`)

@@ -35,7 +35,7 @@ import { resumenCobro, textoAvisoCobro, type AyudaCaja } from '@/components/pedi
 import { pedidosV2Enabled } from '@/lib/flags'
 
 import type { Pedido, Embarque, Cliente } from './types'
-import { getPresetDate, getTodayString, buildDateRangeFilter, getTodayRange } from '@/lib/dates'
+import { getPresetDate, getTodayString, rangoFechasBogota } from '@/lib/dates'
 import { usePedidos } from '@/hooks/use-pedidos'
 import { usePedidosCounts } from '@/hooks/use-pedidos-counts'
 import { LIMITE_FIADOS_DEFAULT } from '@/lib/constants'
@@ -1290,12 +1290,10 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   // stats se calcula sobre pedidosSinSearch (mismo comportamiento previo:
   // ignora el término de búsqueda, respeta el resto de los filtros activos).
   const pedidosSinSearch = useMemo(() => {
-    const { gte: desde, lte: hasta } = allFromUrl
-      ? { gte: undefined, lte: undefined }
-      : (buildDateRangeFilter(desdeUrl, hastaUrl) ?? (() => {
-          const { startOfDay, endOfDay } = getTodayRange()
-          return { gte: startOfDay, lte: endOfDay }
-        })())
+    // #746: mismo día semiabierto que el servidor (`hasta` = 00:00 del día siguiente, exclusivo).
+    const { gte: desde, lt: hasta } = allFromUrl
+      ? { gte: undefined, lt: undefined }
+      : (rangoFechasBogota(desdeUrl, hastaUrl) ?? rangoFechasBogota(getTodayString(), getTodayString())!)
     return pedidosSource.filter((p) => {
       if (clienteIdFromUrl && p.clienteId !== clienteIdFromUrl) return false
       if (filtroCanal.length > 0 && !(filtroCanal as string[]).includes(p.canal)) return false
@@ -1306,7 +1304,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
       if (!p.fecha) return false
       const fecha = new Date(p.fecha)
       if (desde && fecha < desde) return false
-      if (hasta && fecha > hasta) return false
+      if (hasta && fecha >= hasta) return false
       return true
     })
   }, [pedidosSource, allFromUrl, desdeUrl, hastaUrl, clienteIdFromUrl, filtroCanal, filtroOrigen, conRecurrenciaFromUrl, filtroEstadoEntrega, filtroEstadoPago])

@@ -7,7 +7,7 @@ import { leerExigibles } from '@/lib/entregas-exigibles-db'
 
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { startOfDayBogota, endOfDayBogota } from '@/lib/dates'
+import { startOfDayBogota, inicioDiaSiguienteBogota } from '@/lib/dates'
 import { Pedido } from '../../domain/entities/Pedido'
 import { PedidoId } from '../../domain/value-objects/PedidoId'
 import type { IPedidoRepository, PedidoFilter } from '../../domain/repositories/IPedidoRepository'
@@ -239,7 +239,7 @@ export class PrismaPedidoRepository implements IPedidoRepository {
     // corriendo la query 5h. Ahora: zona Bogotá explícita.
     const dateStr = date.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
     const start = startOfDayBogota(dateStr)
-    const end = endOfDayBogota(dateStr)
+    const end = inicioDiaSiguienteBogota(dateStr) // #746: límite exclusivo del día
     return client.pedido.count({
       where: {
         clienteId,
