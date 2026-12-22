@@ -13,13 +13,13 @@ import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
 import { getCapacidadInfo, calcularPesoDesdeCarga, type CargaSnapshot, emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import type { Cliente, PagoItem, Embarque, EmbarqueAbierto, CuadrePedido, VentaLibre, ProductoRetorno, GastoItem } from './types'
-import { calcularMontoPagado, calcularTotalEntregado } from './types'
+import { calcularMontoPagado } from './types'
 import { PedidoCuadre } from './pedido-cuadre'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cambiosPorProducto, clasificarErrorPreview, conciliar, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -426,27 +426,28 @@ export default function CerrarEmbarqueClient() {
     const entregado: StockSnapshot = emptyStock()
     let totalFiado = 0
     let totalCobrado = 0
+    let totalVendido = 0
     let noEntregados = 0
     let parciales = 0
 
     for (const pedido of embarque.pedidos) {
       const cuadre = cuadres[pedido.id]
       if (!cuadre) continue
-      if (cuadre.entregado === 'NO_ENTREGADO') { noEntregados++; continue }
-      if (cuadre.entregado === 'PARCIAL') parciales++
-
-      const p = cuadre.productosEntregados
+      const noEntregado = cuadre.entregado === 'NO_ENTREGADO'
+      // #437: como el servidor, la conciliación cuenta lo que el pedido ya tenía entregado (también en la calle).
+      const p = entregadoAcumulado(pedido, noEntregado ? { cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 } : cuadre.productosEntregados)
       entregado.PACA_AGUA += p.cPacaAguaEnt
       entregado.PACA_HIELO += p.cPacaHieloEnt
       entregado.BOTELLON += p.cBotellonFabEnt + p.cBotellonDomEnt
       entregado.BOLSA_AGUA += p.cBolsaAguaEnt
       entregado.BOLSA_HIELO += p.cBolsaHieloEnt
+      if (noEntregado) { noEntregados++; continue }
+      if (cuadre.entregado === 'PARCIAL') parciales++
 
-      const totalReal = calcularTotalEntregado(cuadre)
-      const pagado = calcularMontoPagado(cuadre.pagos)
-      totalCobrado += pagado
-      const saldo = totalReal - pagado
-      if (saldo > 0) totalFiado += saldo
+      totalCobrado += calcularMontoPagado(cuadre.pagos)
+      const ingresos = ingresosPedidoCierre(pedido, cuadre, { deudas: ruta?.deudas[pedido.id] ?? null })
+      totalVendido += ingresos.vendido
+      totalFiado += ingresos.fiado
     }
 
     for (const v of ventasLibres) {
@@ -456,10 +457,10 @@ export default function CerrarEmbarqueClient() {
       entregado.BOTELLON += v.cBotellonFab + v.cBotellonDom
       entregado.BOLSA_AGUA += v.cBolsaAgua
       entregado.BOLSA_HIELO += v.cBolsaHielo
-      const totalV = ventasLibreTotal(v)
-      const pagadoV = v.pagos.reduce((s, p) => s + p.monto, 0)
-      totalCobrado += pagadoV
-      if (totalV > pagadoV) totalFiado += totalV - pagadoV
+      const ingresosV = ingresosVentaLibreCierre(v, precios, ventasLibreTotal(v))
+      totalCobrado += v.pagos.reduce((s, p) => s + p.monto, 0)
+      totalVendido += ingresosV.vendido
+      totalFiado += ingresosV.fiado
     }
 
     const devueltas: StockSnapshot = emptyStock()
@@ -489,7 +490,7 @@ export default function CerrarEmbarqueClient() {
     // El efectivo esperado es solo lo cobrado en efectivo; fiado y pagos
     // electrónicos no son dinero físico que el repartidor debe entregar.
     const efectivoEsperado = totalEfectivoRecibido
-    const debeEntregar = efectivoEsperado - totalGastos + (embarque.baseDinero || 0)
+    const debeEntregar = debeEntregarEnEfectivo(efectivoEsperado, totalGastos, embarque.baseDinero)
     const faltanteSobrante = dineroEntregado - debeEntregar
     const faltanteEfectivo = faltanteSobrante < 0 ? Math.abs(faltanteSobrante) : 0
     const generaraDeuda = faltanteEfectivo >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim()
@@ -513,14 +514,14 @@ export default function CerrarEmbarqueClient() {
       entregado, devueltas, cambios, rotas,
       totalDevueltas, totalCambios, totalRotas,
       discrepancias, totalDiscrepancia,
-      totalCobrado, totalFiado, totalGastos,
+      totalCobrado, totalFiado, totalVendido, totalGastos,
       totalRecibido: totalRecibidoConRuta(totalCobrado, ruta?.recibido.porMetodo),
       totalEfectivoRecibido, efectivoEsperado, debeEntregar, faltanteSobrante, faltanteEfectivo, generaraDeuda,
       totalEntregadoUnidades,
       pagosPorMetodo,
       noEntregados, parciales,
     }
-  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta])
+  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta, precios])
 
   // A.3.4: shape del payload compartido entre el envío real y el preview
   // dry-run — evita que ambos diverjan por copy-paste.
@@ -1067,7 +1068,7 @@ export default function CerrarEmbarqueClient() {
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
                 <div className="p-3 bg-green-50 rounded-lg">
                   <p className="text-xs text-green-600">Total vendido</p>
-                  <p className="text-xl font-bold text-green-700">{formatCurrency(calculos.totalCobrado + calculos.totalFiado)}</p>
+                  <p className="text-xl font-bold text-green-700">{formatCurrency(calculos.totalVendido)}</p>
                 </div>
                 <div className="p-3 bg-blue-50 rounded-lg">
                   <p className="text-xs text-blue-600">Recibido</p>

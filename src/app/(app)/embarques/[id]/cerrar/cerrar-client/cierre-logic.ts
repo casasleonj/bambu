@@ -15,6 +15,7 @@ import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-l
  */
 
 import type { CuadrePedido, Pedido, PagoItem, ProductoRetorno, VentaLibre } from './types'
+import { calcularTotalEntregado } from './types'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 import type { RecibidoEnRuta } from '@/lib/cierre-recibido-ruta'
 import { repartirCobroEntrega, type RepartoCobroEntrega } from '@/lib/fiados-cobro'
@@ -216,6 +217,37 @@ export function resumenDineroPedido(
 }
 
 /**
+ * #437: lo entregado del pedido al terminar este cierre = lo que ya tenía (incluido lo que el repartidor entregó en
+ * la calle) + lo de ahora. Es lo que el servidor concilia; sin esto la pantalla pedía justificar unidades que no
+ * faltaban.
+ */
+export function entregadoAcumulado(
+  pedido: Pick<Pedido, 'cPacaAguaEnt' | 'cPacaHieloEnt' | 'cBotellonFabEnt' | 'cBotellonDomEnt' | 'cBolsaAguaEnt' | 'cBolsaHieloEnt'>,
+  ahora: CuadrePedido['productosEntregados'],
+): CuadrePedido['productosEntregados'] {
+  const k = ['cPacaAguaEnt', 'cPacaHieloEnt', 'cBotellonFabEnt', 'cBotellonDomEnt', 'cBolsaAguaEnt', 'cBolsaHieloEnt'] as const
+  return Object.fromEntries(k.map((c) => [c, (Number(pedido[c]) || 0) + (Number(ahora[c]) || 0)])) as CuadrePedido['productosEntregados']
+}
+
+/**
+ * #437: lo vendido de un pedido (valor de lo entregado, también lo de la calle) y lo que queda como fiado tras el
+ * cierre: lo entregado menos lo ya pagado (prepago, cobros en la calle) menos la parte del cobro de ahora que le toca
+ * a este pedido (con otras deudas, el cobro va primero al fiado más antiguo).
+ */
+export function ingresosPedidoCierre(pedido: Pedido, cuadre: CuadrePedido, opciones: OpcionesDinero = {}): { vendido: number; fiado: number } {
+  const acum = entregadoAcumulado(pedido, cuadre.productosEntregados)
+  const vendido = Math.round(calcularTotalEntregado({ ...cuadre, productosEntregados: acum }) * 100) / 100
+  const dinero = resumenDineroPedido(pedido, cuadre.pagos, opciones)
+  const alPedido = dinero.reparto ? dinero.reparto.alPedido : dinero.cobrarAhora
+  return { vendido, fiado: Math.max(0, Math.round((vendido - dinero.yaPagado - alPedido) * 100) / 100) }
+}
+
+/** #437: efectivo que debió entregar. `baseDinero` llega de la API como texto: sumarlo sin convertir lo concatenaba. */
+export function debeEntregarEnEfectivo(efectivo: number, gastos: number, baseDinero: unknown): number {
+  return efectivo - gastos + (Number(baseDinero) || 0)
+}
+
+/**
  * #1224: el atajo «Cobrar el saldo» solo aparece si no hay otras deudas y la hoja del repartidor no registró
  * dinero por este pedido: con dinero de la hoja, un clic contaría como nuevo un cobro que ya está en caja.
  */
@@ -303,6 +335,23 @@ export function totalVentaLibre(v: VentaLibre, precios: PreciosVentaLibre): numb
     v.cBolsaAgua * p('BOLSA_AGUA') +
     v.cBolsaHielo * p('BOLSA_HIELO')
   )
+}
+
+/**
+ * #437 (QA ronda 2, C3.2b): lo vendido y lo fiado de una venta libre en el cuadre. Usa el
+ * mismo precio que muestra la fila de la venta libre; si falta el precio de algún producto
+ * vendido (cierre V1 o precios sin cargar) usa el `respaldo` de siempre. Nunca queda por
+ * debajo de lo ya cobrado.
+ */
+export function ingresosVentaLibreCierre(v: VentaLibre, precios: PreciosVentaLibre, respaldo: number): { vendido: number; fiado: number } {
+  const cantidades: Array<[keyof PreciosVentaLibre, number]> = [
+    ['PACA_AGUA', v.cPacaAgua], ['PACA_HIELO', v.cPacaHielo], ['BOTELLON', v.cBotellonFab + v.cBotellonDom],
+    ['BOLSA_AGUA', v.cBolsaAgua], ['BOLSA_HIELO', v.cBolsaHielo],
+  ]
+  const conPrecio = cantidades.every(([c, n]) => n <= 0 || (precios[c] ?? 0) > 0)
+  const total = conPrecio ? totalVentaLibre(v, precios) : respaldo
+  const pagado = v.pagos.reduce((s, p) => s + (Number(p.monto) || 0), 0)
+  return { vendido: Math.max(total, pagado), fiado: Math.max(0, total - pagado) }
 }
 
 /** Motivos que impiden registrar la venta libre; vacío = válida. */
