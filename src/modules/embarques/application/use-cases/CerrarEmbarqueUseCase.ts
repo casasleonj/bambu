@@ -227,7 +227,7 @@ export class CerrarEmbarqueUseCase {
           client,
           embarque.trabajadorId,
           input.id,
-          discrepanciasPorProducto, input.justificacionDiscrepancia, // #444: el sobrante queda marcado aunque se justifique
+          discrepanciasPorProducto, input.justificacionDiscrepancia, this.userId, // #444: el sobrante queda marcado aunque se justifique
         )
       }
 

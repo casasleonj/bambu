@@ -53,6 +53,8 @@ describe('#444 — sobrante: cierra y queda marcado', () => {
     expect(casos[0]).toMatchObject({ tipo: 'DISCREPANCIA_INVENTARIO', estado: 'ABIERTA', trabajadorId })
     expect(casos[0].descripcion).toContain('Sobrante sin explicar: 1 Paca Agua')
     expect(casos[0].descripcion).toContain('Se contó mal la carga')
+    const admin = await testPrisma.user.findUniqueOrThrow({ where: { id: adminId }, select: { nombre: true, username: true } })
+    expect(casos[0].descripcion).toContain(`escrita por ${admin.nombre || admin.username}`)
     expect(Number(casos[0].montoEstimado)).toBe(0)
     expect(r.responsibilityCases).toHaveLength(1)
   })

@@ -41,6 +41,8 @@ export class CrearDescuentoDiscrepanciaService {
     embarqueId: string,
     discrepancias: Array<{ producto: string; discrepancia: number }>,
     justificacion?: string,
+    /** Quien cerró el embarque y escribió la justificación (#444). */
+    cerradoPorId?: string,
   ): Promise<{ id: string; monto: number } | undefined> {
     const justificada = !!justificacion?.trim()
     const sobrantes = discrepancias.filter((d) => d.discrepancia < 0)
@@ -49,7 +51,11 @@ export class CrearDescuentoDiscrepanciaService {
     const faltantes = justificada ? [] : discrepancias.filter((d) => d.discrepancia > 0)
     const tx = client as unknown as {
       responsibilityCase: { create: (args: { data: Record<string, unknown> }) => Promise<{ id: string; montoEstimado: unknown }> }
+      user: { findUnique: (args: { where: { id: string }; select: { nombre: true; username: true } }) => Promise<{ nombre: string | null; username: string } | null> }
     }
+    const autor = justificada && cerradoPorId
+      ? await tx.user.findUnique({ where: { id: cerradoPorId }, select: { nombre: true, username: true } })
+      : null
 
     const precioMap: Record<string, number> = {}
     for (const disc of faltantes) {
@@ -81,7 +87,7 @@ export class CrearDescuentoDiscrepanciaService {
         descripcion: [
           ...(faltantes.length ? [`Discrepancia conciliacion: ${motivos.join(', ')}`] : []),
           ...sobrantes.map((d) => `Sobrante sin explicar: ${-d.discrepancia} ${PRODUCT_LABELS[d.producto as ProductCode] ?? d.producto}`),
-          ...(justificada ? [`Justificación: «${justificacion!.trim()}»`] : []),
+          ...(justificada ? [`Justificación: «${justificacion!.trim()}»${autor ? `, escrita por ${autor.nombre || autor.username}` : ''}`] : []),
         ].join('. '),
         montoEstimado: montoTotal,
       },
