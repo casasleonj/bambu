@@ -329,6 +329,8 @@ function Liquidaciones() {
       comHielo: Number(nom.comEntregasHielo),
       comBotellon: Number(nom.comEntregasBotellon ?? 0),
       comisionTotal: Number(nom.totalComisiones),
+      // #1318: el TOTAL ya resta los descuentos; sin esto el desglose no los mostraba.
+      descuentos: Number(nom.totalDescuentos ?? 0),
       descuentoDeudas: Number(nom.descuentoDeudas ?? 0),
       comisionPagadaCaja: Number(nom.comisionPagadaCaja ?? 0),
       salarioFijo: Number(nom.salario),

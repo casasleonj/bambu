@@ -1031,7 +1031,7 @@ export default function CerrarEmbarqueClient() {
             {calculos.totalDiscrepancia > 0 && (
               <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
                 <p className="text-sm text-red-700 font-medium">⚠️ Hay {calculos.totalDiscrepancia} unidades sin conciliar</p>
-                <p className="text-xs text-red-600 mt-1">Si no se justifica, se aplicará descuento al repartidor.</p>
+                <p className="text-xs text-red-600 mt-1">Escribe qué pasó. El cierre sigue, y la diferencia queda en Casos por revisar con tu justificación y tu nombre.</p>
                 <textarea
                   data-testid="justificacion-discrepancia"
                   value={justificacion}

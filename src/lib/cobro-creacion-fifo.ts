@@ -5,6 +5,7 @@ import { logAudit } from './audit'
 import { datosConfirmacionInicial } from './pago-confirmacion'
 import { huellaCobroFiado, idResultadoFiado, prepararCobroFiado } from './fiados-cobro-server'
 import { acreditarSobranteSaldoFavor, aplicarFondosAPedidos, fondosDesdePagos, type FondoCobro } from './cobro-fifo-aplicar'
+import { ORIGEN_EXCEDENTE_PAGO_PEDIDO } from './saldo-favor-origen'
 import { cobroCreacionFifoActivo } from './cobro-entrega-fifo-flag'
 import { isConsumidorFinalCanonical } from './cliente-canonical'
 import type { AplicacionFiado, LineaCobroFiado, ResultadoCobroFiado } from './fiados-cobro'
@@ -96,8 +97,11 @@ export async function cerrarCobroCreacionFifo(tx: Prisma.TransactionClient, repa
 }): Promise<{ saldoFavorAcreditado: number }> {
   const { clienteId, pedidoId } = input
   const auditoriaId = idResultadoFiado(`creacion:${input.offlineId ?? randomUUID()}`)
+  // #561: el sobrante de un pago hecho al CREAR un pedido es «Excedente de pago de pedido», no el
+  // sobrante de «Cobrar fiado» (mismo mecanismo, un solo origen propio).
   const saldoFavorAcreditado = await acreditarSobranteSaldoFavor(tx, { clienteId, fondos: reparto.fondos,
-    offlineId: input.offlineId, auditoriaId, usuarioId: input.usuarioId, esConsumidorFinal: false })
+    offlineId: input.offlineId, auditoriaId, usuarioId: input.usuarioId, esConsumidorFinal: false,
+    origen: ORIGEN_EXCEDENTE_PAGO_PEDIDO })
   const sobranteCentavos = reparto.fondos.reduce((s, f) => s + f.restante, 0)
   const pagosAplicados: AplicacionFiado[] = [...reparto.pagosOtros,
     ...(reparto.alPedidoCentavos > 0 ? [{ pedidoId, numero: input.pedidoNumero, montoAplicado: reparto.alPedidoCentavos / 100,

@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosConReferencia, gastosDeReporte, gastosSinReferencia, idsGastosReporte, leerObservacionesComisionCaja, leerObservacionesNominaCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
 
 const fuente = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf-8')
 
@@ -151,5 +151,92 @@ describe('#1264 · comisión y sueldo: auditoría solo con presencia y dedupe co
     const src = fuente('src/app/api/nomina/[id]/route.ts')
     expect(src).toMatch(/updateMany\(\{\s*where: \{ id, estado: 'PENDIENTE' \},[\s\S]{0,400}?observacion: observacion \?\? null/)
     expect(src).toMatch(/observacionPresente: result\.nomina\.observacion !== null/)
+  })
+})
+
+describe('#1264 · cierre CERRADO (H1): nota del sueldo reconstruida en la respuesta de Gastos', () => {
+  it('leerObservacionesNominaCaja solo lee gastos con nominaId y nóminas con nota; no toca reversión ni otros', async () => {
+    const gastoFind = vi.fn().mockResolvedValue([
+      { id: 'g1', nominaId: 'n1' },
+      { id: 'g-rev', nominaId: null },
+    ])
+    const nominaFind = vi.fn().mockResolvedValue([
+      { id: 'n1', observacion: '  Nota de sueldo QA  ' },
+      { id: 'n2', observacion: '   ' },
+    ])
+    const prisma = {
+      gasto: { findMany: gastoFind } as unknown as Parameters<typeof leerObservacionesNominaCaja>[0]['gasto'],
+      nomina: { findMany: nominaFind } as unknown as Parameters<typeof leerObservacionesNominaCaja>[0]['nomina'],
+    }
+    const r = await leerObservacionesNominaCaja(prisma, [{ id: 'g1' }, { id: 'g-rev' }, { id: 'g1' }])
+    expect(gastoFind).toHaveBeenCalledWith({
+      where: { id: { in: ['g1', 'g-rev'] }, nominaId: { not: null } },
+      select: { id: true, nominaId: true },
+    })
+    expect(nominaFind).toHaveBeenCalledWith({
+      where: { id: { in: ['n1'] }, observacion: { not: null } },
+      select: { id: true, observacion: true },
+    })
+    expect(r.observaciones).toEqual([{ nominaId: 'n1', observacion: '  Nota de sueldo QA  ' }])
+    expect(r.porGasto).toEqual({ g1: 'n1' })
+    expect(r.porGasto['g-rev']).toBeUndefined()
+    // Sin gastos no consulta nada.
+    gastoFind.mockClear(); nominaFind.mockClear()
+    expect(await leerObservacionesNominaCaja(prisma, [])).toEqual({ observaciones: [], porGasto: {} })
+    expect(gastoFind).not.toHaveBeenCalled()
+  })
+
+  it('gastosConReferencia reinyecta nominaId solo en la copia de respuesta y deja intacto el resto e histórico', () => {
+    const snapshot = [
+      { id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA' },
+      { id: 'g-rev', descripcion: 'Reversión nómina anulada', monto: -100, categoria: 'OTRO' },
+    ]
+    const copia = gastosConReferencia(snapshot, { g1: 'n1' })
+    expect(copia[0]).toEqual({ id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA', nominaId: 'n1' })
+    expect(copia[1]).toEqual(snapshot[1])
+    expect('nominaId' in snapshot[0]).toBe(false)
+  })
+
+  it('adversarial: gasto válido + legado sin `id`/sin nota -> ambos visibles para privilegiados y no privilegiados; snapshot e importes intactos', () => {
+    const snapshot = [
+      { id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA' },
+      { monto: 200, descripcion: 'histórico' },
+    ]
+    // Lookup solo por filas con id string; el legado sin id no entra a la consulta ni se borra de la respuesta.
+    expect(idsGastosReporte(snapshot)).toEqual([{ id: 'g1' }])
+    expect(gastosDeReporte({ gastosDelDia: snapshot })).toEqual(snapshot)
+    const priv = gastosConReferencia(snapshot, { g1: 'n1' })
+    expect(priv).toHaveLength(2)
+    expect(priv[0]).toEqual({ id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA', nominaId: 'n1' })
+    expect(priv[1]).toEqual(snapshot[1])
+    const noPriv = gastosConReferencia(snapshot, {})
+    expect(noPriv).toEqual(snapshot)
+    // El snapshot original no cambia (ni nominaId ni filas).
+    expect(snapshot).toEqual([
+      { id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA' },
+      { monto: 200, descripcion: 'histórico' },
+    ])
+  })
+
+  it('GET /api/cierre rama CERRADO reconstruye la nota solo para ADMIN/CONTADOR y no escribe el snapshot', () => {
+    const src = fuente('src/app/api/cierre/route.ts')
+    const cerrado = src.slice(src.indexOf("if (cierreExistente?.reporte)"), src.indexOf('const resumen = await prisma.$transaction'))
+    expect(cerrado).toMatch(/leeNotas && gastosGuardados[\s\S]{0,160}leerObservacionesNominaCaja\(prisma, idsGastosReporte\(gastosGuardados\)\)/)
+    expect(cerrado).toMatch(/leeNotas && notasNominaCerrado && gastosGuardados[\s\S]{0,200}gastosConReferencia\(gastosGuardados, notasNominaCerrado\.porGasto\), observacionesNomina: notasNominaCerrado\.observaciones/)
+    expect(cerrado).not.toMatch(/cierreDia\.(update|updateMany|upsert)\(/)
+    expect(cerrado).not.toMatch(/observacion:\s*parsed/)
+  })
+
+  it('gastosDeReporte devuelve la lista completa tal cual (no filtra filas sin id) y null si no hay lista', () => {
+    expect(gastosDeReporte({ gastosDelDia: [{ id: 'g1' }, { sin: 'id' }] })).toEqual([{ id: 'g1' }, { sin: 'id' }])
+    expect(gastosDeReporte({ gastosPorCategoria: [] })).toBeNull()
+    expect(gastosDeReporte(null)).toBeNull()
+    expect(gastosDeReporte({ gastosDelDia: 'x' })).toBeNull()
+  })
+
+  it('el snapshot `reporte` sigue guardando gastosDelDia sin nominaId (no se escribe la referencia ni la nota)', () => {
+    const src = fuente('src/app/api/cierre/route.ts')
+    expect(src).toMatch(/const resumenParaReporte = \{[\s\S]*?gastosDelDia: gastosSinReferencia\(resumen\.gastosDelDia\)/)
+    expect(src).toMatch(/reporte: JSON\.parse\(JSON\.stringify\(reporteData\)\)/)
   })
 })

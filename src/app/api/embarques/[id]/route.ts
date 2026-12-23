@@ -1,4 +1,5 @@
 import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
+import { cargarCasosEmbarque } from '@/lib/embarque-casos'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -93,11 +94,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     })
     if (!embarqueRaw) return apiError('Not found', 404)
     const pedidosEnriquecidos = await enrichPedidosWithNegocio(embarqueRaw.pedidos)
-    const deudas = await prisma.deudaTrabajador.findMany({
-      where: { embarqueId: id },
-      select: { id: true, montoOriginal: true, montoPendiente: true, tipo: true, descripcion: true },
-      orderBy: { createdAt: 'desc' },
-    })
+    const [deudas, casos] = await Promise.all([
+      prisma.deudaTrabajador.findMany({
+        where: { embarqueId: id },
+        select: { id: true, montoOriginal: true, montoPendiente: true, tipo: true, descripcion: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      // #1319: sin esto, el refresco del detalle borraba los casos abiertos y el historial.
+      cargarCasosEmbarque(prisma, id),
+    ])
     const embarque = {
       ...embarqueRaw,
       pedidos: pedidosEnriquecidos.map((p) => ({
@@ -119,6 +124,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         tipo: d.tipo,
         descripcion: d.descripcion,
       })),
+      responsibilityCases: casos.responsibilityCases,
+      casosResueltos: casos.casosResueltos,
     }
     return apiSuccess({ embarque })
   } catch (_error) {

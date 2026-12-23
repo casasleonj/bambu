@@ -9,6 +9,7 @@ vi.mock('@/lib/prisma', () => ({
     produccion: { findMany: vi.fn() },
     produccionItem: { findMany: vi.fn() },
     embarque: { findMany: vi.fn() },
+    ajusteInventario: { groupBy: vi.fn(async () => []) },
     config: { findUnique: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
   },
 }))

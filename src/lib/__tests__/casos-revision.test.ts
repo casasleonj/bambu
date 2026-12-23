@@ -3,6 +3,10 @@ import { describe, it, expect } from 'vitest'
 import { clasificarCaso, resumenPorRepartidor, descripcionConRevision, textoCaso } from '../casos-revision'
 
 describe('clasificarCaso', () => {
+  it('#1029 HU-03-B: inventario del cierre que sobra → SOBRANTE; que falta → faltante de inventario', () => {
+    expect(clasificarCaso({ tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Inventario de agua del 2026-12-22: sobran 3.', montoEstimado: null }).etiqueta).toBe('SOBRANTE')
+    expect(clasificarCaso({ tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Inventario de agua del 2026-12-22: faltan 2.', montoEstimado: null })).toEqual({ etiqueta: 'FALTANTE_INVENTARIO', puedeDescontar: false })
+  })
   it('sobrante sin monto → SOBRANTE, no se descuenta', () => {
     expect(clasificarCaso({ tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Sobrante sin explicar: 1 Paca Agua', montoEstimado: 0 }))
       .toEqual({ etiqueta: 'SOBRANTE', puedeDescontar: false })
