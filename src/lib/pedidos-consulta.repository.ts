@@ -55,6 +55,7 @@ import {
   rangoConsultaPedidos,
   baseEfectiva,
   entregadoComoUnicoEstado,
+  ESTADOS_ARRASTRADOS,
   type FiltrosConsultaPedidos,
   type GrupoBarrioConsulta,
   type ProductoConsulta,
@@ -534,9 +535,21 @@ async function leerConsultaPedidos(
           { fechaEntrega: { lt: rango.hasta } },
         ] }] }
         : anteriores;
-      let whereLista: Prisma.PedidoWhereInput = anterioresExigibles
-        ? { OR: [where, anterioresExigibles] }
+      // Regla del PO (dic. 23): lo programado para mañana o después cuenta en
+      // su día, también si se creó hoy. Sale solo de la LISTA de Hoy mientras
+      // siga abierto; el resumen comercial (`where`) no cambia. Lo entregado
+      // hoy, aunque sea antes de tiempo o en parte, sí es actividad de hoy
+      // (entra por los hechos de entrega). OR explícito: NOT descarta NULL.
+      const hoyLista: Prisma.PedidoWhereInput = actividadIntegrada
+        ? { AND: [where, { OR: [
+          { estadoEntrega: { notIn: [...ESTADOS_ARRASTRADOS] } },
+          { fechaEntrega: null },
+          { fechaEntrega: { lt: rango.hasta } },
+        ] }] }
         : where;
+      let whereLista: Prisma.PedidoWhereInput = anterioresExigibles
+        ? { OR: [hoyLista, anterioresExigibles] }
+        : hoyLista;
       if (actividadIntegrada) {
         // La evidencia histórica incierta se muestra «Por conciliar», jamás
         // como entrega física confirmada ni como movimiento contable nuevo.
@@ -549,7 +562,8 @@ async function leerConsultaPedidos(
               whereLista,
               { AND: [
                 sinFechaPedido,
-                { fecha: { lt: rango.desde }, id: { in: idsEntregados } },
+                // `hasta`: también lo creado hoy para otro día y entregado hoy.
+                { fecha: { lt: rango.hasta }, id: { in: idsEntregados } },
               ] },
             ],
           };
