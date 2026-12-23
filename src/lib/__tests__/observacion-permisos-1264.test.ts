@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { gastosConReferencia, gastosDeReporte, gastosSinReferencia, leerObservacionesComisionCaja, leerObservacionesNominaCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosConReferencia, gastosDeReporte, gastosSinReferencia, idsGastosReporte, leerObservacionesComisionCaja, leerObservacionesNominaCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
 
 const fuente = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf-8')
 
@@ -197,17 +197,38 @@ describe('#1264 · cierre CERRADO (H1): nota del sueldo reconstruida en la respu
     expect('nominaId' in snapshot[0]).toBe(false)
   })
 
+  it('adversarial: gasto válido + legado sin `id`/sin nota -> ambos visibles para privilegiados y no privilegiados; snapshot e importes intactos', () => {
+    const snapshot = [
+      { id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA' },
+      { monto: 200, descripcion: 'histórico' },
+    ]
+    // Lookup solo por filas con id string; el legado sin id no entra a la consulta ni se borra de la respuesta.
+    expect(idsGastosReporte(snapshot)).toEqual([{ id: 'g1' }])
+    expect(gastosDeReporte({ gastosDelDia: snapshot })).toEqual(snapshot)
+    const priv = gastosConReferencia(snapshot, { g1: 'n1' })
+    expect(priv).toHaveLength(2)
+    expect(priv[0]).toEqual({ id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA', nominaId: 'n1' })
+    expect(priv[1]).toEqual(snapshot[1])
+    const noPriv = gastosConReferencia(snapshot, {})
+    expect(noPriv).toEqual(snapshot)
+    // El snapshot original no cambia (ni nominaId ni filas).
+    expect(snapshot).toEqual([
+      { id: 'g1', descripcion: 'Pago nómina', monto: 100, categoria: 'NOMINA' },
+      { monto: 200, descripcion: 'histórico' },
+    ])
+  })
+
   it('GET /api/cierre rama CERRADO reconstruye la nota solo para ADMIN/CONTADOR y no escribe el snapshot', () => {
     const src = fuente('src/app/api/cierre/route.ts')
     const cerrado = src.slice(src.indexOf("if (cierreExistente?.reporte)"), src.indexOf('const resumen = await prisma.$transaction'))
-    expect(cerrado).toMatch(/leeNotas && gastosGuardados[\s\S]{0,120}leerObservacionesNominaCaja\(prisma,/)
+    expect(cerrado).toMatch(/leeNotas && gastosGuardados[\s\S]{0,160}leerObservacionesNominaCaja\(prisma, idsGastosReporte\(gastosGuardados\)\)/)
     expect(cerrado).toMatch(/leeNotas && notasNominaCerrado && gastosGuardados[\s\S]{0,200}gastosConReferencia\(gastosGuardados, notasNominaCerrado\.porGasto\), observacionesNomina: notasNominaCerrado\.observaciones/)
     expect(cerrado).not.toMatch(/cierreDia\.(update|updateMany|upsert)\(/)
     expect(cerrado).not.toMatch(/observacion:\s*parsed/)
   })
 
-  it('gastosDeReporte acepta solo snapshots con lista de gastos con id y no inventa filas', () => {
-    expect(gastosDeReporte({ gastosDelDia: [{ id: 'g1' }, { sin: 'id' }] })).toEqual([{ id: 'g1' }])
+  it('gastosDeReporte devuelve la lista completa tal cual (no filtra filas sin id) y null si no hay lista', () => {
+    expect(gastosDeReporte({ gastosDelDia: [{ id: 'g1' }, { sin: 'id' }] })).toEqual([{ id: 'g1' }, { sin: 'id' }])
     expect(gastosDeReporte({ gastosPorCategoria: [] })).toBeNull()
     expect(gastosDeReporte(null)).toBeNull()
     expect(gastosDeReporte({ gastosDelDia: 'x' })).toBeNull()

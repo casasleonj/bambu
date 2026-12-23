@@ -44,6 +44,7 @@ const reporteGuardado = {
   gastosDelDia: [
     { id: 'g1', categoria: 'NOMINA', descripcion: 'Pago nómina - QA', monto: 100000, fecha: `${fecha}T12:00:00.000Z` },
     { id: 'g-rev', categoria: 'OTRO', descripcion: 'Reversión nómina anulada - QA', monto: -100000, fecha: `${fecha}T13:00:00.000Z` },
+    { categoria: 'OTRO', descripcion: 'Gasto histórico sin id', monto: 200, fecha: `${fecha}T14:00:00.000Z` },
   ],
   gastosPorCategoria: [],
   totalGastos: 0,
@@ -80,10 +81,13 @@ describe('#1264 · GET /api/cierre CERRADO reconstruye nota de sueldo en Gastos'
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.status).toBe('CERRADO')
-    const gastos = body.cierre.gastosDelDia as Array<{ id: string; nominaId?: string }>
+    const gastos = body.cierre.gastosDelDia as Array<{ id?: string; nominaId?: string; descripcion?: string }>
     expect(gastos.find((g) => g.id === 'g1')?.nominaId).toBe('n1')
     expect(gastos.find((g) => g.id === 'g-rev')?.nominaId).toBeUndefined()
     expect(body.cierre.observacionesNomina).toEqual([{ nominaId: 'n1', observacion: 'Nota interna de sueldo QA' }])
+    // La fila legada sin `id` sigue visible en la respuesta y no entra al lookup de referencia.
+    expect(gastos).toHaveLength(3)
+    expect(gastos.some((g) => g.descripcion === 'Gasto histórico sin id')).toBe(true)
     // El snapshot guardado no se reescribe (nunca update/upsert sobre CierreDia).
     expect((reporteGuardado.gastosDelDia[0] as { nominaId?: string }).nominaId).toBeUndefined()
   })
@@ -98,8 +102,10 @@ describe('#1264 · GET /api/cierre CERRADO reconstruye nota de sueldo en Gastos'
     como('ASISTENTE')
     const body = await (await GET(pedir())).json()
     expect(body.cierre.observacionesNomina).toBeUndefined()
-    const gastos = body.cierre.gastosDelDia as Array<{ id: string; nominaId?: string }>
+    const gastos = body.cierre.gastosDelDia as Array<{ id?: string; nominaId?: string; descripcion?: string }>
     expect(gastos.find((g) => g.id === 'g1')?.nominaId).toBeUndefined()
+    expect(gastos).toHaveLength(3)
+    expect(gastos.some((g) => g.descripcion === 'Gasto histórico sin id')).toBe(true)
   })
 
   it('cierre histórico sin lista de gastos en el snapshot conserva su forma y no consulta nóminas', async () => {

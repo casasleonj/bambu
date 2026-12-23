@@ -27,7 +27,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
-import { gastosDeReporte, gastosSinReferencia, gastosConReferencia, leerObservacionesComisionCaja, leerObservacionesNominaCaja, normalizarObservacion, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosDeReporte, gastosSinReferencia, gastosConReferencia, idsGastosReporte, leerObservacionesComisionCaja, leerObservacionesNominaCaja, normalizarObservacion, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -181,8 +181,9 @@ export async function GET(request: NextRequest) {
       // guarda `gastosDelDia` sin `nominaId` y no persiste la nota; se reconstruye solo en esta RESPUESTA (lectura),
       // por id de gasto y solo para ADMIN/CONTADOR, sin tocar el JSON guardado, PDF, Reporte Jefes ni importes.
       const gastosGuardados = gastosDeReporte(reporteGuardado)
+      // Solo las filas con `id` string sirven para el lookup; la lista de la respuesta siempre es la original completa.
       const notasNominaCerrado = leeNotas && gastosGuardados
-        ? await leerObservacionesNominaCaja(prisma, gastosGuardados)
+        ? await leerObservacionesNominaCaja(prisma, idsGastosReporte(gastosGuardados))
         : null
       return apiSuccess({
         status: 'CERRADO',
@@ -190,6 +191,7 @@ export async function GET(request: NextRequest) {
         cierre: {
           ...reporte,
           // #1264: solo si el snapshot traía la lista de gastos; los cierres históricos sin ella conservan su forma.
+          // Se enriquece la lista ORIGINAL (mismas filas, sin borrar legado sin id) solo para ADMIN/CONTADOR.
           ...(leeNotas && notasNominaCerrado && gastosGuardados
             ? { gastosDelDia: gastosConReferencia(gastosGuardados, notasNominaCerrado.porGasto), observacionesNomina: notasNominaCerrado.observaciones }
             : {}),

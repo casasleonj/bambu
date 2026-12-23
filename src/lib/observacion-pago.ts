@@ -100,19 +100,27 @@ export async function leerObservacionesNominaCaja(
   return { observaciones, porGasto }
 }
 
-/** #1264: gastos del snapshot guardado (`reporte`) si los trae como lista; `null` si el cierre histórico no los guardó. */
-export function gastosDeReporte(valor: unknown): { id: string; nominaId?: string | null }[] | null {
+/** #1264: gastos del snapshot guardado (`reporte`) si los trae como lista; `null` si el cierre no la guardó.
+ *  Conserva TODAS las filas tal cual (incluidas las heredadas sin `id`): la referencia solo se usa para lookup en
+ *  la copia de respuesta, nunca para filtrar ni borrar filas. */
+export function gastosDeReporte(valor: unknown): unknown[] | null {
   if (!valor || typeof valor !== 'object') return null
   const gastos = (valor as Record<string, unknown>).gastosDelDia
-  if (!Array.isArray(gastos)) return null
-  return gastos.filter((g): g is { id: string; nominaId?: string | null } =>
-    !!g && typeof g === 'object' && typeof (g as { id?: unknown }).id === 'string')
+  return Array.isArray(gastos) ? gastos : null
 }
 
-/** #1264: copia las filas con la referencia `nominaId` reconstruida solo en la respuesta (nunca en el snapshot). */
-export function gastosConReferencia<T extends { id: string; nominaId?: string | null }>(
-  gastos: readonly T[],
-  porGasto: Readonly<Record<string, string>>,
-): T[] {
-  return gastos.map((g) => (porGasto[g.id] ? { ...g, nominaId: porGasto[g.id] } : g))
+/** #1264: ids consultables (string) de las filas del snapshot; las heredadas sin `id` quedan fuera del lookup. */
+export function idsGastosReporte(gastos: readonly unknown[]): { id: string }[] {
+  return gastos.flatMap((g) => (g && typeof g === 'object' && typeof (g as { id?: unknown }).id === 'string'
+    ? [{ id: (g as { id: string }).id }] : []))
+}
+
+/** #1264: copia las filas con la referencia `nominaId` reconstruida solo en la respuesta (nunca en el snapshot).
+ *  Las filas sin `id` o sin nota se devuelven intactas: no se pierde ninguna fila de la lista original. */
+export function gastosConReferencia(gastos: readonly unknown[], porGasto: Readonly<Record<string, string>>): unknown[] {
+  return gastos.map((g) => {
+    if (!g || typeof g !== 'object') return g
+    const id = (g as { id?: unknown }).id
+    return typeof id === 'string' && porGasto[id] ? { ...g, nominaId: porGasto[id] } : g
+  })
 }
