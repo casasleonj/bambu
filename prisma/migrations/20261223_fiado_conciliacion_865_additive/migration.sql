@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS public."FiadoConciliacion" (
   "autorizacionRef" TEXT NOT NULL,
   "requestKey" TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
+  "previewVersion" TEXT NOT NULL,
   monto DECIMAL(10,2) NOT NULL,
   "fechaRecepcionR2" TIMESTAMPTZ NOT NULL,
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -40,7 +41,7 @@ DO $$ BEGIN
       AND length(btrim("reciboR1Clave")) > 0 AND length(btrim("evidenciaR1Ref")) > 0
       AND length(btrim("evidenciaIntencionR2Ref")) > 0 AND length(btrim("evidenciaCajaR2Ref")) > 0
       AND length(btrim("autorizacionRef")) > 0 AND length(btrim("requestKey")) > 0
-      AND fingerprint ~ '^[0-9a-f]{64}$' AND length(btrim("clienteIdEnActo")) > 0
+      AND fingerprint ~ '^[0-9a-f]{64}$' AND "previewVersion" ~ '^[0-9a-f]{64}$' AND length(btrim("clienteIdEnActo")) > 0
       AND "fechaRecepcionR2" <= "createdAt"
     );
   END IF;
@@ -73,7 +74,7 @@ BEGIN
       AND pb."negocioId" IS NOT DISTINCT FROM b."negocioId"
       AND r1."regularizacionId" IS NOT NULL AND r2."regularizacionId" IS NULL AND r2.confirmacion = 'CONFIRMADO'
       AND reg."autorizadoPorId" = NEW."autorizadoPorId" AND reg."ejecutadoPorId" = NEW."actorId"
-      AND reg."simulacionHash" = NEW.fingerprint AND reg.lote = 'conciliacion865:' || NEW."requestKey"
+      AND reg."simulacionHash" = NEW."previewVersion" AND reg.lote = 'conciliacion865:' || NEW."requestKey"
       AND r1.monto = NEW.monto AND r2.monto >= NEW.monto
       AND r1."recibidoPorId" IS NOT NULL AND ca."trabajadorId" = r1."recibidoPorId"
       AND ca."clienteId" = a."clienteId" AND ca.tipo = 'FALTANTE_CAJA' AND ca.estado = 'ABIERTA'

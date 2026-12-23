@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 import { describe, it, expect, afterAll } from 'vitest'
 const db = new PrismaClient()
 afterAll(() => db.$disconnect())
@@ -29,7 +29,7 @@ async function fixture(op?: 'tercero' | 'sinRegularizacion' | 'casoResuelto' | '
     autorizadoPorId: admin.id, clienteIdEnActo: cliente.id, negocioIdEnActo: null,
     reciboR1Clave: `recibo:${key}`, evidenciaR1Ref: 'prueba-R1', evidenciaIntencionR2Ref: 'prueba intención',
     evidenciaCajaR2Ref: 'prueba caja', autorizacionRef: `autorizacion:${key}`, requestKey: key,
-    fingerprint, monto: 23000, fechaRecepcionR2: r2.createdAt,
+    fingerprint, previewVersion:fingerprint, monto: 23000, fechaRecepcionR2: r2.createdAt,
   } }
 }
 describe('infraestructura neutra #865 B3 (sin habilitar escritor)', () => {
@@ -72,13 +72,13 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     const c = await db.cliente.create({ data: { nombre: 'QA preview', telefono: key } })
     const ra = await db.trabajador.create({ data: { nombre: 'QA A inactivo', rol: 'REPARTIDOR', activo: false } })
     const rb = await db.trabajador.create({ data: { nombre: 'QA B', rol: 'REPARTIDOR' } })
-    const a = await db.pedido.create({ data: { clienteId: c.id, total: 23000, totalPagado: 23000, saldo: 0, estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO' } })
-    const b = await db.pedido.create({ data: { clienteId: c.id, total: 23000, saldo: 23000, estadoEntrega: 'ENTREGADO', entregadoAt: new Date('2026-12-02T16:00:00Z') } })
+    const a = await db.pedido.create({ data: { clienteId: c.id, total: 23000, totalPagado: 23000, saldo: 0, estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO', fecha:new Date('2026-12-01T15:00:00Z'), createdAt:new Date('2026-12-01T15:00:00Z'), entregadoAt:new Date('2026-12-01T17:00:00Z') } })
+    const b = await db.pedido.create({ data: { clienteId: c.id, total: 23000, saldo: 23000, estadoEntrega: 'ENTREGADO', fecha:new Date('2026-12-02T15:00:00Z'), createdAt:new Date('2026-12-02T15:00:00Z'), entregadoAt: new Date('2026-12-02T16:00:00Z') } })
     await db.entregaExigible.create({ data: { pedidoId: b.id, entregadoAt: new Date('2026-12-02T16:00:00Z'), valorEntregado: 23000, lineas: [{producto:'PACA_AGUA',cantidad:10,precioCents:230000}] } })
     const fa = await db.factura.create({ data: { numero: `QA-PA-${key}`, clienteId: c.id, pedidoId: a.id, subtotal: 23000, total: 23000, montoPagado: 23000, saldo: 0, estado:'PAGADA' } })
     const fb = await db.factura.create({ data: { numero: `QA-PB-${key}`, clienteId: c.id, pedidoId: b.id, subtotal: 23000, total: 23000, saldo: 23000 } })
     const ref = randomUUID()
-    const pago = await db.pago.create({ data: { pedidoId: a.id, monto: 23000, metodo: 'EFECTIVO', confirmacion:'CONFIRMADO', recibidoPorId: rb.id, offlineId: ref } })
+    const pago = await db.pago.create({ data: { pedidoId: a.id, monto: 23000, metodo: 'EFECTIVO', confirmacion:'CONFIRMADO', recibidoPorId: rb.id, offlineId: ref, createdAt:new Date('2026-12-02T17:00:00Z') } })
     await db.historial.create({ data: { id: `cobro-fiado:entrega:${ref}`, entidad:'Pedido', accion:'UPDATE', registroId:c.id, datos: JSON.stringify({
       operacion:'COBRO_FIADO_V2', huella:key, origen:'ENTREGA_RUTA', pedidoEntregadoId:b.id, recibidoPorId:rb.id,
       resultado:{referencia:ref,clienteId:c.id,montoRecibido:23000,montoAplicado:23000,montoSobrante:0,pagosAplicados:[{pedidoId:a.id,numero:a.numero,montoAplicado:23000}]}
@@ -114,4 +114,61 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     await db.responsibilityCase.create({data:{tipo:'FALTANTE_CAJA',pedidoId:a.id,clienteId:c.id,trabajadorId:ra.id,montoEstimado:23000,descripcion:'Existente QA'}})
     expect(await leerPreviewConciliacion865(db,solicitud)).toEqual({estado:'REQUIERE_REVISION',motivo:'CASO_EXISTENTE'})
   })
+  it('una sola confirmación materializa R1/R2, crea faltante abierto, preserva caja y cierres, y es idempotente concurrente', async () => {
+    const { confirmarConciliacion865 } = await import('../../fiado-conciliacion-command-865')
+    const { leerCobrosPeriodo } = await import('../../cobros-periodo')
+    const { REGLAS, PARAMETROS_POR_DEFECTO } = await import('../../integridad/reglas')
+    const { leerFiadoAlCorte } = await import('../../fiado-al-corte-db')
+    const { leerPreviewConciliacion865, solicitud,a,b,ra,admin,fa,fb,pago }=await prepararPreview()
+    const previo=await leerPreviewConciliacion865(db,solicitud)
+    if(previo.estado!=='PREVIEW')throw new Error(JSON.stringify(previo))
+    const request = { solicitud,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID() }
+    const fecha=new Date('2026-12-02T05:00:00Z')
+    const cierre=await db.cierreDia.upsert({where:{fecha},update:{},create:{fecha,efectivo:23000,cobrado:23000,totalVentas:46000,fiado:23000,horaCierre:new Date('2026-12-03T02:00:00Z')}})
+    const corte=new Date('2026-12-03T05:00:00Z')
+    const caja=()=>leerCobrosPeriodo(db,fecha,corte)
+    const cajaHoy=()=>leerCobrosPeriodo(db,new Date('2026-12-23T05:00:00Z'),new Date('2026-12-24T05:00:00Z'))
+    const [cajaAntes,hoyAntes]=await Promise.all([caja(),cajaHoy()])
+    const antes=await Promise.all([db.deudaTrabajador.count(), db.abono.count(), db.pago.count(), db.regularizacion.count()])
+    const ambos=await Promise.all([confirmarConciliacion865(db,request),confirmarConciliacion865(db,request)])
+    expect(ambos.map(x=>x.deduped).sort()).toEqual([false,true])
+    expect(ambos[0].conciliacionId).toBe(ambos[1].conciliacionId)
+    expect(ambos[0]).toMatchObject({montoCentavos:2300000,ingresoNuevoCentavos:0})
+    const evento=await db.fiadoConciliacion.findUniqueOrThrow({where:{id:ambos[0].conciliacionId},include:{pagoR1:true,caso:true}})
+    expect(evento.pagoR1).toMatchObject({pedidoId:a.id,recibidoPorId:ra.id,regularizacionId:expect.any(String)})
+    expect(evento.caso).toMatchObject({tipo:'FALTANTE_CAJA',estado:'ABIERTA',trabajadorId:ra.id,hechoEconomicoId:null,autorizadoPorId:null})
+    expect(await db.trabajador.findUnique({where:{id:ra.id}})).toMatchObject({activo:false})
+    expect(await db.pago.findUnique({where:{id:pago.id}})).toEqual(pago)
+    const saldos=await db.pedido.findMany({where:{id:{in:[a.id,b.id]}},select:{saldo:true,totalPagado:true,estadoPago:true},orderBy:{id:'asc'}})
+    expect(saldos.map(p=>[Number(p.saldo),Number(p.totalPagado),p.estadoPago])).toEqual([[0,23000,'PAGADO'],[0,23000,'PAGADO']])
+    const facturas=await db.factura.findMany({where:{id:{in:[fa.id,fb.id]}},select:{saldo:true,montoPagado:true,estado:true}})
+    expect(facturas.map(f=>[Number(f.saldo),Number(f.montoPagado),f.estado])).toEqual([[0,23000,'PAGADA'],[0,23000,'PAGADA']])
+    expect(await db.cierreDia.findUnique({where:{id:cierre.id}})).toEqual(cierre)
+    expect(await caja()).toEqual(cajaAntes); expect(await cajaHoy()).toEqual(hoyAntes)
+    expect(await Promise.all([db.deudaTrabajador.count(),db.abono.count(),db.pago.count(),db.regularizacion.count()])).toEqual([antes[0],antes[1],antes[2]+1,antes[3]+1])
+    const v2=REGLAS.find(r=>r.id==='V2')!
+    const hallazgos=await db.$queryRaw<Array<{ref:string}>>(v2.consulta(PARAMETROS_POR_DEFECTO))
+    expect(hallazgos.filter(h=>[a.id,b.id].includes(h.ref))).toEqual([])
+    const fiado=await leerFiadoAlCorte(db,corte,{id:{in:[a.id,b.id]}})
+    expect(fiado.map(f=>[f.pagadoNetoCentavos,f.exigibleCentavos])).toEqual([[2300000,0],[2300000,0]])
+    await expect(confirmarConciliacion865(db,{...request,autorizacionRef:randomUUID()})).rejects.toThrow('CONCILIACION_865_CONFLICTO')
+    await expect(confirmarConciliacion865(db,{...request,requestKey:randomUUID(),autorizacionRef:randomUUID()})).rejects.toThrow('CONCILIACION_865_VERSION_OBSOLETA')
+  })
+  it('rechaza rol no ADMIN y revierte la transacción íntegra si hay un fallo después de escribir', async () => {
+    const { confirmarConciliacion865 } = await import('../../fiado-conciliacion-command-865')
+    const { leerPreviewConciliacion865, solicitud, b, admin }=await prepararPreview()
+    const preview=await leerPreviewConciliacion865(db,solicitud)
+    if(preview.estado!=='PREVIEW')throw new Error(JSON.stringify(preview))
+    const noAdmin=await db.user.create({data:{username:`qa-asist-${randomUUID()}`,password:'NO-LOGIN',rol:'ASISTENTE'}})
+    const request={solicitud,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()}
+    const conteo=()=>Promise.all([db.pago.count(),db.regularizacion.count(),db.responsibilityCase.count(),db.receivableEntry.count(),db.fiadoConciliacion.count(),db.historial.count()])
+    const antes=await conteo()
+    await expect(confirmarConciliacion865(db,{...request,actorId:noAdmin.id})).rejects.toThrow('CONCILIACION_865_SIN_AUTORIZACION')
+    const falla={ $transaction: ((fn:(tx:Prisma.TransactionClient)=>Promise<unknown>)=>db.$transaction(async tx=>{await fn(tx);throw new Error('FALLO_QA_DESPUES_DE_ESCRIBIR')})) as PrismaClient['$transaction'] }
+    await expect(confirmarConciliacion865(falla,request)).rejects.toThrow('FALLO_QA_DESPUES_DE_ESCRIBIR')
+    expect(await conteo()).toEqual(antes)
+    expect(await db.pedido.findUniqueOrThrow({where:{id:b.id}})).toMatchObject({saldo:b.saldo,totalPagado:b.totalPagado})
+    expect(await confirmarConciliacion865(db,request)).toMatchObject({deduped:false,ingresoNuevoCentavos:0})
+  })
+
 })

@@ -25,7 +25,7 @@ type Preview865 =
 
 const revisar = (motivo: string): Preview865 => ({ estado: 'REQUIERE_REVISION', motivo })
 const cents = (n: Prisma.Decimal) => Math.round(Number(n) * 100)
-const hash = (obj: unknown) => createHash('sha256').update(JSON.stringify(obj, (_key, value: unknown) =>
+export const huellaConciliacion865 = (obj: unknown) => createHash('sha256').update(JSON.stringify(obj, (_key, value: unknown) =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
     : value)).digest('hex')
@@ -109,7 +109,8 @@ export async function prepararPropuestaConciliacion865(
   const propuesta = proponerConciliacion865(entrada)
   if (propuesta.estado === 'REQUIERE_REVISION') return propuesta
   const fechaR2 = (pago.ocurridoAt ?? pago.createdAt).toISOString()
-  const version = hash({ solicitud, titular, entrada, propuesta, fechaR1: fechaR1.toISOString(), fechaR2,
+  if (fechaR1.getTime() > Date.parse(fechaR2)) return revisar('TRAZA_INCONSISTENTE')
+  const version = huellaConciliacion865({ solicitud, titular, entrada, propuesta, fechaR1: fechaR1.toISOString(), fechaR2,
     actualizaciones: [a.updatedAt, a.pedido.updatedAt, b.updatedAt, b.pedido.updatedAt],
     correcciones, pago: { confirmacion: pago.confirmacion, confirmadoPorId: pago.confirmadoPorId, confirmadoAt: pago.confirmadoAt } })
   return { estado: 'PREVIEW', version, titular, entrada, propuesta, fechaR1: fechaR1.toISOString(), fechaR2 }

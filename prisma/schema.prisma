@@ -3930,6 +3930,7 @@ model FiadoConciliacion {
   autorizacionRef   String @unique
   requestKey        String @unique
   fingerprint       String
+  previewVersion    String
   monto             Decimal @db.Decimal(10,2)
   fechaRecepcionR2  DateTime @db.Timestamptz()
   createdAt         DateTime @default(now()) @db.Timestamptz()
