@@ -1,7 +1,8 @@
 import { ajustesInventarioEntre } from '@/lib/ajustes-inventario'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { requirePermission } from '@/lib/auth-check'
+import { requireAuth, requireRole } from '@/lib/auth-check'
+import { ROLES_GESTION_PRODUCCION } from '@/lib/produccion-acceso'
 import { getVentasDelDia } from '@/lib/ventas'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
@@ -13,8 +14,11 @@ export async function GET(request: NextRequest) {
   // FIX HIGH (C-SEC-11): Only users with view:produccion can see production preview
   // Previously: requireAuth() only — REPARTIDOR/SELLADOR could see other repartidores' commissions
   // and stock estimates. The permission is needed for the production workflow.
-  const authResult = await requirePermission('view:produccion')
+  // #1306: el sellador ve Producción solo para leer su historial; el stock y las ventas del día son de la gestión.
+  const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
+  const roleCheck = await requireRole(ROLES_GESTION_PRODUCCION, authResult)
+  if (roleCheck instanceof Response) return roleCheck
   try {
     // FIX 1.6: usar TZ Bogotá explícita para que el rango del día
     // coincida con el guardado en Produccion.fecha
