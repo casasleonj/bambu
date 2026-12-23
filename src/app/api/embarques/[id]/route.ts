@@ -17,6 +17,7 @@ import { publishRealtimeEvent } from '@/lib/realtime'
 import { sendPushToUser } from '@/lib/push'
 import { enrichPedidosWithNegocio } from '@/lib/embarque-pedido-enrich'
 import { getConfigInt } from '@/lib/config'
+import { horaDelDiaBogota } from '@/lib/dates'
 import { MAX_UNIDADES } from '@/modules/embarques/domain/services/embarque-validation.service'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -322,7 +323,12 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       if (obs !== undefined) updateData.obs = obs
       if (estado) updateData.estado = estado
       if (horaLlegada) updateData.horaLlegada = new Date(horaLlegada)
-      if (horaSalida) updateData.horaSalida = new Date(horaSalida)
+      if (horaSalida) {
+        // QA de #1313: el modal manda «HH:MM»; se arma con el día del embarque en Bogotá.
+        const salida = horaDelDiaBogota(horaSalida, currentEmbarque.fecha)
+        if (!salida) throw new Error('HORA_SALIDA_INVALIDA')
+        updateData.horaSalida = salida
+      }
       if (trabajadorId) updateData.trabajadorId = trabajadorId
       if (rutaId !== undefined) updateData.rutaId = rutaId
       if (tipoMoto !== undefined) updateData.tipoMoto = tipoMoto
@@ -490,6 +496,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         const [, peso, cap] = msg.split(':')
         return apiError(`Peso excede capacidad del repartidor (${peso}kg > ${cap}kg)`, 400)
       }
+      if (msg === 'HORA_SALIDA_INVALIDA') return apiError('Hora de salida inválida: usa el formato HH:MM', 400)
       if (msg.startsWith('STOCK_EXCEDIDO:')) {
         const [, key, max] = msg.split(':')
         return apiError(`${key} excede límite de stock (${max} máximo)`, 400)
