@@ -101,7 +101,7 @@ export async function GET(
     const [cliente, facturas, anuladasAgg, empresaConfigs] = await Promise.all([
       prisma.cliente.findUnique({
         where: { id: clienteId },
-        select: { nombre: true, apellido: true, telefono: true, direccion: true, barrio: true },
+        select: { nombre: true, apellido: true, telefono: true, direccion: true, barrio: true, negocios: { select: { id: true, nombre: true } } },
       }),
       prisma.factura.findMany({
         where: { ...baseWhere, estado: { in: estadosDeResumen(estadoPedido) } },
@@ -131,6 +131,9 @@ export async function GET(
 
     if (!cliente) return apiError('Cliente no encontrado', 404)
     if (facturas.length === 0) return apiError('No hay facturas para compartir con ese filtro', 404)
+    if (facturas.some(f => resolverIdentidadComercialFactura(f).estado === 'REVISAR')) {
+      return apiError('Hay facturas con identidad por revisar. Selecciona cuentas verificadas antes de compartir.', 409)
+    }
 
     const empresa: Record<string, string> = {}
     empresaConfigs.forEach((cfg) => { empresa[cfg.clave] = cfg.valor })
@@ -222,6 +225,10 @@ export async function GET(
         telefono: empresa.empresa_telefono || '',
       },
       clienteNombre: nombre,
+      cuentaNombre: seleccion.tipo === 'SELECCION'
+        ? [...seleccion.negocioIds.map(id => cliente.negocios.find(n => n.id === id)?.nombre ?? 'Negocio seleccionado'),
+          ...(seleccion.personal ? ['Pedidos personales'] : [])].join(' · ')
+        : 'Todas las cuentas del titular',
       clienteTelefono: cliente.telefono ?? '',
       clienteDireccion: [cliente.direccion, cliente.barrio].filter(Boolean).join(', '),
       generadoTxt: new Date().toLocaleString('es-CO', {
@@ -229,7 +236,7 @@ export async function GET(
       }),
       encabezado,
       datosTxt: encabezado.datos.map((d) => ({ etiqueta: d.etiqueta, valor: datoTexto(d, fechaLarga) })),
-      contextoTxt: `${CONTEXTO_TXT[porCobrar ? 'POR_COBRAR' : estadoPedido === 'PAGADA' ? 'PAGADA' : 'TODAS']} (${totales.count}) · ${periodoTxt(desde, hasta)} · de la más antigua a la más reciente`,
+      contextoTxt: `${CONTEXTO_TXT[porCobrar ? 'POR_COBRAR' : estadoPedido === 'PAGADA' ? 'PAGADA' : 'TODAS']} (${totales.count}) · ${periodoTxt(desde, hasta)} · por cuenta, de la más antigua a la más reciente`,
       facturas: filas,
       pie: porCobrar ? { etiqueta: `Suma de las ${totales.conDeuda} con deuda${totales.sinEntrega > 0 ? ` (+${totales.sinEntrega} sin entrega registrada)` : ''}`, monto: totales.saldo } : null,
       anuladasTxt: estadoPedido === 'TODAS' && anuladas.count > 0

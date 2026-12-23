@@ -58,10 +58,30 @@ export function leerSeleccionCuentasFactura(params: URLSearchParams): SeleccionC
   const negocioIds = [...new Set(params.getAll('negocioId').map(v => v.trim()))]
   const personal = params.get('personal')
   if (!alcance && negocioIds.length === 0 && personal === null) return { tipo: 'TODAS' }
-  if (alcance !== 'seleccion' || negocioIds.some(id => !id) ||
+  if (alcance !== 'seleccion' || params.getAll('alcance').length !== 1 || params.getAll('personal').length > 1 || negocioIds.some(id => !id) ||
       (personal !== null && personal !== 'true' && personal !== 'false') ||
       (negocioIds.length === 0 && personal !== 'true')) {
     throw new Error('SELECCION_CUENTAS_INVALIDA')
   }
   return { tipo: 'SELECCION', negocioIds, personal: personal === 'true' }
+}
+
+/** Agrupa exclusivamente por ID verificado; dos negocios homónimos nunca se mezclan. */
+export function agruparFacturasPorCuenta<T extends { identidadComercial?: IdentidadComercialFactura; debe: number }>(
+  facturas: readonly T[],
+) {
+  const grupos = new Map<string, { clave: string; nombre: string; facturas: T[]; debe: number }>()
+  for (const f of facturas) {
+    const identidad = f.identidadComercial
+    const clave = identidad?.estado === 'NEGOCIO' ? `negocio:${identidad.negocioId}`
+      : identidad?.estado === 'PERSONAL' ? 'personal' : 'revisar'
+    const nombre = identidad?.estado === 'NEGOCIO' ? identidad.negocioNombre
+      : identidad?.estado === 'PERSONAL' ? 'Pedidos personales del titular' : 'Identidad por revisar'
+    const grupo = grupos.get(clave) ?? { clave, nombre, facturas: [], debe: 0 }
+    grupo.facturas.push(f)
+    // Los saldos son Decimal(10,2). Sumar céntimos evita residuos binarios.
+    grupo.debe = (Math.round(grupo.debe * 100) + Math.round(f.debe * 100)) / 100
+    grupos.set(clave, grupo)
+  }
+  return [...grupos.values()]
 }

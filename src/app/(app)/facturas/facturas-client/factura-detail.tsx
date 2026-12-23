@@ -109,6 +109,13 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
     return [factura.cliente.nombre, factura.cliente.apellido].filter(Boolean).join(' ')
   })()
 
+  const negocioNombre = factura.identidadComercial?.estado === 'NEGOCIO' ? factura.identidadComercial.negocioNombre : null
+  const identidadPorRevisar = factura.identidadComercial?.estado === 'REVISAR'
+  const escapar = (valor: string) => {
+    const entidades: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+    return valor.replace(/[&<>"']/g, c => entidades[c] ?? c)
+  }
+
   const empresa = {
     nombre: factura.empresaNombre || empresaConfig.nombre,
     nit: factura.empresaNit || empresaConfig.nit,
@@ -124,7 +131,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
       { facturaNumero: factura.numero, clienteNombre: clienteDisplayName },
       h, FORMATOS_IMPRESION, formatFechaHora(new Date().toISOString()),
     )
-    imprimirEnIframe(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Historial interno ${factura.numero}</title><style>body{font-family:Arial,sans-serif;margin:15mm;color:#000;background:#fff}@page{margin:15mm;size:letter}</style></head><body>${cuerpo}</body></html>`)
+    imprimirEnIframe(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Historial interno ${escapar(factura.numero)}</title><style>body{font-family:Arial,sans-serif;margin:15mm;color:#000;background:#fff}@page{margin:15mm;size:letter}</style></head><body>${cuerpo}</body></html>`)
   })
 
   const handlePrint = () => protegerImpresion(() => {
@@ -143,7 +150,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
       const meta = getProductoIconConfig(item.producto)
       return `
         <tr>
-          <td style="padding:8px;border-bottom:1px solid #eee;font-size:12px;">${meta.label}${item.cantRegaloPedido ? `<br><small>+ ${item.cantRegaloPedido} de regalo · ${item.cantPedido + item.cantRegaloPedido} unidades físicas</small>` : ''}</td>
+          <td style="padding:8px;border-bottom:1px solid #eee;font-size:12px;">${escapar(meta.label)}${item.cantRegaloPedido ? `<br><small>+ ${item.cantRegaloPedido} de regalo · ${item.cantPedido + item.cantRegaloPedido} unidades físicas</small>` : ''}</td>
           <td style="padding:8px;border-bottom:1px solid #eee;font-size:12px;text-align:right;">${item.cantPedido}</td>
           <td style="padding:8px;border-bottom:1px solid #eee;font-size:12px;text-align:right;">${formatPrecioUnitario(Number(item.precio))}</td>
           <td style="padding:8px;border-bottom:1px solid #eee;font-size:12px;text-align:right;"><strong>${formatCurrency(Number(item.subtotal))}</strong></td>
@@ -160,7 +167,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
           <h3 style="font-size:11px;font-weight:bold;text-transform:uppercase;color:#E65100;margin-bottom:10px;">Notas de Crédito</h3>
           ${factura.notasCredito.map((nc) => `
             <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #eee;font-size:12px;">
-              <span><strong>${nc.numero}</strong> <span style="color:#666;margin-left:8px;">${nc.motivo}</span></span>
+              <span><strong>${escapar(nc.numero)}</strong> <span style="color:#666;margin-left:8px;">${escapar(nc.motivo)}</span></span>
               <span style="font-weight:bold;color:#E65100;">-${formatCurrency(Number(nc.monto))}</span>
             </div>
           `).join('')}
@@ -174,7 +181,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
       <html>
       <head>
         <meta charset="utf-8">
-        <title>Factura #${factura.numero}</title>
+        <title>Factura #${escapar(factura.numero)}</title>
         <style>
           body { font-family: Arial, sans-serif; margin: 15mm; color: #000; background: white; }
           .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
@@ -211,8 +218,8 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
           <img src="/logo-agua-bambu.jpg" class="logo" alt="Agua Bambú" />
           <div class="factura-title">
             <h1>FACTURA</h1>
-            <div class="numero">No. ${factura.numero}</div>
-            <div class="estado">${factura.estado}</div>
+            <div class="numero">No. ${escapar(factura.numero)}</div>
+            <div class="estado">${escapar(factura.estado)}</div>
           </div>
         </div>
         <div class="tagline">— Bebe la diferencia —</div>
@@ -221,18 +228,20 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
           <div class="column">
             <h3>Datos del Cliente</h3>
             ${factura.cliente ? `
-              <div class="field"><div class="field-label">Nombre</div><div class="field-value">${clienteDisplayName}</div></div>
-              ${factura.cliente.telefono ? `<div class="field"><div class="field-label">Teléfono</div><div class="field-value">${factura.cliente.telefono}</div></div>` : ''}
-              ${factura.cliente.direccion ? `<div class="field"><div class="field-label">Dirección</div><div class="field-value">${factura.cliente.direccion}</div></div>` : ''}
+              ${negocioNombre ? `<div class="field"><div class="field-label">Negocio del pedido</div><div class="field-value">${escapar(negocioNombre)}</div></div>` : ''}
+              ${identidadPorRevisar ? '<div class="field">Identidad por revisar</div>' : ''}
+              <div class="field"><div class="field-label">${negocioNombre ? 'Titular registrado' : 'Nombre'}</div><div class="field-value">${escapar(clienteDisplayName)}</div></div>
+              ${factura.cliente.telefono ? `<div class="field"><div class="field-label">${negocioNombre ? 'Teléfono del titular' : 'Teléfono'}</div><div class="field-value">${escapar(factura.cliente.telefono)}</div></div>` : ''}
+              ${factura.cliente.direccion ? `<div class="field"><div class="field-label">${negocioNombre ? 'Dirección del titular' : 'Dirección'}</div><div class="field-value">${escapar(factura.cliente.direccion)}</div></div>` : ''}
             ` : '<div class="field"><div class="field-value">N/A</div></div>'}
           </div>
           <div class="column">
             <h3>Datos de la Empresa</h3>
-            <div class="field"><div class="field-label">Empresa</div><div class="field-value">${empresa.nombre}</div></div>
-            <div class="field"><div class="field-label">NIT</div><div class="field-value">${empresa.nit}</div></div>
-            ${empresa.telefono ? `<div class="field"><div class="field-label">Teléfono</div><div class="field-value">${empresa.telefono}</div></div>` : ''}
-            ${empresa.email ? `<div class="field"><div class="field-label">Correo</div><div class="field-value">${empresa.email}</div></div>` : ''}
-            ${empresa.direccion ? `<div class="field"><div class="field-label">Ubicación</div><div class="field-value">${empresa.direccion}</div></div>` : ''}
+            <div class="field"><div class="field-label">Empresa</div><div class="field-value">${escapar(empresa.nombre)}</div></div>
+            <div class="field"><div class="field-label">NIT</div><div class="field-value">${escapar(empresa.nit)}</div></div>
+            ${empresa.telefono ? `<div class="field"><div class="field-label">Teléfono</div><div class="field-value">${escapar(empresa.telefono)}</div></div>` : ''}
+            ${empresa.email ? `<div class="field"><div class="field-label">Correo</div><div class="field-value">${escapar(empresa.email)}</div></div>` : ''}
+            ${empresa.direccion ? `<div class="field"><div class="field-label">Ubicación</div><div class="field-value">${escapar(empresa.direccion)}</div></div>` : ''}
           </div>
         </div>
         
@@ -271,7 +280,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
           </ul>
         </div>
         
-        <div class="footer">Gracias por su compra — ${empresa.nombre}</div>
+        <div class="footer">Gracias por su compra — ${escapar(empresa.nombre)}</div>
       </body>
       </html>
     `)
@@ -294,7 +303,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
       {/* Botones de acción */}
       {/* #868: en celular cada botón ocupa su línea (44 px táctiles) y puede partir su texto; desde 640 px vuelve la fila a la derecha. */}
       <div className="flex flex-wrap gap-2 mb-6 sm:justify-end">
-        <Button onClick={handlePrint} variant="outline" size="sm" disabled={imprimiendo} data-testid="factura-imprimir-cliente"
+        <Button onClick={handlePrint} variant="outline" size="sm" disabled={imprimiendo || identidadPorRevisar} title={identidadPorRevisar ? 'Revisa primero la identidad comercial' : undefined} data-testid="factura-imprimir-cliente"
           className="w-full min-h-11 h-auto whitespace-normal sm:w-auto sm:min-h-9">
           <svg className="w-4 h-4 mr-2 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
@@ -391,8 +400,10 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
                 Datos del Cliente
               </h3>
               <div className="space-y-2">
+                {negocioNombre && <div><p className="text-xs text-gray-500">Negocio del pedido</p><p className="text-lg font-bold text-gray-900 break-words">{negocioNombre}</p></div>}
+                {identidadPorRevisar && <div className="text-sm text-amber-700">Identidad por revisar</div>}
                 <div>
-                  <p className="text-xs text-gray-400">Nombre</p>
+                  <p className="text-xs text-gray-400">{negocioNombre ? 'Titular registrado' : 'Nombre'}</p>
                   {factura.cliente?.id && !getAnonymousClientDisplayName(factura.cliente.id) ? (
                     <a
                       href={`/clientes?openCliente=${factura.cliente.id}`}
@@ -408,13 +419,13 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
                 </div>
                 {factura.cliente?.telefono && (
                   <div>
-                    <p className="text-xs text-gray-400">Teléfono</p>
+                    <p className="text-xs text-gray-400">{negocioNombre ? 'Teléfono del titular' : 'Teléfono'}</p>
                     <p className="text-sm text-gray-700">{factura.cliente.telefono}</p>
                   </div>
                 )}
                 {factura.cliente?.direccion && (
                   <div>
-                    <p className="text-xs text-gray-400">Dirección</p>
+                    <p className="text-xs text-gray-400">{negocioNombre ? 'Dirección del titular' : 'Dirección'}</p>
                     <p className="text-sm text-gray-700">{factura.cliente.direccion}</p>
                     {factura.cliente.barrio && (
                       <p className="text-sm text-gray-700">{factura.cliente.barrio}</p>

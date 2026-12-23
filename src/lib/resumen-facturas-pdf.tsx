@@ -1,5 +1,5 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
-import type { IdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
+import { agruparFacturasPorCuenta, type IdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
 import type { DatoDestacado, EncabezadoResumen, ItemFacturaResumen, PendienteEntregaResumen } from '@/lib/resumen-facturas'
 
 /** Datos ya calculados: el PDF solo los dibuja (las cifras salen de `resumen-facturas.ts`). */
@@ -27,6 +27,7 @@ export interface ResumenPdfFactura {
 export interface ResumenPdfData {
   empresa: { nombre: string; nit: string; direccion: string; telefono: string }
   clienteNombre: string
+  cuentaNombre?: string
   clienteTelefono: string
   clienteDireccion: string
   generadoTxt: string
@@ -150,8 +151,19 @@ const COLOR_TONO: Record<EncabezadoResumen['tono'], string> = { debe: c.rojo, al
  */
 export function ResumenFacturasPdf({ data }: { data: ResumenPdfData }) {
   const { encabezado } = data
-  const ultima = data.facturas[data.facturas.length - 1]
-  const anteriores = data.facturas.slice(0, -1)
+  const grupos = agruparFacturasPorCuenta(data.facturas)
+  const filas = grupos.flatMap(g => g.facturas.map((f, i) => ({ f, encabezado: i === 0 ? g : null })))
+  const ultima = filas[filas.length - 1]
+  const anteriores = filas.slice(0, -1)
+  const fila = ({ f, encabezado }: typeof filas[number]) => (
+    <View key={f.numero}>
+      {encabezado && <View style={{ marginTop: 8, marginBottom: 3 }} wrap={false}>
+        <Text style={{ fontFamily: 'Helvetica-Bold' }}>{encabezado.nombre}</Text>
+        <Text style={st.chico}>{dinero(encabezado.debe)} por cobrar</Text>
+      </View>}
+      <FacturaBloque f={f} />
+    </View>
+  )
   return (
     <Document title={`Resumen consolidado de cuenta - ${data.clienteNombre}`} author={data.empresa.nombre} language="es">
       <Page size="A4" style={st.page}>
@@ -171,18 +183,19 @@ export function ResumenFacturasPdf({ data }: { data: ResumenPdfData }) {
 
         <View style={st.cliente} wrap={false}>
           <Text style={{ marginRight: 18 }}>
-            <Text style={{ color: c.claro }}>{'Cliente  '}</Text>
+            <Text style={{ color: c.claro }}>{'Titular  '}</Text>
             <Text style={{ fontFamily: 'Helvetica-Bold' }}>{data.clienteNombre}</Text>
           </Text>
+          {data.cuentaNombre ? <Text style={{ marginRight: 18, fontFamily: 'Helvetica-Bold' }}>Cuenta: {data.cuentaNombre}</Text> : null}
           {data.clienteTelefono ? (
             <Text style={{ marginRight: 18 }}>
-              <Text style={{ color: c.claro }}>{'Teléfono  '}</Text>
+              <Text style={{ color: c.claro }}>{'Teléfono titular  '}</Text>
               <Text style={{ fontFamily: 'Helvetica-Bold' }}>{data.clienteTelefono}</Text>
             </Text>
           ) : null}
           {data.clienteDireccion ? (
             <Text>
-              <Text style={{ color: c.claro }}>{'Dirección  '}</Text>
+              <Text style={{ color: c.claro }}>{'Dirección titular  '}</Text>
               <Text style={{ fontFamily: 'Helvetica-Bold' }}>{data.clienteDireccion}</Text>
             </Text>
           ) : null}
@@ -206,13 +219,11 @@ export function ResumenFacturasPdf({ data }: { data: ResumenPdfData }) {
 
         <Text style={[st.chico, { marginTop: 10 }]}>{data.contextoTxt}</Text>
 
-        {anteriores.map((f) => (
-          <FacturaBloque key={f.numero} f={f} />
-        ))}
+        {anteriores.map(fila)}
 
         {/* La última factura y la suma viajan juntas: nunca queda una página sola con el total. */}
         <View wrap={false}>
-          {ultima ? <FacturaBloque f={ultima} /> : null}
+          {ultima ? fila(ultima) : null}
           {data.pie ? (
             <View style={[st.fila, { marginTop: 8, paddingTop: 6, borderTopWidth: 1.5, borderTopColor: '#1f2937' }]}>
               <Text style={{ fontSize: 10 }}>{data.pie.etiqueta}</Text>

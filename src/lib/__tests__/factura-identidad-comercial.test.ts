@@ -63,3 +63,19 @@ describe('alcance explícito de consolidado #1328', () => {
     expect(() => leerSeleccionCuentasFactura(new URLSearchParams(query))).toThrow('SELECCION_CUENTAS_INVALIDA')
   })
 })
+
+import { agruparFacturasPorCuenta } from '../factura-identidad-comercial'
+it('agrupa homónimos por ID, conserva los centavos y separa personal/revisión', () => {
+  const a = { estado: 'NEGOCIO' as const, negocioId: 'a', negocioNombre: 'Los Pinos' }
+  const b = { ...a, negocioId: 'b' }
+  expect(agruparFacturasPorCuenta([
+    { identidadComercial: a, debe: 12.52 },
+    { identidadComercial: b, debe: 40 },
+    { identidadComercial: a, debe: 12.51 },
+    { identidadComercial: { estado: 'PERSONAL' as const }, debe: 5 },
+    { identidadComercial: { estado: 'REVISAR' as const }, debe: 1 }
+  ]).map(({ clave, debe }) => ({ clave, debe }))).toEqual([
+    { clave: 'negocio:a', debe: 25.03 }, { clave: 'negocio:b', debe: 40 },
+    { clave: 'personal', debe: 5 }, { clave: 'revisar', debe: 1 },
+  ])
+})

@@ -40,12 +40,13 @@ const get = async (query = '') => {
 const factura = (over: Record<string, unknown>) => ({
   id: 'f',
   numero: 'FAC-1',
+  clienteId: 'c1', negocioId: null,
   fecha: new Date('2026-11-02T15:00:00Z'),
   total: 120_000,
   montoPagado: 120_000,
   saldo: 0,
   estado: 'PAGADA',
-  pedido: { id: 'p', estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [{ producto: 'PACA_AGUA', cantPedido: 20, cantEntrega: 20, precio: 6_000, subtotal: 120_000 }] },
+  pedido: { id: 'p', clienteId: 'c1', negocioId: null, negocio: null, estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [{ producto: 'PACA_AGUA', cantPedido: 20, cantEntrega: 20, precio: 6_000, subtotal: 120_000 }] },
   abonos: [{ fecha: new Date('2026-11-03T15:00:00Z'), monto: 120_000, correcciones: [] }],
   ...over,
 })
@@ -55,11 +56,11 @@ describe('GET /api/clientes/[id]/resumen-facturas/pdf', () => {
     vi.clearAllMocks()
     negocioFindMany.mockResolvedValue([{ id: "pinos" }, { id: "sol" }])
     requireRole.mockResolvedValue({ user: { id: 'u1', role: 'ADMIN' } })
-    clienteFindUnique.mockResolvedValue({ nombre: 'Cliente', apellido: 'Ejemplo', telefono: '3001112233', direccion: 'Calle 1', barrio: null })
+    clienteFindUnique.mockResolvedValue({ nombre: 'Cliente', apellido: 'Ejemplo', telefono: '3001112233', direccion: 'Calle 1', barrio: null, negocios: [{ id: 'pinos', nombre: 'Los Pinos' }, { id: 'sol', nombre: 'El Sol' }] })
     facturaFindMany.mockResolvedValue([
       factura({}),
       factura({ id: 'g', numero: 'FAC-2', total: 85_000, montoPagado: 40_000, saldo: 45_000, estado: 'PARCIAL',
-        pedido: { id: 'q', estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [{ producto: 'BOTELLON', cantPedido: 5, cantEntrega: 5, precio: 17_000, subtotal: 85_000 }] },
+        pedido: { id: 'q', clienteId: 'c1', negocioId: null, negocio: null, estadoEntrega: 'ENTREGADO', _count: { entregasExigibles: 0 }, items: [{ producto: 'BOTELLON', cantPedido: 5, cantEntrega: 5, precio: 17_000, subtotal: 85_000 }] },
         abonos: [{ fecha: new Date('2026-11-08T15:00:00Z'), monto: 40_000, correcciones: [] }] }),
     ])
     configFindMany.mockResolvedValue([])
@@ -73,6 +74,11 @@ describe('GET /api/clientes/[id]/resumen-facturas/pdf', () => {
     expect(res.status).toBe(403)
     expect(requireRole).toHaveBeenCalledWith(['ADMIN', 'ASISTENTE'])
     expect(facturaFindMany).not.toHaveBeenCalled()
+  })
+
+  it('no comparte facturas con identidad discordante', async () => {
+    facturaFindMany.mockResolvedValue([factura({ negocioId: 'no-coincide' })])
+    expect((await get()).status).toBe(409)
   })
 
   it('devuelve un PDF real, descargable, sin caché compartida', async () => {

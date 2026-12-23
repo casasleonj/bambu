@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 
+import type { IdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
 import { matchCliente, meetsMinSearchLength, MIN_SEARCH_CHARS } from '@/lib/cliente-search'
 
 export interface ClienteOption {
@@ -12,7 +13,17 @@ export interface ClienteOption {
   direccion: string | null
 }
 
+export interface NegocioOption {
+  id: string
+  nombre: string
+  clienteId: string
+  titularNombre: string
+  barrio: string | null
+  direccion: string | null
+}
+
 export interface FacturaOption {
+  identidadComercial?: IdentidadComercialFactura
   id: string
   numero: string
   clienteNombre: string | null
@@ -22,10 +33,12 @@ export interface FacturaOption {
 export type UnifiedSelection =
   | { type: 'cliente'; id: string }
   | { type: 'factura'; id: string }
+  | { type: 'negocio'; id: string }
   | null
 
 interface UnifiedSearchProps {
   clientes: ClienteOption[]
+  negocios?: NegocioOption[]
   facturas: FacturaOption[]
   selection: UnifiedSelection
   onChange: (selection: UnifiedSelection) => void
@@ -42,8 +55,11 @@ interface UnifiedSearchProps {
   selectedLabel?: string
 }
 
+const SIN_NEGOCIOS: NegocioOption[] = []
+
 export function UnifiedSearch({
   clientes,
+  negocios = SIN_NEGOCIOS,
   facturas,
   selection,
   onChange,
@@ -66,12 +82,13 @@ export function UnifiedSearch({
       const c = clientes.find(x => x.id === selection.id)
       return c ? `${c.nombre} ${c.apellido || ''}`.trim() : ''
     }
+    if (selection.type === 'negocio') return negocios.find(n => n.id === selection.id)?.nombre ?? ''
     if (selection.type === 'factura') {
       const f = facturas.find(x => x.id === selection.id)
       return f ? `#${f.numero}` : ''
     }
     return ''
-  }, [selection, selectedLabelProp, clientes, facturas])
+  }, [selection, selectedLabelProp, clientes, negocios, facturas])
 
   const meetsMinLength = useMemo(() => meetsMinSearchLength(query), [query])
 
@@ -96,12 +113,25 @@ export function UnifiedSearch({
       .slice(0, 5)
   }, [facturas, query, meetsMinLength, remote])
 
-  const totalResults = filteredClientes.length + filteredFacturas.length
+  const filteredNegocios = useMemo(() => negocios.slice(0, 8), [negocios])
+  const totalResults = filteredClientes.length + filteredNegocios.length + filteredFacturas.length
   const showMinLengthHint = !meetsMinLength && query.trim().length > 0
 
   const handleSelectCliente = useCallback(
     (id: string) => {
       onChange({ type: 'cliente', id })
+      setOpen(false)
+      setQuery('')
+      onQueryChange?.('')
+      setHighlightedIndex(-1)
+      inputRef.current?.blur()
+    },
+    [onChange, onQueryChange]
+  )
+
+  const handleSelectNegocio = useCallback(
+    (id: string) => {
+      onChange({ type: 'negocio', id })
       setOpen(false)
       setQuery('')
       onQueryChange?.('')
@@ -154,8 +184,10 @@ export function UnifiedSearch({
         e.preventDefault()
         if (highlightedIndex >= 0 && highlightedIndex < filteredClientes.length) {
           handleSelectCliente(filteredClientes[highlightedIndex].id)
-        } else if (highlightedIndex >= filteredClientes.length) {
-          const fi = highlightedIndex - filteredClientes.length
+        } else if (highlightedIndex >= filteredClientes.length && highlightedIndex < filteredClientes.length + filteredNegocios.length) {
+          handleSelectNegocio(filteredNegocios[highlightedIndex - filteredClientes.length].id)
+        } else if (highlightedIndex >= filteredClientes.length + filteredNegocios.length && highlightedIndex < totalResults) {
+          const fi = highlightedIndex - filteredClientes.length - filteredNegocios.length
           handleSelectFactura(filteredFacturas[fi].id)
         }
       } else if (e.key === 'Escape') {
@@ -163,7 +195,7 @@ export function UnifiedSearch({
         inputRef.current?.blur()
       }
     },
-    [filteredClientes, filteredFacturas, highlightedIndex, totalResults, handleSelectCliente, handleSelectFactura]
+    [filteredClientes, filteredNegocios, filteredFacturas, highlightedIndex, totalResults, handleSelectCliente, handleSelectNegocio, handleSelectFactura]
   )
 
   useEffect(() => {
@@ -244,13 +276,30 @@ export function UnifiedSearch({
                   ))}
                 </div>
               )}
+              {filteredNegocios.length > 0 && (
+                <div>
+                  <div className="px-3 py-1.5 text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 border-b border-gray-100 sticky top-0">
+                    Negocios
+                  </div>
+                  {filteredNegocios.map((n, i) => {
+                    const idx = filteredClientes.length + i
+                    return <button key={n.id} data-hl={idx}
+                      onClick={() => handleSelectNegocio(n.id)}
+                      onMouseEnter={() => setHighlightedIndex(idx)}
+                      className={`w-full text-left px-3 py-2 transition ${idx === highlightedIndex ? 'bg-blue-50' : 'hover:bg-gray-50'}`}>
+                      <p className="text-sm font-medium text-gray-900">{n.nombre}</p>
+                      <p className="text-xs text-gray-500">Titular: {n.titularNombre}{n.barrio ? ` · ${n.barrio}` : ''}{n.direccion ? ` · ${n.direccion}` : ''}</p>
+                    </button>
+                  })}
+                </div>
+              )}
               {filteredFacturas.length > 0 && (
                 <div>
                   <div className="px-3 py-1.5 text-xs font-semibold text-gray-400 uppercase tracking-wider bg-gray-50 border-b border-gray-100 sticky top-0">
                     Facturas
                   </div>
                   {filteredFacturas.map((f, i) => {
-                    const idx = filteredClientes.length + i
+                    const idx = filteredClientes.length + filteredNegocios.length + i
                     return (
                       <button
                         key={f.id}
@@ -262,7 +311,7 @@ export function UnifiedSearch({
                         } ${i > 0 ? 'border-t border-gray-100' : ''}`}
                       >
                         <p className="text-sm font-medium text-gray-900">
-                          #{f.numero}
+                          #{f.numero}{f.identidadComercial?.estado === 'NEGOCIO' ? ` · ${f.identidadComercial.negocioNombre}` : ''}
                         </p>
                         <p className="text-xs text-gray-500">
                           {f.clienteNombre || 'N/A'} —{' '}

@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import Image from 'next/image'
 import { toast } from 'sonner'
 import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/button'
+import { agruparFacturasPorCuenta, type IdentidadComercialFactura, type SeleccionCuentasFactura } from '@/lib/factura-identidad-comercial'
 import { canCompartirResumenFacturas } from '@/lib/permissions'
 import './print.css'
 import { FacturaCard, ResumenHero, money, type FacturaVisual } from './resumen-visual'
@@ -14,6 +15,7 @@ import { CompartirWhatsapp } from './compartir-whatsapp'
 
 interface FacturaResumen extends Omit<FacturaVisual, 'fechaTxt'> {
   fecha: string
+  identidadComercial?: IdentidadComercialFactura
   pedidoNumero: number | null
   pedidoId: string | null
 }
@@ -81,6 +83,12 @@ interface EncabezadoApi {
 }
 
 interface ResumenData {
+  seleccion?: SeleccionCuentasFactura
+  cuentas?: {
+    negocios: { id: string; nombre: string; barrio: string | null; direccion: string | null; debe: number; cantidad: number }[]
+    personal: { debe: number; cantidad: number }
+    revisar: { debe: number; cantidad: number } | null
+  }
   cliente: ClienteResumen
   periodo: { desde: string | null; hasta: string | null }
   filtro: { estado: string }
@@ -143,6 +151,14 @@ export default function ResumenFacturasPage() {
   const hasta = searchParams.get('hasta')
   // Sin `estado` = «Por cobrar» (#977): lo primero que se quiere saber es qué se debe.
   const estado: EstadoTab = estadoDeEnlace(searchParams.get('estado')?.toUpperCase() ?? null)
+  const paramsAlcance = new URLSearchParams()
+  for (const k of ['alcance', 'negocioId', 'personal']) for (const v of searchParams.getAll(k)) paramsAlcance.append(k, v)
+  const alcanceQuery = paramsAlcance.toString()
+  const solicitudKey = JSON.stringify([clienteId, desde, hasta, estado, alcanceQuery])
+  const requestSeq = useRef(0)
+  const [datosKey, setDatosKey] = useState('')
+  const [borrador, setBorrador] = useState<{ negocioIds: string[]; personal: boolean } | null>(null)
+  const [selectorAbierto, setSelectorAbierto] = useState(false)
 
   const [data, setData] = useState<ResumenData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -157,11 +173,13 @@ export default function ResumenFacturasPage() {
       return
     }
 
+    const seq = ++requestSeq.current
     setLoading(true)
     setError(null)
+    setBorrador(null)
 
     try {
-      const query = new URLSearchParams()
+      const query = new URLSearchParams(alcanceQuery)
       if (desde) query.set('desde', desde)
       if (hasta) query.set('hasta', hasta)
       query.set('estado', estado)
@@ -175,15 +193,19 @@ export default function ResumenFacturasPage() {
       if (!json.success) {
         throw new Error(json.error?.message || 'Respuesta inválida del servidor')
       }
+      if (seq !== requestSeq.current) return
       setData(json)
+      setDatosKey(solicitudKey)
     } catch (err) {
+      if (seq !== requestSeq.current) return
+      setDatosKey(solicitudKey)
       const msg = err instanceof Error ? err.message : 'Error desconocido'
       setError(msg)
       toast.error(msg)
     } finally {
-      setLoading(false)
+      if (seq === requestSeq.current) setLoading(false)
     }
-  }, [clienteId, desde, hasta, estado])
+  }, [clienteId, desde, hasta, estado, alcanceQuery, solicitudKey])
 
   useEffect(() => {
     // Fetch de datos al montar / cambiar clienteId-desde-hasta — side
@@ -210,7 +232,7 @@ export default function ResumenFacturasPage() {
     )
   }
 
-  if (loading) {
+  if (loading || datosKey !== solicitudKey) {
     return (
       <div className="p-4 space-y-4">
         <div className="flex justify-between items-center print:hidden">
@@ -279,6 +301,35 @@ export default function ResumenFacturasPage() {
     texto: d.formato === 'dinero' ? money(Number(d.valor)) : d.formato === 'fecha' ? formatDate(String(d.valor)) : String(d.valor),
   }))
   const textoCliente = [cliente.nombre, cliente.apellido].filter(Boolean).join(' ')
+  const cuentas = data.cuentas
+  const seleccion = data.seleccion ?? { tipo: 'TODAS' as const }
+  const efectiva = seleccion.tipo === 'SELECCION'
+    ? { negocioIds: seleccion.negocioIds, personal: seleccion.personal }
+    : { negocioIds: cuentas?.negocios.map(n => n.id) ?? [], personal: true }
+  const elegida = borrador ?? efectiva
+  const pendienteAplicar = borrador !== null
+  const todasTiendas = !!cuentas?.negocios.length && cuentas.negocios.every(n => elegida.negocioIds.includes(n.id))
+  const sinSeleccion = elegida.negocioIds.length === 0 && !elegida.personal
+  const nombreCuenta = seleccion.tipo === 'SELECCION'
+    ? [...seleccion.negocioIds.map(id => cuentas?.negocios.find(n => n.id === id)?.nombre ?? 'Negocio seleccionado'),
+      ...(seleccion.personal ? ['Pedidos personales'] : [])].join(' · ')
+    : 'Todas las cuentas del titular'
+  const grupos = agruparFacturasPorCuenta(facturas)
+  const contieneRevision = grupos.some(g => g.clave === 'revisar')
+  const aplicarCuentas = () => {
+    if (sinSeleccion) return
+    const q = new URLSearchParams(searchParams.toString())
+    q.set('alcance', 'seleccion')
+    q.delete('negocioId')
+    elegida.negocioIds.forEach(id => q.append('negocioId', id))
+    q.set('personal', String(elegida.personal))
+    setMostrarTodas(false)
+    if (q.toString() === searchParams.toString()) setBorrador(null)
+    else router.replace(`/resumen-facturas?${q.toString()}`)
+  }
+  const marcarNegocio = (id: string, checked: boolean) => setBorrador({
+    ...elegida, negocioIds: checked ? [...new Set([...elegida.negocioIds, id])] : elegida.negocioIds.filter(n => n !== id),
+  })
 
   return (
     <div className="p-4 space-y-4">
@@ -288,8 +339,9 @@ export default function ResumenFacturasPage() {
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => window.history.back()}>Volver</Button>
           {/* Las anuladas son de consulta interna: no se comparten con el cliente (#977). */}
-          {puedeCompartir && estado !== 'ANULADA' && (
+          {puedeCompartir && estado !== 'ANULADA' && !pendienteAplicar && !contieneRevision && (
             <CompartirWhatsapp
+              key={solicitudKey}
               clienteId={cliente.id}
               clienteNombre={textoCliente}
               telefono={cliente.telefono}
@@ -298,9 +350,11 @@ export default function ResumenFacturasPage() {
               hasta={hasta}
               facturas={totales.count}
               saldo={totales.saldo}
+              seleccion={seleccion}
+              nombreCuenta={nombreCuenta}
             />
           )}
-          <Button onClick={handlePrint}>
+          <Button onClick={handlePrint} disabled={pendienteAplicar || contieneRevision}>
             <svg className="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
             </svg>
@@ -308,6 +362,44 @@ export default function ResumenFacturasPage() {
           </Button>
         </div>
       </div>
+
+      {cuentas && (
+        <section className="bg-white border rounded-xl p-4 space-y-2 print:hidden" aria-label="Seleccionar cuentas">
+          <h2 className="font-semibold">Cuentas de {textoCliente}</h2>
+          <button type="button" className="sm:hidden min-h-11 w-full text-left rounded-lg border px-3 py-2 text-sm font-medium"
+            aria-expanded={selectorAbierto || pendienteAplicar}
+            onClick={() => setSelectorAbierto(v => !v)}>
+            {elegida.negocioIds.length} negocio(s){elegida.personal ? ' y pedidos personales' : ''} · Cambiar selección
+          </button>
+          <div className={selectorAbierto || pendienteAplicar ? 'space-y-2' : 'hidden sm:block space-y-2'}>
+          <p className="text-sm text-gray-600">Marca las cuentas que quieras incluir en el resumen.</p>
+          {cuentas.negocios.length > 0 && <>
+            <label className="flex items-center min-h-11 gap-3 font-semibold border-b">
+              <input type="checkbox" className="size-5" checked={todasTiendas} onChange={e => setBorrador({
+                ...elegida, negocioIds: e.target.checked ? cuentas.negocios.map(n => n.id) : [],
+              })} /> Todos los negocios
+              <span className="ml-auto text-sm">{money(cuentas.negocios.reduce((s,n) => s+n.debe,0))}</span>
+            </label>
+            {cuentas.negocios.map(n => <label key={n.id} className="flex items-center min-h-11 gap-3 py-2">
+              <input type="checkbox" className="size-5 shrink-0" checked={elegida.negocioIds.includes(n.id)} onChange={e => marcarNegocio(n.id, e.target.checked)} />
+              <span className="min-w-0 flex-1 break-words"><strong>{n.nombre}</strong>{n.barrio && <span className="block text-xs text-gray-600">{n.barrio}</span>}</span>
+              <span className="text-sm font-semibold shrink-0">{money(n.debe)}</span>
+            </label>)}
+          </>}
+          <label className="flex items-center min-h-11 gap-3 border-t py-2">
+            <input type="checkbox" className="size-5" checked={elegida.personal} onChange={e => setBorrador({ ...elegida, personal: e.target.checked })} />
+            <span className="flex-1">Pedidos personales del titular</span><strong>{money(cuentas.personal.debe)}</strong>
+          </label>
+          {cuentas.revisar && <p className="text-sm text-amber-800">{cuentas.revisar.cantidad} factura(s) con identidad por revisar ({money(cuentas.revisar.debe)}). No se asignan a ninguna tienda por su nombre.</p>}
+          {pendienteAplicar && <div className="flex flex-wrap gap-2 items-center">
+            <Button onClick={aplicarCuentas} disabled={sinSeleccion}>Aplicar selección</Button>
+            <Button variant="outline" onClick={() => setBorrador(null)}>Cancelar</Button>
+            {sinSeleccion && <span className="text-sm text-gray-600">Selecciona al menos una cuenta.</span>}
+          </div>}
+          </div>
+          {contieneRevision && <p className="text-sm text-amber-800">Hay facturas con identidad por revisar en este resumen. Para imprimir o compartir, selecciona únicamente cuentas verificadas.</p>}
+        </section>
+      )}
 
       {/* Filtro por estado: el documento sigue la pestaña (#977) */}
       <div className="print:hidden" data-testid="resumen-tabs-bloque">
@@ -383,15 +475,16 @@ export default function ResumenFacturasPage() {
               {/* Cliente */}
               <div className="mt-4 rounded-lg border border-gray-300 px-4 py-3 text-sm flex flex-wrap gap-x-6 gap-y-1" data-testid="resumen-cliente">
                 <span>
-                  <span className="text-gray-600">Cliente:</span>{' '}
+                  <span className="text-gray-600">{nombreCuenta !== textoCliente ? 'Titular:' : 'Cliente:'}</span>{' '}
                   <Link href={`/clientes?openCliente=${cliente.id}`} className="font-semibold text-blue-700 hover:underline print:text-inherit">
                     {textoCliente}
                   </Link>
                 </span>
-                <span><span className="text-gray-600">Teléfono:</span> <span className="font-medium">{cliente.telefono}</span></span>
+                {nombreCuenta !== textoCliente && <span className="font-bold">Cuenta: {nombreCuenta}</span>}
+                <span><span className="text-gray-600">Teléfono del titular:</span> <span className="font-medium">{cliente.telefono}</span></span>
                 {(cliente.direccion || cliente.barrio) && (
                   <span>
-                    <span className="text-gray-600">Dirección:</span>{' '}
+                    <span className="text-gray-600">Dirección del titular:</span>{' '}
                     <span className="font-medium">{[cliente.direccion, cliente.barrio].filter(Boolean).join(', ')}</span>
                   </span>
                 )}
@@ -410,14 +503,18 @@ export default function ResumenFacturasPage() {
 
               {/* Facturas, con lo que se llevó cada una */}
               <p className="mt-4 mb-2 text-xs text-gray-600" data-testid="resumen-contexto">
-                {estadoNombre} ({facturas.length}) · de la más antigua a la más reciente
+                {estadoNombre} ({facturas.length}) · por cuenta, de la más antigua a la más reciente
               </p>
               <div className="space-y-2" data-testid="resumen-tarjetas">
-                {facturas.map((f, i) => (
-                  <div key={f.id} className={!verTodas && i >= FILAS_INICIALES ? 'hidden print:block' : undefined}>
-                    <FacturaCard factura={{ ...f, fechaTxt: formatDate(f.fecha) }} />
-                  </div>
-                ))}
+                {grupos.map((g, gi) => {
+                  const anteriores = grupos.slice(0, gi).reduce((n, x) => n + x.facturas.length, 0)
+                  return <section key={g.clave} className={!verTodas && anteriores >= FILAS_INICIALES ? 'hidden print:block' : undefined}>
+                    <div className="flex flex-wrap justify-between gap-2 py-2 border-b font-semibold text-sm"><span>{g.nombre}</span><span>{money(g.debe)} por cobrar</span></div>
+                    {g.facturas.map((f, i) => <div key={f.id} className={!verTodas && anteriores + i >= FILAS_INICIALES ? 'hidden print:block' : undefined}>
+                      <FacturaCard factura={{ ...f, fechaTxt: formatDate(f.fecha) }} />
+                    </div>)}
+                  </section>
+                })}
               </div>
 
               {!verTodas && (

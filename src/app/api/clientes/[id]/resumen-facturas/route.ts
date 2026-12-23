@@ -1,4 +1,4 @@
-import { negocioIdentidadSelect, leerSeleccionCuentasFactura, resolverIdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
+import { negocioIdentidadSelect, leerSeleccionCuentasFactura, resolverIdentidadComercialFactura, agruparFacturasPorCuenta } from '@/lib/factura-identidad-comercial'
 import { whereFacturaCuentas, verificarSeleccionCuentas } from '@/lib/factura-cuentas-where'
 import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
@@ -65,12 +65,13 @@ export async function GET(
     if (!(await verificarSeleccionCuentas(prisma, clienteId, seleccion))) {
       return apiError('La selección de cuentas no pertenece al titular', 400)
     }
-    const baseWhere = { ...buildFacturasBaseWhere(filtros), ...whereFacturaCuentas(clienteId, seleccion) }
+    const baseTitular = buildFacturasBaseWhere(filtros)
+    const baseWhere = { ...baseTitular, ...whereFacturaCuentas(clienteId, seleccion) }
 
     const [cliente, facturas, porEstado, anuladasAgg, empresaConfigs] = await Promise.all([
       prisma.cliente.findUnique({
         where: { id: clienteId },
-        select: { id: true, nombre: true, apellido: true, telefono: true, direccion: true, barrio: true },
+        select: { id: true, nombre: true, apellido: true, telefono: true, direccion: true, barrio: true, negocios: { select: { id: true, nombre: true, barrio: true, direccion: true }, orderBy: [{ nombre: 'asc' }, { id: 'asc' }] } },
       }),
       prisma.factura.findMany({
         where: { ...baseWhere, estado: { in: estados } },
@@ -124,9 +125,18 @@ export async function GET(
     // Lo que se debe AHORA es la deuda exigible (lo entregado menos lo pagado), la
     // misma que usan Fiados, Dashboard y Cartera (#656): el resumen no cobra lo
     // que aún no se entregó. Sin pedido enlazado se usa el saldo de la factura.
-    const pedidoIds = facturas.map((f) => f.pedido?.id).filter((id): id is string => Boolean(id))
+    // El selector conserva el saldo de las demás cuentas del mismo titular,
+    // sin cambiar el alcance de las filas/los totales del documento elegido.
+    const facturasCuentas = seleccion.tipo === 'TODAS' ? facturas : await prisma.factura.findMany({
+      where: { ...baseTitular, estado: { in: estados } },
+      select: {
+        clienteId: true, negocioId: true, estado: true, saldo: true,
+        pedido: { select: { id: true, clienteId: true, negocioId: true, negocio: { select: negocioIdentidadSelect } } },
+      },
+    })
+    const pedidoIds = [...new Set([...facturas, ...facturasCuentas].map(f => f.pedido?.id).filter((id): id is string => Boolean(id)))]
     const exigibles = pedidoIds.length > 0 ? await leerExigibles(prisma, { id: { in: pedidoIds } }) : new Map<string, number>()
-    const debeDe = (f: (typeof facturas)[number]): number =>
+    const debeDe = (f: (typeof facturasCuentas)[number]): number =>
       f.estado === 'ANULADA' ? 0 : f.pedido ? exigibles.get(f.pedido.id) ?? 0 : Number(f.saldo)
     // #1185: sin ninguna entrega registrada → rótulo informativo; no cambia ningún importe.
     const sinEntregaDe = (f: (typeof facturas)[number]): boolean =>
@@ -153,8 +163,21 @@ export async function GET(
     )
     const conteos = conteosPorEstado(porEstado.map((g) => ({ estado: g.estado, count: g._count._all })))
 
+    const gruposCuentas = agruparFacturasPorCuenta(facturasCuentas.map(f => ({
+      identidadComercial: resolverIdentidadComercialFactura(f), debe: debeDe(f),
+    })))
+    const cuentas = [
+      ...(cliente.negocios ?? []).map(n => {
+        const grupo = gruposCuentas.find(g => g.clave === `negocio:${n.id}`)
+        return { ...n, debe: grupo?.debe ?? 0, cantidad: grupo?.facturas.length ?? 0 }
+      }),
+    ]
+    const personal = gruposCuentas.find(g => g.clave === 'personal')
+    const revisar = gruposCuentas.find(g => g.clave === 'revisar')
+    const { negocios: _negocios, ...titular } = cliente
     return apiSuccess({
-      cliente,
+      cliente: titular,
+      cuentas: { negocios: cuentas, personal: { debe: personal?.debe ?? 0, cantidad: personal?.facturas.length ?? 0 }, revisar: revisar ? { debe: revisar.debe, cantidad: revisar.facturas.length } : null },
       seleccion,
       periodo: { desde: desde ?? null, hasta: hasta ?? null },
       filtro: { estado: estadoPedido },
