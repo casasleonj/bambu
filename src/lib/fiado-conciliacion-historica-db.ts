@@ -85,12 +85,17 @@ export async function leerEvidenciaFifo865(
  * No busca coincidencias por fechas/montos y no escribe. La extensión a otros
  * patrones debe apoyarse en otra evidencia real, no en un nexo fabricado.
  */
-export async function acreditarVinculoPagoFifo865(
+type NexoPagoFifo865 =
+  | { estado: 'NO_ACREDITADO' }
+  | { estado: 'ACREDITADO'; vinculo: Extract<VinculoPagoFifo865, { estado: 'ACREDITADO' }>;
+      traza: Extract<EvidenciaFifo865, { estado: 'TRAZA_REGISTRADA' }> }
+
+export async function leerNexoPagoFifo865(
   tx: Pick<Prisma.TransactionClient, 'clienteUnificacion' | 'historial' | 'pago' | 'pedido'>,
   clienteId: string,
   pagoId: string,
-): Promise<VinculoPagoFifo865> {
-  const pendiente: VinculoPagoFifo865 = { estado: 'NO_ACREDITADO' }
+): Promise<NexoPagoFifo865> {
+  const pendiente: NexoPagoFifo865 = { estado: 'NO_ACREDITADO' }
   const titular = await clienteIdDeLectura(tx, clienteId)
   const pago = await tx.pago.findFirst({
     where: { id: pagoId, pedido: { clienteId: titular } },
@@ -132,7 +137,16 @@ export async function acreditarVinculoPagoFifo865(
     return pendiente
   const delPedido = batch.filter(p => p.pedidoId === pago.pedidoId)
   if (delPedido.length !== 1 || delPedido[0].id !== pago.id) return pendiente
-  return { estado: 'ACREDITADO', auditoriaId: fila.id, pagoId: pago.id, evidenciaRef: `Historial:${fila.id}/Pago:${pago.id}` }
+  return { estado: 'ACREDITADO', traza, vinculo: { estado: 'ACREDITADO', auditoriaId: fila.id, pagoId: pago.id, evidenciaRef: `Historial:${fila.id}/Pago:${pago.id}` } }
+}
+
+export async function acreditarVinculoPagoFifo865(
+  tx: Pick<Prisma.TransactionClient, 'clienteUnificacion' | 'historial' | 'pago' | 'pedido'>,
+  clienteId: string,
+  pagoId: string,
+): Promise<VinculoPagoFifo865> {
+  const resultado = await leerNexoPagoFifo865(tx, clienteId, pagoId)
+  return resultado.estado === 'ACREDITADO' ? resultado.vinculo : resultado
 }
 
 type CajaPago865 =
@@ -162,7 +176,7 @@ export async function acreditarCajaPago865(
       abonoEspejo: { select: { origenCobro: true, entregaEncargado: { select: { id: true, monto: true } } } },
     },
   })
-  if (!pago || pago.regularizacionId || pago.confirmacion === 'DISCREPANTE') return pendiente
+  if (!pago || pago.regularizacionId || pago.confirmacion !== 'CONFIRMADO') return pendiente
   const pagoCentavos = Math.round(Number(pago.monto) * 100)
   if (pagoCentavos < montoCentavos) return pendiente
   if (pago.metodo === 'EFECTIVO') {
