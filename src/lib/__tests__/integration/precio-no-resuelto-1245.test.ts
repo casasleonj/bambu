@@ -143,7 +143,13 @@ describe('#1245 · producto sin precio no se cobra a $0', () => {
     it('cambiar la cantidad del producto sin precio se rechaza (422) y el pedido queda igual', async () => {
       const id = await pedidoConLinea()
       await quitarPrecio()
-      const r = await put(id, { items: [{ producto: 'PACA_AGUA', cantidad: 2 }, { producto: SIN_PRECIO, cantidad: 5 }] })
+      const items = [{ producto: 'PACA_AGUA', cantidad: 2 }, { producto: SIN_PRECIO, cantidad: 5 }]
+      const simulacion = await leer(await vistaPrevia(req('POST', 'pedidos/preview', { clienteId, canal: 'PUNTO', pedidoId: id, items })))
+      expect(simulacion.status).toBe(200)
+      const data = simulacion.body.data ?? simulacion.body
+      expect(data.permissions.canCreate).toBe(false)
+      expect((data.warnings as Json[]).some(w => w.code === 'PRECIO_NO_RESUELTO')).toBe(true)
+      const r = await put(id, { items })
       expect(r.status).toBe(422)
       expect(r.body.error.code).toBe('PRECIO_NO_RESUELTO')
       const item = await db.pedidoItem.findFirstOrThrow({ where: { pedidoId: id, producto: SIN_PRECIO } })
@@ -153,10 +159,17 @@ describe('#1245 · producto sin precio no se cobra a $0', () => {
     it('una línea vieja que no cambia no bloquea la edición de otra línea', async () => {
       const id = await pedidoConLinea()
       await quitarPrecio()
-      const r = await put(id, { items: [{ producto: 'PACA_AGUA', cantidad: 4 }, { producto: SIN_PRECIO, cantidad: 3 }] })
+      const items = [{ producto: 'PACA_AGUA', cantidad: 4 }, { producto: SIN_PRECIO, cantidad: 3 }]
+      const simulacion = await leer(await vistaPrevia(req('POST', 'pedidos/preview', { clienteId, canal: 'PUNTO', pedidoId: id, items })))
+      expect(simulacion.status).toBe(200)
+      const data = simulacion.body.data ?? simulacion.body
+      expect((data.warnings as Json[]).some(w => w.code === 'PRECIO_NO_RESUELTO')).toBe(false)
+      const r = await put(id, { items })
       expect(r.status).toBe(200)
       const item = await db.pedidoItem.findFirstOrThrow({ where: { pedidoId: id, producto: SIN_PRECIO } })
       expect(Number(item.precio)).toBeGreaterThan(0)
+      const proyectado = (data.calculation.items as Json[]).find(i => i.producto === SIN_PRECIO)
+      expect(proyectado?.precioUnitario).toBe(Number(item.precio))
     })
 
     it('agregar el producto sin precio a un pedido se rechaza (422)', async () => {

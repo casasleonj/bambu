@@ -28,7 +28,7 @@ import {
   ubicacionEntregaValida,
 } from '../../domain/services/entrega-politica.service'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
-import { lineaSinCambio } from '@/lib/pedido-edicion-items'
+import { guardadasPorProducto, lineaSinCambio, precioGuardadoVigente } from '@/lib/pedido-edicion-items'
 import { calcularAlertasCliente } from '@/lib/alertas-detector'
 import { draftToPedidoBase, pedidoEntityToPedidoBase } from './pedido-to-pedido-base'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
@@ -36,6 +36,8 @@ import type { PreviewLinkResolver } from '@/lib/geo/preview-coords-resolver'
 import type { PedidoItem, RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 import { RegaloPedidoError, resolverRegaloPedido } from '../services/regalo-pedido.service'
 import { CODIGO_PRECIO_NO_RESUELTO, mensajePrecioNoResuelto, productosSinPrecio } from '../../domain/services/precio-no-resuelto.service'
+import { importeLinea } from '@/shared/domain/unit-price'
+import type { ItemPedidoResuelto } from '../../domain/types'
 
 export class ClienteNotFoundError extends Error {
   constructor(id: string) { super(`CLIENTE_NOT_FOUND: ${id}`); this.name = 'ClienteNotFoundError' }
@@ -77,6 +79,10 @@ function lineaEdicionSinCambio(previo: PedidoItem | undefined, cantidad: number,
     previo ? { cantidad: previo.cantPedido, precio: previo.precio.toDecimal(), precioOrigen: previo.precioOrigen } : undefined,
     { cantidad, precioManual },
   )
+}
+
+function esOrigenPrecioGuardado(valor: string): valor is ItemPedidoResuelto['origen'] {
+  return valor === 'manual' || valor === 'cliente' || valor === 'volumen' || valor === 'base'
 }
 
 /** Id sintético de un cliente nuevo que aún no existe (solo vive en el preview, nunca se persiste). */
@@ -183,12 +189,26 @@ export class PreviewPedidoUseCase {
       items: input.items,
       precioRecogida: pricingData.productosByCode[PRODUCTO_CON_RECOGIDA]?.precioRecogidaDomicilio,
     })
-    const resueltos = await this.deps.pricingPort.resolverPrecios(
+    const resueltosHoy = await this.deps.pricingPort.resolverPrecios(
       input.items.map(i => ({ codigo: i.producto as ProductCode, cantidad: i.cantidad, precioManual: i.precioManual })),
       canal,
       pricingData,
       { recogerBotellon: input.recogerBotellon === true },
     )
+    // #1252: al editar, una línea sin cambio se guarda con el precio que ya tiene el pedido
+    // (`ActualizarPedidoUseCase`, misma regla `lineaSinCambio`). La vista previa proyecta eso mismo;
+    // solo las líneas nuevas o cambiadas llevan el precio de hoy.
+    const guardadas = guardadasPorProducto(itemsExistentes.map(i => ({
+      producto: i.producto as string, cantidad: i.cantPedido, precio: i.precio.toDecimal(), precioOrigen: i.precioOrigen,
+    })))
+    const resueltos = !esEdicion ? resueltosHoy : resueltosHoy.map(r => {
+      const g = precioGuardadoVigente(guardadas.get(r.producto), {
+        cantidad: r.cantidad,
+        precioManual: input.items.find(i => i.producto === r.producto)?.precioManual,
+      })
+      if (!g || !esOrigenPrecioGuardado(g.precioOrigen)) return r
+      return { ...r, precio: g.precio, origen: g.precioOrigen, subtotal: importeLinea(g.precio, r.cantidad) }
+    })
 
     const items: PreviewCalculationItem[] = resueltos.map(r => ({
       producto: r.producto,
