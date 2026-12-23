@@ -38,6 +38,8 @@ import { EntregaInsuficienteError } from '../../domain/services/entrega-suficien
 import { PrecioBajoMinimoError, encontrarViolacionesPrecioMinimo } from '../../domain/services/precio-minimo.service'
 import { exigirPreciosResueltos } from '../../domain/services/precio-no-resuelto.service'
 import { UbicacionEntregaInvalidaError, UbicacionSoloDomicilioError } from '../../domain/services/pedido-edicion.errors'
+import { validarRecogidaBotellon } from '../../domain/services/recogida-botellon'
+import { PRODUCTO_CON_RECOGIDA } from '../../domain/services/pricing-algorithm.service'
 import {
   estadoEntregaAlCrear,
   requiereEntregaSuficiente,
@@ -261,6 +263,13 @@ export class CrearPedidoUseCase {
       // 4. Resolve prices
       const activeCodes = input.items.filter(i => i.cantidad > 0).map(i => i.producto)
       const pricingData = await this.pricingPort.loadPricingContext(clienteId, input.negocioId, activeCodes, tx)
+      // #353: la recogida del botellón solo aplica a domicilio con botellón y precio configurado.
+      validarRecogidaBotellon({
+        recogerBotellon: input.recogerBotellon,
+        canal: input.canal,
+        items: input.items,
+        precioRecogida: pricingData.productosByCode[PRODUCTO_CON_RECOGIDA]?.precioRecogidaDomicilio,
+      })
       const preciosResueltos = await this.pricingPort.resolverPrecios(
         input.items.filter(i => i.cantidad > 0).map(i => ({
           codigo: i.producto,
@@ -269,6 +278,7 @@ export class CrearPedidoUseCase {
         })),
         input.canal,
         pricingData,
+        { recogerBotellon: input.recogerBotellon === true },
       )
 
       // #1245: una unidad cobrada nunca se guarda a $0 porque su producto no tiene precio.
@@ -478,6 +488,7 @@ export class CrearPedidoUseCase {
         fecha: fechaPedido,
         fechaEntrega: input.fechaEntrega,
         entregaNoAntesDe: input.entregaNoAntesDe,
+        recogerBotellon: input.recogerBotellon === true,
         obs: input.obs,
         direccionEntrega: direccionEntregaSnapshot,
         barrioEntrega: barrioEntregaSnapshot,

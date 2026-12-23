@@ -15,6 +15,7 @@ import type { Embarque, Trabajador, Ruta } from './types'
 import { CommandCenter } from './command-center'
 import { NuevoEmbarqueWizard } from './nuevo-embarque'
 import { StatsTab } from './stats-tab'
+import { BotellonesEnPlantaCard } from './botellones-en-planta-card'
 import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { useRepartidoresYRutas } from '@/hooks/use-repartidores-y-rutas'
 import { useRealtimeListener } from '@/hooks/use-realtime-listener'
@@ -32,11 +33,13 @@ interface InitialData {
 interface EmbarquesClientProps {
   initialData?: InitialData
   isAdmin?: boolean
+  /** #353: la oficina (ADMIN y ASISTENTE) ve los botellones de clientes que siguen en la planta. */
+  verBotellonesEnPlanta?: boolean
   /** #444: ADMIN o ASISTENTE ven el acceso a «Casos por revisar». */
   puedeRevisarCasos?: boolean
 }
 
-export default function EmbarquesClient({ initialData, isAdmin = false, puedeRevisarCasos = false }: EmbarquesClientProps) {
+export default function EmbarquesClient({ initialData, isAdmin = false, verBotellonesEnPlanta = false, puedeRevisarCasos = false }: EmbarquesClientProps) {
   const [embarques, setEmbarques] = useState<Embarque[]>(initialData?.embarques || [])
   const router = useRouter()
   const shallowParams = useShallowSearchParams()
@@ -442,6 +445,8 @@ export default function EmbarquesClient({ initialData, isAdmin = false, puedeRev
           <span className="text-xs">⛔ {'>'}100% Excedido</span>
         </div>
       </InfoBanner>
+
+      {verBotellonesEnPlanta && <BotellonesEnPlantaCard />}
 
       <CommandCenter
         embarques={embarques}

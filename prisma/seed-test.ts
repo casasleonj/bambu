@@ -120,7 +120,7 @@ export async function seedTest(): Promise<void> {
   const productos = [
     { nombre: 'Paca de Agua (40u 300ml)', codigo: 'PACA_AGUA', unidad: 'paca', contenido: '40 bolsas x 300ml', activo: true, aplicaDomicilio: true, sobreCostoDomicilio: 0, precioBase: PRECIO_BASE['PACA_AGUA'] },
     { nombre: 'Paca de Hielo (20u 600ml)', codigo: 'PACA_HIELO', unidad: 'paca', contenido: '20 bolsas x 600ml', activo: true, aplicaDomicilio: true, sobreCostoDomicilio: 0, precioBase: PRECIO_BASE['PACA_HIELO'] },
-    { nombre: 'Botellón 20LT', codigo: 'BOTELLON', unidad: 'unidad', contenido: '20 litros', activo: true, aplicaDomicilio: true, sobreCostoDomicilio: 2500, precioBase: PRECIO_BASE['BOTELLON'] },
+    { nombre: 'Botellón 20LT', codigo: 'BOTELLON', unidad: 'unidad', contenido: '20 litros', activo: true, aplicaDomicilio: true, sobreCostoDomicilio: 2500, precioBase: PRECIO_BASE['BOTELLON'], precioRecogidaDomicilio: 10000 },
     { nombre: 'Bolsa de Agua 300ml', codigo: 'BOLSA_AGUA', unidad: 'unidad', contenido: '300ml', activo: true, aplicaDomicilio: true, sobreCostoDomicilio: 0, precioBase: PRECIO_BASE['BOLSA_AGUA'] },
     { nombre: 'Bolsa de Hielo 600ml', codigo: 'BOLSA_HIELO', unidad: 'unidad', contenido: '600ml', activo: true, aplicaDomicilio: true, sobreCostoDomicilio: 0, precioBase: PRECIO_BASE['BOLSA_HIELO'] },
   ]

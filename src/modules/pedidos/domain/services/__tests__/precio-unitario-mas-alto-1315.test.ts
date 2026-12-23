@@ -61,8 +61,5 @@ describe('precioUnitarioMasAlto (#1315)', () => {
     expect(precioUnitarioMasAlto('PACA_AGUA', [], undefined)).toBe(0)
   })
 
-  // Dependencia: #353 (PR 1313) agrega el recargo de recogida del botellón ($1.500). Ernei
-  // confirmó (22 dic) que el botellón faltante se cobra a $10.000 (8.500 + recogida). Cuando
-  // ese recargo exista en la lista, esta prueba se escribe y precioUnitarioMasAlto lo suma.
-  it.todo('#353 botellón faltante incluye el recargo de recogida: «Solo Domicilio» 8.500 + 1.500 = 10.000')
+it.todo('#353 botellón faltante incluye el recargo de recogida: «Solo Domicilio» 8.500 + 1.500 = 10.000')
 })

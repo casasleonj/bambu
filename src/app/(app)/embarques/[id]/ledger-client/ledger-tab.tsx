@@ -8,7 +8,7 @@ import { RecoveryFormModal } from './recovery-form-modal'
 import { BotellonesPanel } from './botellones-panel'
 import { SustitucionesList } from '../mission-detail/sustituciones-list'
 import { SustitucionFormModal } from '../mission-detail/sustitucion-form-modal'
-import type { Movimiento, RecoveryDecision, PedidoOption } from './types'
+import type { Movimiento, RecoveryDecision, PedidoOption, PedidoBotellonOption } from './types'
 import type { SustitucionUI } from '../mission-detail/sustituciones-list'
 
 interface LedgerTabProps {
@@ -17,9 +17,10 @@ interface LedgerTabProps {
   canRegisterBotellon: boolean
   canRegisterSustitucion: boolean
   pedidos: PedidoOption[]
+  pedidosBotellon: PedidoBotellonOption[]
 }
 
-export function LedgerTab({ embarqueId, canManage, canRegisterBotellon, canRegisterSustitucion, pedidos }: LedgerTabProps) {
+export function LedgerTab({ embarqueId, canManage, canRegisterBotellon, canRegisterSustitucion, pedidos, pedidosBotellon }: LedgerTabProps) {
   const [movimientos, setMovimientos] = useState<Movimiento[]>([])
   const [recovery, setRecovery] = useState<RecoveryDecision[]>([])
   const [sustituciones, setSustituciones] = useState<SustitucionUI[]>([])
@@ -80,6 +81,7 @@ export function LedgerTab({ embarqueId, canManage, canRegisterBotellon, canRegis
       <BotellonesPanel
         embarqueId={embarqueId}
         movimientos={movimientos}
+        pedidos={pedidosBotellon}
         onCreated={(m) => setMovimientos((prev) => [m, ...prev])}
         canRegister={canRegisterBotellon}
       />
