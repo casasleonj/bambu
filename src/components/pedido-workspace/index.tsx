@@ -49,7 +49,7 @@ import { estimarTotalOffline, precioUnitarioReferencia } from './estimar-total'
 import { tramosDelCanal } from '@/lib/precios-rangos'
 import { useItemPricing } from './use-item-pricing'
 import { usePricingSnapshot } from './use-pricing-snapshot'
-import { resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+import { PRODUCTO_CON_RECOGIDA, resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
 import { guardadasPorProducto, precioGuardadoVigente, type LineaGuardada } from '@/lib/pedido-edicion-items'
 import { esOrigenPrecio } from '@/components/pedido-form-unified/precio-minimo-formulario'
 import { importeLinea } from '@/shared/domain/unit-price'
@@ -58,6 +58,8 @@ import { usePedidoPropuesta } from './use-pedido-propuesta'
 import type { Propuesta } from './build-propuestas'
 import type { ValueOrigin } from './types'
 import type { DraftClienteNuevo, DraftPedido, ProductoCodigo, WorkspaceErrorKind } from './types'
+import { recogerBotellonEfectivo } from './preview-request'
+import { RecogerBotellonCasilla } from './workspace-recoger-botellon'
 import type { PreviewPedidoResult } from '@/modules/pedidos/application/dto'
 import type { PedidoUnifiedData } from '@/components/pedido-form-unified'
 import type { Cliente } from '@/components/pedido-form-unified/types'
@@ -131,6 +133,8 @@ export interface WorkspacePedidoInicial {
   /** #1252: `precio`/`precioOrigen` = lo que la línea tiene guardado; se muestra mientras no cambie. */
   items: Array<{ producto: ProductoCodigo; cantidad: number; precioManual?: number; cantidadRegalo?: number; precio?: number; precioOrigen?: string }>
   obs?: string | null
+  /** #353: el pedido ya tiene marcada la recogida del botellón. */
+  recogerBotellon?: boolean
 }
 
 export interface PedidosWorkspaceProps {
@@ -216,6 +220,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           barrioEntrega: (pedidoInicial.negocioId ? pedidoInicial.negocioBarrio : pedidoInicial.clienteBarrio) ?? '',
           entregaLat: pedidoInicial.entregaLat ?? null,
           entregaLng: pedidoInicial.entregaLng ?? null,
+          recogerBotellon: pedidoInicial.recogerBotellon === true,
         }
       : intent === 'venta-rapida'
         // venta rápida = entrega inmediata: el preview proyecta lo mismo que el
@@ -329,10 +334,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     i.precio !== undefined && i.precioOrigen !== undefined
       ? [{ producto: i.producto, cantidad: i.cantidad, precio: i.precio, precioOrigen: i.precioOrigen }]
       : [])), [pedidoInicial])
+  // #353: recogida efectiva (domicilio + botellón + marca de la oficina).
+  const recogerEfectivo = recogerBotellonEfectivo(state.draft)
+  // #353: al editar, marcar o quitar la recogida recalcula el botellón al guardar aunque la línea no cambie.
+  const recogidaCambia = Boolean(pedidoInicial) && recogerEfectivo !== (pedidoInicial?.recogerBotellon === true)
   const precioGuardadoDe = useCallback(
     (i: { producto: string; cantidad: number; precioManual?: number } | undefined) =>
-      i ? precioGuardadoVigente(guardadas.get(i.producto), { cantidad: i.cantidad, precioManual: i.precioManual }) : null,
-    [guardadas],
+      i ? precioGuardadoVigente(guardadas.get(i.producto), { cantidad: i.cantidad, precioManual: i.precioManual }, { recogidaCambia }) : null,
+    [guardadas, recogidaCambia],
   )
   const totalReferencia = useMemo(
     () => estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs, (i) => precioGuardadoDe(i)?.precio ?? null),
@@ -354,13 +363,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         clienteOverrides: pricingSnapshot.data.pricing.clienteOverrides,
         tiersByCode: pricingSnapshot.data.pricing.tiersByCode,
         productosByCode: pricingSnapshot.data.pricing.productosByCode,
+        recogerBotellon: recogerEfectivo,
       })
     } catch {
       // Cantidad insegura o precio inválido: no romper el render ni fabricar
       // un importe. El preview remoto y el commit siguen siendo obligatorios.
       return null
     }
-  }, [pricingSnapshot.data, state.draft.items, state.draft.canal])
+  }, [pricingSnapshot.data, state.draft.items, state.draft.canal, recogerEfectivo])
   const preciosLocales = useMemo(() => preciosHoy?.map((r) => {
     const g = precioGuardadoDe(state.draft.items.find((i) => i.producto === r.producto))
     if (!g || !esOrigenPrecio(g.precioOrigen)) return r
@@ -397,6 +407,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         state.draft.negocioId,
         state.draft.canal,
         state.draft.items,
+        recogerEfectivo,
       ])
     : null
   useEffect(() => {
@@ -447,6 +458,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
             codigo, draftItem?.cantidad ?? 0, state.draft.canal, null, undefined,
             pricingSnapshot.data.pricing.tiersByCode[codigo] ?? [],
             pricingSnapshot.data.pricing.productosByCode[codigo],
+            recogerEfectivo,
           ).precio
         } catch {
           return 0 // la validación remota informará el error sin tumbar la vista
@@ -463,13 +475,21 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         // #1252: nota de la maqueta aprobada; «hoy» sale del cálculo local con el precio de hoy.
         ...(guardado
           ? { precioGuardado: { hoy: preciosHoy?.find((c) => c.producto === codigo)?.precio } }
-          : guardada && guardada.precioOrigen !== 'manual' ? { precioAntes: guardada.precio } : {}),
+          : guardada && guardada.precioOrigen !== 'manual'
+            ? {
+                precioAntes: guardada.precio,
+                // #353: misma cantidad y la recogida cambió → el motivo es la recogida, no la cantidad.
+                ...(recogidaCambia && codigo === PRODUCTO_CON_RECOGIDA && draftItem?.cantidad === guardada.cantidad
+                  ? { motivoCambio: 'recogida' as const }
+                  : {}),
+              }
+            : {}),
         // #1104: solo los tramos del canal elegido (antes salían los de ambos y se resaltaban dos).
         tiers: tramosDelCanal(tabla[codigo], state.draft.canal),
         precioBajoConfirmado: Boolean(state.precioBajoConfirmado[codigo]),
       }
     })
-  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, preciosHoy, pricingSnapshot.data, configs, tabla, precioBaseFor, precioGuardadoDe, guardadas])
+  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, preciosHoy, pricingSnapshot.data, configs, tabla, precioBaseFor, precioGuardadoDe, guardadas, recogerEfectivo, recogidaCambia])
 
   const setCantidad = useCallback((prodId: string, cantidad: number) => {
     const codigo = PRODUCTO_INFO[prodId].codigo as ProductoCodigo
@@ -814,6 +834,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       entregado: state.draft.entregado,
       ...(programacion.fechaEntrega ? { fechaEntrega: programacion.fechaEntrega, entregaNoAntesDe: programacion.entregaNoAntesDe } : {}),
       excepcionId: state.draft.excepcionId,
+      // #353: al editar viaja siempre (para poder quitar la marca); al crear, solo si aplica.
+      ...(modoEdicion || recogerEfectivo ? { recogerBotellon: recogerEfectivo } : {}),
       ...(ventaRepetida && otraVentaConfirmada ? { ventaRepetidaConfirmada: true } : {}),
       ...(guardarUbic ? { guardarUbicacion: ubicEleccion.reemplazar === true ? { reemplazar: true } : {} } : {}),
       ...(ventaEnRuta ? { vendidoPorId, promesaPagoFecha: pideFechaRuta ? promesaPagoFecha : undefined } : {}),
@@ -1073,6 +1095,17 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           }
           onConfirmarPrecioBajo={(codigo) => dispatch({ type: 'CONFIRMAR_PRECIO_BAJO', producto: codigo as ProductoCodigo })}
         />
+        {state.draft.canal === 'DOMICILIO' && cantOf('BOTELLON') > 0 && (
+          <RecogerBotellonCasilla
+            marcada={state.draft.recogerBotellon === true}
+            precioLinea={preciosLocales?.find((i) => i.producto === 'BOTELLON')?.precio
+              ?? calc?.items.find((i) => i.producto === 'BOTELLON')?.precioUnitario ?? null}
+            precioConfigurado={pricingSnapshot.data
+              ? (pricingSnapshot.data.pricing.productosByCode.BOTELLON?.precioRecogidaDomicilio ?? null)
+              : undefined}
+            onChange={(recoger) => dispatch({ type: 'SET_RECOGER_BOTELLON', recoger })}
+          />
+        )}
       </section>
 
       {/* ── Zona: Cálculo (del backend) ── */}

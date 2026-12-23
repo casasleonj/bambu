@@ -27,6 +27,8 @@ export interface PedidoItemEditorItem {
   precioGuardado?: { hoy?: number }
   /** #1252 · al editar: línea vieja con otra cantidad; se cobra al precio de hoy. Precio guardado c/u. */
   precioAntes?: number
+  /** #353 · por qué la línea vieja va al precio de hoy: otra cantidad (por defecto) o la recogida cambió. */
+  motivoCambio?: 'cantidad' | 'recogida'
 }
 
 export interface PedidoItemEditorProps {
@@ -114,7 +116,7 @@ export function PedidoItemEditor({
     <div className="bg-white border rounded-xl p-4">
       <h3 className="font-semibold text-gray-700 text-sm mb-3">Productos</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioManual, precioOrigen, tiers, precioBajoConfirmado, precioGuardado, precioAntes }) => {
+        {items.map(({ prodId, cantidad: cant, cantidadRegalo = 0, precio, precioBase, precioManual, precioOrigen, tiers, precioBajoConfirmado, precioGuardado, precioAntes, motivoCambio }) => {
           const info = PRODUCTO_INFO[prodId]
           const Icon = getProductoIconConfig(info.codigo).Icon
           const alertaMinimo = alertasPrecioMinimo[prodId]
@@ -122,7 +124,9 @@ export function PedidoItemEditor({
           const esManual = precioManual !== undefined && precioManual > 0
           const notaGuardado = cant > 0 && !esManual && precioGuardado ? textoPrecioGuardado(precio, precioGuardado.hoy) : null
           const notaCambio = cant > 0 && !esManual && !precioGuardado && precioAntes !== undefined
-            ? `Cambiaste la cantidad: se cobra al precio de hoy. Antes ${formatPrecioUnitario(precioAntes)} c/u`
+            ? motivoCambio === 'recogida'
+              ? `Cambiaste la recogida: se cobra ${precio === null ? 'al precio de hoy' : `a ${formatPrecioUnitario(precio)}`}. Antes ${formatPrecioUnitario(precioAntes)} c/u`
+              : `Cambiaste la cantidad: se cobra al precio de hoy. Antes ${formatPrecioUnitario(precioAntes)} c/u`
             : null
 
           return (
@@ -147,6 +151,9 @@ export function PedidoItemEditor({
                   {precioOrigen === 'cliente' && (
                     <span className="text-[9px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">Especial</span>
                   )}
+                  {precioOrigen === 'recogida' && (
+                    <span className="text-[9px] font-medium text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded" data-testid={`${testIdPrefix}-origen-recogida-${info.codigo}`}>Con recogida</span>
+                  )}
                 </div>
               </div>
               <div className="flex items-center justify-between">
@@ -163,7 +170,7 @@ export function PedidoItemEditor({
               </div>
               {cant > 0 && !puedeModificarPrecios && !notaGuardado && (
                 <div className="mt-1.5 text-[10px] text-gray-400" data-testid={`${testIdPrefix}-precio-tabla-${info.codigo}`}>
-                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : etiquetaPrecioTabla(canal, cant, tiers)}
+                  {precioManual !== undefined && precioManual > 0 ? 'Precio a mano (solo lo cambia quien tiene el permiso)' : precioOrigen === 'recogida' ? 'Precio «Domicilio con recogida»' : etiquetaPrecioTabla(canal, cant, tiers)}
                 </div>
               )}
               {cant > 0 && puedeModificarPrecios && (
@@ -258,7 +265,8 @@ export function PedidoItemEditor({
                   {cant} con precio + {cantidadRegalo} de regalo = <strong>{cant + cantidadRegalo} para entregar</strong>
                 </p>
               )}
-              {tiers.length > 0 && cant > 0 && (
+              {/* #353: con recogida rige el precio «Domicilio con recogida», no los tramos de la tabla. */}
+              {tiers.length > 0 && cant > 0 && precioOrigen !== 'recogida' && (
                 <div className="flex flex-wrap gap-1 mt-2">
                   {tiers.map((t, i) => (
                     <span key={i} className={`text-[10px] px-2 py-0.5 rounded-full ${cant >= t.cantMin && (t.cantMax === null || cant <= t.cantMax) ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-500'}`}>

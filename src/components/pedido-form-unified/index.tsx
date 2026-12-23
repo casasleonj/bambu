@@ -149,6 +149,8 @@ export interface PedidoUnifiedData {
   entregado?: boolean
   isEdit?: boolean
   pedidoId?: string
+  /** #353: recoger el botellón donde el cliente (solo domicilio con botellón; lo marca la oficina). */
+  recogerBotellon?: boolean
   /** G11.B — "nueva demanda": este Pedido nace de una operación existente. */
   pedidoOrigenId?: string
   /** Clave de idempotencia del borrador (creación). Ver `use-crear-pedido`. */
