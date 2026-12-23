@@ -1,4 +1,4 @@
-import type { EvidenciaFifo865 } from './fiado-conciliacion-historica'
+import type { EvidenciaFifo865, VinculoPagoFifo865 } from './fiado-conciliacion-historica'
 import type { MetodoPago } from '@prisma/client'
 
 /** Contrato interno de vista previa, sin persistencia ni autoridad de cobro.
@@ -42,8 +42,7 @@ interface ReciboRegistrado865 {
   // acreditar este hecho. Un batch completo, el importe o el receptor por
   // sí solos no individualizan un Pago. Si la traza histórica no lo permite,
   // se devuelve NO_ACREDITADO (no se fabrica un identificador).
-  vinculoTraza: { estado: 'ACREDITADO'; auditoriaId: string; pagoId: string; evidenciaRef: string } |
-    { estado: 'NO_ACREDITADO' }
+  vinculoTraza: VinculoPagoFifo865
   intencion: { estado: 'ACREDITADA'; facturaId: string; evidenciaRef: string } | { estado: 'INCIERTA' }
 }
 

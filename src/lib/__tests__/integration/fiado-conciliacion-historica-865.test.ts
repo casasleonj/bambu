@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 import { afterAll, describe, expect, it } from 'vitest'
-import { leerEvidenciaFifo865 } from '../../fiado-conciliacion-historica-db'
+import { acreditarVinculoPagoFifo865, leerEvidenciaFifo865 } from '../../fiado-conciliacion-historica-db'
 
 const db = new PrismaClient()
 afterAll(() => db.$disconnect())
@@ -115,5 +115,85 @@ describe('identidades históricas unificadas (#865)', () => {
       fecha: desde, datos: 'COBRO_FIADO_V2',
     })) })
     expect(await leerEvidenciaFifo865(db, cliente.id, { desde, hasta })).toEqual({ estado: 'ACOTAR_PERIODO', items: [] })
+  })
+})
+
+describe('nexo Pago-auditoría FIFO persistido (#865)', () => {
+  async function fixture(opcion: 'valido' | 'sinReferencia' | 'colision' | 'dosPagos' | 'montoDistinto' | 'sinReceptor') {
+    const cliente = await db.cliente.create({ data: { nombre: 'QA vínculo #865', telefono: randomUUID() } })
+    const otro = await db.cliente.create({ data: { nombre: 'QA otro', telefono: randomUUID() } })
+    const rep = await db.trabajador.create({ data: { nombre: 'QA receptor', rol: 'REPARTIDOR' } })
+    const pedido = (clienteId: string) => db.pedido.create({ data: { clienteId, total: 100, saldo: 100 }, select: { id: true, numero: true } })
+    const a = await pedido(cliente.id), b = await pedido(cliente.id), ajeno = await pedido(otro.id)
+    const ref = randomUUID()
+    const receptor = opcion === 'sinReceptor' ? null : rep.id
+    const p = await db.pago.create({ data: { pedidoId: a.id, monto: opcion === 'dosPagos' ? 20 : 40, metodo: 'EFECTIVO', offlineId: ref, recibidoPorId: receptor } })
+    if (opcion === 'dosPagos') await db.pago.create({ data: { pedidoId: a.id, monto: 20, metodo: 'NEQUI', offlineId: ref, recibidoPorId: receptor } })
+    await db.pago.create({ data: { pedidoId: b.id, monto: 10, metodo: 'EFECTIVO', offlineId: ref, recibidoPorId: receptor } })
+    if (opcion === 'colision') await db.pago.create({ data: { pedidoId: ajeno.id, monto: 10, metodo: 'EFECTIVO', offlineId: ref, recibidoPorId: receptor } })
+    const montoA = opcion === 'montoDistinto' ? 41 : 40
+    const auditoria = await db.historial.create({ data: {
+      id: `cobro-fiado:entrega:${ref}`, entidad: 'Pedido', registroId: cliente.id, accion: 'UPDATE',
+      datos: JSON.stringify({ operacion: 'COBRO_FIADO_V2', huella: randomUUID(), origen: 'ENTREGA_RUTA',
+        pedidoEntregadoId: b.id, recibidoPorId: receptor, resultado: {
+          referencia: opcion === 'sinReferencia' ? null : ref, clienteId: cliente.id,
+          montoRecibido: montoA + 10, montoAplicado: montoA + 10, montoSobrante: 0,
+          pagosAplicados: [{ pedidoId: a.id, numero: a.numero, montoAplicado: montoA }, { pedidoId: b.id, numero: b.numero, montoAplicado: 10 }],
+      } }),
+    } })
+    return { cliente, otro, p, auditoria }
+  }
+  const leer = (clienteId: string, pagoId: string) => db.$transaction(async tx => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`
+    return acreditarVinculoPagoFifo865(tx, clienteId, pagoId)
+  }, { isolationLevel: 'RepeatableRead' })
+  it('acredita un Pago único de un batch real y no lo expone a otro titular', async () => {
+    const { cliente, otro, p, auditoria } = await fixture('valido')
+    const conteo = () => Promise.all([db.pago.count(), db.historial.count(), db.pedido.count()])
+    const antes = await conteo()
+    expect(await leer(cliente.id, p.id)).toEqual({
+      estado: 'ACREDITADO', auditoriaId: auditoria.id, pagoId: p.id,
+      evidenciaRef: `Historial:${auditoria.id}/Pago:${p.id}`,
+    })
+    expect(await leer(otro.id, p.id)).toEqual({ estado: 'NO_ACREDITADO' })
+    expect(await conteo()).toEqual(antes)
+  })
+  it('recupera el vínculo que realmente persiste el escritor FIFO de entrega', async () => {
+    const { aplicarCobroEntregaFifo } = await import('../../cobro-entrega-fifo')
+    const { acquireAdvisoryLockTx } = await import('../../locks')
+    const { registrarEntregaExigible } = await import('../../entregas-exigibles-db')
+    const cliente = await db.cliente.create({ data: { nombre: 'QA escritor FIFO', telefono: randomUUID() } })
+    const rep = await db.trabajador.create({ data: { nombre: 'QA receptor FIFO', rol: 'REPARTIDOR' } })
+    const fecha = new Date('2026-12-10T15:00:00Z')
+    const a = await db.pedido.create({ data: {
+      clienteId: cliente.id, total: 100, saldo: 100, fecha, entregadoAt: fecha, estadoEntrega: 'ENTREGADO',
+      items: { create: { producto: 'PACA_AGUA', cantPedido: 1, cantEntrega: 1, precio: 100, subtotal: 100 } },
+    } })
+    const b = await db.pedido.create({ data: {
+      clienteId: cliente.id, total: 100, saldo: 100, fecha: new Date('2026-12-11T15:00:00Z'), estadoEntrega: 'EN_RUTA',
+    } })
+    await db.$transaction(tx => registrarEntregaExigible(tx, {
+      pedidoId: a.id, entregadoAt: fecha, lineas: [{ producto: 'PACA_AGUA', cantidad: 1, precioCents: 10000 }],
+      pedido: { total: 100, totalPagado: 0, saldo: 100 },
+    }))
+    const offlineId = randomUUID()
+    const resultado = await db.$transaction(async tx => {
+      await acquireAdvisoryLockTx(tx, 'CARTERA', cliente.id)
+      await acquireAdvisoryLockTx(tx, 'PEDIDO', b.id)
+      return aplicarCobroEntregaFifo(tx, {
+        clienteId: cliente.id, pedidoId: b.id, pedidoNumero: b.numero, saldoPedidoCentavos: 10000,
+        pagos: [{ metodo: 'EFECTIVO', monto: 40 }], offlineId,
+        extrasPago: { recibidoPorId: rep.id, ocurridoAt: null }, origen: 'ENTREGA_RUTA',
+      })
+    })
+    expect(resultado?.pagosOtros).toEqual([expect.objectContaining({ pedidoId: a.id, montoAplicado: 40 })])
+    const pago = await db.pago.findFirstOrThrow({ where: { pedidoId: a.id, offlineId } })
+    const [antes, lectura] = [await db.historial.count(), await leer(cliente.id, pago.id)]
+    expect(lectura).toMatchObject({ estado: 'ACREDITADO', auditoriaId: `cobro-fiado:entrega:${offlineId}`, pagoId: pago.id })
+    expect(await db.historial.count()).toBe(antes)
+  })
+  it.each(['sinReferencia', 'colision', 'dosPagos', 'montoDistinto', 'sinReceptor'] as const)('no acredita el patrón %s', async opcion => {
+    const { cliente, p } = await fixture(opcion)
+    expect(await leer(cliente.id, p.id)).toEqual({ estado: 'NO_ACREDITADO' })
   })
 })

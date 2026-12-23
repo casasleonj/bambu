@@ -1,6 +1,8 @@
-import type { PrismaClient } from '@prisma/client'
+import type { PrismaClient, Prisma } from '@prisma/client'
 import { clienteIdDeLectura } from './clientes-unificacion'
-import { pedidosEnAuditorias865, reconstruirEvidenciaFifo865, type AuditoriaFifo865, type EvidenciaFifo865 } from './fiado-conciliacion-historica'
+import { pedidosEnAuditorias865, reconstruirEvidenciaFifo865, type AuditoriaFifo865, type EvidenciaFifo865, type VinculoPagoFifo865 } from './fiado-conciliacion-historica'
+
+import { idResultadoFiado } from './fiados-cobro-server'
 
 const LIMITE_AUDITORIAS = 500
 
@@ -74,4 +76,61 @@ export async function leerEvidenciaFifo865(
     })
     return { estado: 'LECTURA', items } as const
   }, { isolationLevel: 'RepeatableRead' })
+}
+
+/** Nexo verificable de un Pago concreto con la auditoría de su entrega.
+ * No prueba intención, confirmación de caja ni disponibilidad: esos hechos
+ * se verifican aparte. Solo acredita el primer patrón inequívoco del legado,
+ * con offlineId persistido por el escritor y una única aplicación a ese pedido.
+ * No busca coincidencias por fechas/montos y no escribe. La extensión a otros
+ * patrones debe apoyarse en otra evidencia real, no en un nexo fabricado.
+ */
+export async function acreditarVinculoPagoFifo865(
+  tx: Pick<Prisma.TransactionClient, 'clienteUnificacion' | 'historial' | 'pago' | 'pedido'>,
+  clienteId: string,
+  pagoId: string,
+): Promise<VinculoPagoFifo865> {
+  const pendiente: VinculoPagoFifo865 = { estado: 'NO_ACREDITADO' }
+  const titular = await clienteIdDeLectura(tx, clienteId)
+  const pago = await tx.pago.findFirst({
+    where: { id: pagoId, pedido: { clienteId: titular } },
+    select: { id: true, pedidoId: true, offlineId: true, recibidoPorId: true },
+  })
+  if (!pago?.offlineId?.trim() || !pago.recibidoPorId) return pendiente
+  const auditoriaId = idResultadoFiado(`entrega:${pago.offlineId}`)
+  const fila = await tx.historial.findUnique({
+    where: { id: auditoriaId },
+    select: { id: true, fecha: true, datos: true, registroId: true, entidad: true, accion: true },
+  })
+  if (!fila || fila.entidad !== 'Pedido' || fila.accion !== 'UPDATE' ||
+      await clienteIdDeLectura(tx, fila.registroId) !== titular) return pendiente
+  const ids = pedidosEnAuditorias865([fila], fila.registroId)
+  const pedidos = await tx.pedido.findMany({
+    where: { clienteId: titular, id: { in: ids } },
+    select: { id: true, numero: true, negocioId: true },
+  })
+  const [traza] = reconstruirEvidenciaFifo865([fila], fila.registroId, pedidos)
+  if (traza?.estado !== 'TRAZA_REGISTRADA' || traza.referenciaBatch !== pago.offlineId ||
+      traza.recibidoPorId !== pago.recibidoPorId) return pendiente
+  // El offlineId no es único: se lee el batch entero para detectar colisiones,
+  // aplicaciones ambiguas y cobros de terceros, sin devolver información ajena.
+  const batch = await tx.pago.findMany({
+    where: { offlineId: pago.offlineId },
+    take: 1001,
+    select: { id: true, pedidoId: true, monto: true, recibidoPorId: true, regularizacionId: true,
+      pedido: { select: { clienteId: true } } },
+  })
+  if (batch.length === 0 || batch.length > 1000) return pendiente
+  const sumas = new Map<string, number>()
+  for (const filaPago of batch) {
+    const cents = Math.round(Number(filaPago.monto) * 100)
+    if (!Number.isSafeInteger(cents) || cents <= 0 || filaPago.regularizacionId ||
+        filaPago.recibidoPorId !== pago.recibidoPorId || filaPago.pedido.clienteId !== titular) return pendiente
+    sumas.set(filaPago.pedidoId, (sumas.get(filaPago.pedidoId) ?? 0) + cents)
+  }
+  if (sumas.size !== traza.aplicaciones.length || traza.aplicaciones.some(a => sumas.get(a.pedido.id) !== a.montoCentavos))
+    return pendiente
+  const delPedido = batch.filter(p => p.pedidoId === pago.pedidoId)
+  if (delPedido.length !== 1 || delPedido[0].id !== pago.id) return pendiente
+  return { estado: 'ACREDITADO', auditoriaId: fila.id, pagoId: pago.id, evidenciaRef: `Historial:${fila.id}/Pago:${pago.id}` }
 }
