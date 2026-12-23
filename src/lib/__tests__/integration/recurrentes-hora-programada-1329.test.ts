@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import { resetAndSeed, testPrisma, disconnect } from './setup'
 import { clasificarFranja } from '@/lib/pedidos-franja'
 import { GET } from '@/app/api/cron/generar-recurrentes/route'
@@ -10,7 +10,8 @@ describe('QA frecuencia y hora preferida', () => {
     await resetAndSeed()
     await testPrisma.user.upsert({ where: { username: 'system@bambu.local' }, update: {}, create: { username: 'system@bambu.local', nombre: 'Sistema', password: 'x', rol: 'ADMIN', activo: true } })
   })
-  afterEach(() => vi.useRealTimers())
+  beforeEach(() => vi.stubEnv('CRON_SECRET', 'secreto-local-qa-hora'))
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
   afterAll(async () => { vi.useRealTimers(); await disconnect() })
   it('cron fechas 23–28 dic: genera solo días del ciclo y programa la hora exacta', async () => {
     const c = await testPrisma.cliente.create({ data: { nombre: 'Habitual sintético hora', telefono:'3000003421', direccion:'Calle QA', barrio:'Centro', activo:true, limitePedidosFiados:999 } })
@@ -18,8 +19,6 @@ describe('QA frecuencia y hora preferida', () => {
       clienteId:c.id, activo:true, cadaNDias:2, tipo:'ENVIO', canal:'DOMICILIO', proxGeneracion:new Date('2026-12-24T00:00:00-05:00'),
       horaPreferida:'10:00', productos:{create:[{producto:'PACA_AGUA',cantidad:5}]}
     } })
-    const resultados: unknown[] = []
-    process.env.CRON_SECRET = 'secreto-local-qa-hora'
     vi.useFakeTimers({ toFake: ['Date'] })
     for (const [dia, cantidad] of [[23,0],[24,1],[24,1],[25,1],[26,2],[27,2],[28,3]] as const) {
       vi.setSystemTime(new Date(`2026-12-${dia}T06:00:00-05:00`))
@@ -27,8 +26,6 @@ describe('QA frecuencia y hora preferida', () => {
       expect(res.status).toBe(200)
       const pedidos = await testPrisma.pedido.findMany({ where:{idOrigen:pt.id}, orderBy:{numero:'asc'}, select:{numero:true,estadoEntrega:true,horaPreferida:true,fechaEntrega:true,entregaNoAntesDe:true} })
       expect(pedidos).toHaveLength(cantidad)
-      const plantilla = await testPrisma.plantillaRecurrente.findUniqueOrThrow({where:{id:pt.id}})
-      resultados.push({ dia,cantidad:pedidos.length,ultima:plantilla.ultimaGeneracion?.toISOString(),proxima:plantilla.proxGeneracion?.toISOString(),ultimo:pedidos.at(-1) })
     }
     const pedidos = await testPrisma.pedido.findMany({where:{idOrigen:pt.id},orderBy:{numero:'asc'},select:{numero:true,estadoEntrega:true,horaPreferida:true,fechaEntrega:true,entregaNoAntesDe:true}})
     for(const [i, pedido] of pedidos.entries()) {
@@ -39,7 +36,6 @@ describe('QA frecuencia y hora preferida', () => {
       expect(clasificarFranja(pedido,new Date(`2026-12-${dia}T06:00:00-05:00`))).toEqual({franja:'mas_tarde',minutosFaltantes:240})
       expect(clasificarFranja(pedido,new Date(`2026-12-${dia}T09:00:00-05:00`))).toEqual({franja:'ya_toca',minutosFaltantes:60})
     }
-    console.log('RESULTADO_QA_HORA',JSON.stringify(resultados))
     vi.useRealTimers()
   })
 
@@ -50,6 +46,9 @@ describe('QA frecuencia y hora preferida', () => {
       { tag:'sin-hora', prox:'2026-12-23', hora:null, fecha:null, programada:null },
       { tag:'sin-hora-futuro', prox:'2026-12-26', hora:null, fecha:null, programada:null },
       { tag:'legado', prox:'2026-12-23', hora:'99:99', fecha:null, programada:null },
+      { tag:'vencida', prox:'2026-12-23', hora:'05:30', fecha:'2026-12-23T17:00:00.000Z', programada:'05:30' },
+      { tag:'medianoche', prox:'2026-12-23', hora:'00:00', fecha:'2026-12-23T17:00:00.000Z', programada:'00:00' },
+      { tag:'ultimo-minuto', prox:'2026-12-23', hora:'23:59', fecha:'2026-12-23T17:00:00.000Z', programada:'23:59' },
     ]
     vi.useFakeTimers({toFake:['Date']})
     vi.setSystemTime(new Date('2026-12-23T06:00:00-05:00'))
@@ -63,6 +62,9 @@ describe('QA frecuencia y hora preferida', () => {
         const p=await testPrisma.pedido.findUniqueOrThrow({where:{id:r.generados[0].id}})
         expect(p.fechaEntrega?.toISOString() ?? null).toBe(caso.fecha)
         expect(p.entregaNoAntesDe).toBe(caso.programada)
+        if (caso.tag === 'vencida') expect(clasificarFranja(p, new Date())).toEqual({ franja: 'ya_toca', minutosFaltantes: -30 })
+        if (caso.tag === 'medianoche') expect(clasificarFranja(p, new Date())).toEqual({ franja: 'ya_toca', minutosFaltantes: -360 })
+        if (caso.tag === 'ultimo-minuto') expect(clasificarFranja(p, new Date())).toEqual({ franja: 'mas_tarde', minutosFaltantes: 1079 })
       }
     } finally { vi.useRealTimers() }
   })
