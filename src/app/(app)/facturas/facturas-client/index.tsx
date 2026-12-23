@@ -346,14 +346,20 @@ export default function FacturasPage() {
 
   const handleQueryChange = (q: string) => {
     setSearchQuery(q)
-    if (q.trim().length < MIN_SEARCH_CHARS) {
-      // Invalida cualquier búsqueda en vuelo para que no reaparezcan resultados viejos.
-      searchSeqRef.current++
-      setSearchResults({ clientes: [], negocios: [], facturas: [] })
-    }
+    // A cada cambio, no solamente al borrar: nunca ofrecer tiendas de la consulta anterior.
+    searchSeqRef.current++
+    setSearchResults({ clientes: [], negocios: [], facturas: [] })
   }
 
   const handleSelectionChange = (next: UnifiedSelection) => {
+    // Descartar la consulta anterior y sus totales antes de escoger otra cuenta.
+    fetchSeqRef.current++
+    setFacturas([])
+    setTotal(0)
+    setTotalPages(0)
+    setTotales(TOTALES_VACIOS)
+    setConteos(CONTEOS_VACIOS)
+    setLoading(true)
     setSelection(next)
     setPage(1)
     if (!next) {

@@ -397,7 +397,10 @@ export default function ResumenFacturasPage() {
             {sinSeleccion && <span className="text-sm text-gray-600">Selecciona al menos una cuenta.</span>}
           </div>}
           </div>
-          {contieneRevision && <p className="text-sm text-amber-800">Hay facturas con identidad por revisar en este resumen. Para imprimir o compartir, selecciona únicamente cuentas verificadas.</p>}
+          {contieneRevision && <div className="space-y-2">
+            <p className="text-sm text-amber-800">Hay facturas con identidad por revisar en este resumen. Para imprimir o compartir, selecciona únicamente cuentas verificadas.</p>
+            {seleccion.tipo === 'TODAS' && !pendienteAplicar && <Button variant="outline" onClick={aplicarCuentas}>Incluir solo cuentas verificadas</Button>}
+          </div>}
         </section>
       )}
 
