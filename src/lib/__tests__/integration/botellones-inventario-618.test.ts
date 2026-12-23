@@ -21,8 +21,8 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { dayInBogota, startOfDayInBogota, todayInBogota } from '@/lib/date-helpers'
 import { conConteosReporte } from './conteos-reporte-fixture'
 
-const HOY = todayInBogota()
-const dia = (atras: number) => dayInBogota(new Date(Date.now() - atras * 86_400_000))
+let HOY: string
+const dia = (atras: number) => dayInBogota(new Date(+startOfDayInBogota(HOY) - atras * 86_400_000))
 let adminId: string
 const post = (url: string, body: unknown) => new NextRequest(`http://localhost${url}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -32,12 +32,13 @@ const sellador = () => testPrisma.trabajador.create({
 })
 const item = (producto: 'PACA_AGUA' | 'PACA_HIELO', n: number) => ({ producto, conteoA: n, conteoB: n, stockFinFisico: n })
 const produccion = (trabajadorId: string, extra: Record<string, unknown> = {}) => crearProduccion(post('/api/produccion', {
-  turno: 'MANANA', trabajadorId, items: [item('PACA_AGUA', 0), item('PACA_HIELO', 0)], ...extra,
+  turno: 'MANANA', fecha: HOY, trabajadorId, items: [item('PACA_AGUA', 0), item('PACA_HIELO', 0)], ...extra,
 }))
 async function ventaBotellones(fabrica: number, domicilio: number, diaStr = HOY) {
   const c = await testPrisma.cliente.create({ data: { nombre: `Sintético ${randomUUID()}`, telefono: randomUUID(), direccion: 'Prueba', activo: true } })
+  // Venta anterior al conteo y al cierre, incluso si CI corre de madrugada.
   await testPrisma.pedido.create({ data: {
-    clienteId: c.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: new Date(`${diaStr}T12:00:00-05:00`), estado: 'ENTREGADO',
+    clienteId: c.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: startOfDayInBogota(diaStr), estado: 'ENTREGADO',
     estadoEntrega: 'ENTREGADO', estadoPago: 'PENDIENTE', total: 10000, saldo: 10000, totalPagado: 0,
     cBotellonFabEnt: fabrica, cBotellonDomEnt: domicilio,
   } })
@@ -46,6 +47,7 @@ async function ventaBotellones(fabrica: number, domicilio: number, diaStr = HOY)
 describe('#618 — inventario de botellones llenos', () => {
   beforeAll(async () => { await resetAndSeed(); adminId = (await getAdminUser()).id })
   beforeEach(async () => {
+    HOY = todayInBogota()
     mockAuth.mockResolvedValue({ user: { id: adminId, role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' })
     await testPrisma.produccion.deleteMany({})
     await testPrisma.cierreDia.deleteMany({})
@@ -107,7 +109,7 @@ describe('#618 — inventario de botellones llenos', () => {
     const bot = (await testPrisma.produccion.findFirstOrThrow({ where: { trabajadorId: b.id }, include: { items: true } })).items.find((i) => i.producto === 'BOTELLON')
     expect(bot).toMatchObject({ stockIni: 28, stockFinEsperado: 33, diferencia: 0 })
 
-    const vista = await (await previewProduccion(new NextRequest('http://localhost/api/produccion/preview'))).json()
+    const vista = await (await previewProduccion(new NextRequest(`http://localhost/api/produccion/preview?fecha=${HOY}`))).json()
     expect(vista.stockIniBotellon).toBe(33) // la siguiente producción arrancaría con todo lo llenado hasta ahora
   })
 
@@ -145,6 +147,6 @@ describe('#618 — inventario de botellones llenos', () => {
     const guardado = await testPrisma.cierreDia.findUniqueOrThrow({ where: { fecha: startOfDayInBogota(HOY) } })
     expect(guardado).toMatchObject({ stockIniBotellon: 20, prodBotellon: 8, stockFinBotellon: 23 })
     // al día siguiente el inicial es el conteo final de este cierre
-    expect((await resolverStockInicial(testPrisma)).stockIniBotellon).toBe(23)
+    expect((await resolverStockInicial(testPrisma, startOfDayInBogota(dia(-1)))).stockIniBotellon).toBe(23)
   })
 })

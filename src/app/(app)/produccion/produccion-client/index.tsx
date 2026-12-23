@@ -159,9 +159,10 @@ export default function ProduccionClient({ fechaInicial }: { fechaInicial?: stri
   usePollingRefetch(() => { void fetchPreview(); void fetchHistorial() }, 60_000)
 
   const esperadoPrevio = useMemo(() => preview ? {
-    agua: preview.stockIniAgua - preview.ventasAgua,
-    hielo: preview.stockIniHielo - preview.ventasHielo,
-    botellon: preview.stockIniBotellon - preview.ventasBotellon,
+    // #1029 HU-03-B: los ajustes de revisión del día suman a lo esperado (el servidor hace lo mismo).
+    agua: preview.stockIniAgua + (preview.ajustesAgua ?? 0) - preview.ventasAgua,
+    hielo: preview.stockIniHielo + (preview.ajustesHielo ?? 0) - preview.ventasHielo,
+    botellon: preview.stockIniBotellon + (preview.ajustesBotellon ?? 0) - preview.ventasBotellon,
   } : null, [preview])
 
   const alGuardar = () => {

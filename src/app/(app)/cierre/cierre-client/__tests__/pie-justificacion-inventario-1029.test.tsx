@@ -1,0 +1,93 @@
+// @tests #1029 HU-03-B (QA corta PR #1316, caso 1) — si el inventario no cuadra, el pie del cierre no se da por listo
+// y su botón lleva al campo «¿Por qué no cuadra?»; con la explicación escrita vuelve «Listo para cerrar el día».
+// (Cabecera copiada del arnés de stock-conteo-cierre-1029.)
+// Fija lo que viaja en el POST /api/cierre (stockFin*), que es el inicial del día siguiente y el stock del Dashboard:
+// una consulta nunca viaja. Regla del PO (11-dic): sin producción reportada ni «ese día no se produjo» no se cierra
+// (solo en días donde se puede reportar producción; fuera de esa ventana se conserva el comportamiento anterior).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import CierreClient from '../index'
+import { llenarConteosReporte } from './llenar-conteos-reporte'
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { role: 'ADMIN' } } }) }))
+vi.mock('@/hooks/use-polling-refetch', () => ({ usePollingRefetch: vi.fn() }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
+vi.mock('@/components/arqueo-caja', () => ({
+  DENOMINACIONES: [],
+  default: ({ efectivoEsperado, onChange, onConfirm }: { efectivoEsperado: number; onChange: (value: unknown) => void; onConfirm?: () => void }) => <>
+    <button onClick={() => { onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onConfirm?.() }}>Conteo de prueba</button>
+  </>,
+}))
+
+const FECHA = '2026-03-14'
+const cierreBase = {
+  fecha: FECHA, numPedidos: 1, totalVentas: 90000, cobrado: 90000,
+  cobroVentasHoy: 5000, cobroCartera: 0, cobroCarteraEfectivo: 0, cobroEfectivoHoy: 5000, cobroDigitalHoy: 0,
+  fiado: 0, totalNotasCredito: 0,
+  efectivo: 5000, transferencia: 0, nequi: 0, daviplata: 0, bono: 0, totalGastos: 0,
+  ventasPorOrigen: [], facturasEmitidas: 0, facturas: [], embarques: [],
+  descuentosRepartidorCount: 0, clientesNuevos: 0,
+  comisionesAuto: { total: 0, repartidores: [] },
+  aguaVendida: 330, hieloVendido: 0, botellonVendido: 0,
+}
+// Ejemplo de la maqueta aprobada: inicial 50 + producido 400 − vendido 330 − pérdidas 10 = 110.
+const conProduccion = {
+  ...cierreBase,
+  produccion: {
+    prodAgua: 400, prodHielo: 0, stockIniAgua: 50, stockIniHielo: 0, stockFinAgua: 110, stockFinHielo: 0,
+    stockIniBotellon: 0, botellonesLlenados: 0, stockFinBotellon: 0,
+    filtradasAgua: 10, rotasAgua: 0, consumoInternoAgua: 0, filtradasHielo: 0, rotasHielo: 0, consumoInternoHielo: 0,
+  },
+  producciones: [{ id: 'p1', turno: 'MANANA', trabajadorId: 't1', trabajador: 'Sellador', prodAgua: 400, prodHielo: 0, botellonesLlenados: 0 }],
+}
+
+const fetchMock = vi.fn()
+const montarCon = (cierre: unknown) => {
+  fetchMock.mockImplementation(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST' && url === '/api/cierre') return { ok: true, status: 201, json: async () => ({ cierre: { netoCaja: 15000 } }) }
+    if (String(url).startsWith('/api/trabajadores')) return { ok: true, status: 200, json: async () => ({ trabajadores: [] }) }
+    return {
+      ok: true, status: 200,
+      json: async () => String(url).startsWith('/api/config') ? { config: { valor: '10000', updatedAt: '2026-03-14T12:00:00.000Z' } }
+        : url === '/api/cierre/last' ? { cierre: null }
+        : url === '/api/cierre/pendientes' ? { hoy: FECHA, dias: [] }
+        : { cierre, status: 'COMPLETO', embarquesPendientes: [] },
+    }
+  })
+}
+beforeEach(() => vi.stubGlobal('fetch', fetchMock))
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+
+
+const calculo = { conteo: 118, salidas: 10, entradas: 0, calculado: 108, valor: 108, negativoPor: 0, esCalculado: true,
+  sellador: 'Sellador', selladorId: 't1', turno: 'MANANA', produccionId: 'p1', producto: 'PACA_AGUA',
+  conteoAt: '2026-03-14T17:00:00.000Z', conteoAtAproximada: false, conteosDelDia: [] }
+const noCuadra = { ...conProduccion, produccion: { ...conProduccion.produccion, stockFinAgua: 108 }, inventario: { PACA_AGUA: calculo } }
+
+describe('#1029 HU-03-B — pie del cierre cuando el inventario no cuadra', () => {
+  it('no se da por listo: el botón lleva al campo y, con la explicación, vuelve «Listo para cerrar el día»', async () => {
+    montarCon(noCuadra)
+    render(<CierreClient initialFecha={FECHA} />)
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
+    // QA corta 14800464 (obs.): mientras el pie pida un paso anterior, no ofrece «Escribir por qué».
+    expect(screen.queryByRole('button', { name: 'Escribir por qué' })).toBeNull()
+    await llenarConteosReporte()
+    expect(screen.queryByRole('button', { name: 'Escribir por qué' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
+    expect(await screen.findByText('Escribe por qué no cuadra el inventario')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ir a Cerrar' })).toBeNull()
+    const campo = screen.getByLabelText(/¿Por qué no cuadra\?/)
+    const scroll = vi.fn()
+    campo.scrollIntoView = scroll
+    fireEvent.click(screen.getByRole('button', { name: 'Escribir por qué' }))
+    expect(scroll).toHaveBeenCalled()
+    expect(document.activeElement).toBe(campo)
+    fireEvent.change(campo, { target: { value: 'Dos rotas al cargar' } })
+    expect(screen.getByText('Listo para cerrar el día')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ir a Cerrar' })).toBeInTheDocument()
+    fireEvent.change(campo, { target: { value: '   ' } })
+    expect(screen.getByText('Escribe por qué no cuadra el inventario')).toBeInTheDocument()
+  })
+})

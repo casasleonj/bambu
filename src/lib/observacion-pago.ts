@@ -59,3 +59,68 @@ export function puedeLeerObservaciones(role: string | null | undefined): boolean
 export function gastosSinReferencia<T extends { nominaId?: string | null }>(gastos: readonly T[]): T[] {
   return gastos.map((g) => ({ ...g, nominaId: undefined }))
 }
+
+/** #1264: nota de una nómina pagada en efectivo dentro de caja, tal como la expone GET /api/cierre. */
+export interface ObservacionNominaCaja {
+  nominaId: string
+  observacion: string
+}
+
+/**
+ * #1264: reconstruye en la RESPUESTA la referencia `gasto → nómina` y la nota de esas nóminas para un cierre ya
+ * cerrado. El snapshot `reporte` guarda `gastosDelDia` sin `nominaId` y no persiste la nota; esto es solo lectura,
+ * no escribe el JSON ni las columnas, y solo incluye gastos de nómina con `nominaId` (la reversión de una nómina
+ * anulada no lo lleva) que correspondan al mismo corte por id.
+ */
+export async function leerObservacionesNominaCaja(
+  tx: Pick<Prisma.TransactionClient, 'gasto' | 'nomina'>,
+  gastos: readonly { id: string }[],
+): Promise<{ observaciones: ObservacionNominaCaja[]; porGasto: Record<string, string> }> {
+  const ids = [...new Set(gastos.map((g) => g.id))]
+  if (!ids.length) return { observaciones: [], porGasto: {} }
+  const referencias = await tx.gasto.findMany({
+    where: { id: { in: ids }, nominaId: { not: null } },
+    select: { id: true, nominaId: true },
+  })
+  const nominasIds = [...new Set(referencias.map((r) => r.nominaId).filter((v): v is string => !!v))]
+  if (!nominasIds.length) return { observaciones: [], porGasto: {} }
+  const nominas = await tx.nomina.findMany({
+    where: { id: { in: nominasIds }, observacion: { not: null } },
+    select: { id: true, observacion: true },
+  })
+  // #1264: el contrato canoniza con `trim` (vacío o solo espacios = sin nota); una fila heredada con espacios
+  // no debe mostrar un recuadro vacío. Se compara normalizado y se devuelve el valor tal como está guardado.
+  const observaciones = nominas.filter((n) => normalizarObservacion(n.observacion) !== null)
+    .map((n) => ({ nominaId: n.id, observacion: n.observacion ?? '' }))
+  const conNota = new Set(observaciones.map((o) => o.nominaId))
+  const porGasto: Record<string, string> = {}
+  for (const r of referencias) {
+    if (r.nominaId && conNota.has(r.nominaId)) porGasto[r.id] = r.nominaId
+  }
+  return { observaciones, porGasto }
+}
+
+/** #1264: gastos del snapshot guardado (`reporte`) si los trae como lista; `null` si el cierre no la guardó.
+ *  Conserva TODAS las filas tal cual (incluidas las heredadas sin `id`): la referencia solo se usa para lookup en
+ *  la copia de respuesta, nunca para filtrar ni borrar filas. */
+export function gastosDeReporte(valor: unknown): unknown[] | null {
+  if (!valor || typeof valor !== 'object') return null
+  const gastos = (valor as Record<string, unknown>).gastosDelDia
+  return Array.isArray(gastos) ? gastos : null
+}
+
+/** #1264: ids consultables (string) de las filas del snapshot; las heredadas sin `id` quedan fuera del lookup. */
+export function idsGastosReporte(gastos: readonly unknown[]): { id: string }[] {
+  return gastos.flatMap((g) => (g && typeof g === 'object' && typeof (g as { id?: unknown }).id === 'string'
+    ? [{ id: (g as { id: string }).id }] : []))
+}
+
+/** #1264: copia las filas con la referencia `nominaId` reconstruida solo en la respuesta (nunca en el snapshot).
+ *  Las filas sin `id` o sin nota se devuelven intactas: no se pierde ninguna fila de la lista original. */
+export function gastosConReferencia(gastos: readonly unknown[], porGasto: Readonly<Record<string, string>>): unknown[] {
+  return gastos.map((g) => {
+    if (!g || typeof g !== 'object') return g
+    const id = (g as { id?: unknown }).id
+    return typeof id === 'string' && porGasto[id] ? { ...g, nominaId: porGasto[id] } : g
+  })
+}

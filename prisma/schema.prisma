@@ -1982,6 +1982,8 @@ model ResponsibilityCase {
   // ADR-CORRECCION-MONETARIA-001 D.7: correcciones de abono NO_RECIBIDO que
   // abrieron este caso.
   correccionesAbono CorreccionAbono[]
+  // #1029 HU-03-B: correcciones de inventario hechas al revisar este caso.
+  ajustesInventario AjusteInventario[]
 
   @@unique([tipo, pedidoId])
   @@index([embarqueId])
@@ -2514,6 +2516,9 @@ model ProduccionItem {
   // #630 F4A: NULL = «sin dato» (no se contó el stock final físico). No es 0: 0 es un conteo real.
   // Con NULL no hay diferencia calculable y `diferencia` queda en 0 (no afirma que cuadre).
   stockFinFisico   Int?
+  // #1029 HU-03-B: instante en que se contó `stockFinFisico` (NULL = registro anterior: se usa createdAt de la
+  // producción como aproximado). Solo cambia cuando llega un conteo nuevo, no al corregir otros campos.
+  conteoFinalAt    DateTime? @db.Timestamptz()
   diferencia       Int @default(0) // stockFinEsperado - stockFinFisico - perdidasTotales (0 si stockFinFisico es NULL)
 
   // Pérdidas
@@ -2529,6 +2534,28 @@ model ProduccionItem {
 
   @@unique([produccionId, producto])
   @@index([producto])
+}
+
+/// #1029 HU-03-B (decisión del dueño 22-dic): corrección de inventario hecha al revisar un caso de la lista. Entra en
+/// el inventario del día `dia` (el primer día sin cerrar cuando se registró); el cierre ya guardado nunca cambia. Una
+/// corrección de un ajuste es otra fila con `corrigeAId`: ninguna se borra ni se edita.
+model AjusteInventario {
+  id          String               @id @default(cuid())
+  dia         DateTime             @db.Timestamptz()
+  producto    String               @db.VarChar(20) // 'PACA_AGUA' | 'PACA_HIELO'
+  cantidad    Int
+  motivo      String               @db.VarChar(500)
+  casoId      String
+  caso        ResponsibilityCase   @relation(fields: [casoId], references: [id], onDelete: Restrict)
+  corrigeAId  String?
+  corrigeA    AjusteInventario?    @relation("AjusteCorreccion", fields: [corrigeAId], references: [id], onDelete: Restrict)
+  correcciones AjusteInventario[]  @relation("AjusteCorreccion")
+  creadoPorId String?
+  offlineId   String?              @unique
+  createdAt   DateTime             @default(now()) @db.Timestamptz()
+
+  @@index([dia])
+  @@index([casoId])
 }
 
 // ====================
