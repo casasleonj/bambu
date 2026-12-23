@@ -49,7 +49,7 @@ import { estimarTotalOffline, precioUnitarioReferencia } from './estimar-total'
 import { tramosDelCanal } from '@/lib/precios-rangos'
 import { useItemPricing } from './use-item-pricing'
 import { usePricingSnapshot } from './use-pricing-snapshot'
-import { resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+import { PRODUCTO_CON_RECOGIDA, resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
 import { guardadasPorProducto, precioGuardadoVigente, type LineaGuardada } from '@/lib/pedido-edicion-items'
 import { esOrigenPrecio } from '@/components/pedido-form-unified/precio-minimo-formulario'
 import { importeLinea } from '@/shared/domain/unit-price'
@@ -475,13 +475,21 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         // #1252: nota de la maqueta aprobada; «hoy» sale del cálculo local con el precio de hoy.
         ...(guardado
           ? { precioGuardado: { hoy: preciosHoy?.find((c) => c.producto === codigo)?.precio } }
-          : guardada && guardada.precioOrigen !== 'manual' ? { precioAntes: guardada.precio } : {}),
+          : guardada && guardada.precioOrigen !== 'manual'
+            ? {
+                precioAntes: guardada.precio,
+                // #353: misma cantidad y la recogida cambió → el motivo es la recogida, no la cantidad.
+                ...(recogidaCambia && codigo === PRODUCTO_CON_RECOGIDA && draftItem?.cantidad === guardada.cantidad
+                  ? { motivoCambio: 'recogida' as const }
+                  : {}),
+              }
+            : {}),
         // #1104: solo los tramos del canal elegido (antes salían los de ambos y se resaltaban dos).
         tiers: tramosDelCanal(tabla[codigo], state.draft.canal),
         precioBajoConfirmado: Boolean(state.precioBajoConfirmado[codigo]),
       }
     })
-  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, preciosHoy, pricingSnapshot.data, configs, tabla, precioBaseFor, precioGuardadoDe, guardadas, recogerEfectivo])
+  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, preciosHoy, pricingSnapshot.data, configs, tabla, precioBaseFor, precioGuardadoDe, guardadas, recogerEfectivo, recogidaCambia])
 
   const setCantidad = useCallback((prodId: string, cantidad: number) => {
     const codigo = PRODUCTO_INFO[prodId].codigo as ProductoCodigo
