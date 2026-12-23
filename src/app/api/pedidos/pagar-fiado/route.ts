@@ -1,3 +1,6 @@
+import type { Prisma } from '@prisma/client'
+import { clienteIdDeLectura, exigirClienteNoUnificado } from '@/lib/clientes-unificacion'
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { randomUUID } from 'crypto'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { NextRequest } from 'next/server'
@@ -30,9 +33,9 @@ import { esPedidoTrasladado, MENSAJE_PEDIDO_TRASLADADO } from '@/lib/pedido-tras
  * en la misma solicitud. No retornar una Response después de escrituras.
  */
 /** #1039: el negocio elegido debe ser de este cliente; si no, el cobro podría ir a la deuda de otra persona. */
-async function grupoAjeno(clienteId: string, grupo: GrupoDeuda | undefined): Promise<Response | null> {
+async function grupoAjeno(clienteId: string, grupo: GrupoDeuda | undefined, db: Pick<Prisma.TransactionClient, 'negocio'> = prisma): Promise<Response | null> {
   if (!grupo?.negocioId) return null
-  const negocio = await prisma.negocio.findUnique({ where: { id: grupo.negocioId }, select: { clienteId: true } })
+  const negocio = await db.negocio.findUnique({ where: { id: grupo.negocioId }, select: { clienteId: true } })
   return negocio?.clienteId === clienteId ? null
     : apiError('Ese negocio no pertenece a este cliente. Vuelve a abrir el cobro desde Fiados.', 400, { code: 'NEGOCIO_AJENO' })
 }
@@ -56,7 +59,8 @@ export async function GET(request: NextRequest) {
         return registro ? [registro.resultado] : []
       }) })
     }
-    const clienteId = q.get('clienteId')
+    const solicitado = q.get('clienteId')
+    let clienteId = solicitado
     if (!clienteId) return apiError('Indica el cliente', 400)
     const offlineId = q.get('offlineId')
     if (offlineId) {
@@ -70,6 +74,7 @@ export async function GET(request: NextRequest) {
       return apiSuccess({ estado: previos.length ? 'REGISTRADO_LEGACY' : 'NO_ENCONTRADO',
         pedidos: previos.map(p => ({ id: p.pedidoId, numero: p.pedido.numero })) })
     }
+    clienteId = await clienteIdDeLectura(prisma, clienteId)
     // #1203: deudas del cliente alrededor del pedido que la oficina entrega (pantalla «Registrar entrega»).
     const entregaPedidoId = q.get('entregaPedidoId')
     if (entregaPedidoId) {
@@ -99,8 +104,6 @@ export async function POST(request: NextRequest) {
     const { clienteId, pedidoId, negocioId, monto, pagos, offlineId, versionDeuda, recibioDinero, repartidorId, fechaRecepcion } = parsed.data
     const oficina = recibioDinero !== undefined || repartidorId !== undefined || fechaRecepcion !== undefined
     const grupo: GrupoDeuda | undefined = negocioId === undefined ? undefined : { negocioId }
-    const ajeno = await grupoAjeno(clienteId, grupo)
-    if (ajeno) return ajeno
     // Sin grupo la huella es la de antes, para que un reintento de un cobro guardado sin conexión se reconozca.
     const huella = huellaCobroFiado({ clienteId, ...(pedidoId ? { pedidoId } : {}), ...(grupo ? { negocioId: grupo.negocioId } : {}),
       pagos, recibioDinero: recibioDinero ?? null, repartidorId: repartidorId ?? null, fechaRecepcion: fechaRecepcion ?? null })
@@ -118,13 +121,17 @@ export async function POST(request: NextRequest) {
         const previos = await tx.pago.findMany({ where: { offlineId },
           select: { pedidoId: true, pedido: { select: { clienteId: true, numero: true } } } })
         if (previos.length) {
-          if (previos.some(p => p.pedido.clienteId !== clienteId)) return apiError(
+          const vigente = await clienteIdDeLectura(tx, clienteId)
+          if (previos.some(p => p.pedido.clienteId !== vigente)) return apiError(
             'Esta referencia corresponde a otro cobro.', 409, { code: 'REFERENCIA_COBRO_DISTINTA' })
           return apiSuccess({ deduped: true, estado: 'REGISTRADO_LEGACY',
             mensaje: 'El cobro ya existe. Consulta sus pedidos; no vuelvas a registrarlo.',
             pedidos: previos.map(p => ({ id: p.pedidoId, numero: p.pedido.numero })) })
         }
       }
+      await exigirClienteNoUnificado(tx, clienteId)
+      const ajeno = await grupoAjeno(clienteId, grupo, tx)
+      if (ajeno) return ajeno
       // TEMPORAL-SIN-EMBARQUE(#472): mismos permisos, responsabilidad y fechas.
       let recibidoPorId: string | null = null
       let ocurridoAt: Date | null = null
@@ -218,6 +225,8 @@ export async function POST(request: NextRequest) {
     }
     return apiSuccess({ ...resultado, mensaje: resultado.deduped ? 'Pago ya registrado; se conserva el resultado original.' : 'Pago registrado.' })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error, auth.user?.role)
+    if (rechazoCliente) return rechazoCliente
     if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     if (error instanceof BonoSinDeudaError) return apiError(error.message, 422, { code: error.code })
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })

@@ -86,3 +86,36 @@ export function resumirEntregadoCierre(d: {
     totalVentas: (delDia + anteriores - ncRestadas) / 100,
   }
 }
+
+/**
+ * #1029 HU-04 (maquetas aprobadas por el PO el 15-dic): «Entregado hoy por tipo de venta».
+ * Agrupa lo que SALIÓ en el día (`porPedidoCentavos`, la misma base de «Entregado hoy») por el
+ * origen del pedido, aunque el pedido se haya creado otro día. Antes se contaban los pedidos
+ * creados ese día y la suma no coincidía con «Entregado hoy».
+ */
+export function entregadoPorOrigen(
+  porPedidoCentavos: ReadonlyMap<string, number>,
+  origenPorPedido: ReadonlyMap<string, string>,
+): Array<{ origen: string; total: number; count: number }> {
+  const filas = new Map<string, { centavos: number; count: number }>()
+  for (const [id, cents] of porPedidoCentavos) {
+    if (cents === 0) continue
+    const origen = origenPorPedido.get(id) ?? 'SIN_ORIGEN'
+    const fila = filas.get(origen) ?? { centavos: 0, count: 0 }
+    fila.centavos += cents
+    fila.count++
+    filas.set(origen, fila)
+  }
+  return [...filas.entries()].sort(([a], [b]) => a.localeCompare(b))
+    .map(([origen, f]) => ({ origen, total: f.centavos / 100, count: f.count }))
+}
+
+/** #1029 HU-04: suma por tipo de venta menos las correcciones de entregas anteriores, contra «Entregado hoy». */
+export function cuadrePorOrigen(
+  filas: ReadonlyArray<{ total: number }>,
+  notasCreditoEntregasAnteriores: number,
+  totalVentas: number,
+): { suma: number; diferencia: number } {
+  const suma = filas.reduce((s, f) => s + centavos(f.total), 0) - centavos(notasCreditoEntregasAnteriores)
+  return { suma: suma / 100, diferencia: (suma - centavos(totalVentas)) / 100 }
+}

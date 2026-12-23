@@ -4,43 +4,12 @@
 // #822: estos casos no prueban la validación de stock, solo las acciones del detalle. El stock
 // estimado es compartido entre specs (sale de la última producción), así que cargan lo mínimo
 // (lo que necesita cada caso) para no agotarlo según el shard en que caigan.
-import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE } from './fixtures'
+import { test, expect, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico } from './fixtures'
 
 test.describe('Embarques — Detail Page Actions', () => {
 
-  // Los tests E2E del mismo shard comparten BD: otras specs fijan el stock
-  // estimado en 50 pacas y cargan embarques antes de llegar a esta suite.
-  // Estas pruebas cubren acciones de UI, no disponibilidad de inventario.
-  // Proporcionar stock sintético por test y restaurarlo al terminar evita
-  // una dependencia del orden de ejecución sin desactivar la validación real.
-  let stockAnterior: { agua: number; hielo: number; botellon?: number } | null | undefined
-
-  test.beforeEach(async ({ page }) => {
-    await loginAs(page, 'admin')
-    stockAnterior = undefined
-    const lectura = await page.request.get(`${BASE}/api/stock-estimado`)
-    expect(lectura.ok(), `GET stock estimado: HTTP ${lectura.status()} ${await lectura.text()}`).toBe(true)
-    const anterior = (await lectura.json()) as { estimado: typeof stockAnterior }
-    stockAnterior = anterior.estimado
-    const preparacion = await apiPost(page, '/api/stock-estimado', {
-      agua: 10000, hielo: 1000, botellon: 100,
-    })
-    expect(preparacion.ok(), `Preparar stock E2E: HTTP ${preparacion.status()} ${await preparacion.text()}`).toBe(true)
-  })
-
-  test.afterEach(async ({ page }) => {
-    if (stockAnterior === undefined) return
-    const restauracion = stockAnterior === null
-      ? await page.request.delete(`${BASE}/api/stock-estimado`)
-      : await apiPost(page, '/api/stock-estimado', {
-          agua: stockAnterior.agua,
-          hielo: stockAnterior.hielo,
-          botellon: stockAnterior.botellon ?? 0,
-        })
-    expect(restauracion.ok(), `Restaurar stock E2E: HTTP ${restauracion.status()} ${await restauracion.text()}`).toBe(true)
-    stockAnterior = undefined
-  })
-
+  // Stock sintético por test y restauración al terminar (ver usarStockSintetico).
+  usarStockSintetico()
 
   test('ADMIN puede asignar pedidos desde embarque ABIERTO', async ({ page }) => {
 

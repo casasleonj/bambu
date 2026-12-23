@@ -124,15 +124,17 @@ describe('Importación histórica — flujo completo', () => {
     const clienteRows = batchAfterAnalyze?.rows.filter((r) => r.entity === 'CLIENTE') ?? []
     expect(clienteRows).toHaveLength(3)
 
-    const autoMergeRow = clienteRows.find((r) => r.decision === 'AUTO_MERGE')
-    expect(autoMergeRow).toBeDefined()
-
-    const pendingRows = clienteRows.filter((r) => r.decision === 'PENDING')
-    expect(pendingRows.length).toBeGreaterThanOrEqual(1)
-
-    // Todas las filas pendientes se marcan como nuevos clientes
-    for (const row of pendingRows) {
-      await recordDecision(upload.batchId, row.id, adminId, 'CREATE_NEW')
+    // #759: el teléfono propone la coincidencia; la persona confirma la ficha.
+    expect(clienteRows.some(r => r.decision === 'AUTO_MERGE')).toBe(false)
+    const existente = await testPrisma.cliente.findFirstOrThrow({ where: { telefono: `57${uniquePhone}` } })
+    const coincidente = clienteRows.find(r => {
+      const data = r.normalizedJson
+      return data && typeof data === 'object' && !Array.isArray(data) && data.telefono === `57${uniquePhone}`
+    })
+    expect(coincidente).toBeDefined()
+    for (const row of clienteRows) {
+      if (row.id === coincidente?.id) await recordDecision(upload.batchId, row.id, adminId, 'MANUAL_MERGE', existente.id)
+      else await recordDecision(upload.batchId, row.id, adminId, 'CREATE_NEW')
     }
 
     const commit = await commitBatch(upload.batchId, adminId)

@@ -1,3 +1,4 @@
+import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * PreviewPedidoUseCase — prepara una creación de Pedido SIN persistir ni
  * mutar nada. Compone servicios y repos de LECTURA existentes. Nunca escribe,
@@ -13,6 +14,7 @@ import type { IClienteRepository, ClienteBasico } from '../../domain/repositorie
 import type { IPedidoRepository } from '../../domain/repositories/IPedidoRepository'
 import type { GetFiadoStatusUseCase } from './GetFiadoStatusUseCase'
 import type { PreviewPedidoInput, PreviewPedidoResult, PreviewCalculationItem } from '../dto'
+import { repartirCobroEntrega, type DeudaFiado } from '@/lib/fiados-cobro'
 import type { ProductCode } from '@/shared/domain'
 import { PedidoId } from '../../domain/value-objects/PedidoId'
 import { normalizarPagos, calcularSaldo, calcularEstadoPago } from '../../domain/services/pagos-calculator.service'
@@ -24,12 +26,14 @@ import {
   ubicacionEntregaValida,
 } from '../../domain/services/entrega-politica.service'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { lineaSinCambio } from '@/lib/pedido-edicion-items'
 import { calcularAlertasCliente } from '@/lib/alertas-detector'
 import { draftToPedidoBase, pedidoEntityToPedidoBase } from './pedido-to-pedido-base'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import type { PreviewLinkResolver } from '@/lib/geo/preview-coords-resolver'
 import type { PedidoItem, RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 import { RegaloPedidoError, resolverRegaloPedido } from '../services/regalo-pedido.service'
+import { CODIGO_PRECIO_NO_RESUELTO, mensajePrecioNoResuelto, productosSinPrecio } from '../../domain/services/precio-no-resuelto.service'
 
 export class ClienteNotFoundError extends Error {
   constructor(id: string) { super(`CLIENTE_NOT_FOUND: ${id}`); this.name = 'ClienteNotFoundError' }
@@ -56,6 +60,21 @@ export interface PreviewPedidoDeps {
    * romper fixtures parciales; sin él, el preview simplemente no avisa.
    */
   buscarVentaRepetida?: (q: { clienteId: string; items: Array<{ producto: string; cantidad: number }>; total: number; offlineId?: string }) => Promise<{ id: string; numero: number; haceSegundos: number } | null>
+  /**
+   * #1243: deudas exigibles del cliente en el orden del reparto (las mismas que lee el servidor al guardar).
+   * `null` si la función está apagada o el cliente no existe. Opcional: sin él, el preview no muestra el reparto.
+   */
+  leerFiadosReparto?: (clienteId: string, negocioId: string | null) => Promise<{ deudas: DeudaFiado[]; version: string; grupoNombre?: string | null } | null>
+  /** #1245: nombre visible de cada producto para el aviso «no tiene precio». Sin él se usa el código. */
+  nombresProductos?: (codigos: string[]) => Promise<Record<string, string>>
+}
+
+/** #1245: la misma regla de «línea sin cambio» que usan el formulario y `ActualizarPedidoUseCase`. */
+function lineaEdicionSinCambio(previo: PedidoItem | undefined, cantidad: number, precioManual: number | undefined): boolean {
+  return lineaSinCambio(
+    previo ? { cantidad: previo.cantPedido, precio: previo.precio.toDecimal(), precioOrigen: previo.precioOrigen } : undefined,
+    { cantidad, precioManual },
+  )
 }
 
 /** Id sintético de un cliente nuevo que aún no existe (solo vive en el preview, nunca se persiste). */
@@ -71,18 +90,15 @@ export class PreviewPedidoUseCase {
     const origen = input.origen ?? 'PEDIDO'
     const esEdicion = Boolean(input.pedidoId)
 
-    // B-19 (#346): cliente nuevo aún sin persistir. Se resuelve igual que el
-    // commit (`CrearPedidoUseCase`): si el teléfono ya pertenece a un cliente,
-    // es ese cliente (con su límite, bloqueo y precios); si no, es un cliente
-    // sin historial. Nada se crea en el preview.
+    // #759: un teléfono ocupado requiere seleccionar explícitamente la
+    // ficha existente. El preview no atribuye identidad por coincidencia.
     let clienteId = input.clienteId
     let cliente: ClienteBasico | null = null
     let esClienteNuevo = false
     if (!clienteId && input.clienteNuevo) {
       const existente = await this.deps.clienteRepo.findByTelefono(input.clienteNuevo.telefono)
-      if (existente) {
-        clienteId = existente.id
-      } else {
+      if (existente) throw new TelefonoClienteOcupadoError()
+      {
         esClienteNuevo = true
         clienteId = CLIENTE_NUEVO_PREVIEW_ID
         cliente = {
@@ -386,6 +402,17 @@ export class PreviewPedidoUseCase {
       })
     }
 
+    // #1245: misma regla que el guardado. Al editar solo cuentan las líneas que cambian: una línea
+    // vieja intacta no se vuelve a cobrar con el precio de hoy, así que no bloquea.
+    const sinPrecio = productosSinPrecio(resueltos
+      .filter(r => !esEdicion || !lineaEdicionSinCambio(itemsExistentes.find(previo => previo.producto === r.producto), r.cantidad, input.items.find(i => i.producto === r.producto)?.precioManual))
+      .map(r => ({ codigo: r.producto, cantidad: r.cantidad, precio: r.precio })))
+    if (sinPrecio.length > 0) {
+      canCreate = false
+      const nombres = this.deps.nombresProductos ? await this.deps.nombresProductos(sinPrecio) : {}
+      warnings.push({ code: CODIGO_PRECIO_NO_RESUELTO, field: 'items', message: mensajePrecioNoResuelto(sinPrecio, nombres, 'pedido') })
+    }
+
     if (tienePrecioManual) {
       warnings.push({ code: 'PRECIO_MANUAL_APLICADO', message: 'Se aplicó un precio manual a uno o más productos.' })
     }
@@ -470,6 +497,39 @@ export class PreviewPedidoUseCase {
       }
     }
 
+    // #1243: a dónde irá el dinero si el cliente debe otros pedidos (solo al crear, con pago y cliente real).
+    let repartoFiados: PreviewPedidoResult['repartoFiados']
+    const montoRecibidoCentavos = (input.pagos ?? []).reduce((s, p) => s + Math.max(0, Math.round(p.monto * 100)), 0)
+    if (!esEdicion && !esAnonimo && clienteId && clienteId !== CLIENTE_NUEVO_PREVIEW_ID && montoRecibidoCentavos > 0 && this.deps.leerFiadosReparto) {
+      try {
+        const fiados = await this.deps.leerFiadosReparto(clienteId, input.negocioId ?? null)
+        if (fiados && fiados.deudas.length > 0) {
+          const totalCentavos = Math.round(total * 100)
+          // Igual que al guardar: el saldo a favor que el cliente ya tenía se aplica primero a la venta nueva.
+          const creditoCentavos = Math.min(Math.round((await this.deps.clienteRepo.getSaldoFavor(clienteId)) * 100), totalCentavos)
+          const cupoCentavos = totalCentavos - creditoCentavos
+          const r = repartirCobroEntrega({ anteriores: fiados.deudas, posteriores: [] }, cupoCentavos / 100, montoRecibidoCentavos / 100)
+          const fechas = new Map(fiados.deudas.map(d => [d.id, d.fecha]))
+          const deudaAntesCentavos = fiados.deudas.reduce((s, d) => s + Math.round((d.exigible ?? d.saldo) * 100), 0)
+          const aplicadoAnterioresCentavos = r.anteriores.reduce((s, a) => s + Math.round(a.montoAplicado * 100), 0)
+          const saldoPedidoCentavos = cupoCentavos - Math.round(r.alPedido * 100)
+          repartoFiados = {
+            anteriores: r.anteriores.map(a => ({ pedidoId: a.pedidoId, numero: a.numero, fecha: fechas.get(a.pedidoId) ?? '',
+              montoAplicado: a.montoAplicado, saldoRestante: a.saldoRestante })),
+            alPedido: r.alPedido,
+            saldoPedido: saldoPedidoCentavos / 100,
+            sobrante: r.sobrante,
+            deudaAntes: deudaAntesCentavos / 100,
+            deudaDespues: (deudaAntesCentavos - aplicadoAnterioresCentavos + saldoPedidoCentavos) / 100,
+            version: fiados.version,
+            ...(fiados.grupoNombre ? { grupoNombre: fiados.grupoNombre } : {}),
+          }
+        }
+      } catch {
+        // Es una ayuda para la pantalla: si la lectura falla, la venta sigue y el servidor reparte igual al guardar.
+      }
+    }
+
     return {
       calculation: {
         items,
@@ -486,6 +546,7 @@ export class PreviewPedidoUseCase {
       allowedActions,
       warnings,
       ventaRepetida,
+      ...(repartoFiados ? { repartoFiados } : {}),
       riskSignals,
       excepcionAplicada,
       excepcionNoAplica,

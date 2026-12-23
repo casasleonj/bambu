@@ -37,6 +37,8 @@ export function calcularSaldo(total: number, totalPagado: number): number {
 export interface NormalizarPagosResult {
   pagosAplicados: PagoData[]
   excedente: number // monto que NO se aplicó al pedido (>= 0)
+  /** #561: el excedente desglosado por medio (solo medios con remanente > 0). */
+  excedentePorMetodo: Partial<Record<PagoData['metodo'], number>>
 }
 
 /**
@@ -52,22 +54,26 @@ export function normalizarPagos(
   const totalPagado = pagosPositivos.reduce((sum, p) => sum + p.monto, 0)
 
   if (totalPagado <= total) {
-    return { pagosAplicados: pagosPositivos, excedente: 0 }
+    return { pagosAplicados: pagosPositivos, excedente: 0, excedentePorMetodo: {} }
   }
 
+  // #561: el sobrante conserva el medio que lo aportó (los pagos se aplican en orden;
+  // lo que sobra de cada uno es dinero nuevo en ESE medio, como en `acreditarSobranteSaldoFavor`).
   let remaining = total
   const aplicados: PagoData[] = []
+  const excedentePorMetodo: Partial<Record<PagoData['metodo'], number>> = {}
+  const sumarExcedente = (metodo: PagoData['metodo'], monto: number) => {
+    if (monto <= 0) return
+    excedentePorMetodo[metodo] = (excedentePorMetodo[metodo] ?? 0) + monto
+  }
   for (const p of pagosPositivos) {
-    if (remaining <= 0) {
-      // Toda esta entrada y las siguientes son excedente.
-      break
-    }
-    const monto = Math.min(p.monto, remaining)
+    const monto = Math.min(p.monto, Math.max(0, remaining))
     remaining -= monto
-    aplicados.push({ metodo: p.metodo, monto })
+    if (monto > 0) aplicados.push({ metodo: p.metodo, monto })
+    sumarExcedente(p.metodo, p.monto - monto)
   }
   const excedente = Math.max(0, totalPagado - total)
-  return { pagosAplicados: aplicados, excedente }
+  return { pagosAplicados: aplicados, excedente, excedentePorMetodo }
 }
 
 /**

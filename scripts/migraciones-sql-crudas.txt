@@ -80,9 +80,27 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #755: historial de gastos cerrados inmutable, restricciones y RLS.
 20261215_correccion_gasto_cerrado_755
+# Lint 0011: search_path fijo en la función del trigger de #755 (igual que en producción).
+20261222_fijar_search_path_correccion_gasto_755
 
 # #865: reasignaciones por tramos, aditiva e inactiva.
 20261216_fiado_reasignacion_865_additive
 
+# #759: teléfono único compatible con duplicados históricos y evidencia de unificación.
+20261218_cliente_telefono_unico_759
+
 # Cambio de tarifa o rol que rige desde hoy (marca de transacción bambu.tarifa_vigencia).
 20261219_tarifa_rige_desde_hoy
+
+# #1029 HU-05: CHECK de decisión y estados de comisiones por revisar (aditiva).
+20261222_anulacion_comision_1029_additive
+
+# #1029 HU-03-B: CHECK de ajustes de inventario y RLS (aditiva).
+20261223_inventario_calculado_1029_additive
+
+# #561: CHECK aditivo chk_cliente_saldo_favor_nonneg (saldoFavor >= 0); idempotente.
+# Dos fases en transacciones distintas: R1 agrega la restricción NOT VALID (no escanea)
+# y R2 la valida. Deben ir separadas para que el ACCESS EXCLUSIVE del ADD se libere
+# antes del escaneo del VALIDATE (que toma ShareUpdateExclusive).
+20261223_cliente_saldo_favor_nonneg_561_r1_add
+20261223_cliente_saldo_favor_nonneg_561_r2_validate

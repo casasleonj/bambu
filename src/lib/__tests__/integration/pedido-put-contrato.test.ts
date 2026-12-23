@@ -146,8 +146,13 @@ describe('PR-1 — contrato PUT /api/pedidos/[id] (Postgres real)', () => {
 
   /** Crea un pedido DOMICILIO con 2 líneas y TODAS las columnas libres pobladas. */
   async function crearPedidoPoblado(opts: { clienteId?: string; pago?: number } = {}) {
+    // #1243: con pago, un cliente sin otras deudas, para que el pago quede en ESTE pedido (con fiados anteriores del
+    // cliente compartido, el pago iría primero al más antiguo y el contrato del PUT dejaría de verse).
+    const clientePedido = opts.clienteId ?? (opts.pago ? (await testPrisma.cliente.create({
+      data: { nombre: 'Cliente PUT con pago', telefono: `30077${Math.floor(Math.random() * 1e5).toString().padStart(5, '0')}`, direccion: 'Calle 1 # 2-3', barrio: 'Centro', activo: true },
+    })).id : clienteId)
     const { pedido } = await crearPedidoUseCase.execute({
-      clienteId: opts.clienteId ?? clienteId, canal: 'DOMICILIO', origen: 'PEDIDO',
+      clienteId: clientePedido, canal: 'DOMICILIO', origen: 'PEDIDO',
       items: [{ producto: 'PACA_AGUA', cantidad: 4 }, { producto: 'PACA_HIELO', cantidad: 2 }],
       pagos: opts.pago ? [{ metodo: 'EFECTIVO', monto: opts.pago }] : [],
       createdById: adminId, createdByRole: 'ADMIN',

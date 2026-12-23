@@ -691,6 +691,11 @@ describe('PedidosWorkspace (Composición)', () => {
     render(<PedidosWorkspace clientes={clientes} onSubmit={vi.fn()} />)
     await elegirCliente()
     await waitFor(() => expect(screen.getByTestId('fiado-status-banner')).toBeInTheDocument())
+    // #1243 QA ronda 3: al límite se puede crear igual si el pedido se cobra completo (o con excepción);
+    // el aviso no debe decir que hay que pagar antes.
+    expect(screen.getByTestId('fiado-status-banner')).toHaveTextContent('3/3 pedidos fiados (límite alcanzado)')
+    expect(screen.getByTestId('fiado-status-banner')).toHaveTextContent('Para crear otro, cóbralo completo o pide una excepción.')
+    expect(screen.getByTestId('fiado-status-banner')).not.toHaveTextContent('Debe pagar antes de crear otro')
   })
 })
 

@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import CierreStockBlock from '../cierre-stock-block'
 
-const base = { label: 'Stock Agua', icon: <span />, ini: 40, prod: 60, vend: 25, perdidas: 2, fin: 73 }
+const base = { label: 'Agua', icon: <span />, ini: 40, prod: 60, vend: 25, perdidas: 2, fin: 73 }
 
 describe('CierreStockBlock (#645)', () => {
   it('calcula el esperado con las pérdidas y marca «Cuadrado»', () => {
@@ -43,7 +43,7 @@ describe('CierreStockBlock (#645)', () => {
   })
 
   it('#618: el bloque de botellones dice «Llenados» y no muestra pérdidas', () => {
-    render(<CierreStockBlock label="Stock Botellones" icon={<span />} ini={20} prod={8} vend={5} perdidas={0} fin={23} hayProduccion esBotellon />)
+    render(<CierreStockBlock label="Botellones" icon={<span />} ini={20} prod={8} vend={5} perdidas={0} fin={23} hayProduccion esBotellon />)
     expect(screen.getByText('Llenados')).toBeInTheDocument()
     expect(screen.queryByText('Pérdidas')).toBeNull()
     expect(screen.queryByText('Producido')).toBeNull()

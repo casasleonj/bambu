@@ -8,7 +8,7 @@
 
 import type { $Enums } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { startOfDayBogota, endOfDayBogota } from '@/lib/dates'
+import { startOfDayBogota, inicioDiaSiguienteBogota } from '@/lib/dates'
 import { pickRutaId } from '@/lib/pedido-ruta'
 import { pedidoParaCargaPendiente } from '@/lib/embarque-capacidad'
 import { wherePedidosElegiblesPlan } from '../domain/services/elegibilidad.service'
@@ -60,7 +60,7 @@ export class PrismaPlanificadorRepository {
       }),
       prisma.embarque.findMany({
         where: {
-          fecha: { gte: startOfDayBogota(fecha), lte: endOfDayBogota(fecha) },
+          fecha: { gte: startOfDayBogota(fecha), lt: inicioDiaSiguienteBogota(fecha) }, // #746
           estado: { in: ['ABIERTO', 'EN_RUTA'] },
         },
         select: { trabajadorId: true },

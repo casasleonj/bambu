@@ -1,5 +1,6 @@
+import { ajustesInventarioEntre } from './ajustes-inventario'
 import { prisma } from './prisma'
-import { getTodayRange, getTodayString } from './dates'
+import { getTodayString, inicioDiaSiguienteBogota, startOfDayBogota } from './dates'
 import { EstadoEmbarque } from '@prisma/client'
 import { netoPrevioDelDia } from './produccion-previas'
 
@@ -79,7 +80,10 @@ export interface StockDisponibleResult {
 }
 
 export async function getStockDisponible(): Promise<StockDisponibleResult> {
-  const { startOfDay, endOfDay } = getTodayRange()
+  // #746: día semiabierto; `lt 23:59:59.999` dejaba fuera el último milisegundo de hoy.
+  const hoy = getTodayString()
+  const startOfDay = startOfDayBogota(hoy)
+  const inicioManana = inicioDiaSiguienteBogota(hoy)
 
   // Paralelizar: cierre + stock estimado corren junto con producción + embarques.
   // Antes: 5 queries secuenciales, cada una esperaba a la anterior.
@@ -101,7 +105,7 @@ export async function getStockDisponible(): Promise<StockDisponibleResult> {
       // Producción del día: sumar producido por producto
       prisma.produccionItem.findMany({
         where: {
-          produccion: { fecha: { gte: startOfDay, lt: endOfDay } },
+          produccion: { fecha: { gte: startOfDay, lt: inicioManana } },
         },
         // #668: con las pérdidas, para descontarlas una sola vez (misma regla que las producciones previas de #645).
         select: { producto: true, producido: true, rotas: true, filtradas: true, consumoInterno: true },
@@ -111,7 +115,7 @@ export async function getStockDisponible(): Promise<StockDisponibleResult> {
       // en aplicación. Esto reduce de 2 round-trips a 1.
       prisma.embarque.findMany({
         where: {
-          fecha: { gte: startOfDay, lt: endOfDay },
+          fecha: { gte: startOfDay, lt: inicioManana },
           estado: { in: [EstadoEmbarque.ABIERTO, EstadoEmbarque.EN_RUTA, EstadoEmbarque.CERRADO] },
         },
         include: { productos: true },
@@ -159,6 +163,12 @@ export async function getStockDisponible(): Promise<StockDisponibleResult> {
       }
     }
   }
+
+  // #1029 HU-03-B: correcciones de inventario hechas hoy al revisar un caso (el conteo de un cierre estaba mal).
+  const ajustes = await ajustesInventarioEntre(prisma, { desde: startOfDay, hasta: inicioManana })
+  stockBase.PACA_AGUA += ajustes.PACA_AGUA
+  stockBase.PACA_HIELO += ajustes.PACA_HIELO
+  stockBase.BOTELLON += ajustes.BOTELLON
 
   return {
     stock: stockBase,

@@ -5,7 +5,7 @@
  */
 
 import { prisma } from '@/lib/prisma'
-import { startOfDayBogota, endOfDayBogota } from '@/lib/dates'
+import { startOfDayBogota, inicioDiaSiguienteBogota } from '@/lib/dates'
 import { getNextNumero } from '@/lib/sequence'
 import { EmbarqueMapper } from '../mappers/EmbarqueMapper'
 import type {
@@ -61,12 +61,12 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
     // Ahora: zona Bogotá explícita.
     const fechaStr = fecha.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
     const startOfDay = startOfDayBogota(fechaStr)
-    const endOfDay = endOfDayBogota(fechaStr)
+    const inicioManana = inicioDiaSiguienteBogota(fechaStr) // #746: límite exclusivo del día
 
     const raw = await client.embarque.findFirst({
       where: {
         trabajadorId,
-        fecha: { gte: startOfDay, lte: endOfDay },
+        fecha: { gte: startOfDay, lt: inicioManana },
         // Sólo un embarque ACTIVO bloquea uno nuevo el mismo día — CERRADO/
         // CANCELADO no cuentan, así se habilitan recargas (2+ viajes/día).
         estado: { in: ['ABIERTO', 'EN_RUTA'] },
@@ -249,11 +249,11 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
     // FIX Fase 2 §3.3: zona Bogotá explícita.
     const fechaStr = fecha.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
     const startOfDay = startOfDayBogota(fechaStr)
-    const endOfDay = endOfDayBogota(fechaStr)
+    const inicioManana = inicioDiaSiguienteBogota(fechaStr) // #746: límite exclusivo del día
 
     const count = await client.embarque.count({
       where: {
-        fecha: { gte: startOfDay, lte: endOfDay },
+        fecha: { gte: startOfDay, lt: inicioManana },
       },
     })
 

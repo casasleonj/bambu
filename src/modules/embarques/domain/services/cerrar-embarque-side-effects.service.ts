@@ -54,6 +54,8 @@ export class CerrarEmbarqueSideEffectsService {
   /**
    * Actualiza los EmbarqueProducto con las cantidades de retorno.
    * El admin captura devueltas, cambios, rotas en ruta.
+   * #1298: conserva `cargadas` (stock, estadísticas y conciliación la leen
+   * después del cierre).
    */
   async actualizarProductosRetorno(
     tx: unknown,
@@ -62,11 +64,10 @@ export class CerrarEmbarqueSideEffectsService {
     productoRepo: IEmbarqueProductoRepository,
   ): Promise<void> {
     for (const pr of productosRetorno ?? []) {
-      await productoRepo.upsert(
+      await productoRepo.registrarRetorno(
         embarqueId,
         pr.producto as ProductCode,
         {
-          cargadas: 0,
           devueltas: pr.devueltas,
           cambios: pr.cambios,
           rotas: pr.rotas,

@@ -8,22 +8,22 @@ const hoy = '2026-12-08'
 describe('construirFiltroProduccion (#630 F4A)', () => {
   it('sin parámetros: solo hoy (contrato actual)', () => {
     const r = construirFiltroProduccion(q({}), hoy)
-    expect(r.ok && r.where.fecha).toEqual({ gte: new Date('2026-12-08T00:00:00-05:00'), lte: new Date('2026-12-08T23:59:59.999-05:00') })
+    expect(r.ok && r.where.fecha).toEqual({ gte: new Date('2026-12-08T00:00:00-05:00'), lt: new Date('2026-12-09T00:00:00-05:00') })
   })
 
   it('`fecha` sola: ese día (contrato actual)', () => {
     const r = construirFiltroProduccion(q({ fecha: '2026-12-05' }), hoy)
-    expect(r.ok && r.where.fecha).toEqual({ gte: new Date('2026-12-05T00:00:00-05:00'), lte: new Date('2026-12-05T23:59:59.999-05:00') })
+    expect(r.ok && r.where.fecha).toEqual({ gte: new Date('2026-12-05T00:00:00-05:00'), lt: new Date('2026-12-06T00:00:00-05:00') })
   })
 
   it('desde/hasta: rango inclusivo de días Bogotá', () => {
     const r = construirFiltroProduccion(q({ desde: '2026-12-01', hasta: '2026-12-07' }), hoy)
-    expect(r.ok && r.where.fecha).toEqual({ gte: new Date('2026-12-01T00:00:00-05:00'), lte: new Date('2026-12-07T23:59:59.999-05:00') })
+    expect(r.ok && r.where.fecha).toEqual({ gte: new Date('2026-12-01T00:00:00-05:00'), lt: new Date('2026-12-08T00:00:00-05:00') })
   })
 
   it('solo `desde`: hasta hoy; solo `hasta`: un día', () => {
     const a = construirFiltroProduccion(q({ desde: '2026-12-03' }), hoy)
-    expect(a.ok && a.where.fecha?.lte).toEqual(new Date('2026-12-08T23:59:59.999-05:00'))
+    expect(a.ok && a.where.fecha?.lt).toEqual(new Date('2026-12-09T00:00:00-05:00'))
     const b = construirFiltroProduccion(q({ hasta: '2026-12-03' }), hoy)
     expect(b.ok && b.where.fecha?.gte).toEqual(new Date('2026-12-03T00:00:00-05:00'))
   })

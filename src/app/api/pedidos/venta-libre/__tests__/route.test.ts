@@ -90,6 +90,7 @@ vi.mock('@/lib/prisma', () => ({
     pedido: mockPrismaPedido,
     embarque: mockPrismaEmbarque,
     cliente: mockPrismaCliente,
+    clienteUnificacion: { findUnique: vi.fn().mockResolvedValue(null) },
     trabajador: mockPrismaTrabajador,
     pago: mockPrismaPago,
     factura: mockPrismaFactura,
@@ -121,6 +122,7 @@ vi.mock('@/lib/locks', () => ({
     const tx = {
       embarque: mockPrismaEmbarque,
       cliente: mockPrismaCliente,
+      clienteUnificacion: { findUnique: vi.fn().mockResolvedValue(null) },
       pedido: {
         ...mockPrismaPedido,
         findFirst: vi.fn().mockResolvedValue([]), // for "pedidos pendientes" lookup
@@ -317,17 +319,13 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       expect(JSON.stringify(await res.json())).toContain('personas autorizadas')
     })
 
-    it('a sale replayed from the offline queue already happened: it is saved (not discarded)', async () => {
+    // #1246 (decisión del PO, 14 dic): la marca de reenvío offline ya no salta el permiso.
+    it('#1246: an offline replay without the permission is rejected (403) and nothing is created', async () => {
       mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
-      const res = await POST(makeRequest(bodyWithPrecioManual, { 'x-bambu-replay': 'offline' }))
-      expect(res.status).toBe(201)
-    })
-
-    it('an offline replay without the permission is saved but NOT marked as authorized', async () => {
-      mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
-      mockPuedePrecios.mockResolvedValue(false)
-      const res = await POST(makeRequest(bodyWithPrecioManual, { 'x-bambu-replay': 'offline' }))
-      expect(res.status).toBe(201)
+      mockPrismaPedido.findUnique.mockResolvedValue(null)
+      const res = await POST(makeRequest({ ...bodyWithPrecioManual, offlineId: 'off-1246' }, { 'x-bambu-replay': 'offline' }))
+      expect(res.status).toBe(403)
+      expect(mockPrismaPedido.create).not.toHaveBeenCalled()
       expect(mockMarcarAutorizados).not.toHaveBeenCalled()
     })
 

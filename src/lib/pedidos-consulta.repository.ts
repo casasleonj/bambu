@@ -25,7 +25,7 @@ import { remanentesPorProducto } from "./barrios/remanentes-barrio";
 import { ordenarBarriosFIFO } from "./barrios/fifo-barrio";
 import { claveGestionBarrio } from "./barrios/prioridad-gestion-barrio";
 import { tipoDesdeCanal } from "./pedido-canal";
-import { endOfDayBogota, todayStringBogota } from "./dates";
+import { inicioDiaSiguienteBogota, todayStringBogota } from "./dates";
 import { detalleUnidadesEntregadasDelDia } from "./unidades-entregadas-dia";
 import { mostrarBalanceOperativoHoy, mostrarResumenOperativoDelDia, resumirEntregasOperativasDelDia } from "./pedidos-resumen-operativo-hoy";
 import { leerBalanceOperativoHoy } from "./pedidos-balance-operativo-hoy.repository";
@@ -125,10 +125,11 @@ export function whereConsultaPedidos(
     });
   if (esFocoCompromiso(f.foco)) {
     // #836 F1: demanda abierta por FECHA PROMETIDA (día de Bogotá). No cambia ni usa Pedido.fecha.
-    const finHoy = endOfDayBogota(todayStringBogota());
+    // #746: límite exclusivo; con `lte 23:59:59.999` una promesa del último ms de hoy caía en «programados».
+    const inicioManana = inicioDiaSiguienteBogota(todayStringBogota());
     and.push({
       estadoEntrega: { in: ["PENDIENTE", "EN_RUTA", "NO_ENTREGADO"] },
-      fechaEntrega: f.foco === "paraHoy" ? { not: null, lte: finHoy } : { gt: finHoy },
+      fechaEntrega: f.foco === "paraHoy" ? { not: null, lt: inicioManana } : { gte: inicioManana },
     });
   }
   const base = baseEfectiva(f);

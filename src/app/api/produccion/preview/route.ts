@@ -1,3 +1,4 @@
+import { ajustesInventarioEntre } from '@/lib/ajustes-inventario'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requirePermission } from '@/lib/auth-check'
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
     // fin inclusivo 23:59:59.999 y `lt` se perdía un embarque del último instante.
     const diaComercial = dateRangeForDay(fechaStr)
 
-    const [stockInicial, ventas, previas, embarquesCerrados, embarquesDelDia] = await Promise.all([
+    const [stockInicial, ventas, previas, embarquesCerrados, embarquesDelDia, ajustesDia] = await Promise.all([
       // #645: para un día atrasado, el último cierre ANTERIOR a ese día
       resolverStockInicial(prisma, fechaParam ? startOfDay : undefined),
       getVentasDelDia(new Date(`${fechaStr}T12:00:00-05:00`)),
@@ -56,6 +57,7 @@ export async function GET(request: NextRequest) {
         },
         select: { id: true },
       }),
+      ajustesInventarioEntre(prisma, { desde: diaComercial.gte, hasta: diaComercial.lt }),
     ])
 
     // Agrupar entregas por repartidor (pacas asignadas - devueltas - rotas)
@@ -94,6 +96,10 @@ export async function GET(request: NextRequest) {
       stockIniBotellon: stockInicial.stockIniBotellon + netoPrevioDelDia(previas, 'BOTELLON'),
       ventasBotellon: ventas.botellonVendido,
       ventasAgua: ventas.aguaVendida,
+      // #1029 HU-03-B: ajustes de revisión que entraron este día; suman al esperado, no al inicial.
+      ajustesAgua: ajustesDia.PACA_AGUA,
+      ajustesHielo: ajustesDia.PACA_HIELO,
+      ajustesBotellon: ajustesDia.BOTELLON,
       ventasHielo: ventas.hieloVendido,
       repartidores,
       embarquesAbiertos: embarquesDelDia.length > 0,

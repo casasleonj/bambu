@@ -30,7 +30,7 @@ describe('F-N5: offlineId dedup en clientes/quick', () => {
     // El orden importa: offlineId primero (más rápido, replay safety),
     // después teléfono (validación de negocio)
     const offlineIdIdx = routeSource.indexOf('offlineId')
-    const telefonoIdx = routeSource.indexOf('duplicadoTelefono')
+    const telefonoIdx = routeSource.indexOf('await exigirTelefonoClienteDisponible')
     expect(offlineIdIdx).toBeGreaterThan(-1)
     expect(telefonoIdx).toBeGreaterThan(offlineIdIdx)
   })
@@ -54,11 +54,8 @@ describe('F-N6: race condition fix con Serializable', () => {
     expect(routeSource).toMatch(/['"]clientes\/quick:create['"]/)
   })
 
-  it('el findFirst por teléfono está DENTRO del callback (no auto-commit)', () => {
-    // Verificar que el findFirst usa `tx.` y no `prisma.`
-    const telefonoQuery = routeSource.match(/duplicadoTelefono\s*=\s*await\s+(\w+)\.cliente\.findFirst/)
-    expect(telefonoQuery).not.toBeNull()
-    expect(telefonoQuery![1]).toBe('tx')
+  it('#759: valida el teléfono normalizado dentro de la transacción', () => {
+    expect(routeSource).toContain('await exigirTelefonoClienteDisponible(tx, telefono)')
   })
 
   it('el create del cliente está DENTRO del callback', () => {
@@ -69,12 +66,9 @@ describe('F-N6: race condition fix con Serializable', () => {
 })
 
 describe('Manejo de respuestas (kind-based)', () => {
-  it('retorna 200 con el cliente existente cuando hay teléfono duplicado', () => {
-    // FIX e2e/clientes.spec.ts: quick create es idempotente para teléfono
-    // duplicado y devuelve el cliente existente (no 409), para no romper
-    // callers que usan el resultado para crear pedidos.
-    expect(routeSource).toMatch(/duplicate_phone/)
-    expect(routeSource).toMatch(/apiSuccess\(\{\s*cliente:\s*result\.existing\s*\},\s*200\)/)
+  it('#759: una alta distinta con teléfono ocupado devuelve conflicto, no otra identidad', () => {
+    expect(routeSource).toContain('respuestaErrorCliente(error, authResult.user?.role)')
+    expect(routeSource).not.toContain('duplicate_phone')
   })
 
   it('retorna 200 con deduped: true cuando offlineId ya existe', () => {

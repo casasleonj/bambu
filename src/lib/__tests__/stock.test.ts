@@ -9,15 +9,14 @@ vi.mock('@/lib/prisma', () => ({
     produccion: { findMany: vi.fn() },
     produccionItem: { findMany: vi.fn() },
     embarque: { findMany: vi.fn() },
+    ajusteInventario: { groupBy: vi.fn(async () => []) },
     config: { findUnique: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
   },
 }))
 
-vi.mock('@/lib/dates', () => ({
-  getTodayRange: () => ({
-    startOfDay: new Date('2026-05-26T00:00:00Z'),
-    endOfDay: new Date('2026-05-27T00:00:00Z'),
-  }),
+// #746: el día sale de getTodayString con los helpers reales (inicio y 00:00 del día siguiente).
+vi.mock('@/lib/dates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dates')>()),
   getTodayString: () => '2026-05-26',
 }))
 

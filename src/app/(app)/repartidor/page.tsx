@@ -5,6 +5,7 @@ import { getConfigBool } from '@/lib/config'
 import { mapsLinkDeCoords, pickCoords } from '@/lib/geo/pedido-coords'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
 import { leerDeudasRuta } from '@/lib/cobro-ruta-deudas'
+import { productosParaRepartidor } from '@/lib/productos-repartidor'
 
 export default async function RepartidorPage() {
   // requirePagePermission ya llama a auth() internamente y devuelve la sesión.
@@ -18,12 +19,14 @@ export default async function RepartidorPage() {
 
   // Find trabajador linked to user. bloquearPrecios no depende de trabajador
   // ni de embarque — se carga en paralelo en vez de esperar a ambas queries.
-  const [trabajador, bloquearPrecios] = await Promise.all([
+  const [trabajador, bloquearPrecios, productosConfig] = await Promise.all([
     prisma.trabajador.findFirst({
       where: { userId },
       select: { id: true, nombre: true },
     }),
     getConfigBool('BLOQUEAR_PRECIOS_REPARTIDOR', false),
+    // #1299: qué productos aplican a domicilio, sin precios (antes el cliente pedía /api/productos/configs → 403).
+    productosParaRepartidor(),
   ])
 
   if (!trabajador) {
@@ -177,6 +180,7 @@ export default async function RepartidorPage() {
       embarque={embarqueData ? JSON.parse(JSON.stringify(embarqueData)) : null}
       userRole={userRole}
       preciosOcultos={maskPrices}
+      productosConfig={productosConfig}
       deudasRuta={JSON.parse(JSON.stringify(deudasRuta))}
     />
   )

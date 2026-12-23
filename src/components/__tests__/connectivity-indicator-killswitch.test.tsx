@@ -5,7 +5,17 @@
 // 3. No usa animate-pulse (no alarma) en estado kill switch
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render as renderTesting } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { SessionProvider } from 'next-auth/react'
+
+function render(ui: ReactNode) {
+  return renderTesting(
+    <SessionProvider session={{ user: { id: 'sintetico759-admin', role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' }} refetchOnWindowFocus={false}>
+      {ui}
+    </SessionProvider>,
+  )
+}
 
 describe('ConnectivityIndicator — kill switch label honesto', () => {
   beforeEach(() => {

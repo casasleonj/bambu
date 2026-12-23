@@ -44,7 +44,7 @@ test.describe('Cierre #688: la base de caja la ingresa «Caja base» y el cierre
     await loginAs(page, 'admin')
     await goto(page, `/cierre?fecha=${fecha}`)
     await expect(page.getByTestId('cierre-efectivo-esperado')).toContainText('Empezó con $ 50.000', { timeout: 30000 })
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     await page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).click()
     await page.getByRole('button', { name: /Terminar conteo/ }).click()
 

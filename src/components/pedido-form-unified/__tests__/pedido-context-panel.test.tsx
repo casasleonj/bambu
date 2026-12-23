@@ -94,6 +94,9 @@ describe('PedidoContextPanel', () => {
       />,
     )
     expect(screen.getByTestId('fiado-status-banner')).toBeInTheDocument()
+    // #1243 QA ronda 3: el aviso al límite dice cómo sí se puede crear.
+    expect(screen.getByTestId('fiado-status-banner')).toHaveTextContent('Para crear otro, cóbralo completo o pide una excepción.')
+    expect(screen.getByTestId('fiado-status-banner')).not.toHaveTextContent('Debe pagar antes de crear otro')
   })
 
   it('"Aplicar sugerencia" invoca onAplicarSugerencia, no aplica cantidades por sí mismo', () => {

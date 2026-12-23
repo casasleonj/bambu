@@ -864,6 +864,46 @@ export async function getSellador(page: Page) {
   return body.trabajadores?.[0]
 }
 
+// ─── Stock sintético por test ────────────────────────────────────────────────
+
+/**
+ * Los tests E2E del mismo shard comparten BD y otras specs cargan embarques
+ * antes. Desde #1298 un embarque cerrado ya no devuelve su carga al almacén,
+ * así que el stock real del día se agota según el orden de ejecución. Para las
+ * specs que prueban otra cosa (acciones del detalle, ledger físico), cada test
+ * fija un stock estimado alto y al terminar restaura el anterior. La
+ * validación real de stock sigue activa. Llamar dentro del `describe` o a nivel
+ * de archivo.
+ */
+export function usarStockSintetico(stock: { agua: number; hielo: number; botellon: number } = { agua: 10000, hielo: 1000, botellon: 100 }) {
+  let stockAnterior: { agua: number; hielo: number; botellon?: number } | null | undefined
+
+  test.beforeEach(async ({ page }) => {
+    await loginAs(page, 'admin')
+    stockAnterior = undefined
+    const lectura = await page.request.get(`${BASE}/api/stock-estimado`)
+    expect(lectura.ok(), `GET stock estimado: HTTP ${lectura.status()} ${await lectura.text()}`).toBe(true)
+    const anterior = (await lectura.json()) as { estimado: typeof stockAnterior }
+    stockAnterior = anterior.estimado
+    const preparacion = await apiPost(page, '/api/stock-estimado', stock)
+    expect(preparacion.ok(), `Preparar stock E2E: HTTP ${preparacion.status()} ${await preparacion.text()}`).toBe(true)
+  })
+
+  test.afterEach(async ({ page }) => {
+    if (stockAnterior === undefined) return
+    await loginAs(page, 'admin')
+    const restauracion = stockAnterior === null
+      ? await page.request.delete(`${BASE}/api/stock-estimado`)
+      : await apiPost(page, '/api/stock-estimado', {
+          agua: stockAnterior.agua,
+          hielo: stockAnterior.hielo,
+          botellon: stockAnterior.botellon ?? 0,
+        })
+    expect(restauracion.ok(), `Restaurar stock E2E: HTTP ${restauracion.status()} ${await restauracion.text()}`).toBe(true)
+    stockAnterior = undefined
+  })
+}
+
 // ─── Re-export for convenience ───────────────────────────────────────────────
 
 export { test, expect }

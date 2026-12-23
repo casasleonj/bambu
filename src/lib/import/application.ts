@@ -278,17 +278,11 @@ export async function analyzeBatch(batchId: string, userId: string): Promise<Ana
       }
 
       if (row.entity === 'CLIENTE') {
-        if (candidates.length > 0 && candidates[0].score >= 1.0) {
-          decision = 'AUTO_MERGE'
-          targetId = candidates[0].targetId
-          autoMergeCount++
-        } else if (candidates.length > 0 && candidates[0].score >= 0.7) {
-          decision = 'PENDING'
-          needsReviewCount++
-        } else {
-          decision = 'PENDING'
-          noMatchCount++
-        }
+        // #759: una coincidencia propone candidatos, no aprueba identidad.
+        // Incluso con teléfono idéntico se requiere selección humana.
+        decision = 'PENDING'
+        if (candidates.length > 0) needsReviewCount++
+        else noMatchCount++
       } else if (row.entity === 'PROVEEDOR' || row.entity === 'INSUMO') {
         if (candidates.length > 0 && candidates[0].score >= 1.0) {
           decision = 'AUTO_MERGE'

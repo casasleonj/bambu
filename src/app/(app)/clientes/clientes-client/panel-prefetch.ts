@@ -33,6 +33,8 @@ export interface HistorialPage {
   saldoFavorNoDisponible?: boolean
 }
 
+let generation = 0
+
 const PANEL_TTL_MS = 60_000
 const PANEL_CACHE_MAX = 20
 
@@ -77,7 +79,9 @@ async function fetchJson<T>(url: string): Promise<(T & { success?: boolean }) | 
 }
 
 async function fetchAndCacheStats(clienteId: string): Promise<ClienteStats | null> {
+  const revision = generation
   const data = await fetchJson<{ stats: ClienteStats }>(`/api/clientes/${clienteId}/stats`)
+  if (revision !== generation) return null
   if (data?.stats) {
     setCacheEntry(statsCache, clienteId, data.stats)
     return data.stats
@@ -87,9 +91,11 @@ async function fetchAndCacheStats(clienteId: string): Promise<ClienteStats | nul
 }
 
 async function fetchAndCacheHistorial(clienteId: string): Promise<HistorialPage | null> {
+  const revision = generation
   const data = await fetchJson<HistorialPage>(
     `/api/clientes/${clienteId}/historial?meses=12&page=1&pageSize=20`,
   )
+  if (revision !== generation) return null
   if (data?.events) {
     const page: HistorialPage = {
       events: data.events,
@@ -107,7 +113,9 @@ async function fetchAndCacheHistorial(clienteId: string): Promise<HistorialPage 
 }
 
 async function fetchAndCacheSaldoFavor(clienteId: string): Promise<SaldoFavorCliente | null> {
+  const revision = generation
   const data = await fetchJson<SaldoFavorCliente>(`/api/clientes/${clienteId}/saldo-favor`)
+  if (revision !== generation) return null
   if (data && Array.isArray(data.movimientos) && typeof data.saldo === 'number') {
     const lectura: SaldoFavorCliente = { cliente: data.cliente, saldo: data.saldo, movimientos: data.movimientos, hayMas: data.hayMas }
     setCacheEntry(saldoFavorCache, clienteId, lectura)
@@ -188,6 +196,7 @@ export function prefetchClientePanel(clienteId: string): void {
  * por el TTL de 60s.
  */
 export function invalidateClientePanelCaches(): void {
+  generation++
   statsCache.clear()
   historialCache.clear()
   saldoFavorCache.clear()

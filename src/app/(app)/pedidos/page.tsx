@@ -1,8 +1,9 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { listarPedidosUseCase } from '@/modules/pedidos'
-import { buildDateRangeFilter, getTodayRange } from '@/lib/dates'
+import { getTodayString, rangoFechasBogota } from '@/lib/dates'
 import { normalizeCanalFilter } from '@/lib/pedido-canal'
 import { getAnonymousClientDisplayName } from '@/lib/cliente-canonical'
 import { getPaginationParams } from '@/lib/pagination'
@@ -92,20 +93,15 @@ export default async function PedidosPage({
   if (all) {
     // No date filter for all=true
   } else {
-    const dateFilter = buildDateRangeFilter(desde, hasta)
-    if (dateFilter) {
-      if (dateFilter.gte) filter.desde = dateFilter.gte
-      if (dateFilter.lte) filter.hasta = dateFilter.lte
-    } else {
-      const { startOfDay, endOfDay } = getTodayRange()
-      filter.desde = startOfDay
-      filter.hasta = endOfDay
-    }
+    // #746: `hasta` es el límite exclusivo (`lt`) del repositorio: 00:00 del día siguiente, no 23:59:59.999.
+    const dateFilter = rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(getTodayString(), getTodayString())!
+    if (dateFilter.gte) filter.desde = dateFilter.gte
+    if (dateFilter.lt) filter.hasta = dateFilter.lt
   }
 
   // Scalar filters
   const clienteFilter = params.get('clienteId')
-  if (clienteFilter) filter.clienteId = clienteFilter
+  if (clienteFilter) filter.clienteId = await clienteIdDeLectura(prisma, clienteFilter)
 
   const estadoEntregaFilter = params.getAll('estadoEntrega')
   if (estadoEntregaFilter.length > 0) filter.estadoEntrega = estadoEntregaFilter

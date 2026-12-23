@@ -7,6 +7,8 @@ const findMany = vi.fn()
 const groupBy = vi.fn()
 const aggregate = vi.fn()
 
+// El alias real se prueba con PostgreSQL; estos casos usan IDs vigentes.
+vi.mock('@/lib/clientes-unificacion', () => ({ clienteIdDeLectura: async (_db: unknown, id: string) => id }))
 vi.mock('@/lib/auth-check', () => ({
   requireAuth: vi.fn(),
   requireRole: (...a: unknown[]) => requireRole(...a),

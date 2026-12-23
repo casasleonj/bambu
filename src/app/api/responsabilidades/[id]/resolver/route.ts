@@ -5,7 +5,9 @@ import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { formatZodError } from '@/lib/utils'
 import { logger } from '@/lib/logger'
+import { prisma } from '@/lib/prisma'
 import { ResolverResponsibilityCaseUseCase } from '@/modules/embarques/application/use-cases/ResolverResponsibilityCaseUseCase'
+import { esUsuarioSistema } from '@/lib/usuario-sistema'
 
 const ResolverSchema = z.object({
   resolucion: z.enum(['SIN_CARGO', 'CON_CARGO']),
@@ -35,6 +37,13 @@ export async function POST(
       return apiError(formatZodError(parsed.error), 400)
     }
 
+    // #444: un descuento lo autoriza un administrador activo (la lista de casos solo ofrece esos).
+    if (parsed.data.resolucion === 'CON_CARGO' && parsed.data.autorizadoPorId) {
+      const autorizador = await prisma.user.findUnique({ where: { id: parsed.data.autorizadoPorId }, select: { rol: true, activo: true, username: true } })
+      if (autorizador?.rol !== ROLES.ADMIN || !autorizador.activo || esUsuarioSistema(autorizador.username)) {
+        return apiError('Quien autoriza el descuento debe ser un administrador activo', 403)
+      }
+    }
     const useCase = new ResolverResponsibilityCaseUseCase()
     const result = await useCase.execute({
       caseId: id,

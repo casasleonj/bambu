@@ -13,7 +13,7 @@ describe('conteo del efectivo: moneda de $1.000 (#624)', () => {
   it('sumar monedas de $1.000 muestra su subtotal y entra al total contado y a la diferencia', () => {
     const onChange = vi.fn()
     render(<ArqueoCaja efectivoEsperado={7000} onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Contar Efectivo Físico' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Contar el efectivo' }))
     const sumar = screen.getByRole('button', { name: 'Sumar 1 a $1.000' })
     for (let i = 0; i < 7; i++) fireEvent.click(sumar)
     // el separador de miles depende del idioma del navegador (toLocaleString): se acepta punto o coma
@@ -29,7 +29,7 @@ describe('conteo del efectivo: moneda de $1.000 (#624)', () => {
   it('se combina con billetes y otras monedas en el mismo total', () => {
     const onChange = vi.fn()
     render(<ArqueoCaja efectivoEsperado={0} onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Contar Efectivo Físico' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Contar el efectivo' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $10.000' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $1.000' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $500' }))
@@ -39,7 +39,7 @@ describe('conteo del efectivo: moneda de $1.000 (#624)', () => {
   it('#1029: identifica cada cantidad y conserva el subtotal de cantidades altas', () => {
     const onChange = vi.fn()
     render(<ArqueoCaja efectivoEsperado={0} onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Contar Efectivo Físico' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Contar el efectivo' }))
     fireEvent.change(screen.getByLabelText('Cantidad de $10.000'), { target: { value: '1234' } })
     fireEvent.change(screen.getByLabelText('Cantidad de $1.000'), { target: { value: '7' } })
     expect(onChange.mock.calls.at(-1)![0]).toMatchObject({
@@ -51,7 +51,7 @@ describe('conteo del efectivo: moneda de $1.000 (#624)', () => {
     const onChange = vi.fn()
     const onConfirm = vi.fn()
     render(<ArqueoCaja efectivoEsperado={10000} onChange={onChange} onConfirm={onConfirm} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Contar Efectivo Físico' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Contar el efectivo' }))
     fireEvent.change(screen.getByLabelText('Cantidad de $10.000'), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))

@@ -377,12 +377,16 @@ describe('preview con cliente nuevo (B-19) — Postgres real', () => {
     expect(await testPrisma.pedido.findUnique({ where: { id: pedido.id } })).toMatchObject({ clienteId: creado?.id })
   })
 
-  it('teléfono de un cliente existente: el preview es de ESE cliente (no se crea otro)', async () => {
+  it('#759 teléfono ocupado rechaza clienteNuevo; seleccionar la ficha explícitamente permite el preview', async () => {
     const existente = await createTestCliente('B19Existente')
     const antes = await testPrisma.cliente.count()
-    const preview = await makePreviewUseCase().execute({
+    await expect(makePreviewUseCase().execute({
       clienteNuevo: { nombre: 'Otro nombre', telefono: existente.telefono },
       canal: 'PUNTO', items: [{ producto: 'PACA_AGUA', cantidad: 1 }], actorId: adminId,
+    })).rejects.toMatchObject({ code: 'CLIENTE_TELEFONO_DUPLICADO' })
+    expect(await testPrisma.cliente.findUnique({ where: { id: existente.id } })).toEqual(existente)
+    const preview = await makePreviewUseCase().execute({
+      clienteId: existente.id, canal: 'PUNTO', items: [{ producto: 'PACA_AGUA', cantidad: 1 }], actorId: adminId,
     })
     expect(preview.auditPreview.valoresRelevantes.clienteId).toBe(existente.id)
     expect(await testPrisma.cliente.count()).toBe(antes)

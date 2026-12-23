@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requirePermission } from '@/lib/auth-check'
@@ -113,6 +114,8 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ caso }, 201)
   } catch (_error) {
+    const rechazoCliente = respuestaErrorCliente(_error)
+    if (rechazoCliente) return rechazoCliente
     return apiError('Error creando caso')
   }
 }

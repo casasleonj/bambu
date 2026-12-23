@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
@@ -32,6 +33,8 @@ export async function POST(request: NextRequest) {
     const result = await previewPedidoUseCase.execute({ ...parsed.data, actorId, actorRol: role.user?.role ?? undefined })
     return apiSuccess(result)
   } catch (error) {
+    const rechazo = respuestaErrorCliente(error, auth.user?.role)
+    if (rechazo) return rechazo
     if (error instanceof Error) {
       if (error.message.startsWith('CLIENTE_NOT_FOUND')) {
         return apiError('Cliente no encontrado', 404, { code: 'CLIENTE_NOT_FOUND' })

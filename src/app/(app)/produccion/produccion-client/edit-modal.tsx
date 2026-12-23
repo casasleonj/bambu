@@ -83,6 +83,10 @@ function buildInitialForm(registro: ProduccionRegistro | null): EditFormData {
   }
 }
 
+/** #1029 HU-03-B: ajuste de revisión incluido en el esperado guardado (0 si no hubo). */
+const ajusteDe = (i: { stockFinEsperado: number; stockIni: number; producido: number; ventas: number } | undefined) =>
+  i ? i.stockFinEsperado - i.stockIni - i.producido + i.ventas : 0
+
 export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecargar }: ProduccionEditModalProps) {
   const [formData, setFormData] = useState<EditFormData>(() => buildInitialForm(registro))
   const [equipo, setEquipo] = useState<EquipoTurno>(() => equipoInicial(registro))
@@ -111,8 +115,9 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
 
   const iniAgua = inicialAjustado?.agua ?? agua?.stockIni ?? 0
   const iniHielo = inicialAjustado?.hielo ?? hielo?.stockIni ?? 0
-  const stockFinEsperadoAgua = useMemo(() => iniAgua + prodAgua - (agua?.ventas ?? 0), [iniAgua, agua, prodAgua])
-  const stockFinEsperadoHielo = useMemo(() => iniHielo + prodHielo - (hielo?.ventas ?? 0), [iniHielo, hielo, prodHielo])
+  // #1029 HU-03-B: el esperado guardado ya trae los ajustes de revisión del día; se conservan al recalcular.
+  const stockFinEsperadoAgua = useMemo(() => iniAgua + ajusteDe(agua) + prodAgua - (agua?.ventas ?? 0), [iniAgua, agua, prodAgua])
+  const stockFinEsperadoHielo = useMemo(() => iniHielo + ajusteDe(hielo) + prodHielo - (hielo?.ventas ?? 0), [iniHielo, hielo, prodHielo])
 
   const perdidasAgua = useMemo(() => formData.rotasAgua + formData.filtradasAgua + formData.consumoInternoAgua, [formData])
   const perdidasHielo = useMemo(() => formData.rotasHielo + formData.filtradasHielo + formData.consumoInternoHielo, [formData])

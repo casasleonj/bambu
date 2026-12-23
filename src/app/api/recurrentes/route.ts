@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -170,6 +171,8 @@ export async function POST(request: NextRequest) {
       recurrente: { ...plantilla, productos: hydrateProductos(plantilla.productos) },
     }, 201)
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     // FIX F-26a: mapear error thrown desde la tx
     if (error instanceof Error && error.message === 'PLANTILLA_YA_EXISTE') {
       return apiError('Este cliente o negocio ya tiene un pedido habitual', 409)
@@ -313,6 +316,8 @@ export async function PUT(request: NextRequest) {
       recurrente: { ...plantilla, productos: hydrateProductos(plantilla.productos) },
     })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error updating plantilla recurrente:')
     return apiError('Error al actualizar', 500)
   }
@@ -344,6 +349,8 @@ export async function DELETE(request: NextRequest) {
 
     return apiSuccess({ recurrente: plantilla })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error deleting plantilla recurrente:')
     return apiError('Error al eliminar', 500)
   }

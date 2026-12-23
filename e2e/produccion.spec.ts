@@ -87,7 +87,7 @@ test.describe('Producción — E2E Exhaustivo', () => {
   test('Cierre muestra la producción solo como totales, sin formulario', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, '/cierre')
-    await expect(page.getByText('Stock Botellones')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByRole('heading', { name: 'Botellones', exact: true })).toBeVisible({ timeout: 15000 })
     await expect(page.getByTestId('form-produccion-cierre')).toHaveCount(0)
     await expect(page.getByTestId('producciones-del-dia')).toHaveCount(0)
   })

@@ -169,6 +169,7 @@ describe('Cierre — cambios = Σ sustituciones (#446)', () => {
     })
     const bot = await testPrisma.embarqueProducto.findFirstOrThrow({ where: { embarqueId: e.id, producto: 'BOTELLON' } })
     expect(bot.cambios).toBe(2)
+    expect(bot.cargadas).toBe(5) // #1298: el cierre no borra lo cargado
   })
 
   it('señales: cambio a cliente sin pedido y cambio sin destino', async () => {

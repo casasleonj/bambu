@@ -17,7 +17,8 @@ export default function CierreHeader({ fecha, status, embarquesPendientes, paso 
   return <header className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h1 className="text-2xl font-bold tracking-tight text-slate-800">Cierre del día</h1>
-        <p className="mt-1 text-sm text-slate-500">Revisa las ventas y los cobros antes de confirmar.</p></div>
+        {/* #1029 HU-04: la instrucción solo tiene sentido mientras el día está abierto. */}
+        {paso < 3 && <p className="mt-1 text-sm text-slate-500">Revisa lo entregado, lo cobrado y el efectivo antes de cerrar.</p>}</div>
       <p className="rounded-lg border bg-white px-3 py-2 text-sm text-slate-600">{fechaLabel}</p>
     </div>
     <ol aria-label="Etapas del cierre" className="flex gap-5 text-xs">

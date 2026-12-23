@@ -1,3 +1,9 @@
+import { claveTelefonoCliente } from '@/lib/clientes-telefono'
+import { buscarClientesPorTelefono, exigirTelefonoClienteDisponible } from '@/lib/clientes-telefono-db'
+import { exigirClienteNoUnificado, ClienteUnificadoError } from '@/lib/clientes-unificacion'
+import { esTelefonoClienteOcupado } from '@/lib/clientes-telefono'
+
+class IdentidadImportacionError extends Error {}
 import { ImportDecision, Prisma, type ImportEntity } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
@@ -90,6 +96,9 @@ export async function commitBatch(batchId: string, userId: string): Promise<Comm
             },
           })
         } catch (error) {
+          // Un conflicto de identidad invalida también pedidos y cobros del
+          // lote. No continuar parcialmente atribuyendo dinero a otra ficha.
+          if (error instanceof IdentidadImportacionError || error instanceof ClienteUnificadoError || esTelefonoClienteOcupado(error)) throw error
           stats.failed++
           const message = error instanceof Error ? error.message : String(error)
           await tx.importStagingRow.update({
@@ -197,7 +206,10 @@ async function commitCliente(
   }
 
   if (row.decision === 'AUTO_MERGE' || row.decision === 'MANUAL_MERGE') {
-    if (!row.targetId) return { status: 'skipped' }
+    if (row.decision !== 'MANUAL_MERGE' || !row.targetId) throw new IdentidadImportacionError('Revisa y selecciona la ficha del cliente antes de importar.')
+    await exigirClienteNoUnificado(tx, row.targetId)
+    const destino = await tx.cliente.findUnique({ where: { id: row.targetId }, select: { activo: true } })
+    if (!destino?.activo) throw new IdentidadImportacionError('La ficha elegida ya no está activa. Revisa el lote.')
 
     const updateData: Prisma.ClienteUpdateInput = {
       fuente: 'IMPORTACION_HISTORICA',
@@ -228,11 +240,15 @@ async function commitCliente(
       }
     }
 
+    const clave = claveTelefonoCliente(data.telefono)
+    if (clave && clientCache.has(clave) && clientCache.get(clave) !== row.targetId) throw new IdentidadImportacionError('El lote asigna el mismo teléfono a dos fichas distintas.')
+    if (clave) clientCache.set(clave, row.targetId)
     clientCache.set(data.telefono, row.targetId)
     return { status: 'merged', createdId: row.targetId }
   }
 
-  // CREATE_NEW
+  // CREATE_NEW: volver a validar al confirmar, no solo al preparar el lote.
+  await exigirTelefonoClienteDisponible(tx, data.telefono)
   const cliente = await tx.cliente.create({
     data: {
       nombre: data.nombre,
@@ -582,40 +598,20 @@ async function resolveClienteId(
       }
     }
 
-    const cliente = await tx.cliente.findFirst({
-      where: {
-        activo: true,
-        OR: [
-          { telefono: normalized.isValid ? normalized.normalized : undefined },
-          { telefono: { contains: normalized.normalized.replace(/^57/, '') } },
-          { contactos: { some: { telefono: { contains: normalized.normalized.replace(/^57/, '') } } } },
-        ],
-      },
-      select: { id: true },
-    })
-
-    if (cliente) {
-      clientCache.set(normalized.normalized, cliente.id)
-      clientCache.set(normalized.normalized.replace(/^57/, ''), cliente.id)
-      return cliente.id
+    const encontrados = await buscarClientesPorTelefono(tx, telefono)
+    if (encontrados.length !== 1) {
+      throw new IdentidadImportacionError('El teléfono no identifica una ficha única. Revisa el lote antes de importar pedidos o pagos.')
     }
+    if (!encontrados[0].activo) throw new IdentidadImportacionError('La ficha del cliente está inactiva. Revisa el lote.')
+    clientCache.set(normalized.normalized, encontrados[0].id)
+    return encontrados[0].id
   }
 
   if (nombre) {
     if (clientCache.has(nombre)) return clientCache.get(nombre)!
 
-    const cliente = await tx.cliente.findFirst({
-      where: {
-        activo: true,
-        nombre: { contains: nombre, mode: 'insensitive' },
-      },
-      select: { id: true },
-    })
-
-    if (cliente) {
-      clientCache.set(nombre, cliente.id)
-      return cliente.id
-    }
+    // Un nombre parecido no autoriza atribuir pedidos o cobros históricos.
+    throw new IdentidadImportacionError('Falta un teléfono o una ficha seleccionada para identificar al cliente.')
   }
 
   return null

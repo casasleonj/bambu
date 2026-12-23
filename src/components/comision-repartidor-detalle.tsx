@@ -102,7 +102,7 @@ export function ComisionRepartidorDetalle({ calculo }: { calculo: ComisionRepart
         ))}
         {calculo.revisiones.length > 0 && (
           <div role="status" className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-950">
-            <p className="font-semibold">⚠️ Por conciliar antes de pagar</p>
+            <p className="font-semibold">⚠️ Revisa esto antes de pagar</p>
             {calculo.revisiones.map((r, i) => <p key={`${r.embarqueId}-${i}`}>{r.motivo} {r.embarqueId && <Link className="underline" href={`/embarques/${r.embarqueId}`}>Revisar embarque</Link>}</p>)}
           </div>
         )}

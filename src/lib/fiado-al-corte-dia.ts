@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { leerFiadoAlCorte } from './fiado-al-corte-db'
 import { corteFinDelDiaBogota, type MotivoAproximado } from './fiado-al-corte'
 import { leerExigibles } from './entregas-exigibles-db'
-import { startOfDayBogota, endOfDayBogota, todayStringBogota } from './dates'
+import { startOfDayBogota, inicioDiaSiguienteBogota, todayStringBogota } from './dates'
 import { logger } from './logger'
 
 type Db = Pick<Prisma.TransactionClient, 'pedido' | 'receivableEntry' | 'historial'>
@@ -33,7 +33,7 @@ export async function resumirFiadoDeDiaPasado(
 ): Promise<FiadoAlCorteDelDia | undefined> {
   if (fechaStr >= hoy) return undefined
   try {
-    const rango = { fecha: { gte: startOfDayBogota(fechaStr), lte: endOfDayBogota(fechaStr) } }
+    const rango = { fecha: { gte: startOfDayBogota(fechaStr), lt: inicioDiaSiguienteBogota(fechaStr) } }
     const exigibles = await leerExigibles(db, { ...rango, estadoEntrega: { notIn: [...NO_CUENTAN] } })
     const pendienteHoy = [...exigibles.values()].reduce((s, v) => s + Math.round(v * 100), 0) / 100
     if (opciones.guardado) return { estado: 'GUARDADO', diaCorte: fechaStr, pendienteHoy }

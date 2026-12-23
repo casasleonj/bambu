@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth-check'
 import { apiSuccess, apiError } from '@/lib/api-response'
-import { buildDateRangeFilter } from '@/lib/dates'
+import { rangoFechasBogota } from '@/lib/dates'
 import {
   calcularKpiGeneral,
   calcularStatsPorTrabajador,
@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
       where.rutaId = rutaId
     }
 
-    const dateFilter = buildDateRangeFilter(desde, hasta)
+    const dateFilter = rangoFechasBogota(desde, hasta) // #746: día semiabierto
     if (dateFilter) {
       where.fecha = dateFilter
     }

@@ -6,6 +6,9 @@ import { logAudit } from '@/lib/audit'
 import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { executeSerializableWithRetry } from '@/lib/serializable'
+import { exigirTelefonoClienteDisponible } from '@/lib/clientes-telefono-db'
+import { respuestaErrorCliente } from '@/lib/clientes-error'
+import { clienteDeClaveAnterior } from '@/lib/clientes-unificacion'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { notifyEvent } from '@/lib/notifications/notify-event'
 import { NotificationEventType } from '@/lib/notifications/event-types'
@@ -74,7 +77,6 @@ export async function POST(request: NextRequest) {
       executeSerializableWithRetry<
         | { kind: 'existing'; cliente: { id: string; nombre: string; telefono: string; offlineId: string | null; clienteId: string } }
         | { kind: 'created'; cliente: { id: string; nombre: string; telefono: string; clienteId: string; barrioId: string | null } }
-        | { kind: 'duplicate_phone'; existingNombre: string }
         | { kind: 'barrio_not_found' }
       >(
         async (tx) => {
@@ -91,6 +93,13 @@ export async function POST(request: NextRequest) {
 
         // 1. Dedup por offlineId
         if (parsed.data.offlineId) {
+          const destinoId = await clienteDeClaveAnterior(tx, parsed.data.offlineId)
+          if (destinoId) {
+            const anterior = await tx.cliente.findUniqueOrThrow({ where: { id: destinoId }, select: { id: true, nombre: true, telefono: true, offlineId: true } })
+            return { kind: 'existing' as const, cliente: { ...anterior, clienteId: anterior.id } }
+          }
+        }
+        if (parsed.data.offlineId) {
           const existente = await tx.cliente.findUnique({
             where: { offlineId: parsed.data.offlineId },
             select: { id: true, nombre: true, telefono: true, offlineId: true },
@@ -104,20 +113,7 @@ export async function POST(request: NextRequest) {
         }
 
         // 2. Dedup por teléfono
-        const duplicadoTelefono = await tx.cliente.findFirst({
-          where: {
-            activo: true,
-            OR: [
-              { telefono: parsed.data.telefono },
-              { contactos: { some: { telefono: parsed.data.telefono } } },
-            ],
-          },
-          select: { id: true, nombre: true, telefono: true },
-        })
-
-        if (duplicadoTelefono) {
-          return { kind: 'duplicate_phone' as const, existingNombre: duplicadoTelefono.nombre }
-        }
+        await exigirTelefonoClienteDisponible(tx, parsed.data.telefono)
 
         // 3. Create
         const cliente = await tx.cliente.create({
@@ -165,12 +161,6 @@ export async function POST(request: NextRequest) {
       return apiError('El barrio seleccionado no existe', 400)
     }
 
-    if (result.kind === 'duplicate_phone') {
-      return apiError('Ya existe un cliente con ese teléfono', 409, {
-        formErrors: [`El teléfono ya está registrado en "${result.existingNombre}"`],
-      })
-    }
-
     if (result.kind === 'existing') {
       return apiSuccess({ deduped: true, cliente: result.cliente }, 200)
     }
@@ -199,6 +189,8 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ cliente: result.cliente }, 201)
   } catch (error) {
+    const rechazo = respuestaErrorCliente(error, authResult.user?.role)
+    if (rechazo) return rechazo
     if (error instanceof Error && error.message === 'DB_TIMEOUT') {
       // La DB no respondió en 25s. Devolvemos 500 con mensaje claro para
       // que el cliente no se quede esperando indefinidamente. El usuario

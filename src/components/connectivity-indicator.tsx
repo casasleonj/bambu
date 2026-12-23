@@ -1,5 +1,6 @@
 'use client'
 
+import { useSession } from 'next-auth/react'
 import { useState, useEffect, useCallback, useContext } from 'react'
 import { syncWithServer, isOnline } from '@/lib/db/sync'
 import { fetchResilient } from '@/lib/fetch-resilient'
@@ -32,6 +33,7 @@ function useRealtimeStatus(): {
 }
 
 export function ConnectivityIndicator() {
+  const actorId = useSession().data?.user?.id ?? undefined
   const [online, setOnline] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [mounted, setMounted] = useState(false)
@@ -85,7 +87,7 @@ export function ConnectivityIndicator() {
     if (!mounted || !isOnline() || syncing) return
     setSyncing(true)
     try {
-      const result = await syncWithServer()
+      const result = await syncWithServer(actorId)
       logger.info({ ...result }, 'Sync result')
       // FIX: antes solo avisaba en sync manual y una única vez por sesión
       // (sessionStorage guard). Un rechazo permanente (ej. límite de fiado
@@ -105,7 +107,7 @@ export function ConnectivityIndicator() {
       setPendingCount(count)
       setFailedCount(failed)
     }
-  }, [mounted, syncing])
+  }, [mounted, syncing, actorId])
 
   // Skip polling when in Playwright test mode (avoids networkidle timeout)
   const isPlaywright = typeof window !== 'undefined' && (window as unknown as { __PLAYWRIGHT_TEST__?: boolean }).__PLAYWRIGHT_TEST__
