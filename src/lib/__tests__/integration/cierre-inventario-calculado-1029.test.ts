@@ -4,8 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { NextRequest } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { testPrisma, resetAndSeed, disconnect, getAdminUser, registrarBaseDia } from './setup'
-import { todayStringBogota } from '@/lib/dates'
-import { startOfDayInBogota } from '@/lib/date-helpers'
+import { todayInBogota, startOfDayInBogota } from '@/lib/date-helpers'
 
 const actor = { id: 'placeholder', role: 'ADMIN' }
 vi.mock('@/lib/auth-check', () => ({
@@ -20,13 +19,15 @@ vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn(async () => {}) }))
 import { GET as leerCierre, POST as cerrar } from '@/app/api/cierre/route'
 import { conConteosReporte } from './conteos-reporte-fixture'
 
-const HOY = todayStringBogota()
-const hace = (min: number) => new Date(Date.now() - min * 60_000)
+// Las operaciones sintéticas solo necesitan orden temporal dentro de una misma jornada.
+// Milisegundos desde medianoche: no cruzan de día ni inventan ventas futuras al ejecutar CI de madrugada.
+let DIA: string
+const instante = (ms: number) => new Date(+startOfDayInBogota(DIA) + ms)
 const post = (body: unknown) => new NextRequest('http://localhost/api/cierre', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(conConteosReporte(body)),
 })
 const payload = (agua: number, extra: Record<string, unknown> = {}) => ({
-  fecha: HOY, baseDia: 50000, salarios: 0, stockIniAgua: 50, prodAgua: 400, stockFinAgua: agua,
+  fecha: DIA, baseDia: 50000, salarios: 0, stockIniAgua: 50, prodAgua: 400, stockFinAgua: agua,
   stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0, sinProduccion: false, reporte: JSON.stringify({ arqueo: { 50000: 1 } }), ...extra,
 })
 
@@ -40,7 +41,7 @@ async function venta(agua: number, cuando: Date) {
 }
 async function produccion(conteo: number, conteoAt: Date) {
   await testPrisma.produccion.create({ data: {
-    fecha: startOfDayInBogota(HOY), turno: 'MANANA', trabajadorId: selladorId, comSellTotal: 0, createdAt: conteoAt,
+    fecha: startOfDayInBogota(DIA), turno: 'MANANA', trabajadorId: selladorId, comSellTotal: 0, createdAt: conteoAt,
     items: { create: [
       { producto: 'PACA_AGUA', conteoA: 400, conteoB: 400, producido: 400, stockIni: 50, comSellador: 0, stockFinFisico: conteo, conteoFinalAt: conteoAt },
       { producto: 'PACA_HIELO', conteoA: 0, conteoB: 0, producido: 0, comSellador: 0, stockFinFisico: 0, conteoFinalAt: conteoAt },
@@ -54,6 +55,7 @@ describe('#1029 HU-03-B — inventario calculado en el cierre', () => {
     selladorId = (await testPrisma.trabajador.create({ data: { nombre: `Sellador ${randomUUID()}`, rol: 'SELLADOR', tipoPago: 'COMISION', comPacaAgua: 330, comPacaHielo: 330, comBotellon: 330 } })).id
   })
   beforeEach(async () => {
+    DIA = todayInBogota()
     await testPrisma.cierreDia.deleteMany({})
     await testPrisma.ajusteInventario.deleteMany({})
     await testPrisma.responsibilityCase.deleteMany({ where: { tipo: 'DISCREPANCIA_INVENTARIO' } })
@@ -62,15 +64,15 @@ describe('#1029 HU-03-B — inventario calculado en el cierre', () => {
     await testPrisma.pedido.deleteMany({})
     await testPrisma.config.upsert({ where: { clave: 'STOCK_INI_AGUA' }, update: { valor: '50' }, create: { clave: 'STOCK_INI_AGUA', valor: '50' } })
     await testPrisma.config.upsert({ where: { clave: 'STOCK_INI_HIELO' }, update: { valor: '0' }, create: { clave: 'STOCK_INI_HIELO', valor: '0' } })
-    await registrarBaseDia(HOY, 50000)
+    await registrarBaseDia(DIA, 50000)
   })
   afterAll(disconnect)
 
   it('el resumen muestra 100 contadas − 10 que salieron después = 90, y cierra cuadrado sin caso', async () => {
-    await venta(350, hace(120))
-    await produccion(100, hace(60))
-    await venta(10, hace(30))
-    const res = await leerCierre(new NextRequest(`http://localhost/api/cierre?fecha=${HOY}`))
+    await venta(350, instante(10))
+    await produccion(100, instante(11))
+    await venta(10, instante(12))
+    const res = await leerCierre(new NextRequest(`http://localhost/api/cierre?fecha=${DIA}`))
     const json = await res.json()
     const prod = json.data?.cierre?.produccion ?? json.cierre?.produccion
     const inv = json.data?.cierre?.inventario ?? json.cierre?.inventario
@@ -85,9 +87,9 @@ describe('#1029 HU-03-B — inventario calculado en el cierre', () => {
   })
 
   it('la pantalla manda el conteo viejo (100): 409 y no cierra', async () => {
-    await venta(350, hace(120))
-    await produccion(100, hace(60))
-    await venta(10, hace(30))
+    await venta(350, instante(10))
+    await produccion(100, instante(11))
+    await venta(10, instante(12))
     const r = await cerrar(post(payload(100)))
     expect(r.status).toBe(409)
     expect((await r.json()).error.code).toBe('INVENTARIO_CAMBIO')
@@ -95,9 +97,9 @@ describe('#1029 HU-03-B — inventario calculado en el cierre', () => {
   })
 
   it('no cuadra: sin justificación 422; con justificación cierra y abre un caso a nombre del sellador', async () => {
-    await venta(348, hace(120)) // esperado 92, calculado 90: faltan 2
-    await produccion(100, hace(60))
-    await venta(10, hace(30))
+    await venta(348, instante(10)) // esperado 92, calculado 90: faltan 2
+    await produccion(100, instante(11))
+    await venta(10, instante(12))
     const sin = await cerrar(post(payload(90)))
     expect(sin.status).toBe(422)
     expect((await sin.json()).error.code).toBe('JUSTIFICACION_INVENTARIO_REQUERIDA')
@@ -114,8 +116,8 @@ describe('#1029 HU-03-B — inventario calculado en el cierre', () => {
   })
 
   it('da menos de cero: guarda 0, exige justificación y el caso guarda cuánto faltó', async () => {
-    await produccion(5, hace(60))
-    await venta(8, hace(30))
+    await produccion(5, instante(11))
+    await venta(8, instante(12))
     // esperado: 50 + 400 − 8 = 442; calculado 5 − 8 = −3 → 0
     const r = await cerrar(post(payload(0, { justificacionInventario: 'No sabemos' })))
     expect(r.status, JSON.stringify(await r.clone().json())).toBe(201)

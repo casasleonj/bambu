@@ -29,7 +29,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
-import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosDeReporte, gastosSinReferencia, gastosConReferencia, idsGastosReporte, leerObservacionesComisionCaja, leerObservacionesNominaCaja, normalizarObservacion, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -179,11 +179,24 @@ export async function GET(request: NextRequest) {
       }
       // #796 fase 2: la cifra guardada no se recalcula ni se reescribe; solo se informa lo que sigue pendiente hoy.
       const fiadoAlCorte = await resumirFiadoDeDiaPasado(prisma, fechaStr, { guardado: true })
+      // #1264: tras cerrar, la nota del sueldo pagado en caja se consulta también en Cierre → Gastos. El snapshot
+      // guarda `gastosDelDia` sin `nominaId` y no persiste la nota; se reconstruye solo en esta RESPUESTA (lectura),
+      // por id de gasto y solo para ADMIN/CONTADOR, sin tocar el JSON guardado, PDF, Reporte Jefes ni importes.
+      const gastosGuardados = gastosDeReporte(reporteGuardado)
+      // Solo las filas con `id` string sirven para el lookup; la lista de la respuesta siempre es la original completa.
+      const notasNominaCerrado = leeNotas && gastosGuardados
+        ? await leerObservacionesNominaCaja(prisma, idsGastosReporte(gastosGuardados))
+        : null
       return apiSuccess({
         status: 'CERRADO',
         embarquesPendientes: [],
         cierre: {
           ...reporte,
+          // #1264: solo si el snapshot traía la lista de gastos; los cierres históricos sin ella conservan su forma.
+          // Se enriquece la lista ORIGINAL (mismas filas, sin borrar legado sin id) solo para ADMIN/CONTADOR.
+          ...(leeNotas && notasNominaCerrado && gastosGuardados
+            ? { gastosDelDia: gastosConReferencia(gastosGuardados, notasNominaCerrado.porGasto), observacionesNomina: notasNominaCerrado.observaciones }
+            : {}),
           ...(fiadoAlCorte ? { fiadoAlCorte } : {}),
           numPedidos: cierreExistente.numPedidos,
           totalVentas: Number(cierreExistente.totalVentas),
@@ -236,7 +249,8 @@ export async function GET(request: NextRequest) {
       const nominas = idsNomina.length ? await prisma.nomina.findMany({
         where: { id: { in: idsNomina }, observacion: { not: null } }, select: { id: true, observacion: true },
       }) : []
-      observacionesNomina = nominas.filter((n) => (n.observacion ?? '').length > 0)
+      // #1264: misma canonización que la rama cerrada: espacios en los extremos o nota solo-espacios no es nota.
+      observacionesNomina = nominas.filter((n) => normalizarObservacion(n.observacion) !== null)
         .map((n) => ({ nominaId: n.id, observacion: n.observacion ?? '' }))
     }
     return apiSuccess({ ...resumen, cierre: { ...cierreConFiltro, confirmaPagos, ...(fiadoAlCorte ? { fiadoAlCorte } : {}),
