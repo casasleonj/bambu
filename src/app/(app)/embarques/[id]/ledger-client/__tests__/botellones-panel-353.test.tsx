@@ -32,4 +32,16 @@ describe('BotellonesPanel (#353)', () => {
     fireEvent.click(screen.getByTestId('botellon-recogida-button'))
     expect(screen.getByTestId('botellon-sin-pedidos').textContent).toContain('Recoger el botellón donde el cliente')
   })
+
+  it('sin abrir el selector, muestra los pedidos por recoger (QA #1313, observación 3)', () => {
+    render(<BotellonesPanel embarqueId="e1" movimientos={[]} pedidos={pedidos} onCreated={vi.fn()} canRegister={false} />)
+    const lista = screen.getByTestId('botellones-por-recoger')
+    expect(lista.textContent).toContain('Por recoger · Con recogida · pedido 10')
+    expect(lista.textContent).not.toContain('Desde la planta')
+  })
+
+  it('sin pedidos marcados no muestra la lista de por recoger', () => {
+    render(<BotellonesPanel embarqueId="e1" movimientos={[]} pedidos={[pedidos[1]]} onCreated={vi.fn()} canRegister />)
+    expect(screen.queryByTestId('botellones-por-recoger')).toBeNull()
+  })
 })

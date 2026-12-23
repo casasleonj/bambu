@@ -17,7 +17,8 @@ interface Props {
  */
 export function RecogerBotellonCasilla({ marcada, precioLinea, precioConfigurado, onChange }: Props) {
   const sinPrecio = precioConfigurado !== undefined && !(precioConfigurado !== null && precioConfigurado > 0)
-  const precio = precioLinea === null ? 'Calculando precio…' : formatPrecioUnitario(precioLinea)
+  // Mientras carga la configuración no se muestra un precio: la casilla aún no se deja marcar (QA #1313).
+  const precio = precioLinea === null || precioConfigurado === undefined ? 'Calculando precio…' : formatPrecioUnitario(precioLinea)
   return (
     <div className="rounded-lg border bg-white p-3" data-testid="workspace-recoger-botellon">
       <label className="flex min-h-11 cursor-pointer items-start gap-3">

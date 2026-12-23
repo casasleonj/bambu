@@ -58,4 +58,10 @@ describe('RecogerBotellonCasilla (#353)', () => {
     render(<RecogerBotellonCasilla marcada={false} precioLinea={null} precioConfigurado={undefined} onChange={vi.fn()} />)
     expect((screen.getByTestId('workspace-recoger-botellon-check') as HTMLInputElement).disabled).toBe(true)
   })
+
+  it('si el precio de la línea llega antes que la configuración, la ayuda sigue en «Calculando precio…» (QA #1313, observación 2)', () => {
+    render(<RecogerBotellonCasilla marcada={false} precioLinea={8500} precioConfigurado={undefined} onChange={vi.fn()} />)
+    expect((screen.getByTestId('workspace-recoger-botellon-check') as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByTestId('workspace-recoger-botellon-ayuda').textContent).toContain('Calculando precio…')
+  })
 })

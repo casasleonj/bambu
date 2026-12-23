@@ -113,6 +113,17 @@ export function BotellonesPanel({ embarqueId, movimientos, pedidos, onCreated, c
         </div>
       </div>
 
+      {porRecoger.length > 0 && (
+        <ul className="space-y-1.5 mb-3" data-testid="botellones-por-recoger">
+          {porRecoger.map((p) => (
+            <li key={p.id} className="flex justify-between gap-2 px-2.5 py-2 rounded-lg bg-amber-50 text-sm">
+              <span>Por recoger · {p.cliente} · pedido {p.numero}</span>
+              <span className="font-semibold">{p.botellones}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {(recogidas.length > 0 || devueltos.length > 0) && (
         <ul className="space-y-1.5 mb-3">
           {recogidas.map((m) => {
