@@ -22,7 +22,7 @@ test('no evidence or malformed job payload gives full; API exception is propagat
 test('unrecognized additional jobs invalidate the contract',()=>{assert.equal(verifyFull(run,[...suite(),{...ok,name:'New suite'}],ctx),false)})
 test('newer direct dispatch blocks reuse because its profile is unproven',async()=>{const direct={...run,id:101,created_at:stamp(2000),event:'workflow_dispatch'};assert.equal((await decide([run,direct],suite(direct))).runFull,true)})
 
-test('solo el build compartido manual omitido y de la misma ejecución conserva evidencia full', () => {
+test('solo el productor compartido omitido y de la misma ejecución conserva evidencia full', () => {
   for (const path of [run.path, '.github/workflows/ci-nightly.yml']) {
     const prefix = path === run.path ? '' : 'Regression full / '
     const r = { ...run, path, event: prefix ? 'schedule' : 'push' }

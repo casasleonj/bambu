@@ -35,8 +35,9 @@ export function verifyFull(run, jobs, ctx, shadowPR = false) {
   if (!Array.isArray(jobs)) return false
   const prefix = run.path === NIGHT ? PREFIX : ''
   const fullJobs = prefix ? jobs.filter(j => j?.name?.startsWith(prefix)) : jobs
-  // El build compartido es únicamente manual opt-in. Solo el job de ese nombre,
-  // omitido en la ejecución exacta, es compatible con una suite full ordinaria.
+  // La certificación reutilizable de main/nocturno sigue siendo independiente.
+  // El rollout dev compartido no se acepta como evidencia de reuso ni de release.
+  // Solo el productor omitido se admite como parte de la suite full ordinaria.
   // Runs antiguos no lo tienen. Nunca ignorar un job adicional arbitrario.
   const optionalBuild = fullJobs.filter(j => j?.name === prefix + OPTIONAL_BUILD)
   if (optionalBuild.length > 1) return false

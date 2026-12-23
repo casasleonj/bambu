@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       reuse_e2e_build:
-        description: 'Piloto #896: build standalone compartido dentro de esta corrida (8 shards; no Hub)'
+        description: 'Piloto #896: un build para 8 shards de esta corrida; Hub compila aparte'
         type: boolean
         default: false
       pedidos_v2:

@@ -5,7 +5,7 @@
 La ruta manual `workflow_dispatch` con `reuse_e2e_build=true` conserva el
 ensayo fuera de main/tags. PRs externos, main, nightly y dispatch sin opt-in
 mantienen builds independientes. El Hub V2 conserva su propio build y pruebas.
-Un cambio de política no habilita omitir E2E ni reutilizar resultados entre runs.
+No se omiten suites ni se reutilizan resultados entre runs. Con el build compartido activo, el gate exige el Hub también en push dev y dispatch manual. El gate de main conserva su política previa. El verificador de reutilización de CI de main/nocturno no admite productor compartido exitoso: ese resultado no certifica reuso de release.
 Interruptor: `BAMBU_CI_896_SHARED_DEV=false` restaura builds por shard en dev.
 
 ## Qué comparten y qué se mantiene aislado
@@ -62,9 +62,9 @@ Mismo HEAD `c3af0943db8e055e1ff4b7b4e7989f03d8cb32e2`, 20/12, matriz V2 OFF:
    SHA y con el mismo perfil**, en corridas separadas. Verificar ocho shards,
    Hub, integración y gate; comparar tiempos de build, transferencia,
    colas, pared y minutos totales de runner. No extrapolar de una muestra.
-3. Antes de fusionar el rollout en dev, verificar formato real del artefacto,
-   ausencia de datos y equivalencia en un par de muestras de cada perfil
-   pertinente. Un fallo no habilita fallback silencioso: investigar,
+3. Antes de fusionar el rollout dev V2 OFF, verificar formato real del artefacto,
+   ausencia de datos, equivalencia de las suites y revisión independiente.
+   Antes de ampliar a otros perfiles, medir cada uno con pares A/B propios. Un fallo no habilita fallback silencioso: investigar,
    repetir toda la corrida o lanzar otra sin el piloto. Re-run failed jobs usa únicamente el artefacto identificado por el intento del productor exitoso del mismo run; si expiró se requiere nueva corrida.
 4. Rollback: para dev, fijar la variable a false; para dispatch desmarcar el input. No extender a main/release sin una decisión ulterior respaldada por mediciones.
 
@@ -73,3 +73,23 @@ Pruebas locales del protocolo (no ejecutan Next ni acceden a un servicio):
 
 Fuentes: [Next.js Standalone](https://nextjs.org/docs/app/api-reference/config/next-config-js/output),
 [Actions: compartir datos entre jobs](https://docs.github.com/en/actions/tutorials/store-and-share-data).
+
+## Evidencia del candidato 23/12/2026
+
+- HEAD `1971c04d71e57e941073931d485061022cbb7256`, base
+  `baa71f22da186dac078d1f1052906b287051b520`. [CI real](https://github.com/casasleonj/bambu/actions/runs/51383994327)
+  15/15 jobs, 2066/2066 pruebas PostgreSQL. El productor y los ocho
+  consumidores pasaron; los ocho builds individuales se omitieron, no las pruebas.
+  Hub V2 independiente: 120 aprobadas + 1 intermitente #930 (pasó al
+  reintentar), 10/10 session limits. 59,97 runner-min productor+matriz;
+  101,00 runner-min totales. No es un par A/B de este SHA.
+- Revisión independiente Claude Sonnet 5.5: [evidencia técnica anterior](https://github.com/casasleonj/bambu/pull/1271#issuecomment-8001182585).
+  D1: el flag del productor y los shards se define al nivel del job en ambos.
+  D2: el Hub corre cuando E2E es exigible en dispatch y push dev;
+  su exigencia extra en shared-gate es deliberada y no afecta main.
+  Dispatch V2 ON y piloto cosmético opt-in: sin certificación real nueva.
+- Límites: no extender a nuevos perfiles ni autorizar reuso entre runs, no
+  convertir un éxito del contrato en prueba de accesibilidad o despliegue.
+  Aliases nuevos o cambios de dependencia pueden fallar cerrado; revisar
+  su contenido, no ampliar listas a ciegas. El TAR normaliza archivos
+  regulares y rechaza enlaces en extracción, no conserva hardlinks del FS.
