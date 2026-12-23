@@ -241,6 +241,8 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
         cBotellonDomEnt: p.cBotellonDomEnt,
         cBolsaAguaEnt: p.cBolsaAguaEnt,
         cBolsaHieloEnt: p.cBolsaHieloEnt,
+        // #353: sin esto el panel Físico no lista ningún pedido por recoger (QA de #1313, caso G).
+        recogerBotellon: p.recogerBotellon,
         items: p.items,
         negocioId: p.negocioId,
         direccionTexto: direccionEfectiva.direccion,

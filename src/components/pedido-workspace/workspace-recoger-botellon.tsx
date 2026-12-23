@@ -26,7 +26,8 @@ export function RecogerBotellonCasilla({ marcada, precioLinea, precioConfigurado
           className="mt-1 h-5 w-5 rounded border-gray-300"
           data-testid="workspace-recoger-botellon-check"
           checked={marcada}
-          disabled={sinPrecio && !marcada}
+          // Mientras carga el precio no se deja marcar: sin precio configurado la marca no se puede cobrar.
+          disabled={(sinPrecio || precioConfigurado === undefined) && !marcada}
           onChange={(e) => onChange(e.target.checked)}
         />
         <span className="text-sm">

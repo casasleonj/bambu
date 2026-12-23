@@ -53,4 +53,9 @@ describe('RecogerBotellonCasilla (#353)', () => {
     expect(screen.getByTestId('workspace-recoger-botellon-ayuda').textContent).toContain('Calculando precio…')
     expect(screen.queryByTestId('workspace-recoger-botellon-sin-precio')).toBeNull()
   })
+
+  it('sin marcar y mientras carga el precio, no deja marcarla todavía', () => {
+    render(<RecogerBotellonCasilla marcada={false} precioLinea={null} precioConfigurado={undefined} onChange={vi.fn()} />)
+    expect((screen.getByTestId('workspace-recoger-botellon-check') as HTMLInputElement).disabled).toBe(true)
+  })
 })
