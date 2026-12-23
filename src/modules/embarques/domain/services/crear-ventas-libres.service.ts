@@ -291,6 +291,7 @@ export class CrearVentasLibresService {
         data: {
           numero: `FAC-${facturaNum.toString().padStart(5, '0')}`,
           clienteId: facturaClienteId,
+          negocioId: nuevaVenta.negocioId, // validado contra el titular antes de crear el pedido
           pedidoId: nuevaVenta.id,
           subtotal: totalVenta,
           total: totalVenta,

@@ -1,3 +1,5 @@
+import { negocioIdentidadSelect, leerSeleccionCuentasFactura, resolverIdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
+import { whereFacturaCuentas, verificarSeleccionCuentas } from '@/lib/factura-cuentas-where'
 import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -59,7 +61,11 @@ export async function GET(
       pendiente: false,
       incluirAnuladas: true,
     }
-    const baseWhere = buildFacturasBaseWhere(filtros)
+    const seleccion = leerSeleccionCuentasFactura(searchParams)
+    if (!(await verificarSeleccionCuentas(prisma, clienteId, seleccion))) {
+      return apiError('La selección de cuentas no pertenece al titular', 400)
+    }
+    const baseWhere = { ...buildFacturasBaseWhere(filtros), ...whereFacturaCuentas(clienteId, seleccion) }
 
     const [cliente, facturas, porEstado, anuladasAgg, empresaConfigs] = await Promise.all([
       prisma.cliente.findUnique({
@@ -72,7 +78,7 @@ export async function GET(
         include: {
           pedido: {
             select: {
-              id: true, numero: true, fecha: true, saldo: true, totalPagado: true, estadoEntrega: true,
+              id: true, numero: true, fecha: true, saldo: true, totalPagado: true, estadoEntrega: true, clienteId: true, negocioId: true, negocio: { select: negocioIdentidadSelect },
               _count: { select: { entregasExigibles: true } },
               items: { select: { producto: true, cantPedido: true, cantEntrega: true, precio: true, subtotal: true } },
             },
@@ -149,6 +155,7 @@ export async function GET(
 
     return apiSuccess({
       cliente,
+      seleccion,
       periodo: { desde: desde ?? null, hasta: hasta ?? null },
       filtro: { estado: estadoPedido },
       // Cifra principal según la pestaña: la misma lógica que usa el PDF (#977).
@@ -174,6 +181,7 @@ export async function GET(
 
           return {
             id: f.id,
+            identidadComercial: resolverIdentidadComercialFactura(f),
             numero: f.numero,
             fecha: formatFechaISO(f.fecha),
             total: Number(f.total),
@@ -215,6 +223,7 @@ export async function GET(
       },
     })
   } catch (error) {
+    if (error instanceof Error && error.message === "SELECCION_CUENTAS_INVALIDA") return apiError("Selecciona al menos una cuenta válida", 400)
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error generando resumen de facturas')
     return apiError('Error generando resumen', 500)
   }

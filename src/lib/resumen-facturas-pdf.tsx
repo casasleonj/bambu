@@ -1,9 +1,11 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
+import type { IdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
 import type { DatoDestacado, EncabezadoResumen, ItemFacturaResumen, PendienteEntregaResumen } from '@/lib/resumen-facturas'
 
 /** Datos ya calculados: el PDF solo los dibuja (las cifras salen de `resumen-facturas.ts`). */
 export interface ResumenPdfFactura {
   numero: string
+  identidadComercial?: IdentidadComercialFactura
   fechaTxt: string
   estadoTxt: string
   /** Color de la franja lateral y de la insignia de estado. */
@@ -94,6 +96,11 @@ function FacturaBloque({ f }: { f: ResumenPdfFactura }) {
           <Text style={{ fontFamily: 'Helvetica-Bold', color: f.debe > 0 ? c.rojo : f.sinEntrega ? c.gris : c.verde }}>{dinero(f.debe)}</Text>
         </Text>
       </View>
+      {f.identidadComercial && (
+        <Text style={st.chico}>{f.identidadComercial.estado === 'NEGOCIO'
+          ? f.identidadComercial.negocioNombre
+          : f.identidadComercial.estado === 'PERSONAL' ? 'Pedido personal' : 'Identidad por revisar'}</Text>
+      )}
       <View style={{ marginTop: 4 }}>
         {f.items.map((it) => (
           <View key={it.producto} style={st.linea}>

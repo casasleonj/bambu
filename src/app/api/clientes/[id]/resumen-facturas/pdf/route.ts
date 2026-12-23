@@ -1,3 +1,5 @@
+import { negocioIdentidadSelect, leerSeleccionCuentasFactura, resolverIdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
+import { whereFacturaCuentas, verificarSeleccionCuentas } from '@/lib/factura-cuentas-where'
 import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
@@ -90,7 +92,11 @@ export async function GET(
       pendiente: false,
       incluirAnuladas: false,
     }
-    const baseWhere = buildFacturasBaseWhere(filtros)
+    const seleccion = leerSeleccionCuentasFactura(searchParams)
+    if (!(await verificarSeleccionCuentas(prisma, clienteId, seleccion))) {
+      return apiError('La selección de cuentas no pertenece al titular', 400)
+    }
+    const baseWhere = { ...buildFacturasBaseWhere(filtros), ...whereFacturaCuentas(clienteId, seleccion) }
 
     const [cliente, facturas, anuladasAgg, empresaConfigs] = await Promise.all([
       prisma.cliente.findUnique({
@@ -103,7 +109,7 @@ export async function GET(
         include: {
           pedido: {
             select: {
-              id: true, estadoEntrega: true,
+              id: true, estadoEntrega: true, clienteId: true, negocioId: true, negocio: { select: negocioIdentidadSelect },
               _count: { select: { entregasExigibles: true } },
               items: { select: { producto: true, cantPedido: true, cantEntrega: true, precio: true, subtotal: true } },
             },
@@ -170,6 +176,7 @@ export async function GET(
       const ui = sinEntrega ? ESTADO_PDF_SIN_ENTREGA : ESTADO_PDF[f.estado as keyof typeof ESTADO_PDF] ?? ESTADO_PDF.EMITIDA
       return {
         numero: f.numero,
+        identidadComercial: resolverIdentidadComercialFactura(f),
         fechaTxt: fmtFecha(f.fecha),
         estadoTxt: ui.texto,
         color: ui.color,
@@ -243,6 +250,7 @@ export async function GET(
       },
     })
   } catch (error) {
+    if (error instanceof Error && error.message === "SELECCION_CUENTAS_INVALIDA") return apiError("Selecciona al menos una cuenta válida", 400)
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error generando PDF del resumen de facturas')
     return apiError('No se pudo generar el PDF', 500)
   }
