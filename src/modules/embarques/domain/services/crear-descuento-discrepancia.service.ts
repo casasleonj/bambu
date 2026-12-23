@@ -14,7 +14,9 @@
  * discrepancia (~35 líneas) del CerrarEmbarqueUseCase.
  */
 
-import { resolverPrecio } from '@/lib/pricing'
+import { cargarTiersYProductos } from '@/lib/pricing'
+import { precioUnitarioMasAlto } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+import { importeLinea } from '@/shared/domain/unit-price'
 import { PRODUCT_LABELS } from '@/shared/domain/value-objects'
 import type { PrismaClient } from '@prisma/client'
 import type { ProductCode } from '../../domain/value-objects/Carga'
@@ -25,6 +27,11 @@ type TxOrPrisma = {
   [model: string]: unknown
 }
 
+/** Pesos con punto de miles, sin depender de los datos de idioma del runtime: 3200 → «3.200». */
+function miles(n: number): string {
+  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+}
+
 export class CrearDescuentoDiscrepanciaService {
   /**
    * Detecta una discrepancia de inventario y crea un ResponsibilityCase
@@ -33,7 +40,15 @@ export class CrearDescuentoDiscrepanciaService {
    *
    * #444 (decisión del dueño, 21 dic): un SOBRANTE (sale más de lo cargado) no frena
    * el cierre pero siempre deja el caso ABIERTO, aunque venga justificado, y guarda la
-   * justificación en el caso. Un faltante justificado sigue sin caso, como antes.
+   * justificación en el caso.
+   *
+   * #1315 (decisión del dueño, 22 dic: «Lista de revisión»): un FALTANTE justificado tampoco
+   * desaparece. Deja el caso ABIERTO con la justificación, quién la escribió y el monto
+   * estimado, para revisarlo o descontarlo en Casos por revisar. Nada se descuenta solo.
+   *
+   * #1315 (regla del dueño, 22 dic): cada unidad faltante se cobra al precio por unidad más
+   * caro del producto en la lista vigente, nunca al de volumen (antifraude). La descripción
+   * guarda el cálculo con el precio del día: «3 PACA_AGUA × $3.000 = $9.000».
    */
   async execute(
     client: TxOrPrisma,
@@ -46,9 +61,8 @@ export class CrearDescuentoDiscrepanciaService {
   ): Promise<{ id: string; monto: number } | undefined> {
     const justificada = !!justificacion?.trim()
     const sobrantes = discrepancias.filter((d) => d.discrepancia < 0)
-    if (justificada && sobrantes.length === 0) return undefined
-    // Justificado: el caso es solo por el sobrante; el faltante quedó explicado.
-    const faltantes = justificada ? [] : discrepancias.filter((d) => d.discrepancia > 0)
+    const faltantes = discrepancias.filter((d) => d.discrepancia > 0)
+    if (sobrantes.length === 0 && faltantes.length === 0) return undefined
     const tx = client as unknown as {
       responsibilityCase: { create: (args: { data: Record<string, unknown> }) => Promise<{ id: string; montoEstimado: unknown }> }
       user: { findUnique: (args: { where: { id: string }; select: { nombre: true; username: true } }) => Promise<{ nombre: string | null; username: string } | null> }
@@ -57,18 +71,17 @@ export class CrearDescuentoDiscrepanciaService {
       ? await tx.user.findUnique({ where: { id: cerradoPorId }, select: { nombre: true, username: true } })
       : null
 
-    const precioMap: Record<string, number> = {}
-    for (const disc of faltantes) {
-      const precioResult = await resolverPrecio(disc.producto as ProductCode, 1, 'DOMICILIO', null, null, client as unknown as PrismaClient)
-      precioMap[disc.producto] = precioResult.precio
-    }
+    const { tiersByCode, productosByCode } = faltantes.length
+      ? await cargarTiersYProductos(faltantes.map((d) => d.producto as ProductCode), client as unknown as PrismaClient)
+      : { tiersByCode: {}, productosByCode: {} }
 
     let montoTotal = 0
     const motivos: string[] = []
     for (const disc of faltantes) {
-      const precio = precioMap[disc.producto] ?? precioMap['PACA_AGUA'] ?? 0
-      montoTotal += disc.discrepancia * precio
-      motivos.push(`${disc.discrepancia} ${disc.producto}`)
+      const precio = precioUnitarioMasAlto(disc.producto as ProductCode, tiersByCode[disc.producto] ?? [], productosByCode[disc.producto])
+      const subtotal = importeLinea(precio, disc.discrepancia)
+      montoTotal += subtotal
+      motivos.push(`${disc.discrepancia} ${disc.producto} × $${miles(precio)} = $${miles(subtotal)}`)
     }
 
     // Contrato §13: exige al menos una referencia de contexto (embarqueId
