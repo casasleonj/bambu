@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
+import { ROLES_GESTION_PRODUCCION } from '@/lib/produccion-acceso'
 import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
@@ -57,7 +58,8 @@ async function ultimosMontos(selladorId: string, soloOficina: boolean): Promise<
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const roleCheck = await requireRole([ROLES.ADMIN], authResult)
+  // #1306: la asistente registra producción, y el formulario lee el equipo habitual del sellador.
+  const roleCheck = await requireRole(ROLES_GESTION_PRODUCCION, authResult)
   if (roleCheck instanceof Response) return roleCheck
   try {
     const params = new URL(request.url).searchParams

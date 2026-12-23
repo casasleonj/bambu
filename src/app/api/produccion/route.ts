@@ -6,7 +6,6 @@ import { prisma } from '@/lib/prisma'
 import { Prisma, type Turno } from '@prisma/client'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ProduccionCreateSchema } from '@/lib/validators'
-import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
@@ -26,19 +25,23 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { marcarVersionProduccionCierre } from '@/lib/produccion-cierre-version'
 import { coincideProduccionPersistida, huellaCreacionProduccion } from '@/lib/produccion-idempotencia'
 import { EquipoProduccionError, validarEquipoTurno } from '@/lib/equipo-produccion-db'
+import { ROLES_GESTION_PRODUCCION, ROLES_LECTURA_PRODUCCION, trabajadorVisibleProduccion } from '@/lib/produccion-acceso'
 
 const MAX_RETRIES = 3
 
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const roleCheck = await requireRole([ROLES.ADMIN], authResult)
+  const roleCheck = await requireRole(ROLES_LECTURA_PRODUCCION, authResult)
   if (roleCheck instanceof Response) return roleCheck
   try {
     const { searchParams } = new URL(request.url)
     // #630 F4A: `fecha` (un día, como siempre) o `desde`/`hasta`, más `trabajadorId` y `turno`. Sin parámetros: hoy.
     const filtro = construirFiltroProduccion(searchParams, todayInBogota())
     if (!filtro.ok) return apiError(filtro.error, 400)
+    // #1306: el sellador solo lee su propio historial, aunque pida el de otro.
+    const propio = await trabajadorVisibleProduccion(prisma, authResult.user as { id?: string; role?: string })
+    if (propio !== null) filtro.where.trabajadorId = propio
 
     const registros = await prisma.produccion.findMany({
       where: filtro.where,
@@ -67,7 +70,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
-  const roleCheck = await requireRole([ROLES.ADMIN], authResult)
+  const roleCheck = await requireRole(ROLES_GESTION_PRODUCCION, authResult)
   if (roleCheck instanceof Response) return roleCheck
 
   const userId = (authResult.user as { id?: string } | undefined)?.id
