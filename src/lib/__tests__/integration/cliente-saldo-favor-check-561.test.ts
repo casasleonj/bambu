@@ -6,14 +6,20 @@
 // `devolver-saldo-favor-560.test.ts` y `aplicar-saldo-favor-561.test.ts`; al aplicarse este CHECK
 // en la base sintética, esas pruebas también lo atraviesan.
 import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { describe, it, expect, afterAll } from 'vitest'
 import { testPrisma, disconnect, createTestCliente } from './setup'
 
-const MIGRACION = readFileSync(resolve(
+const FASES = ['r1_add', 'r2_validate'].map(fase => readFileSync(resolve(
   process.cwd(),
-  'prisma/migrations/20261223_cliente_saldo_favor_nonneg_561/migration.sql',
-), 'utf8')
+  `prisma/migrations/20261223_cliente_saldo_favor_nonneg_561_${fase}/migration.sql`,
+), 'utf8'))
+
+const ERROR_CHECK = {
+  code: 'P2010',
+  meta: { code: '23514', message: expect.stringContaining('"chk_cliente_saldo_favor_nonneg"') },
+}
 
 type FilaConstraint = { conname: string; convalidated: boolean; definicion: string }
 
@@ -33,24 +39,22 @@ describe('chk_cliente_saldo_favor_nonneg — Cliente.saldoFavor >= 0', () => {
     const filas = await constraint()
     expect(filas).toHaveLength(1)
     expect(filas[0].convalidated).toBe(true)
-    expect(filas[0].definicion).toContain('saldoFavor')
-    expect(filas[0].definicion).toContain('>=')
+    expect(filas[0].definicion).toBe('CHECK (("saldoFavor" >= (0)::numeric))')
   })
 
   it('rechaza INSERT con saldoFavor negativo', async () => {
     const telefono = `3${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`
     await expect(
-      testPrisma.cliente.create({
-        data: { nombre: 'Negativo CHECK 561', telefono, saldoFavor: -0.01, activo: true },
-      }),
-    ).rejects.toThrow()
+      testPrisma.$executeRaw`INSERT INTO "Cliente" ("id", "nombre", "telefono", "saldoFavor", "updatedAt")
+        VALUES (${randomUUID()}, 'Negativo CHECK 561', ${telefono}, -0.01, now())`,
+    ).rejects.toMatchObject(ERROR_CHECK)
   })
 
   it('rechaza UPDATE que deja saldoFavor negativo y no cambia el saldo', async () => {
     const c = await createTestCliente('check-neg')
     await expect(
-      testPrisma.cliente.update({ where: { id: c.id }, data: { saldoFavor: -1 } }),
-    ).rejects.toThrow()
+      testPrisma.$executeRaw`UPDATE "Cliente" SET "saldoFavor" = -1 WHERE "id" = ${c.id}`,
+    ).rejects.toMatchObject(ERROR_CHECK)
     const despues = await testPrisma.cliente.findUniqueOrThrow({ where: { id: c.id }, select: { saldoFavor: true } })
     expect(Number(despues.saldoFavor)).toBe(0)
   })
@@ -61,9 +65,9 @@ describe('chk_cliente_saldo_favor_nonneg — Cliente.saldoFavor >= 0', () => {
     await expect(
       testPrisma.$transaction(async (tx) => {
         await tx.cliente.update({ where: { id: c.id }, data: { saldoFavor: 10 } })
-        await tx.cliente.update({ where: { id: c.id }, data: { saldoFavor: -5 } })
+        await tx.$executeRaw`UPDATE "Cliente" SET "saldoFavor" = -5 WHERE "id" = ${c.id}`
       }),
-    ).rejects.toThrow()
+    ).rejects.toMatchObject(ERROR_CHECK)
     const despues = await testPrisma.cliente.findUniqueOrThrow({ where: { id: c.id }, select: { saldoFavor: true } })
     expect(Number(despues.saldoFavor)).toBe(50)
   })
@@ -79,8 +83,9 @@ describe('chk_cliente_saldo_favor_nonneg — Cliente.saldoFavor >= 0', () => {
   })
 
   it('la migración se puede reejecutar dos veces sin error', async () => {
-    await testPrisma.$executeRawUnsafe(MIGRACION)
-    await testPrisma.$executeRawUnsafe(MIGRACION)
+    for (let intento = 0; intento < 2; intento++) {
+      for (const fase of FASES) await testPrisma.$executeRawUnsafe(fase)
+    }
     const filas = await constraint()
     expect(filas).toHaveLength(1)
     expect(filas[0].convalidated).toBe(true)
