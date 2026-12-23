@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { esHoraValida } from '@/lib/pedidos-franja'
+
+export const horaPreferidaHabitualSchema = z.string().refine(esHoraValida, 'Formato HH:mm (00:00–23:59)').optional().nullable()
 
 export const RecurrenteCreateSchema = z.object({
   // Fase 8 (Q4): la recurrencia pertenece a UN contexto comercial concreto —
@@ -13,7 +16,7 @@ export const RecurrenteCreateSchema = z.object({
   canal: z.enum(['PUNTO', 'DOMICILIO']).default('DOMICILIO'),
   cadaNDias: z.coerce.number().int().min(1).default(7),
   proxGeneracion: z.string().datetime().optional(),
-  horaPreferida: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:mm').optional().nullable(),
+  horaPreferida: horaPreferidaHabitualSchema,
   productos: z.object({
     pacaAgua: z.coerce.number().int().min(0).optional(),
     pacaHielo: z.coerce.number().int().min(0).optional(),
