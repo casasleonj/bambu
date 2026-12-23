@@ -477,13 +477,13 @@ export default function ResumenFacturasPage() {
 
               {/* Cliente */}
               <div className="mt-4 rounded-lg border border-gray-300 px-4 py-3 text-sm flex flex-wrap gap-x-6 gap-y-1" data-testid="resumen-cliente">
+                <div className="w-full text-base font-bold break-words">{nombreCuenta}</div>
                 <span>
                   <span className="text-gray-600">{nombreCuenta !== textoCliente ? 'Titular:' : 'Cliente:'}</span>{' '}
                   <Link href={`/clientes?openCliente=${cliente.id}`} className="font-semibold text-blue-700 hover:underline print:text-inherit">
                     {textoCliente}
                   </Link>
                 </span>
-                {nombreCuenta !== textoCliente && <span className="font-bold">Cuenta: {nombreCuenta}</span>}
                 <span><span className="text-gray-600">Teléfono del titular:</span> <span className="font-medium">{cliente.telefono}</span></span>
                 {(cliente.direccion || cliente.barrio) && (
                   <span>

@@ -182,11 +182,11 @@ export function ResumenFacturasPdf({ data }: { data: ResumenPdfData }) {
         </View>
 
         <View style={st.cliente} wrap={false}>
+          {data.cuentaNombre ? <Text style={{ width: '100%', fontSize: 13, fontFamily: 'Helvetica-Bold', marginBottom: 4 }}>{data.cuentaNombre}</Text> : null}
           <Text style={{ marginRight: 18 }}>
             <Text style={{ color: c.claro }}>{'Titular  '}</Text>
             <Text style={{ fontFamily: 'Helvetica-Bold' }}>{data.clienteNombre}</Text>
           </Text>
-          {data.cuentaNombre ? <Text style={{ marginRight: 18, fontFamily: 'Helvetica-Bold' }}>Cuenta: {data.cuentaNombre}</Text> : null}
           {data.clienteTelefono ? (
             <Text style={{ marginRight: 18 }}>
               <Text style={{ color: c.claro }}>{'Teléfono titular  '}</Text>
