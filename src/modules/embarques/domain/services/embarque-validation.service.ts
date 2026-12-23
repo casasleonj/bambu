@@ -6,6 +6,7 @@
  */
 
 import { Carga } from '../value-objects/Carga'
+import { PRODUCTOS_SIN_REVISION_DE_STOCK } from '@/shared/domain'
 import { EstadoEmbarque } from '../value-objects/EstadoEmbarque'
 
 /**
@@ -90,7 +91,11 @@ export class EmbarqueValidationService {
   ): ValidationResult {
     const errors: string[] = []
 
-    if (!stockDisponible || Object.values(stockDisponible).every((s) => s === 0)) {
+    // #353: el botellón es del cliente; su stock en planta no se revisa ni decide si hay stock estimado.
+    const revisados = stockDisponible
+      ? Object.entries(stockDisponible).filter(([p]) => !(PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(p))
+      : []
+    if (!stockDisponible || revisados.every(([, s]) => s === 0)) {
       // No stock: hard cap
       if (carga.totalUnidades() > STOCK_HARD_CAP) {
         errors.push(
@@ -100,6 +105,7 @@ export class EmbarqueValidationService {
     } else {
       // Stock available: check per-product with tolerance
       for (const [producto, cantidad] of Object.entries(carga.toJSON())) {
+        if ((PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(producto)) continue
         const stock = stockDisponible[producto] ?? 0
         if (stock > 0) {
           const maxPermitido = Math.floor(stock * (1 + STOCK_OVERRIDE_TOLERANCE))

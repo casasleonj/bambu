@@ -40,15 +40,24 @@ describe('evaluarStockCarga', () => {
   })
 
   it('ignora productos con stock 0 en el conteo de déficit', () => {
-    const sinBotellon: StockDisponible = { ...stock, BOTELLON: 0 }
-    const r = evaluarStockCarga(sinBotellon, { BOTELLON: 5 })
+    // (Antes usaba el botellón; desde #353 su stock no se revisa, así que el ejemplo es el hielo.)
+    const sinHielo: StockDisponible = { ...stock, PACA_HIELO: 0 }
+    const r = evaluarStockCarga(sinHielo, { PACA_HIELO: 5 })
     expect(r.productosConDeficit).toEqual([]) // max 0 → no cuenta como déficit
     expect(r.hayStockInsuficiente).toBe(true) // pero sí es insuficiente
   })
 
   it('semáforo: ajustado entre 80% y 100%, insuficiente > 100%', () => {
-    // grandes disponibles = 50 + 20 + 10 = 80
-    expect(evaluarStockCarga(stock, { PACA_AGUA: 70 }).status?.nivel).toBe('ajustado') // 87.5%
-    expect(evaluarStockCarga(stock, { PACA_AGUA: 85 }).status?.nivel).toBe('insuficiente') // 106%
+    // pacas disponibles = 50 + 20 = 70 (el botellón es del cliente, #353)
+    expect(evaluarStockCarga(stock, { PACA_AGUA: 70 }).status?.nivel).toBe('ajustado') // 100%
+    expect(evaluarStockCarga(stock, { PACA_AGUA: 85 }).status?.nivel).toBe('insuficiente') // 121%
+  })
+
+  it('#353 el botellón es del cliente: su stock negativo no pide confirmar stock físico ni cuenta en el semáforo', () => {
+    const conBotellonNegativo: StockDisponible = { ...stock, BOTELLON: -2 }
+    const r = evaluarStockCarga(conBotellonNegativo, { PACA_AGUA: 10, BOTELLON: 2 })
+    expect(r.hayStockInsuficiente).toBe(false)
+    expect(r.productosConDeficit).toEqual([])
+    expect(r.status?.nivel).toBe('suficiente') // 10 de 70 pacas
   })
 })

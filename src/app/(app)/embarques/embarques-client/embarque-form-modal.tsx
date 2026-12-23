@@ -6,6 +6,8 @@ import { PESOS_KG, calcularPesoDesdeCarga, getCapacidadInfo, type CargaSnapshot 
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
+import { evaluarStockCarga } from '@/hooks/use-stock-disponible'
+import { PRODUCTOS_SIN_REVISION_DE_STOCK } from '@/shared/domain'
 import type { Trabajador, Ruta, EmbarqueEditable } from './types'
 
 interface StockDisponible {
@@ -154,37 +156,12 @@ export function EmbarqueFormModal({
 
   const excedeUnidades = totalUnidades > maxUnidades
 
-  const hayStockInsuficiente = stockDisponible
-    ? Object.entries(carga).some(([key, val]) => val > (stockDisponible as unknown as Record<string, number>)[key])
-    : false
-
-  const stockStatus = stockDisponible ? (() => {
-    const sd = stockDisponible as unknown as Record<string, number>
-    const totalDisponible = (sd.PACA_AGUA || 0) + (sd.PACA_HIELO || 0) + (sd.BOTELLON || 0)
-    const totalCargado = (carga.PACA_AGUA || 0) + (carga.PACA_HIELO || 0) + (carga.BOTELLON || 0)
-
-    if (totalDisponible === 0) return { nivel: 'sin-stock' as const, label: 'Sin stock registrado', color: 'text-gray-500' }
-    if (totalCargado === 0) return { nivel: 'ideal' as const, label: 'Sin carga', color: 'text-gray-500' }
-
-    const pct = (totalCargado / totalDisponible) * 100
-    if (pct <= 80) return { nivel: 'suficiente' as const, label: 'Stock suficiente', color: 'text-green-600' }
-    if (pct <= 100) return { nivel: 'ajustado' as const, label: 'Stock ajustado', color: 'text-yellow-600' }
-    return { nivel: 'insuficiente' as const, label: 'Stock insuficiente', color: 'text-red-600' }
-  })() : null
-
-  const productosConDeficit = stockDisponible
-    ? PRODUCTOS.filter(({ key }) => {
-        const val = carga[key] || 0
-        const max = (stockDisponible as unknown as Record<string, number>)[key] || 0
-        return val > max && max > 0
-      })
-    : []
-
-  const requiereMotivo = productosConDeficit.some(({ key }) => {
-    const val = carga[key] || 0
-    const max = (stockDisponible as unknown as Record<string, number>)[key] || 0
-    return val - max > 10
-  })
+  // #353: misma evaluación que «Nuevo Embarque»; el botellón es del cliente y su stock no se revisa.
+  const stockEval = evaluarStockCarga(stockDisponible, carga)
+  const hayStockInsuficiente = stockEval.hayStockInsuficiente
+  const stockStatus = stockEval.status
+  const productosConDeficit = PRODUCTOS.filter(({ key }) => stockEval.productosConDeficit.includes(key))
+  const requiereMotivo = stockEval.requiereMotivo
 
   async function handleSubmit() {
     if (!selectedTrabajadorId || submitting) return
@@ -324,7 +301,7 @@ export function EmbarqueFormModal({
               )}
             </div>
             <div className="grid grid-cols-3 gap-2 text-xs">
-              {PRODUCTOS.map(({ key, label, emoji }) => (
+              {PRODUCTOS.filter(({ key }) => !(PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(key)).map(({ key, label, emoji }) => (
                 <span key={key} className="text-blue-700">
                   {emoji} {label}: {(stockDisponible as unknown as Record<string, number>)[key] || 0}
                 </span>
@@ -353,7 +330,9 @@ export function EmbarqueFormModal({
           <div className="space-y-2">
             {PRODUCTOS.map(({ key, label, emoji }) => {
               const peso = (carga[key] || 0) * PESOS_KG[key as keyof typeof PESOS_KG]
-              const stockMax = stockDisponible ? (stockDisponible as unknown as Record<string, number>)[key] : null
+              const stockMax = stockDisponible && !(PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(key)
+                ? (stockDisponible as unknown as Record<string, number>)[key]
+                : null
               const excedeStock = stockMax !== null && (carga[key] || 0) > stockMax
               return (
                 <div key={key} className="flex items-center gap-3">

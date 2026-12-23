@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { PRODUCTOS_SIN_REVISION_DE_STOCK } from '@/shared/domain'
 
 /**
  * Stock disponible del día para armar la carga de un embarque.
@@ -55,7 +56,10 @@ export function evaluarStockCarga(
   if (!stock) {
     return { hayStockInsuficiente: false, status: null, productosConDeficit: [], requiereMotivo: false }
   }
-  const sd = stock as unknown as Record<string, number>
+  // #353: el botellón es del cliente; su stock en planta no se revisa ni cuenta en el semáforo.
+  const sd: Record<string, number> = Object.fromEntries(
+    Object.entries(stock).filter(([k]) => !(PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(k)),
+  )
 
   const productosConDeficit = Object.keys(sd).filter((key) => {
     const val = carga[key] || 0
@@ -69,12 +73,11 @@ export function evaluarStockCarga(
     return val - max > 10
   })
 
-  const hayStockInsuficiente = Object.entries(carga).some(([key, val]) => val > (sd[key] || 0))
+  const hayStockInsuficiente = Object.entries(carga).some(([key, val]) => key in sd && val > (sd[key] || 0))
 
-  // Semáforo: usa el subtotal de los 3 productos "grandes" (pacas + botellón),
-  // mismo criterio que tenía el form viejo.
-  const totalDisponible = (sd.PACA_AGUA || 0) + (sd.PACA_HIELO || 0) + (sd.BOTELLON || 0)
-  const totalCargado = (carga.PACA_AGUA || 0) + (carga.PACA_HIELO || 0) + (carga.BOTELLON || 0)
+  // Semáforo: usa el subtotal de las pacas (el botellón es del cliente, #353).
+  const totalDisponible = (sd.PACA_AGUA || 0) + (sd.PACA_HIELO || 0)
+  const totalCargado = (carga.PACA_AGUA || 0) + (carga.PACA_HIELO || 0)
 
   let status: StockStatus | null
   if (totalDisponible === 0) {
