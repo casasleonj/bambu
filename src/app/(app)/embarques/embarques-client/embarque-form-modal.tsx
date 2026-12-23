@@ -6,7 +6,7 @@ import { PESOS_KG, calcularPesoDesdeCarga, getCapacidadInfo, type CargaSnapshot 
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
-import { evaluarStockCarga } from '@/hooks/use-stock-disponible'
+import { evaluarStockCarga, unidadesDeStockPlanta } from '@/hooks/use-stock-disponible'
 import { PRODUCTOS_SIN_REVISION_DE_STOCK } from '@/shared/domain'
 import type { Trabajador, Ruta, EmbarqueEditable } from './types'
 
@@ -385,7 +385,7 @@ export function EmbarqueFormModal({
               })}
             </div>
             <p className="text-xs text-red-600">
-              Stock comprometido hoy: {totalUnidades} unidades
+              Stock comprometido hoy: {unidadesDeStockPlanta(carga)} unidades
             </p>
             <label className="flex items-start gap-2 cursor-pointer">
               <input

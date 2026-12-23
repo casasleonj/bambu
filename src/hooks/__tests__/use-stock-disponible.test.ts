@@ -1,6 +1,6 @@
 // @tests evaluarStockCarga — evaluación pura de una carga contra el stock del día
 import { describe, it, expect } from 'vitest'
-import { evaluarStockCarga, type StockDisponible } from '../use-stock-disponible'
+import { evaluarStockCarga, unidadesDeStockPlanta, type StockDisponible } from '../use-stock-disponible'
 
 const stock: StockDisponible = {
   PACA_AGUA: 50,
@@ -59,5 +59,11 @@ describe('evaluarStockCarga', () => {
     expect(r.hayStockInsuficiente).toBe(false)
     expect(r.productosConDeficit).toEqual([])
     expect(r.status?.nivel).toBe('suficiente') // 10 de 70 pacas
+  })
+
+  it('#353 las unidades comprometidas del stock de planta no cuentan el botellón del cliente', () => {
+    expect(unidadesDeStockPlanta({ PACA_AGUA: 5, BOTELLON: 2 })).toBe(5)
+    expect(unidadesDeStockPlanta({ PACA_AGUA: 5, PACA_HIELO: 1, BOLSA_AGUA: 3 })).toBe(9)
+    expect(unidadesDeStockPlanta({})).toBe(0)
   })
 })

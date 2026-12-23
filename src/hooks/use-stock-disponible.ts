@@ -46,6 +46,13 @@ export interface EvaluacionStock {
 
 const MAX_UNIDADES_FALLBACK = 70
 
+/** #353: unidades de la carga que salen del stock de planta (sin el botellón, que es del cliente). */
+export function unidadesDeStockPlanta(carga: Record<string, number>): number {
+  return Object.entries(carga)
+    .filter(([k]) => !(PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(k))
+    .reduce((s, [, v]) => s + (v || 0), 0)
+}
+
 /**
  * Evalúa una carga concreta contra el stock disponible. Pura, sin red.
  */
