@@ -844,7 +844,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   ) : base.estado === 'faltante' ? (
     <BaseCajaFaltante fecha={fecha} hoy={esHoy} puedeIngresar={puedeEditarBase} />
   ) : null
-  const allReady = baseLista && arqueoConfirmado && statusCierre === 'COMPLETO' && conteosListos
+  // #1029 HU-03-B (QA corta PR #1316): si el inventario no cuadra, falta la explicación; el pie no se da por listo.
+  const faltaJustificacionInventario = inventarioPorMarcar && !justificacionInventario.trim()
+  const allReady = baseLista && arqueoConfirmado && statusCierre === 'COMPLETO' && conteosListos && !faltaJustificacionInventario
 
   return (
     <div className="p-4 max-w-5xl mx-auto space-y-6 pb-32">
@@ -1251,6 +1253,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           {allReady && (
             <Button onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })} size="sm">
               Ir a Cerrar
+            </Button>
+          )}
+          {!allReady && faltaJustificacionInventario && (
+            <Button size="sm" onClick={() => {
+              const campo = document.getElementById('cierre-justificacion-inventario')
+              campo?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              campo?.focus({ preventScroll: true })
+            }}>
+              Escribir por qué
             </Button>
           )}
         </div>
