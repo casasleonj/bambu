@@ -1,10 +1,12 @@
-# Piloto manual #896: un build para ocho shards compatibles
+# #896: un build para ocho shards compatibles en dev
 
-**Apagado por defecto.** Solo `workflow_dispatch` de `CI` con
-`reuse_e2e_build=true` crea el artefacto. Los PR, pushes, nightly y el
-dispatch sin esa opción mantienen el build independiente por shard. El
-Hub V2 conserva su propio build y sus pruebas; el productor excluye `main` y tags incluso al optar por el piloto. No apunta a
-Vercel ni puede habilitar saltos entre corridas o releases.
+**Rollout acotado a dev.** Cuando el plan exige E2E, un PR interno hacia
+`dev` o un push a `dev` prepara un build compartido para los ocho shards.
+La ruta manual `workflow_dispatch` con `reuse_e2e_build=true` conserva el
+ensayo fuera de main/tags. PRs externos, main, nightly y dispatch sin opt-in
+mantienen builds independientes. El Hub V2 conserva su propio build y pruebas.
+Un cambio de política no habilita omitir E2E ni reutilizar resultados entre runs.
+Interruptor: `BAMBU_CI_896_SHARED_DEV=false` restaura builds por shard en dev.
 
 ## Qué comparten y qué se mantiene aislado
 
@@ -40,10 +42,15 @@ Vercel ni puede habilitar saltos entre corridas o releases.
   nunca se reutilizan fuera de esta corrida ni para despliegues.
 - Cada shard conserva sus propios contenedores PostgreSQL/Redis, sus
   migraciones y datos sintéticos, su secreto Auth runtime, Playwright,
-  evidencias y las mismas pruebas. Opt-in con build faltante/tocado
-  falla cerrado. El gate manual exige matriz completa **y** Hub V2
-  exitoso, además de las guardas existentes. No se cambia el gate de PR
-  ni el de release.
+  evidencias y las mismas pruebas. Con build compartido faltante/tocado se falla cerrado. El gate recalcula el plan y exige productor, matriz completa **y** Hub V2 exitosos, además de las guardas existentes. Main conserva la ruta previa.
+
+## Ensayo anterior (evidencia observada, no estimación de facturación)
+
+Mismo HEAD `c3af0943db8e055e1ff4b7b4e7989f03d8cb32e2`, 20/12, matriz V2 OFF:
+- [Control sin build compartido](https://github.com/casasleonj/bambu/actions/runs/50569709765): 61,07 min de jobs de matriz; 100,13 min de todos los jobs.
+- [Piloto](https://github.com/casasleonj/bambu/actions/runs/50567408101) intento 1: productor + matriz 53,77 min; todos 98,17 min; diferencia de 7,30 y 1,96 minutos respectivamente. El reintento selectivo del shard 6 conserva productor del intento original; los datos de intento 2 no equivalen a un segundo run independiente.
+- [Ensayo anterior](https://github.com/casasleonj/bambu/actions/runs/50520062891) también verde, en otro HEAD. No comparar como par exacto.
+- Cambiar ocho builds por uno elimina siete compilaciones del perfil compatible. La latencia total puede estar dominada por otras pruebas; el ahorro neto varía. No inferir facturación ni prometer un porcentaje general. Certificar el nuevo candidato sobre dev con CI real antes de fusionar.
 
 ## Ensayo y vuelta atrás
 
@@ -55,13 +62,11 @@ Vercel ni puede habilitar saltos entre corridas o releases.
    SHA y con el mismo perfil**, en corridas separadas. Verificar ocho shards,
    Hub, integración y gate; comparar tiempos de build, transferencia,
    colas, pared y minutos totales de runner. No extrapolar de una muestra.
-3. Antes de habilitar a más gente, verificar formato real del artefacto,
+3. Antes de fusionar el rollout en dev, verificar formato real del artefacto,
    ausencia de datos y equivalencia en un par de muestras de cada perfil
    pertinente. Un fallo no habilita fallback silencioso: investigar,
-   repetir toda la corrida o lanzar otra sin el piloto. **Re-run failed
-   jobs** no basta para reutilizar un artefacto de un intento anterior.
-4. Rollback: desmarcar el input. No habilitar el piloto para PR/push o
-   release sin una decisión ulterior respaldada por las mediciones.
+   repetir toda la corrida o lanzar otra sin el piloto. Re-run failed jobs usa únicamente el artefacto identificado por el intento del productor exitoso del mismo run; si expiró se requiere nueva corrida.
+4. Rollback: para dev, fijar la variable a false; para dispatch desmarcar el input. No extender a main/release sin una decisión ulterior respaldada por mediciones.
 
 Pruebas locales del protocolo (no ejecutan Next ni acceden a un servicio):
 `python3 -m unittest discover -s scripts/ci -p 'test_e2e_build_artifact.py'`.

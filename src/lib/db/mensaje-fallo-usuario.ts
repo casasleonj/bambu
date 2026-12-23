@@ -10,6 +10,11 @@ const MENSAJES_CONOCIDOS: ReadonlyArray<{ patron: RegExp; texto: string }> = [
     texto: 'Como el cliente no está registrado, debes cobrar el total completo. Revisa la venta, cobra el total y vuelve a guardarla.',
   },
   {
+    // #1245: la venta trae un producto sin precio configurado; no se guardó a $0.
+    patron: /no tienen? precio configurado/i,
+    texto: 'Un producto de esta venta no tiene precio configurado. Cuando la oficina le ponga precio, toca «Corregir venta» y guárdala otra vez.',
+  },
+  {
     patron: /por debajo del m[ií]nimo/i,
     texto: 'Un precio está por debajo del mínimo permitido. Corrige el precio y vuelve a guardar la venta.',
   },

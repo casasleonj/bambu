@@ -203,7 +203,4 @@ Distinguir validar un mismo árbol de ejecutar otra certificación sobre otro SH
 
 **Estado final de este documento:** DIAGNÓSTICO + PROPUESTA. No se ha cambiado la semántica del producto ni los gates.
 
-**C2 (piloto, no cambio de política):** la rama de ensayo del
-[build compartido](./piloto-build-compartido-896.md) añade una opción manual,
-desactivada por defecto y separada de despliegues. No es una medición A/B ni
-prueba todavía de que el flujo productivo pueda cambiar.
+**C2 (avance 23/12, candidato PR #1271):** [build compartido](./piloto-build-compartido-896.md) propone rollout limitado a dev después de la prueba manual A/B. Mantiene pruebas y bases independientes. No autoriza reutilizar certificación entre runs, cambiar los gates de producción ni promover un despliegue. Revisar evidencia exacta del PR antes de afirmar integración.

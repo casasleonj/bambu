@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
 import { getPaginationParams, getPrismaPagination, buildPaginationResponse } from '@/lib/pagination'
-import { buildDateRangeFilter } from '@/lib/dates'
+import { rangoFechasBogota } from '@/lib/dates'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import type { Prisma } from '@prisma/client'
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
     const metodo = sp.get('metodo')
     const estado = sp.get('estado')
     const q = sp.get('q')?.trim()
-    const dateFilter = buildDateRangeFilter(sp.get('desde'), sp.get('hasta'))
+    const dateFilter = rangoFechasBogota(sp.get('desde'), sp.get('hasta')) // #746: día semiabierto
     const incluirCobrosDelDia = sp.get('incluirCobrosDelDia') === 'true'
 
     const where: Prisma.AbonoWhereInput = {}

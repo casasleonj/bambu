@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { diffAptoBorrador, planCI, revisarGate } from '../politica-ci.mjs'
+import { diffAptoBorrador, planCI, revisarGate, planBuildCompartido, revisarBuildCompartido } from '../politica-ci.mjs'
 
 const pr = { event: 'pull_request', action: 'opened', draft: 'true', fastDraft: 'true', required: 'true', diffOk: 'true' }
 const verde = { detect: 'success', quality: 'success', integration: 'success', integrationOk: 'true', e2e: 'success', hub: 'success', run: 'true', deferred: 'false' }
@@ -138,10 +138,10 @@ test('workflow progresivo preserva transición, gate estable y cancelación sepa
   assert.match(fs, /scripts\/ci\/politica-ci\.mjs gate/)
   const productor = fs.split('  e2e-shared-build:\n')[1]?.split('  e2e:\n')[0] ?? ''
   assert.match(productor, /name: 'Preparar build compartido E2E \(piloto #896\)'/)
-  assert.match(productor, /if: >-\s*\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.reuse_e2e_build &&\s+github\.ref_type == 'branch' && github\.ref != 'refs\/heads\/main'/)
+  assert.match(productor, /if: >-\s*\$\{\{ needs\.detect-changes\.outputs\.shared_build == 'true' &&\s+needs\.detect-changes\.outputs\.e2e_run == 'true'/)
   assert.match(fs, /needs\.e2e-shared-build\.result == 'success'/)
   assert.match(fs, /needs\.e2e-shared-build\.result == 'skipped'/)
-  assert.match(fs, /if: always\(\) && github\.event_name == 'workflow_dispatch' && inputs\.reuse_e2e_build/)
+  assert.match(fs, /Comprobar paridad del build compartido #896\n        if: always\(\)/)
   assert.match(fs, /node --test scripts\/ci\/__tests__\/clasificar-cambios\.node\.test\.mjs scripts\/ci\/__tests__\/politica-ci\.node\.test\.mjs/)
   const shadow = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci-impact-shadow.yml', import.meta.url)), 'utf8')
   assert.doesNotMatch(shadow, /types: \[[^\]]*ready_for_review/)
@@ -161,7 +161,7 @@ test('el piloto usa el intento del productor exitoso y nunca busca otro run', ()
   assert.match(matrix, /--producer-attempt "\$BUILD_PRODUCER_ATTEMPT"/)
   assert.match(download, /name: \$\{\{ steps\.shared-build\.outputs\.name \}\}/)
   assert.doesNotMatch(download, /run-id:|repository:|github-token:|run_attempt/)
-  assert.match(matrix, /Build application[^\n]*\n        if: github\.event_name != 'workflow_dispatch' \|\| !inputs\.reuse_e2e_build/)
+  assert.match(matrix, /Build application[^\n]*\n        if: needs\.detect-changes\.outputs\.shared_build == 'false'/)
 })
 
 test('activar por defecto solo difiere borradores aptos; desactivar restaura full', () => {
@@ -249,4 +249,40 @@ test('prueba cosmética: solo PR interno listo de dev; exige el gate y rechaza p
     { diffOk: 'false' }, { sameRepo: 'false' }, { cosmeticEnabled: '' }, { nightlyFull: 'true' },
     { cosmeticProof: 'failure' }, { required: 'false' },
   ]) assert.equal(revisarGate({ ...ctx, ...otra }, saltado).ok, false)
+})
+
+test('build compartido: sólo dev interno, push dev o dispatch explícito fuera de main', () => {
+  const base = { event: 'pull_request', baseRef: 'dev', sameRepo: 'true', e2eRun: 'true', ref: 'refs/pull/1/merge', refType: 'branch' }
+  assert.equal(planBuildCompartido(base), 'true')
+  assert.equal(planBuildCompartido({ ...base, event: 'push', ref: 'refs/heads/dev' }), 'true')
+  for (const change of [{ sameRepo: 'false' }, { sameRepo: '' }, { baseRef: 'main' }, { shareDev: 'false' },
+    { shareDev: 'TRUE' }, { nightlyFull: 'true' }, { e2eRun: 'false' }, { event: 'pull_request_target' },
+    { event: 'schedule' }, { event: 'push', ref: 'refs/heads/main' }, { event: 'push', refType: 'tag', ref: 'refs/tags/dev' },
+    { event: 'workflow_dispatch', ref: 'refs/heads/test', manualReuse: 'false' }]) {
+    assert.equal(planBuildCompartido({ ...base, ...change }), 'false', JSON.stringify(change))
+  }
+  const manual = { ...base, event: 'workflow_dispatch', ref: 'refs/heads/test', manualReuse: 'true' }
+  assert.equal(planBuildCompartido(manual), 'true')
+  for (const change of [{ref:'refs/heads/main'}, {ref:'refs/tags/test',refType:'tag'}, {nightlyFull:'true'}, {e2eRun:'false'}])
+    assert.throws(() => planBuildCompartido({ ...manual, ...change }))
+  assert.throws(() => planBuildCompartido({ ...base, e2eRun: '' }))
+})
+test('build compartido no permite verde por productor ausente, cancelado o fallback', () => {
+  const base = { event:'pull_request',baseRef:'dev',sameRepo:'true',e2eRun:'true' }
+  const ok = { plan:'true',producer:'success',shards:'success',hub:'success' }
+  assert.equal(revisarBuildCompartido(base,ok),'true')
+  for (const change of [{plan:''},{plan:'false'},{producer:'skipped'},{producer:'failure'},{producer:'cancelled'},
+    {producer:''},{shards:'skipped'},{shards:'failure'},{hub:'skipped'},{hub:'failure'}])
+    assert.throws(() => revisarBuildCompartido(base,{ ...ok,...change }))
+  const off={...base,shareDev:'false'}
+  assert.equal(revisarBuildCompartido(off,{...ok,plan:'false',producer:'skipped'}),'false')
+  assert.throws(()=>revisarBuildCompartido(off,{...ok,plan:'false'}))
+})
+test('build compartido: productor, consumidor y gate consumen el mismo plan; gate lo recalcula', () => {
+  const workflow=readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml',import.meta.url)),'utf8')
+  assert.match(workflow,/shared_build: \$\{\{ steps\.shared\.outputs\.reuse \}\}/)
+  assert.match(workflow,/run: node scripts\/ci\/politica-ci\.mjs shared\n/)
+  assert.match(workflow,/CI_SHARED_PLAN: \$\{\{ needs\.detect-changes\.outputs\.shared_build \}\}/)
+  assert.match(workflow,/run: node scripts\/ci\/politica-ci\.mjs shared-gate/)
+  assert.match(workflow,/needs\.detect-changes\.outputs\.shared_build == 'false' && needs\.e2e-shared-build\.result == 'skipped'/)
 })

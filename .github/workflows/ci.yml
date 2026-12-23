@@ -140,6 +140,7 @@ jobs:
       draft_deferred: ${{ steps.plan.outputs.draft_deferred }}
       diff_ok: ${{ steps.classify.outputs.diff_ok }}
       cosmetic_proof: ${{ steps.cosmetic.outputs.proof }}
+      shared_build: ${{ steps.shared.outputs.reuse }}
 
     steps:
       - name: Checkout repository
@@ -245,6 +246,20 @@ jobs:
           E2E_REQUIRED: ${{ steps.classify.outputs.e2e_required }}
           NIGHTLY_FULL: ${{ inputs.nightly_full }}
         run: node scripts/ci/politica-ci.mjs plan
+
+      - name: Plan de build compartido (#896)
+        id: shared
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          CI_REF: ${{ github.ref }}
+          CI_REF_TYPE: ${{ github.ref_type }}
+          CI_SHARE_DEV: ${{ vars.BAMBU_CI_896_SHARED_DEV }}
+          CI_MANUAL_REUSE: ${{ inputs.reuse_e2e_build }}
+          NIGHTLY_FULL: ${{ inputs.nightly_full }}
+          E2E_RUN: ${{ steps.plan.outputs.e2e_run }}
+        run: node scripts/ci/politica-ci.mjs shared
 
   quality:
     name: Type check + Tests
@@ -441,16 +456,15 @@ jobs:
           docker logs --tail 40 redis 2>&1 || true
           echo "::endgroup::"
 
-  # Piloto manual #896: checkout y ambiente del perfil real, sin secretos de Actions,
-  # credenciales persistidas ni servicios/fixtures. No aplica a PRs, pushes ni al Hub.
+  # #896: build del perfil real para la matriz en dev, sin secretos de Actions,
+  # credenciales persistidas ni servicios/fixtures. No se comparte con Hub ni main.
   e2e-shared-build:
     name: 'Preparar build compartido E2E (piloto #896)'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: detect-changes
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build &&
-        github.ref_type == 'branch' && github.ref != 'refs/heads/main' &&
+      ${{ needs.detect-changes.outputs.shared_build == 'true' &&
         needs.detect-changes.outputs.e2e_run == 'true' }}
     env:
       NEXT_PUBLIC_PEDIDOS_V2: ${{ inputs.pedidos_v2 && 'true' || '' }}
@@ -525,8 +539,8 @@ jobs:
     if: >-
       ${{ always() && !cancelled() && needs.detect-changes.result == 'success' &&
         (github.event_name != 'schedule' || inputs.nightly_full) && needs.detect-changes.outputs.e2e_run == 'true' &&
-        ((github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build && needs.e2e-shared-build.result == 'success') ||
-         ((github.event_name != 'workflow_dispatch' || !inputs.reuse_e2e_build) && needs.e2e-shared-build.result == 'skipped')) }}
+        ((needs.detect-changes.outputs.shared_build == 'true' && needs.e2e-shared-build.result == 'success') ||
+         (needs.detect-changes.outputs.shared_build == 'false' && needs.e2e-shared-build.result == 'skipped')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -587,11 +601,11 @@ jobs:
           done
 
       - name: Install dependencies
-        if: github.event_name != 'workflow_dispatch' || !inputs.reuse_e2e_build
+        if: needs.detect-changes.outputs.shared_build == 'false'
         run: npm install
 
       - name: Install dependencies from exact lock (pilot)
-        if: github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
+        if: needs.detect-changes.outputs.shared_build == 'true'
         run: npm ci
 
       - name: Generate NEXTAUTH_SECRET
@@ -602,7 +616,7 @@ jobs:
 
       - name: Resolver el artefacto del productor exitoso (pilot)
         id: shared-build
-        if: github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
+        if: needs.detect-changes.outputs.shared_build == 'true'
         env:
           BUILD_PRODUCER_ATTEMPT: ${{ needs.e2e-shared-build.outputs.attempt }}
         run: |
@@ -611,14 +625,14 @@ jobs:
           printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
 
       - name: Download this run's standalone build (pilot)
-        if: github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
+        if: needs.detect-changes.outputs.shared_build == 'true'
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.shared-build.outputs.name }}
           path: ${{ runner.temp }}/e2e-shared
 
       - name: Validate and unpack build into shard (pilot)
-        if: github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
+        if: needs.detect-changes.outputs.shared_build == 'true'
         env:
           BUILD_PRODUCER_ATTEMPT: ${{ needs.e2e-shared-build.outputs.attempt }}
         run: >-
@@ -626,7 +640,7 @@ jobs:
           --artifact "$RUNNER_TEMP/e2e-shared" --producer-attempt "$BUILD_PRODUCER_ATTEMPT"
 
       - name: Build application (E2E runs against a production build)
-        if: github.event_name != 'workflow_dispatch' || !inputs.reuse_e2e_build
+        if: needs.detect-changes.outputs.shared_build == 'false'
         # Next.js's own docs (node_modules/next/dist/docs/01-app/02-guides/testing/playwright.md)
         # recommend testing against `next build && next start`, not `next dev`,
         # to closely resemble real app behavior. This repo's E2E job used
@@ -642,7 +656,7 @@ jobs:
         run: npm run build
 
       - name: Copy static assets into standalone build
-        if: github.event_name != 'workflow_dispatch' || !inputs.reuse_e2e_build
+        if: needs.detect-changes.outputs.shared_build == 'false'
         # next.config.ts sets `output: 'standalone'`. With that config,
         # `next start` refuses to run ("next start does not work with
         # output: standalone — use node .next/standalone/server.js instead",
@@ -1090,17 +1104,23 @@ jobs:
           INTEGRATION_OK: ${{ needs.integration.outputs.suite_ok }}
         run: node scripts/ci/politica-ci.mjs gate
 
-      - name: Comprobar paridad del piloto manual #896
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.reuse_e2e_build
+      - name: Comprobar paridad del build compartido #896
+        if: always()
         env:
-          SHARED_BUILD: ${{ needs.e2e-shared-build.result }}
-          SHARDS: ${{ needs.e2e.result }}
-          HUB: ${{ needs.e2e-hub.result }}
-        run: |
-          if [[ "$SHARED_BUILD" != 'success' || "$SHARDS" != 'success' || "$HUB" != 'success' ]]; then
-            echo "::error::Piloto #896 incompleto: build=$SHARED_BUILD matriz=$SHARDS Hub=$HUB"
-            exit 1
-          fi
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          CI_REF: ${{ github.ref }}
+          CI_REF_TYPE: ${{ github.ref_type }}
+          CI_SHARE_DEV: ${{ vars.BAMBU_CI_896_SHARED_DEV }}
+          CI_MANUAL_REUSE: ${{ inputs.reuse_e2e_build }}
+          NIGHTLY_FULL: ${{ inputs.nightly_full }}
+          E2E_RUN: ${{ needs.detect-changes.outputs.e2e_run }}
+          CI_SHARED_PLAN: ${{ needs.detect-changes.outputs.shared_build }}
+          R_SHARED: ${{ needs.e2e-shared-build.result }}
+          R_E2E: ${{ needs.e2e.result }}
+          R_HUB: ${{ needs.e2e-hub.result }}
+        run: node scripts/ci/politica-ci.mjs shared-gate
 
       # Identidad observacional de candidato PR; no es un comprobante de release
       # y no autoriza omisiones. Se verifica el estado real de jobs por API.

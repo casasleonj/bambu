@@ -172,7 +172,7 @@ export function PedidoContextPanel({
               <span>{fiadosStatus.nivel === 'limite' ? '🔒' : '⚠️'}</span>
               <span>
                 {fiadosStatus.nivel === 'limite'
-                  ? `Cliente tiene ${fiadosStatus.count}/${fiadosStatus.limite} pedidos fiados (límite alcanzado). Debe pagar antes de crear otro.`
+                  ? `Cliente tiene ${fiadosStatus.count}/${fiadosStatus.limite} pedidos fiados (límite alcanzado). Para crear otro, cóbralo completo o pide una excepción.`
                   : `Cliente tiene ${fiadosStatus.count}/${fiadosStatus.limite} pedidos fiados. Al crear este pedido, quedará al límite.`
                 }
               </span>

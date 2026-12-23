@@ -145,6 +145,12 @@ export interface CierreData {
 
   // Origen
   ventasPorOrigen: VentaPorOrigen[]
+  /**
+   * #1029 HU-04: presente cuando `ventasPorOrigen` es lo entregado ese día por tipo de venta y
+   * suma igual a `totalVentas` (menos las correcciones de entregas anteriores). Ausente en cierres
+   * guardados antes: allí `ventasPorOrigen` son los pedidos creados ese día y se muestran como se guardaron.
+   */
+  reglaVentasPorOrigen?: 'ENTREGA'
 
   // Facturas
   facturasEmitidas: number
@@ -222,6 +228,10 @@ export interface CierreData {
     comRepartidorHielo: number
     comRepartTotal: number
   } | null
+  /** #1029 HU-03-B: de dónde sale el inventario final de cada producto (último conteo − salidas + entradas). */
+  inventario?: import('@/lib/inventario-cierre').InventarioCierre
+  /** #1029 HU-03-B: ajustes de revisión de casos que entraron este día. */
+  ajustesInventario?: { agua: number; hielo: number; botellon: number }
   /** #645: una fila por producción registrada ese día */
   producciones?: { id: string; turno: string; trabajadorId: string; trabajador: string; prodAgua: number; prodHielo: number; botellonesLlenados: number }[]
   /** #545: stock inicial (último cierre o Config) para días sin producción registrada */

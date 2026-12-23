@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { EstadoEntrega } from '@prisma/client'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
-import { startOfDayInBogota, endOfDayInBogota } from '@/lib/date-helpers'
+import { startOfDayInBogota, dateRangeForDay } from '@/lib/date-helpers'
 
 const ReporteVentasSchema = z.object({
   start: z.string().datetime().optional().or(z.string().date()),
@@ -16,17 +16,25 @@ const ReporteVentasSchema = z.object({
   all: z.coerce.boolean().optional(),
 })
 
-function toDateBoundary(value: string | undefined, boundary: 'start' | 'end'): Date {
+function inicioDelRango(value: string | undefined): Date {
   if (!value) {
-    if (boundary === 'start') {
-      const d = new Date()
-      d.setDate(d.getDate() - 30)
-      return d
-    }
-    return new Date()
+    const d = new Date()
+    d.setDate(d.getDate() - 30)
+    return d
   }
   if (value.includes('T')) return new Date(value)
-  return boundary === 'start' ? startOfDayInBogota(value) : endOfDayInBogota(value)
+  return startOfDayInBogota(value)
+}
+
+/**
+ * #746: un `end` de solo fecha cubre ese día Bogotá completo con fin semiabierto (`lt` inicio del día
+ * siguiente). Con `lte` 23:59:59.999 se perdía un pedido guardado en el último milisegundo del día.
+ * Un `end` con hora explícita (ISO) o ausente (ahora) se respeta tal cual, con `lte`.
+ */
+function finDelRango(value: string | undefined): { lte: Date } | { lt: Date } {
+  if (!value) return { lte: new Date() }
+  if (value.includes('T')) return { lte: new Date(value) }
+  return { lt: dateRangeForDay(value).lt }
 }
 
 export async function GET(request: NextRequest) {
@@ -46,8 +54,8 @@ export async function GET(request: NextRequest) {
     const { start, end, page, pageSize, all } = validation.data
 
     const dateFilter = {
-      gte: toDateBoundary(start, 'start'),
-      lte: toDateBoundary(end, 'end'),
+      gte: inicioDelRango(start),
+      ...finDelRango(end),
     }
 
     const where = {

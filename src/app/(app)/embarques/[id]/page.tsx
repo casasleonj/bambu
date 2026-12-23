@@ -1,3 +1,4 @@
+import { cargarCasosEmbarque } from '@/lib/embarque-casos'
 import { notFound } from 'next/navigation'
 import { requireAuth, requireOwnership } from '@/lib/auth-check'
 import { prisma } from '@/lib/prisma'
@@ -25,11 +26,11 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
   })
   if (!hasAccess) return notFound()
 
-  // embarqueRaw, deudasRaw, responsibilityCasesRaw, trabajadoresRaw y rutasRaw
+  // embarqueRaw, deudasRaw, casosRaw, trabajadoresRaw y rutasRaw
   // son independientes entre sí (solo dependen del `id`, no del resultado de
   // embarqueRaw) — se cargan en un solo Promise.all en vez de round trips
   // secuenciales.
-  const [embarqueRaw, deudasRaw, responsibilityCasesRaw, trabajadoresRaw, rutasRaw] = await Promise.all([
+  const [embarqueRaw, deudasRaw, casosRaw, trabajadoresRaw, rutasRaw] = await Promise.all([
     prisma.embarque.findUnique({
       where: { id },
       include: {
@@ -92,11 +93,8 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
     // Casos de responsabilidad ABIERTOS del embarque (contrato §13 /
     // 03-exception-model.md: MONEY_MISMATCH ← ResponsibilityCase). El cierre ya
     // NO crea deuda automática; deja ResponsibilityCase PENDIENTE de resolución.
-    prisma.responsibilityCase.findMany({
-      where: { embarqueId: id, estado: { in: ['ABIERTA', 'EN_INVESTIGACION'] } },
-      select: { id: true, tipo: true, descripcion: true, montoEstimado: true, estado: true },
-      orderBy: { createdAt: 'desc' },
-    }),
+    // #1319: abiertos y resueltos, con el mismo cargador que usa el refresco.
+    cargarCasosEmbarque(prisma, id),
     prisma.trabajador.findMany({
       where: { activo: true, usaMoto: true },
       select: {
@@ -194,13 +192,8 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
       tipo: d.tipo,
       descripcion: d.descripcion,
     })),
-    responsibilityCases: responsibilityCasesRaw.map((c) => ({
-      id: c.id,
-      tipo: c.tipo,
-      descripcion: c.descripcion,
-      montoEstimado: c.montoEstimado != null ? Number(c.montoEstimado) : null,
-      estado: c.estado,
-    })),
+    responsibilityCases: casosRaw.responsibilityCases,
+    casosResueltos: casosRaw.casosResueltos,
     pedidos: embarqueRaw.pedidos.map((p) => {
       const negocioInfo = p.negocioId ? negocioMap.get(p.negocioId) : undefined
       const direccionEfectiva = pickDireccionTexto({

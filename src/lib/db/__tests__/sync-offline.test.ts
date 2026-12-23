@@ -7,7 +7,7 @@ class FakeTable {
   delete = vi.fn()
   clear = vi.fn()
   count = vi.fn()
-  where = vi.fn(() => ({ equals: vi.fn(() => ({ first: vi.fn() })) }))
+  where = vi.fn(() => ({ equals: vi.fn(() => ({ first: vi.fn(), toArray: vi.fn().mockResolvedValue([]) })) }))
   modify = vi.fn()
   orderBy = vi.fn(() => ({ limit: vi.fn(() => ({ toArray: vi.fn() })) }))
 }
@@ -326,6 +326,31 @@ describe('syncWithServer', () => {
     )
   })
 
+  it('#759: el conflicto de alta conserva cuerpo y dueño, sin anunciar sincronización', async () => {
+    const req = { id: 759, url: '/api/clientes', method: 'POST', ownerId: 'autor-759',
+      body: JSON.stringify({ nombre: 'Cliente sintético', telefono: '3007597001' }),
+      offlineId: 'cliente-759', localEndpoint: 'crear-cliente', createdAt: new Date(), attempts: 0 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 409,
+      json: async () => ({ success: false, error: { code: 'CLIENTE_TELEFONO_DUPLICADO', message: 'Ese teléfono ya está registrado.' } }) })
+    const result = await syncWithServer('autor-759')
+    expect(result.synced).toBe(0)
+    expect(result.conflicts).toBe(0)
+    expect(result.failedPermanently).toBe(1)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ body: req.body, ownerId: req.ownerId, offlineId: req.offlineId }))
+    expect(mockDb.clientes.modify).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'otro-usuario'])('#759: una sesión ajena o sin dueño no envía el alta pendiente (%s)', async actor => {
+    const req = { id: 759, url: '/api/clientes', method: 'POST', ownerId: 'autor-759', body: '{}',
+      offlineId: 'cliente-759', localEndpoint: 'crear-cliente', createdAt: new Date(), attempts: 0 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    await syncWithServer(actor)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+  })
+
   it('#515: DEUDA_CAMBIO409 conserva el cobro para revisión y no anuncia pago aplicado', async () => {
     const req = { id: 51, url: '/api/pedidos/pagar-fiado', method: 'POST',
       body: JSON.stringify({ clienteId: 'cliente', offlineId: 'cobro-51', versionDeuda: 'anterior', pagos: [{ metodo: 'EFECTIVO', monto: 1000 }] }),
@@ -386,4 +411,22 @@ describe('syncWithServer', () => {
       reason: 'El cliente ya debe 3 pedidos fiados',
     })
   })
+
+  it('#759: el reintento corregido confirmado limpia solo el rechazo del mismo dueño y referencia', async () => {
+    const req = { id: 759, url: '/api/clientes', method: 'POST', ownerId: 'autor-759', body: '{}',
+      offlineId: 'cliente-759', localEndpoint: 'crear-cliente', createdAt: new Date(), attempts: 0 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    vi.mocked(mockDb.failedItems.where).mockReturnValue({ equals: () => ({ toArray: async () => [
+      { id: 1, ownerId: 'autor-759', localEndpoint: 'crear-cliente' },
+      { id: 2, ownerId: 'otro', localEndpoint: 'crear-cliente' },
+      { id: 3, ownerId: 'autor-759', localEndpoint: 'pagar-fiado' },
+    ] }) } as never)
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, cliente: { id: 'vigente' }, deduped: true }) })
+    const result = await syncWithServer('autor-759')
+    expect(result.synced).toBe(1)
+    expect(mockDb.failedItems.delete).toHaveBeenCalledTimes(1)
+    expect(mockDb.failedItems.delete).toHaveBeenCalledWith(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(759)
+  })
+
 })

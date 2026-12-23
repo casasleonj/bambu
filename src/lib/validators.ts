@@ -410,6 +410,9 @@ export const AnularSchema = z.object({
   devolverStock: z.boolean().default(false),
   // Offline-first: dedup si la request se encola y se reintenta
   offlineId: z.string().optional(),
+  // #1029 HU-05: decisión del ADMIN sobre la comisión y huella del impacto que revisó.
+  decisionComision: z.enum(['CONSERVA', 'NO_CORRESPONDE']).optional(),
+  impactoToken: z.string().max(64).optional(),
 })
 
 // ====================
@@ -909,6 +912,8 @@ export const CierreCreateSchema = z.object({
   // anteriores). Lo pagado por otro medio no resta de la caja del cierre.
   salariosEfectivo: z.coerce.number().min(0).optional(),
   reporte: z.string().optional(),
+  // #1029 HU-03-B: por qué no cuadra el inventario («cerrar y marcar»). Se exige solo si no cuadra o dio negativo.
+  justificacionInventario: z.string().max(500).optional(),
   // #1264: observación general opcional del cierre del día. Texto plano <=500; `trim`, vacío/espacios = sin nota.
   // Opcional a propósito: un cliente anterior no lo envía y cierra igual (null). `.strict()` se mantiene.
   observacion: z.string().optional().transform(v => {
@@ -1020,6 +1025,8 @@ export const GpsTrackCreateSchema = z.object({
  */
 const MAX_MONTO_CIERRE = 99_999_999
 const MAX_CANTIDAD_CIERRE = 100_000
+/** #444: un medio que no existe en `MetodoPago` se rechaza con 400 (antes llegaba a Prisma y respondía 500). */
+const MetodoPagoCierreSchema = z.enum(['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'])
 
 export const CerrarEmbarqueSchema = z.object({
   pedidos: z.array(z.object({
@@ -1043,7 +1050,7 @@ export const CerrarEmbarqueSchema = z.object({
     }).nullish(),
     pagado: z.enum(['COMPLETO', 'PARCIAL', 'NO_PAGADO']),
     pagos: z.array(z.object({
-      metodo: z.string(),
+      metodo: MetodoPagoCierreSchema,
       monto: z.number().min(0).max(MAX_MONTO_CIERRE).nullish().default(0),
     })).max(10, 'Demasiados pagos en un pedido').default([]),
     nuevoEmbarqueId: z.string().nullish(),
@@ -1057,7 +1064,7 @@ export const CerrarEmbarqueSchema = z.object({
     cBolsaAgua: z.number().int().min(0).max(MAX_CANTIDAD_CIERRE).nullish().default(0),
     cBolsaHielo: z.number().int().min(0).max(MAX_CANTIDAD_CIERRE).nullish().default(0),
     pagos: z.array(z.object({
-      metodo: z.string(),
+      metodo: MetodoPagoCierreSchema,
       monto: z.number().min(0).max(MAX_MONTO_CIERRE).nullish().default(0),
     })).max(10, 'Demasiados pagos en una venta libre').default([]),
     obs: z.string().max(500).optional(),

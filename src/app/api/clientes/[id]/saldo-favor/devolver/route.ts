@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -60,6 +61,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
     return apiSuccess(resultado, resultado.deduped ? 200 : 201)
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     logger.error({ err: error instanceof Error ? error.message : 'Unknown', clienteId: id }, 'Error devolviendo el saldo a favor')
     return apiError('Error devolviendo el saldo a favor')
   }

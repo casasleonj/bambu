@@ -13,6 +13,14 @@ const mockLogAudit = vi.fn().mockResolvedValue(undefined)
 const mockPublishRealtimeEvent = vi.fn().mockResolvedValue(undefined)
 const mockNotifyEvent = vi.fn().mockResolvedValue(undefined)
 
+// El ciclo real de alias y SQL se prueba con PostgreSQL en clientes-*-759.test.ts.
+vi.mock('@/lib/clientes-telefono-db', () => ({ exigirTelefonoClienteDisponible: vi.fn() }))
+vi.mock('@/lib/clientes-unificacion', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/clientes-unificacion')>(),
+  clienteIdDeLectura: async (_db: unknown, id: string) => id,
+  exigirClienteNoUnificado: async () => undefined,
+  clienteDeClaveAnterior: async () => null,
+}))
 vi.mock('@/lib/auth-check', () => ({
   requireAuth: vi.fn().mockResolvedValue({ user: { id: 'user_1', role: 'ADMIN' } }),
   requireRole: vi.fn().mockResolvedValue({ user: { id: 'user_1', role: 'ADMIN' } }),

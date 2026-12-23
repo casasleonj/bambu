@@ -1,3 +1,5 @@
+import { prisma } from '@/lib/prisma'
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { requireAuth } from '@/lib/auth-check'
 import { apiSuccess, apiError } from '@/lib/api-response'
@@ -13,9 +15,10 @@ export async function GET(
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
 
-  const { id } = await params
+  const { id: solicitado } = await params
 
   try {
+    const id = await clienteIdDeLectura(prisma, solicitado)
     const status = await getFiadoStatusUseCase.execute({ clienteId: id })
     return apiSuccess({ status })
   } catch (error) {

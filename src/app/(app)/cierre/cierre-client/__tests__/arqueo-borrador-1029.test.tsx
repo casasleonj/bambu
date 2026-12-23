@@ -49,7 +49,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.cle
 
 async function abrir() {
   await llenarConteosReporte()
-  fireEvent.click(await screen.findByRole('button', { name: 'Contar Efectivo Físico' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Contar el efectivo' }))
   await screen.findByRole('button', { name: /Listo.*Terminar conteo/ })
 }
 const cerrarDia = () => screen.getByRole('button', { name: 'Cerrar Día' })
@@ -193,7 +193,7 @@ describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
   ])('rechaza todo el borrador inválido: %j', async (guardado) => {
     sessionStorage.setItem(clave(), JSON.stringify(guardado))
     render(<CierreClient initialFecha={FECHA_A} />)
-    await screen.findByRole('button', { name: 'Contar Efectivo Físico' })
+    await screen.findByRole('button', { name: 'Contar el efectivo' })
     expect(cerrarDia()).toBeDisabled()
     expect(screen.queryByText('Tu conteo del efectivo')).not.toBeInTheDocument()
   })

@@ -17,6 +17,8 @@ export interface TelefonoInputProps {
   required?: boolean
   placeholder?: string
   helpText?: string
+  invalid?: boolean
+  invalidDescriptionId?: string
   disabled?: boolean
   autoFocus?: boolean
   className?: string
@@ -33,6 +35,8 @@ export function TelefonoInput({
   required,
   placeholder = '310 292 1234',
   helpText,
+  invalid = false,
+  invalidDescriptionId,
   disabled,
   autoFocus,
   className = '',
@@ -63,8 +67,9 @@ export function TelefonoInput({
   }
 
   const normalizado = normalizarTelefono(localDigits)
-  const hasError = touched && !esTelefonoValido(normalizado) && required
-  const isValid = touched && esTelefonoValido(normalizado) && normalizado.length > 0
+  const hasFormatError = Boolean(touched && !esTelefonoValido(normalizado) && required)
+  const hasError = invalid || hasFormatError
+  const isValid = !hasError && touched && esTelefonoValido(normalizado) && normalizado.length > 0
 
   const handleChange = useCallback((raw: string) => {
     const digitos = extraerDigitos(raw)
@@ -140,7 +145,7 @@ export function TelefonoInput({
           onFocus={handleFocus}
           placeholder={placeholder}
           aria-invalid={hasError}
-          aria-describedby={hasError ? errorId : helpText ? helpId : undefined}
+          aria-describedby={invalid && invalidDescriptionId ? invalidDescriptionId : hasFormatError ? errorId : helpText ? helpId : undefined}
           aria-label={`${label ?? 'Teléfono'} (código de país +57)`}
           className={`
             w-full border rounded-lg text-sm transition outline-none
@@ -171,12 +176,12 @@ export function TelefonoInput({
           </button>
         )}
       </div>
-      {hasError && (
+      {hasFormatError && (
         <p id={errorId} className="mt-1.5 text-xs text-red-600">
           Teléfono inválido
         </p>
       )}
-      {helpText && !hasError && (
+      {helpText && !hasFormatError && (
         <p id={helpId} className="mt-1.5 text-xs text-gray-500">
           {helpText}
         </p>

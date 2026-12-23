@@ -45,6 +45,15 @@ export function dateRangeForDay(fechaStr: string): { gte: Date; lt: Date } {
 }
 
 /**
+ * #746: rango semiabierto de días completos en Bogotá, [inicio de `desde`, inicio del día siguiente a `hasta`).
+ * Para filtros desde/hasta sobre columnas `timestamptz`: un fin inclusivo 23:59:59.999 deja fuera lo guardado
+ * en el último milisegundo del día (PostgreSQL guarda microsegundos).
+ */
+export function rangoDiasBogota(desde: string, hasta: string): { gte: Date; lt: Date } {
+  return { gte: startOfDayInBogota(desde), lt: dateRangeForDay(hasta).lt }
+}
+
+/**
  * Obtiene la fecha/hora actual como Date, representando el momento exacto en Bogotá.
  * Equivalente a new Date() pero documenta explícitamente la zona horaria.
  */

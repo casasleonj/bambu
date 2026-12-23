@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -145,6 +146,8 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ negocio, message: 'Negocio creado exitosamente' })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error instanceof Error) {
       if (error.message === 'CLIENTE_NOT_FOUND') return apiError('Cliente no encontrado', 404)
       if (error.message === 'BARRIO_NOT_FOUND') return apiError('El barrio seleccionado no existe', 400)
@@ -273,6 +276,8 @@ export async function PUT(request: NextRequest) {
 
     return apiSuccess({ negocio: result, message: 'Negocio actualizado exitosamente' })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     // FIX F-35b: mapear errores thrown desde la tx
     if (error instanceof Error) {
       if (error.message === 'NEGOCIO_NOT_FOUND') {
@@ -338,6 +343,8 @@ export async function DELETE(request: NextRequest) {
 
     return apiSuccess({ message: 'Negocio eliminado exitosamente' })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     // FIX F-35c: mapear errores thrown desde la tx
     if (error instanceof Error) {
       if (error.message === 'NEGOCIO_NOT_FOUND') {

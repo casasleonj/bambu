@@ -1,6 +1,6 @@
 # CI por impacto y build de E2E: operación de Hermes (#896)
 
-Esta guía es para pruebas en `dev`. No autoriza liberar `main`, cambiar Vercel, tocar producción, activar variables de repositorio ni usar credenciales reales. Se sigue exigiendo `CI gate (resumen)`; el turno y el permiso de merge se validan aparte.
+Esta guía es para pruebas en `dev`. No autoriza liberar `main`, cambiar Vercel, tocar producción, activar el piloto cosmético ni usar credenciales reales. Se sigue exigiendo `CI gate (resumen)`; el turno y el permiso de merge se validan aparte.
 
 ## Antes de ejecutar
 
@@ -15,26 +15,26 @@ Esta guía es para pruebas en `dev`. No autoriza liberar `main`, cambiar Vercel,
 - **Completo:** PR no elegible, push a `dev`/`main`, release y regresión suplementaria se validan sin excepción cosmética. Los controles de migración y Vercel conservan el flujo vigente. «Hub ejecutado» no significa que su estatus sea requerido en todos los eventos; revisa el gate de ese evento.
 - **Borrador diferido:** solo feedback. No certificar merge con checks pospuestos; al pasarlo a listo rigen los controles del candidato exacto. No sustituir certificación con un CI nocturno ni compartir resultados entre PRs.
 
-## Piloto de compilación compartida
+## Compilación compartida en dev
 
-- Usarlo solo en la ejecución opt-in autorizada; al no activarlo se conserva el build independiente por shard. Una corrida manual del piloto no es un despliegue y no sustituye la certificación normal del PR.
-- Los ocho shards compatibles pueden consumir el mismo build solo dentro del mismo run y para el mismo SHA, entorno y flags. Hub V2 sigue compilando aparte. Ningún shard reutiliza PostgreSQL, Redis o fixtures de otro. El artefacto no contiene `.env`, estado de servicios ni credenciales; el checkout y el proveedor solo entregan un paquete verificado. Si opt-in y falta artefacto, integridad o equivalencia, no declarar verde ni recurrir a un build viejo.
+- El plan lo habilita automáticamente para E2E exigible de PR interno a dev y push dev. Main, forks y nocturno conservan builds independientes. El interruptor de emergencia es BAMBU_CI_896_SHARED_DEV=false. Una corrida manual no sustituye la certificación normal del PR.
+- Los ocho shards compatibles pueden consumir el mismo build solo dentro del mismo run y para el mismo SHA, entorno y flags. Hub V2 sigue compilando aparte. Ningún shard reutiliza PostgreSQL, Redis o fixtures de otro. El artefacto no contiene `.env`, estado de servicios ni credenciales; el checkout y el proveedor solo entregan un paquete verificado. Si el plan exige compartir y falta artefacto, integridad o equivalencia, no declarar verde ni recurrir a un build viejo.
 - En el ensayo compara con una corrida control equivalente: checks y número de tests por shard, tiempo de runner, wall time, tamaño/tiempo de transferencia, y flakiness. No declarar ahorro ni activar por defecto sin evidencia comparable. No publicar artefactos sintéticos en workflows privilegiados ni usarlos en Vercel.
 
 ## Invocación de pilotos
 
-Por defecto siguen las rutas actuales. El piloto cosmético se estudia con `BAMBU_CI_896_COSMETIC_PILOT=true` **solo después de la aprobación del alcance**; para volver al comportamiento anterior, retirar la activación o dejarla en `false`. No habilitarlo como remedio de un CI rojo ni con credenciales de producción. Typecheck, integración y la prueba de clasificación siguen siendo exigibles. Una prueba automatizada de forma no certifica cómo se renderiza la pantalla.
+El build compartido no modifica qué pruebas se exigen. El piloto cosmético se estudia con `BAMBU_CI_896_COSMETIC_PILOT=true` **solo después de la aprobación del alcance**; para volver al comportamiento anterior, retirar la activación o dejarla en `false`. No habilitarlo como remedio de un CI rojo ni con credenciales de producción. Typecheck, integración y la prueba de clasificación siguen siendo exigibles. Una prueba automatizada de forma no certifica cómo se renderiza la pantalla.
 
-La compilación compartida se prueba manualmente desde una rama técnica verificada con permiso específico de ejecutar Actions (nunca desde `main` ni como publicación). Conservar un enlace y el SHA real del run:
+La ruta adicional de ensayo manual se prueba desde una rama técnica verificada con permiso específico de ejecutar Actions (nunca desde `main` ni como publicación). Conservar un enlace y el SHA real del run:
 
 ```bash
 gh workflow run ci.yml --repo casasleonj/bambu --ref <rama-tecnica-verificada> -f reuse_e2e_build=true
 ```
 
-Consultar [cómo GitHub selecciona la rama del run manual](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). Si Hermes carece de permiso de ejecución remota, entrega el comando y la evidencia local al operador; no amplíes permisos ni inventes un estado verde. Reejecutar sin activar la entrada restablece el build independiente. En un reintento selectivo, el shard solo puede recuperar el artefacto del productor exitoso del mismo run, SHA y entorno, usando el intento registrado por ese productor. Si el productor vuelve a ejecutarse, emite su nuevo intento. Una restauración faltante, vencida o incongruente falla sin recompilar; en ese caso se requiere una nueva corrida completa si se quiere repetir el piloto. Antes de promover el piloto, comprobar el reintento selectivo y el total en Actions. [GitHub: el reintento selectivo conserva outputs de jobs no incluidos](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). `main` y los tags no son compatibles con el piloto.
+Consultar [cómo GitHub selecciona la rama del run manual](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). Si Hermes carece de permiso de ejecución remota, entrega el comando y la evidencia local al operador; no amplíes permisos ni inventes un estado verde. En dispatch, reejecutar sin activar la entrada restablece el build independiente; en dev se usa BAMBU_CI_896_SHARED_DEV=false para el rollback. En un reintento selectivo, el shard solo puede recuperar el artefacto del productor exitoso del mismo run, SHA y entorno, usando el intento registrado por ese productor. Si el productor vuelve a ejecutarse, emite su nuevo intento. Una restauración faltante, vencida o incongruente falla sin recompilar; en ese caso se requiere una nueva corrida completa si se quiere repetir el piloto. Antes de integrar el rollout, comprobar la matriz completa y conservar evidencia del reintento selectivo en Actions. [GitHub: el reintento selectivo conserva outputs de jobs no incluidos](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). `main` y los tags no son compatibles con el piloto.
 
-## Evidencia requerida antes de activar
+## Evidencia requerida antes de integrar o ampliar
 
-Prueba primero la ruta segura por defecto, luego el piloto de selector sobre un PR de ejemplo controlado y conserva capturas de QA cuando corresponda. Repite con mezcla crítica, PR externo/indeterminado y cambio de base; deben ejecutar full o bloquear. Para el build, comprueba que la descarga es del mismo run y que se prueban todos los shards y el Hub; repite con artefacto faltante o identidad incompatible, que no pueden certificar un gate. Si no se puede realizar una corrida real, documentar NO VERIFICADO; no confundir tests locales del contrato con una certificación del workflow.
+Valida la ruta compartida y el rollback en dev, luego el piloto de selector sobre un PR de ejemplo controlado y conserva capturas de QA cuando corresponda. Repite con mezcla crítica, PR externo/indeterminado y cambio de base; deben ejecutar full o bloquear. Para el build, comprueba que la descarga es del mismo run y que se prueban todos los shards y el Hub; repite con artefacto faltante o identidad incompatible, que no pueden certificar un gate. Si no se puede realizar una corrida real, documentar NO VERIFICADO; no confundir tests locales del contrato con una certificación del workflow.
 
 Referencias: [Gates de CI de Bambú](GATES.md), [artefactos de un workflow en GitHub](https://docs.github.com/en/actions/tutorials/store-and-share-data), [salida standalone de Next.js](https://nextjs.org/docs/app/api-reference/config/next-config-js/output).

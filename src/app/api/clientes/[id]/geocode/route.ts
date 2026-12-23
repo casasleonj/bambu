@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 /**
  * POST /api/clientes/[id]/geocode
  *
@@ -55,6 +56,8 @@ export async function POST(
         : 'No se encontraron coords (link inválido, sin GPS, sin negocio)',
     })
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     logger.error(
       { err: error instanceof Error ? error.message : 'Unknown', clienteId: id },
       'Error en geocode de cliente:',

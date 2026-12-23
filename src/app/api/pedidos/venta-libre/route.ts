@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { importeLinea } from '@/shared/domain/unit-price'
 import { generateUUID } from '@/lib/uuid'
 import { formatZodError } from '@/lib/utils'
@@ -8,6 +9,8 @@ import { withAdvisoryLock, acquireAdvisoryLockTx } from '@/lib/locks'
 import { getNextNumero } from '@/lib/sequence'
 import { resolverPreciosPedido, validarPreciosMinimos, type Canal, type ProductCode } from '@/lib/pricing'
 import { PrecioBajoMinimoError } from '@/modules/pedidos/domain/services/precio-minimo.service'
+import { exigirPreciosResueltos } from '@/modules/pedidos/domain/services/precio-no-resuelto.service'
+import { mapPrecioNoResueltoError } from '@/modules/pedidos/presentation/precio-no-resuelto-http'
 import type { MetodoPago } from '@prisma/client'
 import { calcularEstadoPago, puedeFiar } from '@/lib/pedido-utils'
 import { normalizarPagos } from '@/modules/pedidos/domain/services/pagos-calculator.service'
@@ -36,6 +39,7 @@ import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
 import { resolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { prisma } from '@/lib/prisma'
 import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
+import { diferenciasReenvioVentaLibre } from '@/lib/venta-libre-reenvio'
 
 // F1 (Autoridad de Crédito, docs/AGUA_BAMBU_F1_DISENO_TECNICO_AUTORIDAD_CREDITO_v1.0.md):
 // esta ruta vive fuera del composition root del módulo `pedidos` (usa `tx`
@@ -120,17 +124,23 @@ export async function POST(request: NextRequest) {
         return apiError('Los repartidores no pueden modificar precios', 403)
       }
     }
-    // #1057: un precio a mano solo lo pone quien tiene el permiso. Una venta que llega de la cola sin
-    // conexión ya ocurrió (el cliente ya pagó): no se descarta; se guarda sin la marca de autorización
-    // (`autorizadoPorAdmin=false`), las alertas la señalan y un titular la revisa o la corrige.
+    // #1057: un precio a mano solo lo pone quien tiene el permiso.
+    // #1246 (decisión del PO, 14 dic): ninguna pantalla manda precio a mano a venta libre, y la marca de
+    // «reenvío offline» y la fecha de la venta las pone el cliente; por eso ya no abren la puerta: sin el
+    // permiso vigente, 403. Única excepción: una venta que YA se guardó con ese `offlineId` (el cliente no
+    // recibió la respuesta y reintenta) se devuelve tal cual más abajo, nunca un 403 sobre algo ya guardado.
     const hayManual = hayPrecioManual(items)
     const permisoPrecio = hayManual ? await leerPermisoPrecios(authResult.user?.id) : null
     const actorPuedePrecios = permisoPrecio?.manual === true
     if (hayManual && !actorPuedePrecios) {
-      const esReenvioOffline = request.headers.get('x-bambu-replay') === 'offline' || clasificacionTemporal !== 'NORMAL'
-      if (!esReenvioOffline) return respuestaSinPermisoPrecio()
-      incrementMetric('venta_libre_precio_manual_sin_permiso_count')
-      logger.warn({ userId: authResult.user?.id }, 'Venta libre con precio a mano sin permiso: guardada para revisión')
+      const yaGuardada = offlineId
+        ? await prisma.pedido.findUnique({ where: { offlineId }, select: { id: true } })
+        : null
+      if (!yaGuardada) {
+        incrementMetric('venta_libre_precio_manual_sin_permiso_count')
+        logger.warn({ userId: authResult.user?.id }, 'Venta libre con precio a mano sin permiso: rechazada (#1246)')
+        return respuestaSinPermisoPrecio()
+      }
     }
     const pagosData = pagos || []
     const totalPagado = pagosData.reduce((sum, p) => sum + p.monto, 0)
@@ -156,7 +166,10 @@ export async function POST(request: NextRequest) {
     // FASE 0 (ADR-CONCURRENCIA-001): lock `SECUENCIA:pedido` (paridad con el
     // resto de creadores de pedidos). `Pedido.numero` sale de la misma
     // secuencia que CrearPedido (`getNextNumero`, ver más abajo).
+    // #1246: true cuando el `offlineId` ya estaba guardado y se devuelve esa venta sin crear otra.
+    let reenvioDeGuardada = false
     const result = await withAdvisoryLock('SECUENCIA', 'pedido', async (tx) => {
+      reenvioDeGuardada = false
       // #1222 fase 2: los pagos de esta venta quedan registrados por el usuario de la sesión (lo pone la base).
       await fijarUsuarioDeCambio(tx, authResult.user?.id)
       // 1. Verificar embarque existe y está abierto
@@ -274,10 +287,25 @@ export async function POST(request: NextRequest) {
       if (offlineId) {
         const existente = await tx.pedido.findUnique({ where: { offlineId } })
         if (existente) {
-          // Ya existe, devolver el existente (upsert)
+          // Ya existe, devolver el existente (upsert). #1246 (H-PREC-144): si el reenvío trae otro contenido,
+          // la venta guardada no cambia, pero la diferencia queda registrada y alertada.
+          reenvioDeGuardada = true
+          const guardados = await tx.pedidoItem.findMany({
+            where: { pedidoId: existente.id },
+            select: { producto: true, cantPedido: true, precio: true, precioOrigen: true },
+          })
+          const diferencias = diferenciasReenvioVentaLibre(items, guardados)
+          if (diferencias.length > 0) {
+            incrementMetric('venta_libre_reenvio_distinto_count')
+            logger.warn({ userId: authResult.user?.id, pedidoId: existente.id, diferencias }, 'Venta libre: reenvío distinto de la venta guardada; se conserva la guardada (#1246)')
+          }
           return existente
         }
       }
+
+      // #1245: una unidad cobrada nunca se guarda a $0 porque su producto no tiene precio. Va
+      // DESPUÉS del dedup: el reenvío de una venta ya guardada devuelve la guardada.
+      exigirPreciosResueltos(preciosResueltos.map(pr => ({ codigo: pr.codigo, cantidad: pr.cantidad, precio: pr.precio })))
 
       // 7b. Suficiencia del destino de la entrega posterior (D3/D4) — MISMA
       // política y autoridad que Preview/Crear/Actualizar. Va DESPUÉS del
@@ -474,7 +502,8 @@ export async function POST(request: NextRequest) {
 
     // #1060 F5: el precio a mano que puso quien tiene el permiso queda marcado como autorizado (autor y fecha),
     // igual que al crear un pedido; el de una venta de la cola sin permiso queda sin marca para que lo revise un titular.
-    if (actorPuedePrecios && authResult.user?.id) {
+    // #1246: un reenvío de una venta ya guardada no autoriza a posteriori lo que se guardó sin autorización.
+    if (actorPuedePrecios && authResult.user?.id && !reenvioDeGuardada) {
       await marcarPreciosManualesAutorizados(result.id, authResult.user.id, items.filter(i => i.precioManual !== undefined).map(i => i.producto))
     }
 
@@ -483,6 +512,8 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ pedido: result }, 201)
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error instanceof Error) {
       if (error.message === 'EMBARQUE_INVALIDO') return apiError('Embarque no válido o cerrado', 400)
       if (error.message === 'EMBARQUE_NO_PERTENECE') return apiError('No tienes acceso a este embarque', 403)
@@ -493,6 +524,8 @@ export async function POST(request: NextRequest) {
       if (error instanceof PrecioBajoMinimoError) {
         return apiError('Hay precios por debajo del mínimo de venta. Corrige el precio para guardar la venta.', 422, { code: 'PRECIO_BAJO_MINIMO', violaciones: error.violaciones })
       }
+      const sinPrecio = await mapPrecioNoResueltoError(error, 'venta')
+      if (sinPrecio) return apiError(sinPrecio.message, sinPrecio.status, { code: sinPrecio.code, productos: sinPrecio.productos })
       if (error.message === 'ENTREGA_INSUFICIENTE') {
         return apiError('Necesitamos información para localizar el domicilio: una dirección escrita o una ubicación.', 422, { code: 'ENTREGA_INSUFICIENTE' })
       }

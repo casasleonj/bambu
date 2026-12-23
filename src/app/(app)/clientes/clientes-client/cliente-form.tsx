@@ -40,6 +40,7 @@ interface ClienteFormProps {
   isEdit: boolean
   formData: FormData
   onFormDataChange: (data: FormData) => void
+  telefonoOcupado?: { existente?: { id: string; nombre: string; activo: boolean } }
   formError: string
   saving: boolean
   onSubmit: (e: React.FormEvent) => void
@@ -61,6 +62,7 @@ export function ClienteForm({
   formData,
   onFormDataChange,
   formError,
+  telefonoOcupado,
   saving,
   onSubmit,
   canalActivo,
@@ -164,7 +166,12 @@ export function ClienteForm({
           <svg className="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          <span>{formError}</span>
+          <div role="alert" id={`${formId}-error`}><p>{formError}</p>
+            {telefonoOcupado?.existente?.activo && <Link className="mt-2 inline-flex font-semibold underline" href={`/clientes?openCliente=${encodeURIComponent(telefonoOcupado.existente.id)}`}>
+              Consultar ficha de {telefonoOcupado.existente.nombre}
+            </Link>}
+            {telefonoOcupado?.existente?.activo === false && <p className="mt-1">La ficha está inactiva. Solicita su revisión antes de crear otra.</p>}
+          </div>
         </div>
       )}
 
@@ -198,6 +205,8 @@ export function ClienteForm({
             </div>
 
             <TelefonoInput
+              invalid={Boolean(telefonoOcupado)}
+              invalidDescriptionId={telefonoOcupado ? `${formId}-error` : undefined}
               label="Teléfono"
               required
               value={formData.telefono}
@@ -609,7 +618,7 @@ export function ClienteForm({
             <button
               type="submit"
               form={formId}
-              disabled={saving}
+              disabled={saving || Boolean(telefonoOcupado)}
               className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium transition shadow-sm"
             >
               {saving ? 'Guardando...' : 'Crear cliente'}

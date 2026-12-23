@@ -24,6 +24,7 @@ import { CLAVE_GESTION_ADMIN_SIN_EMBARQUE } from '@/lib/gestion-admin'
 import type { DetalleComision, ListaComisiones } from '@/app/(app)/nomina/nomina-client/historial-datos'
 
 let adminId: string
+let telefonoSecuencia = 0
 const hoy = todayStringBogota()
 const fecha = (offset: number) => new Date(+startOfDayBogota(hoy) + offset * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
 const req = (path: string, body: unknown, method = 'POST') => new NextRequest(`http://localhost${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -32,7 +33,7 @@ async function trabajador() {
   return db.trabajador.create({ data: { nombre: `F3 sintético ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION', usaMoto: true, comRepartAgua: 250 } })
 }
 async function pedidoEntregado(trabajadorId: string, solicitado: number, entregado = solicitado, trabajo = hoy) {
-  const c = await db.cliente.create({ data: { nombre: `Cliente F3 sintético ${randomUUID()}`, telefono: '3001234567', direccion: 'Dirección sintética', barrio: 'Centro', limitePedidosFiados: 100 } })
+  const c = await db.cliente.create({ data: { nombre: `Cliente F3 sintético ${randomUUID()}`, telefono: `300101${String(++telefonoSecuencia).padStart(4, '0')}`, direccion: 'Dirección sintética', barrio: 'Centro', limitePedidosFiados: 100 } })
   const { pedido } = await crearPedidoUseCase.execute({ clienteId: c.id, canal: 'DOMICILIO', origen: 'PEDIDO',
     items: [{ producto: 'PACA_AGUA', cantidad: solicitado }], pagos: [], createdById: adminId, createdByRole: 'ADMIN', offlineId: randomUUID() })
   const res = await entregar(req(`/api/pedidos/${pedido.id}/gestion-admin/entrega`, {

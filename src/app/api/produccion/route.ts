@@ -12,6 +12,9 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
+import { horaDelConteo } from '@/lib/inventario-calculado'
+import { ajustesInventarioEntre } from '@/lib/ajustes-inventario'
+import type { PorProducto } from '@/lib/salidas-fabrica'
 import { resolverTarifaProduccion, resolverTarifasProduccionLote, resumenTarifa, TarifaNoInterpretableError } from '@/lib/produccion-tarifa'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
@@ -43,11 +46,11 @@ export async function GET(request: NextRequest) {
       include: {
         trabajador: true, items: true,
         // #630 F4B-2: quién acompañó al sellador (para «con Ana y Luis» y para corregir el equipo).
-        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, comision: true, trabajador: { select: { nombre: true } } } },
+        participantes: { orderBy: { createdAt: 'asc' }, select: { trabajadorId: true, empaco: true, entubo: true, montoPacaAgua: true, extraPacaAgua: true, montoPacaHielo: true, extraPacaHielo: true, comision: true, trabajador: { select: { nombre: true } } } },
       },
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
-    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lte: filtro.where.fecha.lte } }, select: { fecha: true } })
+    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lt: filtro.where.fecha.lt } }, select: { fecha: true } })
     // #630 F4B-1: qué tarifa le corresponde a cada registro (la vigente en su fecha). `null` = no se pudo determinar: no se muestra nada.
     const tarifas = await resolverTarifasProduccionLote(prisma, registros.map((r) => ({ trabajadorId: r.trabajadorId, dia: dayInBogota(r.fecha) })))
     const produccion = registros.map((r) => {
@@ -132,17 +135,18 @@ export async function POST(request: NextRequest) {
   // pasa a ser parte del stock inicial de esta, para que el cuadre del día no cuente dos veces ni olvide nada.
   // #668: se calcula DOS veces — acá para avisar pronto, y otra vez dentro del lock con lo que haya en ese momento, que es lo
   // que se guarda. Si no, dos selladores a la vez guardarían el mismo inicial sin ver lo del otro.
-  const cuadrar = (prev: PreviaTurno[], base: Awaited<ReturnType<typeof resolverStockInicial>>, ventas: VentasDelDia) => {
+  // #1029 HU-03-B: `ajustes` = correcciones de revisión que entraron en este día; suman al esperado, no al inicial.
+  const cuadrar = (prev: PreviaTurno[], base: Awaited<ReturnType<typeof resolverStockInicial>>, ventas: VentasDelDia, ajustes: PorProducto) => {
     const stockIniAgua = base.stockIniAgua + netoPrevioDelDia(prev, 'PACA_AGUA')
     const stockIniHielo = base.stockIniHielo + netoPrevioDelDia(prev, 'PACA_HIELO')
     // #618: botellones llenos (sin pérdidas): lo llenado por las producciones anteriores del día suma al inicial.
     const stockIniBotellon = base.stockIniBotellon + netoPrevioDelDia(prev, 'BOTELLON')
-    const stockFinEsperadoAgua = stockIniAgua + prodAgua - ventas.aguaVendida
-    const stockFinEsperadoHielo = stockIniHielo + prodHielo - ventas.hieloVendido
+    const stockFinEsperadoAgua = stockIniAgua + ajustes.PACA_AGUA + prodAgua - ventas.aguaVendida
+    const stockFinEsperadoHielo = stockIniHielo + ajustes.PACA_HIELO + prodHielo - ventas.hieloVendido
     const diferenciaAgua = diferenciaFisica(stockFinEsperadoAgua, itemAgua.stockFinFisico, perdidasAgua)
     const diferenciaHielo = diferenciaFisica(stockFinEsperadoHielo, itemHielo.stockFinFisico, perdidasHielo)
     // #618: inventario de botellones llenos. Sin conteo se asume que cuadra (clientes anteriores).
-    const stockFinEsperadoBotellon = stockIniBotellon + parsed.data.botellonesLlenados - ventas.botellonVendido
+    const stockFinEsperadoBotellon = stockIniBotellon + ajustes.BOTELLON + parsed.data.botellonesLlenados - ventas.botellonVendido
     const stockFinFisicoBotellon = parsed.data.stockFinBotellones ?? stockFinEsperadoBotellon
     const itemBot = itemBotellon(parsed.data.botellonesLlenados, 0, ventas.botellonVendido, { stockIni: stockIniBotellon, stockFinFisico: stockFinFisicoBotellon })
     const diferenciaBotellon = stockFinEsperadoBotellon - stockFinFisicoBotellon
@@ -248,7 +252,10 @@ export async function POST(request: NextRequest) {
           if (conflictoJornada(previasTx)) throw new Error('JORNADA_CON_OTRO_TURNO')
           const baseTx = await resolverStockInicial(tx, parsed.data.fecha ? fechaProduccion : undefined)
           const ventasTx = await getVentasDelDia(new Date(fechaProduccion.getTime() + 12 * 3_600_000), tx)
-          const cuadre = cuadrar(previasTx, baseTx, ventasTx)
+          const ajustesTx = await ajustesInventarioEntre(tx, { desde: fechaProduccion, hasta: new Date(fechaProduccion.getTime() + 86_400_000) })
+          const cuadre = cuadrar(previasTx, baseTx, ventasTx, ajustesTx)
+          // #1029 HU-03-B: el conteo final y la foto de ventas son del mismo instante (el de esta transacción).
+          const conteoAt = horaDelConteo(new Date(), fechaProduccion)
           if (cuadre.hayDiferencia && obsTrim === '') throw new Error('OBS_REQUERIDA')
 
           const trabajador = await tx.trabajador.findUnique({
@@ -338,6 +345,7 @@ export async function POST(request: NextRequest) {
                     ventas: ventasTx.aguaVendida,
                     stockFinEsperado: cuadre.stockFinEsperadoAgua,
                     stockFinFisico: itemAgua.stockFinFisico,
+                    conteoFinalAt: itemAgua.stockFinFisico == null ? null : conteoAt,
                     diferencia: cuadre.diferenciaAgua,
                     filtradas: itemAgua.filtradas,
                     rotas: itemAgua.rotas,
@@ -353,6 +361,7 @@ export async function POST(request: NextRequest) {
                     ventas: ventasTx.hieloVendido,
                     stockFinEsperado: cuadre.stockFinEsperadoHielo,
                     stockFinFisico: itemHielo.stockFinFisico,
+                    conteoFinalAt: itemHielo.stockFinFisico == null ? null : conteoAt,
                     diferencia: cuadre.diferenciaHielo,
                     filtradas: itemHielo.filtradas,
                     rotas: itemHielo.rotas,
@@ -360,7 +369,8 @@ export async function POST(request: NextRequest) {
                     comSellador: comSell.comHielo,
                   },
                   // #645: botellones llenados (los vendidos del día quedan como referencia; sin ciclo de stock).
-                  { ...cuadre.itemBot, comSellador: comSell.comBotellon },
+                  { ...cuadre.itemBot, comSellador: comSell.comBotellon,
+                    conteoFinalAt: parsed.data.stockFinBotellones === undefined ? null : conteoAt },
                 ],
               },
             },

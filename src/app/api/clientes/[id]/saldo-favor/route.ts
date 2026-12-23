@@ -1,3 +1,4 @@
+import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
@@ -17,14 +18,15 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   if (auth instanceof Response) return auth
   const role = await requireRole([ROLES.ADMIN, ROLES.ASISTENTE, ROLES.CONTADOR], auth)
   if (role instanceof Response) return role
-  const { id } = await params
+  const { id: solicitado } = await params
 
   try {
+    const id = await clienteIdDeLectura(prisma, solicitado)
     const lectura = await leerSaldoFavorCliente(prisma, id)
     if (!lectura) return apiError('Cliente no encontrado', 404)
     return apiSuccess(lectura)
   } catch (error) {
-    logger.error({ err: error instanceof Error ? error.message : 'Unknown', clienteId: id }, 'Error leyendo el saldo a favor del cliente')
+    logger.error({ err: error instanceof Error ? error.message : 'Unknown', clienteId: solicitado }, 'Error leyendo el saldo a favor del cliente')
     return apiError('Error leyendo el saldo a favor del cliente')
   }
 }

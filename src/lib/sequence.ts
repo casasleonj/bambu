@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { startOfDayBogota, endOfDayBogota } from './dates'
+import { startOfDayBogota, inicioDiaSiguienteBogota } from './dates'
 
 // Sin index signature: los accesos dinámicos ($queryRawUnsafe, tx[model])
 // se castean localmente en cada sitio de uso (ver abajo). Un index
@@ -145,14 +145,14 @@ export async function getNextNumeroDia(
   // Convertir la fecha a string YYYY-MM-DD en zona Bogotá
   const fechaStr = fecha.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
   const startOfDay = startOfDayBogota(fechaStr)
-  const endOfDay = endOfDayBogota(fechaStr)
+  const inicioManana = inicioDiaSiguienteBogota(fechaStr) // #746
 
   const embarqueModel = (tx as unknown as { embarque: AggregatableModel }).embarque
   const result = await embarqueModel.aggregate({
     _max: { numeroDia: true },
     where: {
       trabajadorId,
-      fecha: { gte: startOfDay, lt: endOfDay },
+      fecha: { gte: startOfDay, lt: inicioManana },
     },
   })
 

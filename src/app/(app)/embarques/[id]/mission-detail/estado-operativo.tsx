@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import type { EmbarqueDeudaResumen, EmbarqueResponsibilityCaseResumen, EmbarqueDetalle } from '../types'
+import { textoCaso } from '@/lib/casos-revision'
 
 /**
  * Estado operativo (Fase 5) — panel de excepciones abiertas del embarque.
@@ -11,8 +12,8 @@ import type { EmbarqueDeudaResumen, EmbarqueResponsibilityCaseResumen, EmbarqueD
  * Lee las excepciones de datos REALES del backend (taxonomía de
  * `docs/embarques/03-exception-model.md`), nunca inventa tipos:
  *  - `PHYSICAL_MISMATCH` ← `ResponsibilityCase` DISCREPANCIA_INVENTARIO abierto ·
- *    `RecoveryDecision` SOBRANTE/FALTANTE · discrepancia de `EmbarqueProducto`
- *    (devueltas/cambios/rotas > 0).
+ *    `RecoveryDecision` SOBRANTE/FALTANTE. Las devueltas/cambios/rotas de
+ *    `EmbarqueProducto` son retorno normal y no son excepción (#1314).
  *  - `MONEY_MISMATCH`   ← `ResponsibilityCase` FALTANTE_CAJA / FIADO_NO_COBRADO
  *    abierto (contrato §13: el cierre ya no crea deuda automática, deja el caso
  *    PENDIENTE). `DeudaTrabajador` con saldo se mantiene como fuente legacy
@@ -59,38 +60,25 @@ export function derivarExcepciones(input: DerivarExcepcionesInput): ExcepcionUI[
   // MONEY_MISMATCH y de la discrepancia de inventario elevada a caso.
   for (const c of input.responsibilityCases ?? []) {
     const esFisico = c.tipo === 'DISCREPANCIA_INVENTARIO'
-    const monto = c.montoEstimado != null && c.montoEstimado > 0
+    // #1315: el caso de inventario ya trae su cálculo («2 PACA_AGUA × $3.000 = $6.000»);
+    // se muestra legible y sin repetir el estimado.
+    const texto = esFisico && c.descripcion ? textoCaso(c.descripcion) : c.descripcion
+    const traeCalculo = esFisico && !!c.descripcion?.includes(' × $')
+    const monto = !traeCalculo && c.montoEstimado != null && c.montoEstimado > 0
       ? ` · estimado ${c.montoEstimado.toLocaleString('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })}`
       : ''
     excepciones.push({
       tipo: esFisico ? 'PHYSICAL_MISMATCH' : 'MONEY_MISMATCH',
       titulo: RESPONSABILIDAD_LABEL[c.tipo] ?? 'Responsabilidad pendiente',
-      descripcion: `${c.descripcion || c.tipo}${monto} — pendiente de resolución autorizada`,
+      descripcion: `${texto || c.tipo}${monto} — pendiente de resolución autorizada`,
       ctaLabel: esFisico ? 'Resolver en Físico' : 'Ver trabajador',
       cta: esFisico ? 'fisico' : 'trabajador',
     })
   }
 
-  // Discrepancia física desde la carga (EmbarqueProducto): unidades que no
-  // volvieron enteras — devueltas / cambios / rotas.
-  for (const p of input.productos ?? []) {
-    const devueltas = p.devueltas ?? 0
-    const cambios = p.cambios ?? 0
-    const rotas = p.rotas ?? 0
-    if (devueltas <= 0 && cambios <= 0 && rotas <= 0) continue
-    const label = getProductoIconConfig(p.producto).label
-    const detalle: string[] = []
-    if (devueltas > 0) detalle.push(`${devueltas} devueltas`)
-    if (cambios > 0) detalle.push(`${cambios} cambios`)
-    if (rotas > 0) detalle.push(`${rotas} rotas`)
-    excepciones.push({
-      tipo: 'PHYSICAL_MISMATCH',
-      titulo: `Discrepancia física: ${label}`,
-      descripcion: detalle.join(' · '),
-      ctaLabel: 'Resolver en Físico',
-      cta: 'fisico',
-    })
-  }
+  // #1314: devueltas / cambios / rotas de EmbarqueProducto son el retorno normal del cierre,
+  // no una discrepancia. La discrepancia física real llega como ResponsibilityCase
+  // DISCREPANCIA_INVENTARIO (arriba), igual que dice docs/embarques/03-exception-model.md.
 
   // Sobrantes / faltantes (recovery): desviación del inventario de ruta.
   for (const r of input.recovery ?? []) {

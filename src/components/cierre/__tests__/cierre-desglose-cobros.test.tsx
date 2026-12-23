@@ -61,7 +61,7 @@ describe('#631 CierreDesgloseCobros', () => {
     expect(screen.getByTestId('cierre-desglose-historico')).toBeTruthy()
   })
 
-  it('con el día abierto: «Pasarán a Fiados al cerrar», cliente → Pedidos filtrado, # → detalle del pedido (#1005)', () => {
+  it('con el día abierto: «Quedan como fiado al cerrar» (#1029 HU-04), cliente → Pedidos filtrado, # → detalle del pedido (#1005)', () => {
     render(<CierreDesgloseCobros data={datos({ fiadosDelDia: [
       { pedidoId: 'p1', numero: 1042, clienteId: 'c1', cliente: 'Tienda La Esperanza', total: 96000, pagado: 0, saldo: 96000, promesaPago: '2026-11-12' },
       { pedidoId: 'p2', numero: 1047, clienteId: 'c2', cliente: 'Don Pedro Ruiz', total: 80000, pagado: 30000, saldo: 50000, promesaPago: null },
@@ -69,7 +69,7 @@ describe('#631 CierreDesgloseCobros', () => {
     const sec = screen.getByTestId('cierre-fiados-del-dia')
     expect(sec.textContent).toContain('2 pedidos')
     expect(sec.textContent).toContain('146.000')
-    expect(sec.textContent).toContain('Pasarán a Fiados al cerrar')
+    expect(sec.textContent).toContain('Quedan como fiado al cerrar')
     expect(sec.textContent).not.toContain('A quién se fió hoy')
     expect(within(sec).getByText('Tienda La Esperanza').getAttribute('href')).toBe('/pedidos?clienteId=c1')
     expect(within(sec).getByText('#1042').getAttribute('href')).toBe('/pedidos?openPedido=p1')
@@ -85,7 +85,7 @@ describe('#631 CierreDesgloseCobros', () => {
       const { unmount } = render(<CierreDesgloseCobros data={datos({ fiadosDelDia: fiado, ...extra })} />)
       const sec = screen.getByTestId('cierre-fiados-del-dia')
       expect(sec.textContent).toContain('A quién se fió hoy')
-      expect(sec.textContent).not.toContain('Pasarán a Fiados')
+      expect(sec.textContent).not.toContain('Quedan como fiado')
       expect(within(sec).getByText('Tienda La Esperanza').getAttribute('href')).toBe('/pedidos?tab=fiados&clienteId=c1')
       unmount()
     }
@@ -231,7 +231,8 @@ describe('#646 desplegables: gastos, abonos y correcciones, listas largas', () =
     expect(caja).toHaveTextContent('Se pasó a otra factura')
     expect(caja).toHaveTextContent('Lo anotaron en la factura equivocada')
     expect(caja).toHaveTextContent('autorizó: Carlos')
-    expect(caja).toHaveTextContent('Neto de abonos y correcciones')
+    expect(caja).toHaveTextContent('Abonos menos correcciones')
+    expect(caja).not.toHaveTextContent('Neto de abonos')
     expect(within(caja).getByText('#1042').getAttribute('href')).toBe('/pedidos?openPedido=p1')
   })
 

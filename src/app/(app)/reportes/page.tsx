@@ -2,7 +2,7 @@ import { sumarGastosVigentes } from '@/lib/gastos-correcciones'
 import { prisma } from '@/lib/prisma'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ReportesFilter } from './reportes-filter'
-import { startOfDayBogota, endOfDayBogota, getTodayString, parseDateParam } from '@/lib/dates'
+import { getTodayString, parseDateParam, rangoFechasBogota } from '@/lib/dates'
 import { requirePagePermission } from '@/lib/auth-guard'
 
 function formatCOP(value: number): string {
@@ -17,10 +17,8 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
   const today = getTodayString()
   const start = parseDateParam(params.start, today)
   const end = parseDateParam(params.end, start)
-  const startDate = startOfDayBogota(start)
-  const endDate = endOfDayBogota(end)
-
-  const dateRange = { gte: startDate, lte: endDate }
+  // #746: [00:00 de start, 00:00 del día siguiente a end); start/end ya vienen validados.
+  const dateRange = rangoFechasBogota(start, end)!
 
   const [pedidosCount, ventasAgg, facturasPendientes, facturasSaldoAgg, pagosAgg, gastosAgg] = await Promise.all([
     prisma.pedido.count({ where: { estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] }, fecha: dateRange } }),

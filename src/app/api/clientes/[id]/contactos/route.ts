@@ -1,3 +1,4 @@
+import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -61,6 +62,8 @@ export async function POST(
 
     return apiSuccess({ contacto }, 201)
   } catch (error) {
+    const rechazoCliente = respuestaErrorCliente(error)
+    if (rechazoCliente) return rechazoCliente
     if (error instanceof ZodError) {
       return apiError('Datos inválidos', 400, { formErrors: [formatZodError(error)] })
     }

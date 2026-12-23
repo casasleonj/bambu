@@ -78,7 +78,9 @@ async function fetchDetail<T>(id: string): Promise<ClienteDetailResult<T>> {
 }
 
 async function fetchAndCache<T>(id: string): Promise<ClienteDetailResult<T>> {
+  const revision = generation
   const result = await fetchDetail<T>(id)
+  if (revision !== generation) return { ok: false, status: 409, error: 'La ficha cambió. Vuelve a abrirla.' }
   if (result.ok) {
     evictIfNeeded(id)
     cache.set(id, { data: result.cliente, ts: Date.now() })
@@ -154,7 +156,13 @@ export function warmPedidoFormAssets(clienteId: string): void {
   void import('@/components/pedido-form-unified')
 }
 
+let generation = 0
+/** Invalida también peticiones iniciadas antes del cambio de ficha. */
+export function invalidateClienteDetailCache(): void {
+  generation++
+  cache.clear()
+}
 /** Solo para tests. */
 export function __resetClienteDetailCache(): void {
-  cache.clear()
+  invalidateClienteDetailCache()
 }

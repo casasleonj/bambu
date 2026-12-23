@@ -42,6 +42,7 @@ import type { ResolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import { EntregaInsuficienteError } from '../../domain/services/entrega-suficiencia.errors'
 import { PrecioBajoMinimoError, encontrarViolacionesPrecioMinimo } from '../../domain/services/precio-minimo.service'
+import { exigirPreciosResueltos } from '../../domain/services/precio-no-resuelto.service'
 import {
   EdicionEconomicaN2Error,
   EdicionNoPersistidaError,
@@ -215,6 +216,8 @@ export class ActualizarPedidoUseCase {
                 pedido.canal.get(),
                 pricingDataEdicion,
               )
+          // #1245: solo se revisan las líneas que cambian; una línea vieja intacta conserva su precio.
+          exigirPreciosResueltos(resueltos.map((r) => ({ codigo: r.producto, cantidad: r.cantidad, precio: r.precio })))
           // D5 (#1060): la excepción manual es exclusiva del administrador autorizado.
           if (pricingDataEdicion !== null) {
             const violaciones = encontrarViolacionesPrecioMinimo(

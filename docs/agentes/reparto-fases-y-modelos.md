@@ -32,7 +32,7 @@ siguiente agente arranca leyendo ese archivo, no preguntando.
 
 | Fase | Modo JL | Quién | Modelo | Artefacto de salida |
 |---|---|---|---|---|
-| Descubrimiento / contraste (R1+R2, sin código) | `INVESTIGAR` | Codex o Claude | suscripción (GPT-6.1-Sol / Claude Sonnet) | `plan-<issue>.md` |
+| Descubrimiento / contraste (R1+R2, sin código) | `INVESTIGAR` | Agente autorizado en solo lectura (Hermes, Codex, Claude Code u OpenCode) | modelo disponible y suficiente | `plan-<issue>.md` |
 | Plan de implementación detallado | `INVESTIGAR` | OpenCode agente `plan` | `opencode-go/deepseek-v4-pro` | mismo archivo, sección *Plan* |
 | Implementación | `IMPLEMENTAR` | OpenCode agente `build` | `opencode-go/glm-5.3-flash` | rama + commits |
 | Volumen / tareas triviales | `IMPLEMENTAR` | OpenCode agente `build` | `opencode-go/deepseek-v4.1-flash` | rama + commits |
@@ -123,7 +123,7 @@ comentario en el transcript. Si no está en repo, git o Issue, no existe para el
 
 ---
 
-## 5. Handoff entre CLIs (patrón concreto)
+## 5. Handoff entre CLIs (ejemplos opcionales, no requisitos)
 
 ```bash
 # 1. Plan: escribe el archivo, no lo deja sólo en su sesión

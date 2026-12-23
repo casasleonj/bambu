@@ -12,6 +12,7 @@ import { resolverCoordsDeLink } from "@/lib/geo/resolver-coords-de-link";
 import { logger } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 import type { Prisma } from "@prisma/client";
+import { productosSinPrecio } from '@/modules/pedidos/domain/services/precio-no-resuelto.service'
 
 type ProductosMap = {
   PACA_AGUA: number
@@ -176,6 +177,11 @@ export interface PreviewRecurrente {
 
 /** Motivo con el que una plantilla DOMICILIO sin destino localizable se omite. */
 export const MOTIVO_ENTREGA_INSUFICIENTE = 'ENTREGA_INSUFICIENTE' as const
+/** #1245: un producto de la plantilla no tiene precio; el habitual no se genera a $0 y se reintenta. */
+export const MOTIVO_PRODUCTO_SIN_PRECIO = 'PRODUCTO_SIN_PRECIO' as const
+/** Motivos de salto que la pantalla de habituales muestra al usuario. */
+export type MotivoOmitido = typeof MOTIVO_ENTREGA_INSUFICIENTE | typeof MOTIVO_PRODUCTO_SIN_PRECIO
+const MOTIVOS_OMITIDOS: ReadonlyArray<MotivoOmitido> = [MOTIVO_ENTREGA_INSUFICIENTE, MOTIVO_PRODUCTO_SIN_PRECIO]
 
 interface FuenteDestino {
   direccion?: string | null
@@ -517,7 +523,7 @@ export async function generarPedidosRecurrentes(
   // Plantillas que NO se generaron por falta de destino localizable: se
   // reportan con motivo (no se pierden en `saltados`) y NO se avanza su
   // calendario — se reintentan cuando se corrija el destino.
-  const omitidos: Array<{ recurrenteId: string; motivo: typeof MOTIVO_ENTREGA_INSUFICIENTE }> = []
+  const omitidos: Array<{ recurrenteId: string; motivo: MotivoOmitido }> = []
 
   for (const decision of decisionesOrdenadas) {
     // I/O de red (expandir un link corto de Maps) FUERA de la transacción
@@ -532,7 +538,7 @@ export async function generarPedidosRecurrentes(
     // El inner $transaction legacy fue removido; ahora la outer tx es la única
     // necesaria.
     type ResultadoTx =
-      | { skipped: true; motivo?: typeof MOTIVO_ENTREGA_INSUFICIENTE; replayed?: boolean }
+      | { skipped: true; motivo?: MotivoOmitido; replayed?: boolean }
       | { skipped: false; creado: { id: string; numero: number }; replayed?: boolean }
     let result: ResultadoTx
     try {
@@ -552,7 +558,8 @@ export async function generarPedidosRecurrentes(
         const recibo = await leerReciboRecurrente(tx, recurrenteBatchId, decision.recurrenteId)
         if (recibo) {
           if (recibo.resultado === 'GENERADO') return { skipped: false, creado: { id: recibo.pedidoId!, numero: recibo.numero! }, replayed: true }
-          return { skipped: true, replayed: true, ...(recibo.resultado === `SALTADO:${MOTIVO_ENTREGA_INSUFICIENTE}` && { motivo: MOTIVO_ENTREGA_INSUFICIENTE }) }
+          const motivoRecibo = MOTIVOS_OMITIDOS.find((m) => recibo.resultado === `SALTADO:${m}`)
+          return { skipped: true, replayed: true, ...(motivoRecibo && { motivo: motivoRecibo }) }
         }
       }
       // 1. findUnique plantilla
@@ -784,6 +791,13 @@ export async function generarPedidosRecurrentes(
         effectiveClienteId,
         pt.negocioId,
       )
+
+      // #1245: ANTES de cualquier efecto. Un producto sin precio no se cobra a $0: se audita el
+      // salto, el calendario no avanza y la plantilla se reintenta cuando el producto tenga precio.
+      if (productosSinPrecio(preciosResueltos).length > 0) {
+        await saltar(MOTIVO_PRODUCTO_SIN_PRECIO, prox)
+        return { skipped: true as const, motivo: MOTIVO_PRODUCTO_SIN_PRECIO }
+      }
 
       const precioMap: Record<string, number> = {}
       const precioOrigenMap: Record<string, string> = {}
@@ -1046,7 +1060,9 @@ export async function generarPedidosRecurrentes(
         omitidos.push({ recurrenteId: decision.recurrenteId, motivo: result.motivo })
         logger.warn(
           { recurrenteId: decision.recurrenteId, motivo: result.motivo },
-          '[recurrentes] plantilla omitida: destino de entrega no localizable',
+          result.motivo === MOTIVO_PRODUCTO_SIN_PRECIO
+            ? '[recurrentes] plantilla omitida: un producto no tiene precio configurado'
+            : '[recurrentes] plantilla omitida: destino de entrega no localizable',
         )
       }
     } else {

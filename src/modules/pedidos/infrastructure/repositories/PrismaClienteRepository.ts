@@ -1,3 +1,5 @@
+import { buscarClientesPorTelefono, exigirTelefonoClienteDisponible } from '@/lib/clientes-telefono-db'
+import { exigirClienteNoUnificado } from '@/lib/clientes-unificacion'
 /**
  * PrismaClienteRepository.
  */
@@ -13,6 +15,7 @@ const evaluarImpactoUbicacion = new EvaluarImpactoUbicacionUseCase()
 export class PrismaClienteRepository implements IClienteRepository {
   async findById(id: string, tx?: TransactionClient): Promise<ClienteBasico | null> {
     const client = tx || prisma
+    await exigirClienteNoUnificado(client, id)
     const raw = await client.cliente.findUnique({
       where: { id },
       select: {
@@ -57,11 +60,10 @@ export class PrismaClienteRepository implements IClienteRepository {
 
   async findByTelefono(telefono: string, tx?: TransactionClient): Promise<{ id: string } | null> {
     const client = tx || prisma
-    const raw = await client.cliente.findFirst({
-      where: { telefono },
-      select: { id: true },
-    })
-    return raw
+    const encontrados = await buscarClientesPorTelefono(client, telefono)
+    // El consumidor solo pregunta si existe; nunca elige una ficha de un
+    // grupo ambiguo para atribuirle pedidos, precios o deudas.
+    return encontrados.length ? { id: encontrados[0].id } : null
   }
 
   async create(
@@ -77,6 +79,7 @@ export class PrismaClienteRepository implements IClienteRepository {
     tx?: TransactionClient,
   ): Promise<{ id: string }> {
     const client = tx || prisma
+    await exigirTelefonoClienteDisponible(client, data.telefono)
     return client.cliente.create({
       data: {
         nombre: data.nombre,

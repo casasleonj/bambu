@@ -154,4 +154,6 @@ export const ESCRITORES_ITEMS_PEDIDO: readonly EscritorItemsPedido[] = [
   { archivo: "src/modules/pedidos/application/services/aplicar-correccion-precio.service.ts", efecto: "PRECIO" },
   { archivo: "src/lib/permiso-precios.ts", efecto: "PRECIO" },
   { archivo: "src/app/api/produccion/[id]/route.ts", efecto: "AJENO" },
+  // Recalcula la comisión de las líneas de PRODUCCIÓN de hoy cuando una tarifa rige desde hoy; no toca pedidos.
+  { archivo: "src/lib/tarifa-vigencia-hoy.ts", efecto: "AJENO" },
 ];

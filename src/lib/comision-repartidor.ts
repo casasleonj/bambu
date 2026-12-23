@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { endOfDayBogota, startOfDayBogota } from '@/lib/dates'
+import { endOfDayBogota, limiteExclusivo, startOfDayBogota } from '@/lib/dates'
 import { embarqueUsaEntregaVivaPorFlag, leerMetadata, CAPTURA_ENTREGA_PEDIDO, CAPTURA_CIERRE } from '@/lib/entrega-fisica-viva'
 import { calcularPorFuentes, tarifasRepartidor, type TarifasRepartidor, type ComisionRepartidor, type FuenteComision, type RevisionComision, type UnidadesReparto, type PedidoComision } from './comision-repartidor-calculo'
 import { leerEntregasConsulta, leerEntregasRegalosDeMisiones, type EntregaConsulta } from './entregas-consulta'
@@ -18,6 +18,8 @@ const conNombres = Prisma.validator<Prisma.PedidoInclude>()({
   cliente: { select: { nombre: true } },
   negocio: { select: { nombre: true } },
   items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
+  // #1029 HU-05: decisión del ADMIN al anular; CONSERVA mantiene la comisión del pedido anulado.
+  anulacionComision: { select: { decision: true } },
 })
 const seleccion = Prisma.validator<Prisma.EmbarqueInclude>()({
   pedidos: { include: conNombres },
@@ -36,6 +38,20 @@ const unidades = (p: Entregado): UnidadesReparto => ({ agua: p.cPacaAguaEnt, hie
 const vacio = (): UnidadesReparto => ({ agua: 0, hielo: 0, botellon: 0 })
 const producto = (p: string) => p === 'PACA_AGUA' ? 'agua' : p === 'PACA_HIELO' ? 'hielo' : p === 'BOTELLON' ? 'botellon' : null
 const invalido = (estado: string) => estado === 'ANULADO' || estado === 'CANCELADO'
+
+/** #1029 HU-05: excepciones de validez para la comisión.
+ * `invalidos`: pedidos vigentes que se simulan anulados (vista previa de una anulación, nunca se guarda).
+ * Un pedido anulado cuya comisión el ADMIN conservó (`AnulacionComision.decision = CONSERVA`) cuenta como entregado. */
+export interface ValidezComision { invalidos?: ReadonlySet<string> }
+type EstadosPedido = { id: string; estado: string; estadoEntrega: string; anulacionComision?: { decision: string } | null }
+const conservaComision = (p: EstadosPedido) => p.anulacionComision?.decision === 'CONSERVA'
+/** Estados con que la comisión mira el pedido: simulado anulado, conservado como entregado o los reales. */
+function estadosEfectivos(p: EstadosPedido, v: ValidezComision): { estado: string; estadoEntrega: string } {
+  if (v.invalidos?.has(p.id)) return { estado: 'ANULADO', estadoEntrega: 'ANULADO' }
+  if (conservaComision(p) && p.estadoEntrega === 'ANULADO') return { estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO' }
+  return { estado: p.estado, estadoEntrega: p.estadoEntrega }
+}
+const anuladoParaComision = (p: EstadosPedido, v: ValidezComision) => { const e = estadosEfectivos(p, v); return invalido(e.estadoEntrega) || invalido(e.estado) }
 const diaBogota = (f: Date) => f.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
 
 type PedidoDetallable = Prisma.PedidoGetPayload<{ include: typeof conNombres }>
@@ -109,14 +125,22 @@ async function pedidosConCapturaModerna(tx: Pick<TxComision, 'historial'>, ids: 
   return { pedidos, oficina }
 }
 
-async function fuentesSinEmbarque(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, detalle: boolean) {
-  const rango = { desde: ini, hasta: new Date(+fin + 1) }
+async function fuentesSinEmbarque(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, detalle: boolean, validez: ValidezComision = {}) {
+  const rango = { desde: ini, hasta: limiteExclusivo(fin) }
   const dentro = (fecha: Date) => fecha >= rango.desde && fecha < rango.hasta
   const eventosDelRango = await leerEntregasConsulta(tx, { rango })
   const idsConHechos = [...new Set(eventosDelRango.filter(e => e.repartidorId === trabajadorId).map(e => e.pedidoId))]
+  const invalidos = [...(validez.invalidos ?? [])]
   const pedidos = await tx.pedido.findMany({ where: {
-    embarqueId: null, canal: 'DOMICILIO', estado: { notIn: ['ANULADO', 'CANCELADO'] },
-    estadoEntrega: { notIn: ['ANULADO', 'CANCELADO'] },
+    embarqueId: null, canal: 'DOMICILIO',
+    AND: [
+      // #1029 HU-05: un anulado cuenta solo si el ADMIN conservó su comisión.
+      { OR: [
+        { estado: { notIn: ['ANULADO', 'CANCELADO'] }, estadoEntrega: { notIn: ['ANULADO', 'CANCELADO'] } },
+        { estadoEntrega: 'ANULADO', anulacionComision: { is: { decision: 'CONSERVA' } } },
+      ] },
+      ...(invalidos.length ? [{ id: { notIn: invalidos } }] : []),
+    ],
     OR: [
       { id: { in: idsConHechos } },
       { entregadoPorId: trabajadorId, entregadoAt: { gte: rango.desde, lt: rango.hasta } },
@@ -168,7 +192,7 @@ async function fuentesSinEmbarque(tx: TxEntregasComision, trabajadorId: string, 
       const contradictorio = hechos.some(e =>
         (e.repartidorId !== null && e.repartidorId !== trabajadorId) ||
         (p.entregadoAt !== null && dia(e.fecha) !== dia(p.entregadoAt)))
-      if (p.estadoEntrega !== 'ENTREGADO' || p.entregadoPorId !== trabajadorId ||
+      if (estadosEfectivos(p, validez).estadoEntrega !== 'ENTREGADO' || p.entregadoPorId !== trabajadorId ||
         !p.entregadoAt || !dentro(p.entregadoAt) || contradictorio) {
         revision('tiene cantidades históricas que no permiten separar fecha y responsable; concilia el reparto antes de pagar.')
       } else { u = acumulado; historico = true }
@@ -185,7 +209,7 @@ async function fuentesSinEmbarque(tx: TxEntregasComision, trabajadorId: string, 
   return { fuentes, revisiones }
 }
 
-async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], detalle: boolean) {
+async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], detalle: boolean, validez: ValidezComision = {}) {
   const regalosLegados = await leerEntregasRegalosDeMisiones(tx, misiones.filter(e => !esMisionViva(e)).map(e => e.id))
   // La asignación actual de Pedido puede ser otra misión. Resolver la identidad
   // del evento por su pedidoId, sin exigir que siga vinculado al embarque original.
@@ -210,7 +234,7 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
       if (!revisiones.some(r => r.embarqueId === e.id && r.motivo === motivo)) revisiones.push({ embarqueId: e.id, motivo })
     }
     if (vivo) {
-      if (e.movimientos.length === 0 && e.pedidos.some(p => p.canal === 'DOMICILIO' && !invalido(p.estadoEntrega) && !invalido(p.estado) && Object.values(unidades(p)).some(n => n > 0))) {
+      if (e.movimientos.length === 0 && e.pedidos.some(p => p.canal === 'DOMICILIO' && !anuladoParaComision(p, validez) && Object.values(unidades(p)).some(n => n > 0))) {
         revision('Hay cantidades entregadas sin eventos de esta misión; no se atribuye el acumulado al último repartidor.')
       }
       for (const m of e.movimientos) {
@@ -226,7 +250,7 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
         } else if (meta.captura === CAPTURA_ENTREGA_PEDIDO) {
           const pedido = meta.pedidoId ? porId.get(meta.pedidoId) : undefined
           if (!pedido) { revision('Una entrega no tiene un pedido verificable.'); continue }
-          if (!invalido(pedido.estadoEntrega) && !invalido(pedido.estado)) {
+          if (!anuladoParaComision(pedido, validez)) {
             u[prod] += m.cantidad
             const f = porPedidoU.get(pedido.id) ?? { u: vacio(), dias: new Set<string>() }
             f.u[prod] += m.cantidad; f.dias.add(diaBogota(m.createdAt))
@@ -236,7 +260,7 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
           revision('Hay entregas sin identidad verificable; no se emparejan por cantidad.');
         }
       }
-      if (e.movimientos.some(m => m.tipo === 'VENTA_RUTA' || leerMetadata(m.metadata).captura === CAPTURA_CIERRE) && e.pedidos.some(p => (invalido(p.estadoEntrega) || invalido(p.estado)) && Object.values(unidades(p)).some(n => n > 0))) {
+      if (e.movimientos.some(m => m.tipo === 'VENTA_RUTA' || leerMetadata(m.metadata).captura === CAPTURA_CIERRE) && e.pedidos.some(p => anuladoParaComision(p, validez) && Object.values(unidades(p)).some(n => n > 0))) {
         revision('Un pedido anulado afecta cantidades agregadas del cierre.');
       }
     } else {
@@ -247,7 +271,7 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
           revision('Una entrega con regalo no tiene desglose y responsable completos; concilia el reparto antes de pagar.')
           continue
         }
-        if (p.canal !== 'DOMICILIO' || invalido(p.estadoEntrega)) continue
+        if (p.canal !== 'DOMICILIO' || invalido(estadosEfectivos(p, validez).estadoEntrega)) continue
         const f = porPedidoU.get(p.id) ?? { u: vacio(), dias: new Set<string>() }
         for (const l of hecho.cantidades) {
           const k = producto(l.producto)
@@ -260,7 +284,8 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
       // Punto sin evidencia de reparto no acredita una entrega domiciliaria.
       for (const p of e.pedidos) {
         if (p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)) continue // ya contado por hechos explícitos de esta misión
-        if (p.canal !== 'DOMICILIO' || p.estadoEntrega !== 'ENTREGADO' || invalido(p.estado)) continue
+        const ef = estadosEfectivos(p, validez)
+        if (p.canal !== 'DOMICILIO' || ef.estadoEntrega !== 'ENTREGADO' || invalido(ef.estado)) continue
         if (legadosConEventos.has(p.id)) {
           revision(`El pedido #${p.numero} tiene entregas atribuidas a otra misión; su acumulado no permite separar el reparto de esta misión histórica.`)
           continue
@@ -295,24 +320,25 @@ export async function comisionDeEmbarque(tx: TxComision, embarqueId: string): Pr
 }
 
 /** Fuente canónica sin valorar: conserva identidad y atribución de #499/#669. */
-export async function leerFuentesComisionRepartidor(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, opciones: { detallePedidos?: boolean } = {}): Promise<{ fuentes: FuenteComision[]; revisiones: RevisionComision[] }> {
+export async function leerFuentesComisionRepartidor(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, opciones: { detallePedidos?: boolean; validez?: ValidezComision } = {}): Promise<{ fuentes: FuenteComision[]; revisiones: RevisionComision[] }> {
   const detalle = opciones.detallePedidos === true // #622: solo cierre y cierre de embarque; la nómina no lo necesita
-  const embarques = await tx.embarque.findMany({ where: { trabajadorId, fecha: { gte: ini, lte: fin }, estado: 'CERRADO' }, include: seleccion })
-  const { fuentes, revisiones } = await fuentesDeMisiones(tx, embarques, detalle)
-  const sinEmbarque = await fuentesSinEmbarque(tx, trabajadorId, ini, fin, detalle)
+  // #746: `fin` es inclusivo en ms; `lt fin+1ms` no pierde el embarque guardado con microsegundos en el último ms.
+  const embarques = await tx.embarque.findMany({ where: { trabajadorId, fecha: { gte: ini, lt: limiteExclusivo(fin) }, estado: 'CERRADO' }, include: seleccion })
+  const { fuentes, revisiones } = await fuentesDeMisiones(tx, embarques, detalle, opciones.validez)
+  const sinEmbarque = await fuentesSinEmbarque(tx, trabajadorId, ini, fin, detalle, opciones.validez)
   fuentes.push(...sinEmbarque.fuentes)
   revisiones.push(...sinEmbarque.revisiones)
   return { fuentes, revisiones }
 }
 
 /** Comisión en [ini, fin]; quien llama decide la elegibilidad COMISION/MIXTO. */
-export async function calcularComisionRepartidor(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, tarifas: TarifasRepartidor, opciones: { detallePedidos?: boolean } = {}): Promise<ComisionRepartidor> {
+export async function calcularComisionRepartidor(tx: TxEntregasComision, trabajadorId: string, ini: Date, fin: Date, tarifas: TarifasRepartidor, opciones: { detallePedidos?: boolean; validez?: ValidezComision } = {}): Promise<ComisionRepartidor> {
   const { fuentes, revisiones } = await leerFuentesComisionRepartidor(tx, trabajadorId, ini, fin, opciones)
   return calcularPorFuentes(fuentes, tarifas, revisiones)
 }
 
 export interface ComisionRepartidorDia extends ComisionRepartidor { trabajadorId: string; nombre: string }
-export async function comisionRepartidoresDelDia(tx: TxComision, fecha: string): Promise<ComisionRepartidorDia[]> {
+export async function comisionRepartidoresDelDia(tx: TxComision, fecha: string, opciones: { validez?: ValidezComision } = {}): Promise<ComisionRepartidorDia[]> {
   const ini = startOfDayBogota(fecha), fin = endOfDayBogota(fecha)
   const [config, trabajadores] = await Promise.all([
     tx.config.findUnique({ where: { clave: 'COM_REPARTIDOR' } }),
@@ -320,7 +346,7 @@ export async function comisionRepartidoresDelDia(tx: TxComision, fecha: string):
   ])
   const filas: ComisionRepartidorDia[] = []
   for (const t of trabajadores) {
-    const c = await calcularComisionRepartidor(tx, t.id, ini, fin, tarifasRepartidor(t, config ? Number(config.valor) : undefined), { detallePedidos: true })
+    const c = await calcularComisionRepartidor(tx, t.id, ini, fin, tarifasRepartidor(t, config ? Number(config.valor) : undefined), { detallePedidos: true, validez: opciones.validez })
     filas.push({ trabajadorId: t.id, nombre: t.nombre, ...c })
   }
   return filas

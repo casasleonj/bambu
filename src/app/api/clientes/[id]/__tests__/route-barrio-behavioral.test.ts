@@ -18,6 +18,13 @@ const mockPublishRealtimeEvent = vi.fn().mockResolvedValue(undefined)
 // así el use case no llega a necesitar pedidoImpactoUbicacion.createMany.
 const mockPedidoFindMany = vi.fn().mockResolvedValue([])
 
+// El ciclo real de alias y SQL se prueba con PostgreSQL en clientes-*-759.test.ts.
+vi.mock('@/lib/clientes-unificacion', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/clientes-unificacion')>(),
+  clienteIdDeLectura: async (_db: unknown, id: string) => id,
+  exigirClienteNoUnificado: async () => undefined,
+  clienteDeClaveAnterior: async () => null,
+}))
 vi.mock('@/lib/auth-check', () => ({
   requireAuth: vi.fn().mockResolvedValue({ user: { id: 'user_1', role: 'ADMIN' } }),
   requireRole: vi.fn().mockResolvedValue({ user: { id: 'user_1', role: 'ADMIN' } }),

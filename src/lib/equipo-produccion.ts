@@ -5,7 +5,8 @@ import type { Prisma } from '@prisma/client'
  * máximo y de ahí sale todo. Cada turno el sellador decide cuánto le paga por paca a cada ayudante (más un extra por paca si
  * hizo las dos tareas). Única regla dura: la suma de los ayudantes no pasa del total; al sellador le queda el resto.
  *
- * - Forma de pago `SELLADOR` (o registros anteriores, `null`): todo va al sellador y él reparte. Los ayudantes no cobran aquí.
+ * - Forma de pago `SELLADOR` (o registros anteriores, `null`): todo va al sellador y él reparte. Los ayudantes no cobran aquí;
+ *   si se escribió un monto por paca, solo se muestra como reparto informativo (`repartoInformativoDeProduccion`).
  * - Forma de pago `OFICINA`: la oficina le paga a cada ayudante su parte y al sellador lo que queda.
  * - Los botellones son 100 % del sellador: nunca entran al reparto.
  *
@@ -157,6 +158,85 @@ export function partesDeProduccion(p: ProduccionParaReparto): ParteRegistro[] {
     totalCentavos: Math.max(0, centavos(p.comSellTotal) - partesAyudantes), items: itemsSellador,
   })
   return resultado
+}
+
+/**
+ * Reparto informativo de «el sellador reparte»: la oficina le paga todo al sellador (no cambia nada de lo que se paga) y el
+ * sistema solo le muestra cuánto le toca a cada ayudante según el monto por paca que se escribió en Producción. El monto es
+ * opcional: un ayudante sin monto queda en `null` («lo decide el sellador»). Sin ningún monto, sin ayudantes o en forma
+ * `OFICINA` (ahí ya hay una parte por persona) devuelve `null`. Los botellones nunca se reparten.
+ */
+export interface RepartoInformativo {
+  partes: { trabajadorId: string; nombre: string; centavos: number | null }[]
+  /** Suma de las partes con monto. */
+  sumaCentavos: number
+  /** Algún ayudante sin monto. */
+  sinMonto: boolean
+}
+
+/** Tiene monto si escribieron algo por paca (o el extra, cuando hizo las dos tareas). */
+function tieneMonto(p: MontosParticipante): boolean {
+  const dosTareas = p.empaco && p.entubo
+  return centavos(p.montoPacaAgua) > 0 || centavos(p.montoPacaHielo) > 0
+    || (dosTareas && (centavos(p.extraPacaAgua) > 0 || centavos(p.extraPacaHielo) > 0))
+}
+
+export function repartoInformativoDeProduccion(p: ProduccionParaReparto): RepartoInformativo | null {
+  return repartoInformativoDeTurno(p)
+}
+
+/** Igual que `repartoInformativoDeProduccion`, con lo mínimo de un turno (también lo usa el historial de Producción). */
+export function repartoInformativoDeTurno(p: {
+  formaPago: string | null | undefined
+  items: readonly { producto: string; producido: number }[]
+  participantes: readonly (MontosParticipante & { trabajadorId: string; trabajador: { nombre: string } })[]
+}): RepartoInformativo | null {
+  if (formaPagoEfectiva(p.formaPago) !== 'SELLADOR' || p.participantes.length === 0) return null
+  if (!p.participantes.some(tieneMonto)) return null
+  const pacas: PacasProducidas = {
+    agua: p.items.filter((i) => i.producto === 'PACA_AGUA').reduce((s, i) => s + i.producido, 0),
+    hielo: p.items.filter((i) => i.producto === 'PACA_HIELO').reduce((s, i) => s + i.producido, 0),
+  }
+  const partes = p.participantes.map((x) => ({
+    trabajadorId: x.trabajadorId, nombre: x.trabajador.nombre,
+    centavos: tieneMonto(x) ? parteParticipanteCentavos(x, pacas).total : null,
+  }))
+  return {
+    partes,
+    sumaCentavos: partes.reduce((s, x) => s + (x.centavos ?? 0), 0),
+    sinMonto: partes.some((x) => x.centavos === null),
+  }
+}
+
+/** Monto por paca que se sugiere para un ayudante al llenar Producción. */
+export interface MontoSugerido {
+  montoPorPaca: number
+  extraPorPaca: number
+  montoPorPacaHielo: number
+  extraPorPacaHielo: number
+  /** Día del turno de donde sale; `null` si sale de la tarifa de Trabajadores. */
+  fecha: string | null
+  fuente: 'TURNO' | 'TARIFA'
+}
+
+/**
+ * Lo que sale escrito para cada ayudante: lo del último turno con monto y, la primera vez (sin turno anterior), su tarifa de
+ * Trabajadores. Solo para empacadores y entubadores: la tarifa de un sellador es la de sellador, no la de ayudante, y sumarla
+ * pasaría del total del equipo. Es solo una sugerencia; se cambia en pantalla y el servidor valida al guardar.
+ */
+export function montosSugeridos(
+  ultimos: Record<string, MontoSugerido>,
+  candidatos: readonly { id: string; rol: string; comPacaAgua: Monto; comPacaHielo: Monto }[],
+): Record<string, MontoSugerido> {
+  const out: Record<string, MontoSugerido> = { ...ultimos }
+  for (const c of candidatos) {
+    if (out[c.id] || (c.rol !== 'EMPACADOR' && c.rol !== 'ENTUBADOR')) continue
+    const agua = centavos(c.comPacaAgua) / 100
+    const hielo = centavos(c.comPacaHielo) / 100
+    if (agua <= 0 && hielo <= 0) continue
+    out[c.id] = { montoPorPaca: agua, extraPorPaca: 0, montoPorPacaHielo: hielo, extraPorPacaHielo: 0, fecha: null, fuente: 'TARIFA' }
+  }
+  return out
 }
 
 /** Filtro de producciones donde una persona cobra algo: como sellador o como ayudante. */

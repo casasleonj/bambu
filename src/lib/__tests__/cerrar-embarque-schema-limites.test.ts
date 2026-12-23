@@ -61,4 +61,17 @@ describe('CerrarEmbarqueSchema — topes (#444)', () => {
   it('cantidades absurdas se rechazan', () => {
     expect(ok(base({ ventasLibres: [{ clienteId: 'c1', cPacaAgua: 5_000_000, pagos: [] }] }))).toBe(false)
   })
+  // #444 (QA dirigida 2026-12-21): un medio de pago que no existe llegaba al caso de uso y Prisma respondía 500.
+  it('un medio de pago que no existe se rechaza en pedidos y en ventas libres', () => {
+    const bitcoin = [{ metodo: 'BITCOIN', monto: 5600 }]
+    expect(ok(base({ pedidos: [pedido({ pagos: bitcoin })] }))).toBe(false)
+    expect(ok(base({ ventasLibres: [{ clienteId: 'c1', cPacaAgua: 2, pagos: bitcoin }] }))).toBe(false)
+  })
+
+  it('los cinco medios de pago del sistema siguen pasando', () => {
+    for (const metodo of ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO']) {
+      expect(ok(base({ pedidos: [pedido({ pagos: [{ metodo, monto: 1000 }] })] })), metodo).toBe(true)
+      expect(ok(base({ ventasLibres: [{ clienteId: 'c1', cPacaAgua: 1, pagos: [{ metodo, monto: 1000 }] }] })), metodo).toBe(true)
+    }
+  })
 })
