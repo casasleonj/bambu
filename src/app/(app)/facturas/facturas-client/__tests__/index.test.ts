@@ -70,3 +70,13 @@ describe('FIX: saldo no muestra ✓ en facturas ANULADAS', () => {
     expect(source).toMatch(new RegExp(`factura\\.estado !== 'ANULADA' && \\(`, 's'))
   })
 })
+
+
+describe('#1328: la misma selección no invalida el listado', () => {
+  it('conserva las filas y la consulta actual si tipo, ID y página no cambian', () => {
+    const handler = source.slice(source.indexOf('const handleSelectionChange'), source.indexOf('// Búsqueda de clientes y facturas'))
+    const guard = 'if (page === 1 && next?.type === selection?.type && next?.id === selection?.id) return'
+    expect(handler).toContain(guard)
+    expect(handler.indexOf(guard)).toBeLessThan(handler.indexOf('fetchSeqRef.current++'))
+  })
+})

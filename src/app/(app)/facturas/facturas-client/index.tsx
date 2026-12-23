@@ -352,6 +352,9 @@ export default function FacturasPage() {
   }
 
   const handleSelectionChange = (next: UnifiedSelection) => {
+    // Si el criterio y la página no cambian, el efecto de búsqueda no vuelve a correr.
+    // No invalidar una consulta vigente ni vaciar la lista al repetir la misma selección.
+    if (page === 1 && next?.type === selection?.type && next?.id === selection?.id) return
     // Descartar la consulta anterior y sus totales antes de escoger otra cuenta.
     fetchSeqRef.current++
     setFacturas([])

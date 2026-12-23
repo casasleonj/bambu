@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { negocioIdentidadSelect, leerSeleccionCuentasFactura, resolverIdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
 import { whereFacturaCuentas, verificarSeleccionCuentas } from '@/lib/factura-cuentas-where'
 import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
@@ -247,13 +248,18 @@ export async function GET(
     const buffer = await renderToBuffer(ResumenFacturasPdf({ data }))
     const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }).replace(/-/g, '')
 
+    // Evitar que dos PDF de cuentas distintas del mismo titular se guarden con el mismo nombre.
+    const sufijoCuenta = seleccion.tipo === 'SELECCION'
+      ? `-${slug(data.cuentaNombre ?? 'Cuenta')}-${createHash('sha256').update(JSON.stringify([clienteId, [...seleccion.negocioIds].sort(), seleccion.personal, estadoPedido, desde, hasta])).digest('hex').slice(0, 10)}`
+      : ''
+
     return new Response(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
         'X-Resumen-Facturas': String(totales.count),
         'X-Resumen-Saldo-Centavos': String(Math.round(totales.saldo * 100)),
-        'Content-Disposition': `attachment; filename="Resumen-${slug(nombre)}-${hoy}.pdf"`,
+        'Content-Disposition': `attachment; filename="Resumen-${slug(nombre)}${sufijoCuenta}-${hoy}.pdf"`,
         // Datos financieros del cliente: nunca en caché compartida.
         'Cache-Control': 'private, no-store',
       },

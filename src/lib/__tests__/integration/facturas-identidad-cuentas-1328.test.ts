@@ -65,6 +65,15 @@ describe('#1328 identidad y alcance por cuenta, PostgreSQL', () => {
     expect(body.totales.totalFacturado).toBe(25000)
     expect(body.data.every((f:{identidadComercial:{estado:string}})=>f.identidadComercial.estado==='NEGOCIO')).toBe(true)
   })
+  it('conserva filtro por factura, estado, saldo y titular además de la tienda', async () => {
+    const uno = await (await apiListar(`negocioId=${pinos}&clienteId=${titular}&facturaId=${ids.pinos}&estado=EMITIDA&pendiente=true`)).json()
+    expect(uno.data.map((f: {id:string}) => f.id)).toEqual([ids.pinos])
+    const otroEstado = await (await apiListar(`negocioId=${pinos}&estado=PAGADA`)).json()
+    expect(otroEstado.data).toEqual([])
+    const fueraFecha = await (await apiListar(`negocioId=${pinos}&desde=2020-01-01&hasta=2020-01-02`)).json()
+    expect(fueraFecha.data).toEqual([])
+    expect((await apiListar(`negocioId=${pinos}&clienteId=${otro}`)).status).toBe(404)
+  })
   it('búsqueda por nombre entrega las tiendas homónimas por separado, sin las otras cuentas del titular', async () => {
     const res=await apiBuscar('Tienda Pinos')
     expect(res.status).toBe(200)

@@ -149,6 +149,17 @@ describe('la selección de cuentas es exacta (#1328)', () => {
     expect((await get('?alcance=seleccion')).status).toBe(400)
     expect(facturaFindMany).not.toHaveBeenCalled()
   })
+  it('distingue archivos de selecciones distintas aunque el titular y nombre coincidan', async () => {
+    clienteFindUnique.mockResolvedValue({ nombre: 'Cliente', apellido: 'Ejemplo', telefono: '3001112233', direccion: 'Calle 1', barrio: null, negocios: [{ id: 'pinos', nombre: 'Los Pinos' }, { id: 'sol', nombre: 'Los Pinos' }] })
+    negocioFindMany.mockResolvedValueOnce([{ id: 'pinos' }]).mockResolvedValueOnce([{ id: 'sol' }])
+    const pinos = await get('?alcance=seleccion&negocioId=pinos')
+    const sol = await get('?alcance=seleccion&negocioId=sol')
+    expect(pinos.status).toBe(200)
+    expect(sol.status).toBe(200)
+    const nombre = pinos.headers.get('content-disposition')
+    expect(nombre).toMatch(/Resumen-Cliente-Ejemplo-Los-Pinos-[0-9a-f]{10}-\d{8}\.pdf/)
+    expect(sol.headers.get('content-disposition')).not.toBe(nombre)
+  })
   it('aplica el mismo filtro a facturas y agregados, solo las cuentas marcadas', async () => {
     await get('?alcance=seleccion&negocioId=pinos&negocioId=sol&personal=false')
     const esperado = {
