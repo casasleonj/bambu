@@ -30,9 +30,15 @@ BEGIN
     ALTER TABLE public."AjusteInventario" ADD CONSTRAINT "AjusteInventario_corrigeAId_fkey"
       FOREIGN KEY ("corrigeAId") REFERENCES public."AjusteInventario"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
   END IF;
+  -- Los casos de inventario cubren agua, hielo y botellones. Una base de QA con la primera versión de esta migración
+  -- (sin BOTELLON) recibe la restricción corregida; donde ya está, no se toca.
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public."AjusteInventario"'::regclass AND conname = 'AjusteInventario_valores_check'
+             AND pg_get_constraintdef(oid) NOT LIKE '%BOTELLON%') THEN
+    ALTER TABLE public."AjusteInventario" DROP CONSTRAINT "AjusteInventario_valores_check";
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public."AjusteInventario"'::regclass AND conname = 'AjusteInventario_valores_check') THEN
     ALTER TABLE public."AjusteInventario" ADD CONSTRAINT "AjusteInventario_valores_check"
-      CHECK ("cantidad" <> 0 AND "producto" IN ('PACA_AGUA', 'PACA_HIELO') AND length(btrim("motivo")) > 0);
+      CHECK ("cantidad" <> 0 AND "producto" IN ('PACA_AGUA', 'PACA_HIELO', 'BOTELLON') AND length(btrim("motivo")) > 0);
   END IF;
 END
 $migration$;

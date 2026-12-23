@@ -27,9 +27,9 @@ async function cerrarDia(dia: string) {
     baseDia: 0, comisiones: 0, salarios: 0, gastos: 0, netoCaja: 0, stockIniAgua: 0, prodAgua: 0, stockFinAgua: 88, stockIniHielo: 0, prodHielo: 0, stockFinHielo: 0,
   } })
 }
-async function caso(dia: string) {
+async function caso(dia: string, producto: 'PACA_AGUA' | 'BOTELLON' = 'PACA_AGUA') {
   const [c] = await abrirCasosInventario(testPrisma, {
-    fecha: dia, marcados: [{ producto: 'PACA_AGUA', diferencia: -2, negativoPor: 0 }], inventario: {}, justificacion: 'Faltan dos',
+    fecha: dia, marcados: [{ producto, diferencia: -2, negativoPor: 0 }], inventario: {}, justificacion: 'Faltan dos',
   })
   return c.casoId
 }
@@ -54,6 +54,14 @@ describe('#1029 HU-03-B — ajustes de inventario al revisar', () => {
     expect(a).toMatchObject({ producto: 'PACA_AGUA', cantidad: 2, corrigeAId: null })
     expect((await testPrisma.responsibilityCase.findUniqueOrThrow({ where: { id } })).estado).toBe('RESUELTA_SIN_CARGO')
     expect((await testPrisma.cierreDia.findFirstOrThrow()).stockFinAgua).toBe(88)
+  })
+
+  it('un caso de botellones también se ajusta (la restricción de la tabla acepta BOTELLON)', async () => {
+    await cerrarDia(AYER)
+    const id = await caso(AYER, 'BOTELLON')
+    const r = await ajustar(post({ casoId: id, cantidad: 1, motivo: 'Un botellón estaba en la bodega' }))
+    expect(r.status, JSON.stringify(await r.clone().json())).toBe(201)
+    expect(await testPrisma.ajusteInventario.findFirstOrThrow()).toMatchObject({ producto: 'BOTELLON', cantidad: 1 })
   })
 
   it('revisado justo después de cerrar hoy: el ajuste entra mañana', async () => {
