@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 import { afterAll, describe, expect, it } from 'vitest'
-import { acreditarVinculoPagoFifo865, leerEvidenciaFifo865 } from '../../fiado-conciliacion-historica-db'
+import { acreditarCajaPago865, acreditarVinculoPagoFifo865, leerEvidenciaFifo865 } from '../../fiado-conciliacion-historica-db'
 
 const db = new PrismaClient()
 afterAll(() => db.$disconnect())
@@ -195,5 +195,51 @@ describe('nexo Pago-auditoría FIFO persistido (#865)', () => {
   it.each(['sinReferencia', 'colision', 'dosPagos', 'montoDistinto', 'sinReceptor'] as const)('no acredita el patrón %s', async opcion => {
     const { cliente, p } = await fixture(opcion)
     expect(await leer(cliente.id, p.id)).toEqual({ estado: 'NO_ACREDITADO' })
+  })
+})
+
+describe('recepción de caja acreditada #865 (sin inferir por saldo)', () => {
+  async function preparar() {
+    const id = randomUUID()
+    const c = await db.cliente.create({ data: { nombre: 'QA caja #865', telefono: id } })
+    const admin = await db.user.create({ data: { username: `qa865-caja-${id}`, password: 'NO-LOGIN', rol: 'ADMIN' } })
+    const p = await db.pedido.create({ data: { clienteId: c.id, total: 100, saldo: 100 } })
+    return { c, admin, p }
+  }
+  const leer = (clienteId: string, pagoId: string, cents: number) => db.$transaction(async tx => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`
+    return acreditarCajaPago865(tx, clienteId, pagoId, cents)
+  }, { isolationLevel: 'RepeatableRead' })
+  it('no confunde EFECTIVO capturado con efectivo entregado; acredita una entrega anclada exacta', async () => {
+    const { c, admin, p } = await preparar()
+    const pago = await db.pago.create({ data: { pedidoId: p.id, monto: 40, metodo: 'EFECTIVO', confirmacion: 'CONFIRMADO' } })
+    expect(await leer(c.id, pago.id, 4000)).toEqual({ confirmacionCaja: 'PENDIENTE', evidenciaCajaRef: null })
+    const entrega = await db.entregaEncargado.create({ data: {
+      fecha: new Date('2026-12-14T00:00:00Z'), encargadoId: admin.id, registradaPorId: admin.id, total: 40,
+      items: { create: { pagoId: pago.id, monto: 40 } },
+    }, include: { items: true } })
+    expect(await leer(c.id, pago.id, 4000)).toEqual({ confirmacionCaja: 'CONFIRMADA', evidenciaCajaRef: `EntregaEncargadoItem:${entrega.items[0].id}` })
+    expect(await leer(c.id, pago.id, 4001)).toEqual({ confirmacionCaja: 'PENDIENTE', evidenciaCajaRef: null })
+    await db.pago.update({ where: { id: pago.id }, data: { confirmacion: 'DISCREPANTE' } })
+    expect(await leer(c.id, pago.id, 4000)).toMatchObject({ confirmacionCaja: 'PENDIENTE' })
+  })
+  it('reconoce un comprobante del abono espejo sin contar un segundo cobro', async () => {
+    const { c, admin, p } = await preparar()
+    const pago = await db.pago.create({ data: { pedidoId: p.id, monto: 40, metodo: 'EFECTIVO', confirmacion: 'CONFIRMADO' } })
+    const factura = await db.factura.create({ data: { numero: `QA-${randomUUID()}`, clienteId: c.id, pedidoId: p.id, subtotal: 100, total: 100, saldo: 60, montoPagado: 40 } })
+    const abono = await db.abono.create({ data: { numero: `QA-${randomUUID()}`, facturaId: factura.id, clienteId: c.id, pedidoId: p.id, monto: 40, metodoPago: 'EFECTIVO', origenCobro: 'ESPEJO_PAGO', pagoOrigenId: pago.id } })
+    const entrega = await db.entregaEncargado.create({ data: { fecha: new Date('2026-12-14T00:00:00Z'), encargadoId: admin.id, registradaPorId: admin.id, total: 40, items: { create: { abonoId: abono.id, monto: 40 } } }, include: { items: true } })
+    expect(await leer(c.id, pago.id, 4000)).toEqual({ confirmacionCaja: 'CONFIRMADA', evidenciaCajaRef: `EntregaEncargadoItem:${entrega.items[0].id}` })
+  })
+  it('solo acredita digital con confirmación explícita, no un reportado o confirmado sin actor/fecha', async () => {
+    const { c, admin, p } = await preparar()
+    const pago = await db.pago.create({ data: { pedidoId: p.id, monto: 40, metodo: 'NEQUI', confirmacion: 'REPORTADO' } })
+    expect(await leer(c.id, pago.id, 4000)).toMatchObject({ confirmacionCaja: 'PENDIENTE' })
+    await db.pago.update({ where: { id: pago.id }, data: { confirmacion: 'CONFIRMADO' } })
+    expect(await leer(c.id, pago.id, 4000)).toMatchObject({ confirmacionCaja: 'PENDIENTE' })
+    const confirmadoAt = new Date('2026-12-14T15:00:00Z')
+    await db.pago.update({ where: { id: pago.id }, data: { confirmadoPorId: admin.id, confirmadoAt } })
+    expect(await leer(c.id, pago.id, 4000)).toEqual({ confirmacionCaja: 'CONFIRMADA', evidenciaCajaRef: `PagoConfirmacion:${pago.id}:${confirmadoAt.toISOString()}` })
+    expect(await leer('otro-titular', pago.id, 4000)).toMatchObject({ confirmacionCaja: 'PENDIENTE' })
   })
 })

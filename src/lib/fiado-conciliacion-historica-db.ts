@@ -134,3 +134,49 @@ export async function acreditarVinculoPagoFifo865(
   if (delPedido.length !== 1 || delPedido[0].id !== pago.id) return pendiente
   return { estado: 'ACREDITADO', auditoriaId: fila.id, pagoId: pago.id, evidenciaRef: `Historial:${fila.id}/Pago:${pago.id}` }
 }
+
+type CajaPago865 =
+  | { confirmacionCaja: 'CONFIRMADA'; evidenciaCajaRef: string }
+  | { confirmacionCaja: 'PENDIENTE'; evidenciaCajaRef: null }
+
+/** Evidencia de recepción específica del Pago, no de la suma de una caja.
+ * El efectivo CONFIRMADO al capturarse NO prueba entrega al encargado.
+ * La ausencia de una entrega exacta o confirmación digital explícita exige
+ * revisión de soporte; no significa que el dinero no se entregó.
+ * No sustituye la verificación de disponibilidad neta ni de intención.
+ */
+export async function acreditarCajaPago865(
+  tx: Pick<Prisma.TransactionClient, 'clienteUnificacion' | 'pago'>,
+  clienteId: string,
+  pagoId: string,
+  montoCentavos: number,
+): Promise<CajaPago865> {
+  const pendiente: CajaPago865 = { confirmacionCaja: 'PENDIENTE', evidenciaCajaRef: null }
+  if (!Number.isSafeInteger(montoCentavos) || montoCentavos <= 0) return pendiente
+  const titular = await clienteIdDeLectura(tx, clienteId)
+  const pago = await tx.pago.findFirst({
+    where: { id: pagoId, pedido: { clienteId: titular } },
+    select: {
+      id: true, monto: true, metodo: true, regularizacionId: true, confirmacion: true, confirmadoPorId: true, confirmadoAt: true,
+      entregaEncargado: { select: { id: true, monto: true } },
+      abonoEspejo: { select: { origenCobro: true, entregaEncargado: { select: { id: true, monto: true } } } },
+    },
+  })
+  if (!pago || pago.regularizacionId || pago.confirmacion === 'DISCREPANTE') return pendiente
+  const pagoCentavos = Math.round(Number(pago.monto) * 100)
+  if (pagoCentavos < montoCentavos) return pendiente
+  if (pago.metodo === 'EFECTIVO') {
+    const espejo = pago.abonoEspejo?.origenCobro === 'ESPEJO_PAGO' ? pago.abonoEspejo.entregaEncargado : null
+    // La evidencia no puede contarse por dos anclas del mismo cobro.
+    if (pago.entregaEncargado && espejo) return pendiente
+    const entrega = pago.entregaEncargado ?? espejo
+    if (!entrega) return pendiente
+    const entregadoCentavos = Math.round(Number(entrega.monto) * 100)
+    if (entregadoCentavos < montoCentavos || entregadoCentavos > pagoCentavos) return pendiente
+    return { confirmacionCaja: 'CONFIRMADA', evidenciaCajaRef: `EntregaEncargadoItem:${entrega.id}` }
+  }
+  if (['NEQUI', 'TRANSFERENCIA', 'DAVIPLATA'].includes(pago.metodo) &&
+      pago.confirmacion === 'CONFIRMADO' && pago.confirmadoPorId && pago.confirmadoAt && pago.confirmadoAt.getTime() <= Date.now())
+    return { confirmacionCaja: 'CONFIRMADA', evidenciaCajaRef: `PagoConfirmacion:${pago.id}:${pago.confirmadoAt.toISOString()}` }
+  return pendiente
+}
