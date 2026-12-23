@@ -912,6 +912,8 @@ export const CierreCreateSchema = z.object({
   // anteriores). Lo pagado por otro medio no resta de la caja del cierre.
   salariosEfectivo: z.coerce.number().min(0).optional(),
   reporte: z.string().optional(),
+  // #1029 HU-03-B: por qué no cuadra el inventario («cerrar y marcar»). Se exige solo si no cuadra o dio negativo.
+  justificacionInventario: z.string().max(500).optional(),
   // #1264: observación general opcional del cierre del día. Texto plano <=500; `trim`, vacío/espacios = sin nota.
   // Opcional a propósito: un cliente anterior no lo envía y cierra igual (null). `.strict()` se mantiene.
   observacion: z.string().optional().transform(v => {

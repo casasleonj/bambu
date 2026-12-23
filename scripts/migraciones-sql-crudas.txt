@@ -94,3 +94,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #1029 HU-05: CHECK de decisión y estados de comisiones por revisar (aditiva).
 20261222_anulacion_comision_1029_additive
+
+# #1029 HU-03-B: CHECK de ajustes de inventario y RLS (aditiva).
+20261223_inventario_calculado_1029_additive
