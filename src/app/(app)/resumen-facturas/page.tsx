@@ -310,6 +310,9 @@ export default function ResumenFacturasPage() {
   const pendienteAplicar = borrador !== null
   const todasTiendas = !!cuentas?.negocios.length && cuentas.negocios.every(n => elegida.negocioIds.includes(n.id))
   const sinSeleccion = elegida.negocioIds.length === 0 && !elegida.personal
+  const etiquetaSeleccion = elegida.negocioIds.length === 0
+    ? (elegida.personal ? 'Pedidos personales' : 'Sin cuentas seleccionadas')
+    : `${elegida.negocioIds.length} ${elegida.negocioIds.length === 1 ? 'negocio' : 'negocios'}${elegida.personal ? ' y pedidos personales' : ''}`
   const nombreCuenta = seleccion.tipo === 'SELECCION'
     ? [...seleccion.negocioIds.map(id => cuentas?.negocios.find(n => n.id === id)?.nombre ?? 'Negocio seleccionado'),
       ...(seleccion.personal ? ['Pedidos personales'] : [])].join(' · ')
@@ -324,6 +327,7 @@ export default function ResumenFacturasPage() {
     elegida.negocioIds.forEach(id => q.append('negocioId', id))
     q.set('personal', String(elegida.personal))
     setMostrarTodas(false)
+    setSelectorAbierto(false)
     if (q.toString() === searchParams.toString()) setBorrador(null)
     else router.replace(`/resumen-facturas?${q.toString()}`)
   }
@@ -335,7 +339,15 @@ export default function ResumenFacturasPage() {
     <div className="p-4 space-y-4">
       {/* Controles de la app: solo en pantalla */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 print:hidden">
-        <h1 className="text-2xl font-bold">Resumen Consolidado de Facturas</h1>
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold">Resumen consolidado de facturas</h1>
+          <p className="text-sm text-gray-600 break-words">{pendienteAplicar ? 'Resumen actual (sin aplicar los cambios)' : nombreCuenta}</p>
+          <div className="flex flex-wrap items-baseline gap-x-2" data-testid="resumen-saldo-vistazo">
+            <span className="text-sm text-gray-700">{encabezado.etiqueta}:</span>
+            <strong className={`text-xl ${encabezado.tono === 'debe' ? 'text-red-700' : encabezado.tono === 'alDia' ? 'text-green-700' : 'text-gray-900'}`}>{money(encabezado.monto)}</strong>
+            <span className="text-xs text-gray-600">· {totales.count} {totales.count === 1 ? 'factura' : 'facturas'}</span>
+          </div>
+        </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => window.history.back()}>Volver</Button>
           {/* Las anuladas son de consulta interna: no se comparten con el cliente (#977). */}
@@ -369,7 +381,7 @@ export default function ResumenFacturasPage() {
           <button type="button" className="sm:hidden min-h-11 w-full text-left rounded-lg border px-3 py-2 text-sm font-medium"
             aria-expanded={selectorAbierto || pendienteAplicar}
             onClick={() => setSelectorAbierto(v => !v)}>
-            {elegida.negocioIds.length} negocio(s){elegida.personal ? ' y pedidos personales' : ''} · Cambiar selección
+            {etiquetaSeleccion} · Cambiar selección
           </button>
           <div className={selectorAbierto || pendienteAplicar ? 'space-y-2' : 'hidden sm:block space-y-2'}>
           <p className="text-sm text-gray-600">Marca las cuentas que quieras incluir en el resumen.</p>
@@ -390,7 +402,7 @@ export default function ResumenFacturasPage() {
             <input type="checkbox" className="size-5" checked={elegida.personal} onChange={e => setBorrador({ ...elegida, personal: e.target.checked })} />
             <span className="flex-1">Pedidos personales del titular</span><strong>{money(cuentas.personal.debe)}</strong>
           </label>
-          {cuentas.revisar && <p className="text-sm text-amber-800">{cuentas.revisar.cantidad} factura(s) con identidad por revisar ({money(cuentas.revisar.debe)}). No se asignan a ninguna tienda por su nombre.</p>}
+          {cuentas.revisar && <p className="text-sm text-amber-800">{cuentas.revisar.cantidad} {cuentas.revisar.cantidad === 1 ? 'factura' : 'facturas'} con identidad por revisar ({money(cuentas.revisar.debe)}). No se asignan a ninguna tienda por su nombre.</p>}
           {pendienteAplicar && <div className="flex flex-wrap gap-2 items-center">
             <Button onClick={aplicarCuentas} disabled={sinSeleccion}>Aplicar selección</Button>
             <Button variant="outline" onClick={() => setBorrador(null)}>Cancelar</Button>

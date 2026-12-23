@@ -810,9 +810,9 @@ export default function FacturasPage() {
                 >
                   <div className="flex justify-between items-start mb-2">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="font-bold text-gray-900">#{factura.numero}</span>
-                        <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium border ${estadoBadgeClass(factura.estado)}`}>
+                      <div className="flex flex-wrap items-center gap-1 mb-1">
+                        <span className="font-bold text-gray-900 min-w-0 break-all">#{factura.numero}</span>
+                        <span className={`inline-flex shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium border ${estadoBadgeClass(factura.estado)}`}>
                           {factura.estado}
                         </span>
                       </div>
@@ -826,7 +826,7 @@ export default function FacturasPage() {
                         ) : (
                           <a
                             href={`/clientes?openCliente=${factura.cliente.id}`}
-                            className="text-sm font-medium text-gray-800 hover:text-blue-600 hover:underline block truncate"
+                            className="text-sm font-medium text-gray-800 hover:text-blue-600 hover:underline block break-words"
                             onClick={(e) => e.stopPropagation()}
                           >
                             {factura.identidadComercial?.estado === 'NEGOCIO' ? `Titular: ${formatClienteNombre(factura.cliente)}` : formatClienteNombre(factura.cliente)}
