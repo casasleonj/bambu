@@ -71,7 +71,10 @@ describe('#1029 HU-03-B — pie del cierre cuando el inventario no cuadra', () =
     montarCon(noCuadra)
     render(<CierreClient initialFecha={FECHA} />)
     await screen.findByRole('heading', { name: 'Agua', level: 4 })
+    // QA corta 14800464 (obs.): mientras el pie pida un paso anterior, no ofrece «Escribir por qué».
+    expect(screen.queryByRole('button', { name: 'Escribir por qué' })).toBeNull()
     await llenarConteosReporte()
+    expect(screen.queryByRole('button', { name: 'Escribir por qué' })).toBeNull()
     fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
     expect(await screen.findByText('Escribe por qué no cuadra el inventario')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Ir a Cerrar' })).toBeNull()
