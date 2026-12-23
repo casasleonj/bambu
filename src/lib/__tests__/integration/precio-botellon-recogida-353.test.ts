@@ -106,6 +106,28 @@ describe('#353 · precio del botellón según de dónde viene (rutas reales)', (
     expect(Number((await db.pedido.findUniqueOrThrow({ where: { id } })).total)).toBe(8_500)
   })
 
+  it('al editar, la vista previa con la recogida marcada o quitada muestra el precio que se guardará (#1252)', async () => {
+    como(asistente)
+    const creado = await pedido({ canal: 'DOMICILIO', items: [{ producto: 'BOTELLON', cantidad: 1 }] })
+    const id = creado.json.pedido!.id
+    const vista = async (recogerBotellon: boolean) => {
+      const res = await preview(req('pedidos/preview', { pedidoId: id, clienteId, canal: 'DOMICILIO', recogerBotellon, items: [{ producto: 'BOTELLON', cantidad: 1 }] }))
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as { calculation?: { items?: Array<{ producto: string; precioUnitario: number }> } }
+      return json.calculation?.items?.find((i) => i.producto === 'BOTELLON')?.precioUnitario
+    }
+    // Sin cambio de marca, la línea sin cambio conserva lo guardado (8.500).
+    expect(await vista(false)).toBe(8_500)
+    // Marcar la recogida: el guardado cobra 10.000, así que la vista previa también.
+    expect(await vista(true)).toBe(10_000)
+    const marcar = await editar(req(`pedidos/${id}`, { recogerBotellon: true, items: [{ producto: 'BOTELLON', cantidad: 1 }] }, 'PUT'), ctx(id))
+    expect(marcar.status).toBe(200)
+    expect(Number((await lineaBotellon(id)).precio)).toBe(10_000)
+    // Ya marcada: sin cambio, 10.000; quitarla vuelve a 8.500, igual que al guardar.
+    expect(await vista(true)).toBe(10_000)
+    expect(await vista(false)).toBe(8_500)
+  })
+
   it('el repartidor no puede cambiar la recogida ni el precio', async () => {
     como(asistente)
     const creado = await pedido({ canal: 'DOMICILIO', items: [{ producto: 'BOTELLON', cantidad: 1 }] })

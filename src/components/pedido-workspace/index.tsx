@@ -334,17 +334,19 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     i.precio !== undefined && i.precioOrigen !== undefined
       ? [{ producto: i.producto, cantidad: i.cantidad, precio: i.precio, precioOrigen: i.precioOrigen }]
       : [])), [pedidoInicial])
+  // #353: recogida efectiva (domicilio + botellón + marca de la oficina).
+  const recogerEfectivo = recogerBotellonEfectivo(state.draft)
+  // #353: al editar, marcar o quitar la recogida recalcula el botellón al guardar aunque la línea no cambie.
+  const recogidaCambia = Boolean(pedidoInicial) && recogerEfectivo !== (pedidoInicial?.recogerBotellon === true)
   const precioGuardadoDe = useCallback(
     (i: { producto: string; cantidad: number; precioManual?: number } | undefined) =>
-      i ? precioGuardadoVigente(guardadas.get(i.producto), { cantidad: i.cantidad, precioManual: i.precioManual }) : null,
-    [guardadas],
+      i ? precioGuardadoVigente(guardadas.get(i.producto), { cantidad: i.cantidad, precioManual: i.precioManual }, { recogidaCambia }) : null,
+    [guardadas, recogidaCambia],
   )
   const totalReferencia = useMemo(
     () => estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs, (i) => precioGuardadoDe(i)?.precio ?? null),
     [state.draft.items, state.draft.canal, tabla, configs, precioGuardadoDe],
   )
-  // #353: recogida efectiva (domicilio + botellón + marca de la oficina).
-  const recogerEfectivo = recogerBotellonEfectivo(state.draft)
   // #925: el precio se calcula en memoria usando EXACTAMENTE el algoritmo
   // compartido con el backend. La revisión del servidor sigue habilitando
   // (o bloqueando) el registro del pedido, sin esperar para mostrar el total.
