@@ -135,6 +135,12 @@ export function CompartirWhatsapp({ clienteId, clienteNombre, telefono, estado, 
             : `Error ${res.status}`
         throw new Error(msg)
       }
+      const cantidadPdf = res.headers.get('x-resumen-facturas')
+      const saldoPdf = res.headers.get('x-resumen-saldo-centavos')
+      if ((cantidadPdf !== null && Number(cantidadPdf) !== facturas) ||
+          (saldoPdf !== null && Number(saldoPdf) !== Math.round(saldo * 100))) {
+        throw new Error('La cuenta cambió desde que abriste el resumen. Cierra y actualiza la pantalla antes de compartir.')
+      }
       const blob = await res.blob()
       const file = new File([blob], nombreDeArchivo(res.headers.get('content-disposition')), { type: 'application/pdf' })
       const a = { file, url: URL.createObjectURL(file) }

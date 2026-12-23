@@ -251,6 +251,8 @@ export async function GET(
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
+        'X-Resumen-Facturas': String(totales.count),
+        'X-Resumen-Saldo-Centavos': String(Math.round(totales.saldo * 100)),
         'Content-Disposition': `attachment; filename="Resumen-${slug(nombre)}-${hoy}.pdf"`,
         // Datos financieros del cliente: nunca en caché compartida.
         'Cache-Control': 'private, no-store',
