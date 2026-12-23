@@ -52,6 +52,22 @@ export function yesterdayStringBogota(): string {
 }
 
 /**
+ * QA de #1313: hora de un embarque a partir de un input type="time" («HH:MM») y el día del embarque, en
+ * hora de Bogotá. `new Date("14:30")` es Invalid Date. Una fecha completa (ISO) se respeta. null si el
+ * valor no es una hora ni una fecha válida.
+ */
+export function horaDelDiaBogota(valor: string, dia: Date): Date | null {
+  const hhmm = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(valor.trim())
+  if (hhmm) {
+    const diaStr = dia.toLocaleDateString('en-CA', { timeZone: TIMEZONE })
+    return new Date(`${diaStr}T${hhmm[1]}:${hhmm[2]}:00-05:00`)
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(valor.trim())) return null
+  const d = new Date(valor)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+/**
  * FIX Fase 2 §3.3: inicio del día en Bogotá a partir de un string YYYY-MM-DD.
  * Si no se pasa fecha, usa hoy en Bogotá.
  */

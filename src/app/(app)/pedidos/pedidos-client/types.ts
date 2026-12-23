@@ -43,6 +43,8 @@ export interface PagoDetalle {
 export interface Pedido {
   id: string
   numero: number
+  /** #353: la oficina marcó que el repartidor recoge el botellón donde el cliente. */
+  recogerBotellon?: boolean
   clienteId: string
   negocioId?: string | null
   nombreCli: string

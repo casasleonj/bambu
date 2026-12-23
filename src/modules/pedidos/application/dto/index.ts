@@ -22,12 +22,14 @@ export interface CrearPedidoInput {
   items: PedidoItemInput[]
   /** #925: cotización que vio el operador (solo la creación de este pedido). */
   precioEsperado?: number
-  preciosEsperados?: Array<{ producto: ProductCode; precio: number; origen: 'manual' | 'cliente' | 'volumen' | 'base' }>
+  preciosEsperados?: Array<{ producto: ProductCode; precio: number; origen: 'manual' | 'cliente' | 'volumen' | 'base' | 'recogida' }>
   pagos?: PagoData[]
   obs?: string
   fechaEntrega?: Date
   /** #836 F2b: hora acordada HH:MM (Bogotá) del día prometido. Requiere `fechaEntrega`. */
   entregaNoAntesDe?: string
+  /** #353: recoger el botellón donde el cliente (solo domicilio con botellón). */
+  recogerBotellon?: boolean
   /**
    * ADR-VENTA-RUTA-ENTREGA-POSTERIOR-001: solo aplica a venta rápida.
    * `undefined` / `true` → entrega inmediata (ENTREGADO, comportamiento histórico).
@@ -109,6 +111,8 @@ export interface ActualizarPedidoInput {
   usuarioRol?: string
   /** Permiso vigente consultado en servidor; nunca proviene del cliente HTTP. */
   puedeAutorizarPrecioBajoMinimo?: boolean
+  /** #353: marcar (true) o quitar (false) la recogida del botellón; undefined = no se toca. */
+  recogerBotellon?: boolean
   offlineId?: string
   /** Metadata forense: vincula la actualización a un Caso de antifraude. */
   casoId?: string
@@ -258,6 +262,8 @@ export interface PedidoResumenDTO {
   fechaEntrega?: string
   /** #836 F2b: hora acordada HH:MM (Bogotá) del día prometido. */
   entregaNoAntesDe?: string | null
+  /** #353: la oficina pidió recoger el botellón donde el cliente. */
+  recogerBotellon?: boolean
   obs?: string
   direccionEntrega?: string | null
   barrioEntrega?: string | null
@@ -413,6 +419,8 @@ export interface EntregarPedidoResult {
 // Contrato normativo: docs/pedidos/02-api-contract-pedidos.md.
 
 export interface PreviewPedidoInput {
+  /** #353: recoger el botellón donde el cliente (solo domicilio con botellón). */
+  recogerBotellon?: boolean
   /** Obligatorio salvo que venga `clienteNuevo` (B-19, #346). */
   clienteId?: string
   /**
@@ -463,7 +471,7 @@ export interface PreviewCalculationItem {
   precioUnitario: number
   /** precioUnitario × cantidad. */
   subtotal: number
-  precioOrigen: 'manual' | 'cliente' | 'volumen' | 'base'
+  precioOrigen: 'manual' | 'cliente' | 'volumen' | 'base' | 'recogida'
 }
 
 export interface PreviewPedidoResult {

@@ -19,6 +19,7 @@ import { normalizeCanalFilter } from '@/lib/pedido-canal'
 import { ROLES } from '@/lib/constants'
 import { canReadFacturas } from '@/lib/permissions'
 import { getAnonymousClientDisplayName } from '@/lib/cliente-canonical'
+import { respuestaRecogidaBotellon } from '@/lib/recogida-botellon-http'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import {
@@ -416,6 +417,7 @@ export async function POST(request: NextRequest) {
       obs,
       fechaEntrega: fechaEntrega ? new Date(fechaEntrega) : undefined,
       entregaNoAntesDe: entregaNoAntesDe || undefined,
+      recogerBotellon: parsed.data.recogerBotellon === true,
       entregado: entregadoInput,
       pedidoOrigenId,
       offlineId,
@@ -563,6 +565,8 @@ export async function POST(request: NextRequest) {
       if (error.name === 'UbicacionSoloDomicilioError') {
         return apiError('La ubicación de destino solo aplica a pedidos a domicilio.', 422, { code: 'UBICACION_SOLO_DOMICILIO' })
       }
+      const recogida = respuestaRecogidaBotellon(error)
+      if (recogida) return recogida
     }
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error creating pedido:')
     return apiError('Error creando pedido')

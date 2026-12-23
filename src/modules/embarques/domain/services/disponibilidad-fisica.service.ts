@@ -20,8 +20,11 @@
  *       - embarque en modo «entrega viva»: `/entrega` ya escribió el evento atribuido, así que los pedidos
  *         normales NO se leen (se duplicaría); solo las ventas libres sin evento, que hoy no escriben en vivo (#354).
  *       - embarque anterior a la entrega viva: todo pedido del embarque, porque su ledger está vacío hasta el cierre.
- *  3. BOTELLÓN: la autoridad es el ledger; sus entregas en `Pedido` no se leen (la doble cuenta con la entrega
- *     manual es el hallazgo #353).
+ *  3. BOTELLÓN (#353): ya no hay entrega manual suelta, así que se lee igual que los demás productos. Excepción: un
+ *     embarque con una entrega manual de botellón ANTERIOR a #353 (`metadata.tipoEnvase = 'ENTREGADO'`) sigue con
+ *     la regla vieja (solo ledger), para no contar dos veces lo que esa entrega manual ya restó.
+ *  4. Un pedido cuyo botellón se recogió vacío EN ESTE embarque (recogida atribuida, #353) no se promete desde este
+ *     camión: se devuelve lleno en otro embarque.
  *
  * Límites (documentados, no resueltos aquí):
  *  - RETORNO no suma a lo disponible: hoy el botellón recogido (vacío) también es un RETORNO y no es mercancía
@@ -39,7 +42,7 @@ type ProductCode = keyof StockSnapshot
 export const PRODUCTOS_DISPONIBILIDAD: ProductCode[] = ['PACA_AGUA', 'PACA_HIELO', 'BOTELLON', 'BOLSA_AGUA', 'BOLSA_HIELO']
 
 /** Productos cuyas entregas en vivo, antes del cierre, solo viven en el Pedido (no en el ledger). */
-const PRODUCTOS_DESDE_PEDIDO: ProductCode[] = ['PACA_AGUA', 'PACA_HIELO', 'BOLSA_AGUA', 'BOLSA_HIELO']
+const PRODUCTOS_DESDE_PEDIDO: ProductCode[] = ['PACA_AGUA', 'PACA_HIELO', 'BOLSA_AGUA', 'BOLSA_HIELO', 'BOTELLON']
 
 const TIPOS_SALIDA = ['ENTREGA', 'VENTA_RUTA', 'PROMOCION', 'DESCARTE', 'CUSTODY_TRANSFER'] as const
 
@@ -99,7 +102,7 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
   const [cargas, movimientos, atribuidos, pedidos] = await Promise.all([
     client.embarqueCargaProducto.findMany({ where: { carga: { embarqueId } }, select: { producto: true, cantidad: true } }),
     client.embarqueMovimiento.findMany({
-      where: { embarqueId, tipo: { in: [...TIPOS_SALIDA, 'AJUSTE_AUTORIZADO'] } },
+      where: { embarqueId, tipo: { in: [...TIPOS_SALIDA, 'AJUSTE_AUTORIZADO', 'RETORNO'] } },
       select: { tipo: true, producto: true, cantidad: true, origen: true, metadata: true },
     }),
     client.embarqueMovimiento.count({
@@ -122,9 +125,17 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
   // Salidas por el ledger y pedidos con evento atribuido (para no volver a leer su Pedido).
   const salidasLedger = emptyStock()
   const pedidosConEvento = new Set<string>()
+  const pedidosBotellonRecogido = new Set<string>()
+  let entregaManualBotellon = false
   for (const m of movimientos) {
     const meta = leerMetadata(m.metadata)
+    if (m.tipo === 'RETORNO') {
+      // RETORNO no suma ni resta lo disponible (ver cabecera); solo marca la recogida atribuida (#353).
+      if (m.producto === 'BOTELLON' && meta.tipoEnvase === 'RECOGIDO' && meta.pedidoId) pedidosBotellonRecogido.add(meta.pedidoId)
+      continue
+    }
     if (meta.posCierre) continue // evento tardío: conciliación post-cierre, no de esta misión
+    if (m.tipo === 'ENTREGA' && m.producto === 'BOTELLON' && meta.tipoEnvase === 'ENTREGADO' && !meta.captura) entregaManualBotellon = true
     if (meta.captura === CAPTURA_ENTREGA_PEDIDO && meta.pedidoId) pedidosConEvento.add(meta.pedidoId)
     if (!esProducto(m.producto)) continue
     if (m.tipo === 'AJUSTE_AUTORIZADO') {
@@ -146,10 +157,12 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
     const leeEntregas = !cerrado && (!modoVivo || (p.origen === 'VENTA_LIBRE' && !pedidosConEvento.has(p.id)))
     for (const it of p.items) {
       if (!esProducto(it.producto)) continue
-      if (leeEntregas && PRODUCTOS_DESDE_PEDIDO.includes(it.producto) && p.estadoEntrega !== 'CANCELADO' && p.estadoEntrega !== 'ANULADO') {
+      const desdePedido = PRODUCTOS_DESDE_PEDIDO.includes(it.producto) && !(it.producto === 'BOTELLON' && entregaManualBotellon)
+      if (leeEntregas && desdePedido && p.estadoEntrega !== 'CANCELADO' && p.estadoEntrega !== 'ANULADO') {
         salidasPedidos[it.producto] += it.cantEntrega
       }
-      if (activo) comprometido[it.producto] += Math.max(0, it.cantPedido - it.cantEntrega)
+      const seDevuelveEnOtroEmbarque = it.producto === 'BOTELLON' && pedidosBotellonRecogido.has(p.id)
+      if (activo && !seDevuelveEnOtroEmbarque) comprometido[it.producto] += Math.max(0, it.cantPedido - it.cantEntrega)
     }
   }
 

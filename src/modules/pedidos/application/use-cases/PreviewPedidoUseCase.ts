@@ -1,3 +1,5 @@
+import { validarRecogidaBotellon } from '../../domain/services/recogida-botellon'
+import { PRODUCTO_CON_RECOGIDA } from '../../domain/services/pricing-algorithm.service'
 import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * PreviewPedidoUseCase — prepara una creación de Pedido SIN persistir ni
@@ -146,6 +148,8 @@ export class PreviewPedidoUseCase {
     let totalPagadoBase = 0
     let estadoEntregaExistente: string | null = null
     let itemsExistentes: readonly PedidoItem[] = []
+    // #353: marca de recogida que ya tiene el pedido (para ver si la edición la cambia).
+    let recogerExistente = false
     // Destino propio del pedido existente (snapshot de texto + ubicación) — para
     // decidir, igual que ActualizarPedidoUseCase, si la edición CAMBIA el destino.
     let destinoExistente: { direccion: string | null; barrio: string | null; lat: number | null; lng: number | null } | null = null
@@ -155,6 +159,7 @@ export class PreviewPedidoUseCase {
       totalPagadoBase = existente.totalPagado.toDecimal()
       estadoEntregaExistente = existente.estadoEntrega.get()
       itemsExistentes = existente.items ?? []
+      recogerExistente = existente.recogerBotellon
       destinoExistente = {
         direccion: existente.direccionEntrega ?? null,
         barrio: existente.barrioEntrega ?? null,
@@ -181,10 +186,18 @@ export class PreviewPedidoUseCase {
     // ── Pricing (mismo port que CrearPedidoUseCase) ──
     const activeCodes = [...new Set(input.items.map(i => i.producto))] as ProductCode[]
     const pricingData = await this.deps.pricingPort.loadPricingContext(esClienteNuevo ? CANONICAL_CONSUMIDOR_FINAL_ID : clienteId, input.negocioId ?? null, activeCodes)
+    validarRecogidaBotellon({
+      recogerBotellon: input.recogerBotellon,
+      canal,
+      items: input.items,
+      precioRecogida: pricingData.productosByCode[PRODUCTO_CON_RECOGIDA]?.precioRecogidaDomicilio,
+    })
     const resueltosHoy = await this.deps.pricingPort.resolverPrecios(
       input.items.map(i => ({ codigo: i.producto as ProductCode, cantidad: i.cantidad, precioManual: i.precioManual })),
       canal,
       pricingData,
+      // Al editar sin mandar la marca, una línea que cambia conserva la del pedido (igual que al guardar).
+      { recogerBotellon: (input.recogerBotellon ?? recogerExistente) === true },
     )
     // #1252: al editar, una línea sin cambio se guarda con el precio que ya tiene el pedido
     // (`ActualizarPedidoUseCase`, misma regla `lineaSinCambio`). La vista previa proyecta eso mismo;
@@ -192,11 +205,13 @@ export class PreviewPedidoUseCase {
     const guardadas = guardadasPorProducto(itemsExistentes.map(i => ({
       producto: i.producto as string, cantidad: i.cantPedido, precio: i.precio.toDecimal(), precioOrigen: i.precioOrigen,
     })))
+    // #353: marcar o quitar la recogida recalcula el botellón al guardar aunque la línea no cambie.
+    const recogidaCambia = esEdicion && input.recogerBotellon !== undefined && input.recogerBotellon !== recogerExistente
     const resueltos = !esEdicion ? resueltosHoy : resueltosHoy.map(r => {
       const g = precioGuardadoVigente(guardadas.get(r.producto), {
         cantidad: r.cantidad,
         precioManual: input.items.find(i => i.producto === r.producto)?.precioManual,
-      })
+      }, { recogidaCambia })
       if (!g || !esOrigenPrecioGuardado(g.precioOrigen)) return r
       return { ...r, precio: g.precio, origen: g.precioOrigen, subtotal: importeLinea(g.precio, r.cantidad) }
     })

@@ -1,4 +1,4 @@
-export { Money, DateRange, PRODUCT_LABELS } from './value-objects'
+export { Money, DateRange, PRODUCT_LABELS, PRODUCTOS_SIN_REVISION_DE_STOCK } from './value-objects'
 export { UnitPrice, UNIT_PRICE_DECIMALS, MAX_UNIT_PRICE, importeLinea, importeLineaCentavos } from './unit-price'
 export type { ProductCode } from './value-objects'
 export { calcularSaldo } from './calcular-saldo'
