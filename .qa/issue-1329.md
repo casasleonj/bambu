@@ -1,0 +1,10 @@
+# QA #1329 — Hora preferida habitual equivalente a programada
+
+**Estado:** PASÓ el alcance funcional navegador/cron. Revisión independiente y CI del PR aún pendientes; no certifica dev ni producción.
+- Candidato de código probado: `074a5d6dbe383e607aed8e5a7f12b56b563de17e`, base dev `657a622bb509bdb6b0f2cd13bf07c5a9791a4ba0`, build producción `9eovg66Tas72RaJTudF_S`.
+- QA: Tulop, Agent Browser sobre servidor local aislado, PostgreSQL sintético, PEDIDOS_V2 ON. Esquema prisma db push + 44 migraciones SQL crudas. Rol ADMIN, 1280×900 y 390×844; 23 dic 2026, Bogotá. No datos reales ni Vercel.
+- 10/10 PG: 4 focales (fechas/duplicados/manual/sin hora/legado/domingo) + 6 regresión cron diario, hub dedup y domingo. 17/17 unitarias franja/programación. Build compile/generate completo.
+- Cron real HTTP local con plantillas sintéticas de 5 pacas cada 2 días. Primera invocación produjo dos pedidos (#21 programado y #22 sin hora); segunda, cero. Ambos próximos el 25-dic-2026. #21: fechaEntrega=2026-12-23T17:00:00Z (fecha colombiana del 23), entregaNoAntesDe=17:30; #22: ambos campos nulos.
+- Agent Browser creó un pedido normal #23 mediante la acción Programar entrega, fecha 23-dic y hora 17:30. Comparación en BD solo lectura: los campos fechaEntrega/entregaNoAntesDe de #21 y #23 son EXÁCTAMENTE iguales. En ambos viewports: #21 y #23 muestran «Para hoy» y «Hora 17:30» con cuenta regresiva; #22 no muestra programación. Las tres tarjetas y la página no desbordan horizontalmente (390/390 y 1280/1280). No errores JS reportados por agent-browser errors. Redis no habilitado en este laboratorio, por lo que NO se certifica realtime; no es el objetivo de este cambio.
+- Evidencia local sintética: `cron-1.json`, `cron-2.json`, `db-cron.txt`, `db-comparacion.txt`, `comparacion-mobile.txt`, `comparacion-desktop.txt`, capturas `habitual-card-mobile.png`, `normal-card-mobile.png`, `habitual-card-desktop.png`. Sin adjuntar datos reales.
+- Límites: solo rol ADMIN y HUB V2 probado visualmente; no se verificó deploy, ni operación real, ni se cambió la hora de ejecución del Cron (06:00). No se agregó regla de festivos, no parte del alcance.
