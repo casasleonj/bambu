@@ -38,6 +38,12 @@ interface ReciboRegistrado865 {
   disponibleCentavos: number
   confirmacionCaja: 'CONFIRMADA' | 'PENDIENTE'
   evidenciaCajaRef: string
+  // Solo un adaptador servidor que verificó el nexo Pago ↔ auditoría puede
+  // acreditar este hecho. Un batch completo, el importe o el receptor por
+  // sí solos no individualizan un Pago. Si la traza histórica no lo permite,
+  // se devuelve NO_ACREDITADO (no se fabrica un identificador).
+  vinculoTraza: { estado: 'ACREDITADO'; auditoriaId: string; pagoId: string; evidenciaRef: string } |
+    { estado: 'NO_ACREDITADO' }
   intencion: { estado: 'ACREDITADA'; facturaId: string; evidenciaRef: string } | { estado: 'INCIERTA' }
 }
 
@@ -95,16 +101,24 @@ export function proponerConciliacion865(e: EntradaPropuestaConciliacion865): Pro
   if (r1.estado !== 'ACREDITADO_NO_REGISTRADO_NO_ENTREGADO' || r2.confirmacionCaja !== 'CONFIRMADA' ||
       ![r1.reciboId, r1.evidenciaRef, r1.receptorId, r2.reciboId, r2.pagoId, r2.evidenciaCajaRef].every(presente) ||
       !medioReal(r1.metodo) || !medioReal(r2.metodo) ||
-      (r2.receptorId !== null && !presente(r2.receptorId))) return revisar('EVIDENCIA_INSUFICIENTE')
+      (r2.receptorId === null || !presente(r2.receptorId))) return revisar('EVIDENCIA_INSUFICIENTE')
   if (r1.facturaId !== a.facturaId || r2.facturaAplicadaId !== a.facturaId || r2.pedidoAplicadoId !== a.pedidoId)
     return revisar('IDENTIDAD_INCONSISTENTE')
   if (r2.intencion.estado !== 'ACREDITADA' || !presente(r2.intencion.evidenciaRef) ||
       r2.intencion.facturaId !== b.facturaId) return revisar('DESTINO_INCIERTO')
   if (traza.estado !== 'TRAZA_REGISTRADA' || !presente(traza.auditoriaId) || traza.recibidoPorId !== r2.receptorId ||
-      traza.pedidoOrigen.negocioId !== a.negocioId) return revisar('TRAZA_INCONSISTENTE')
+      traza.pedidoOrigen.negocioId !== a.negocioId || r2.vinculoTraza?.estado !== 'ACREDITADO' ||
+      r2.vinculoTraza.auditoriaId !== traza.auditoriaId || r2.vinculoTraza.pagoId !== r2.pagoId ||
+      !presente(r2.vinculoTraza.evidenciaRef)) return revisar('TRAZA_INCONSISTENTE')
   const aplicacionesA = traza.aplicaciones.filter(x => x.pedido.id === a.pedidoId)
   const aplicacionA = aplicacionesA[0]
+  // La primera propuesta automática de facturas distintas se limita al
+  // patrón acreditado: entrega de B con un cobro aplicado por FIFO a A.
+  // La intención de pagar B sigue siendo una prueba independiente, no se
+  // infiere de ese origen. Otros patrones requieren revisión humana.
   if (aplicacionesA.length !== 1 || !aplicacionA || aplicacionA.pedido.negocioId !== a.negocioId ||
+      aplicacionA.esOtroPedido !== (traza.pedidoOrigen.id !== a.pedidoId) ||
+      (!duplicado && (traza.pedidoOrigen.id !== b.pedidoId || !aplicacionA.esOtroPedido)) ||
       ![r1.montoCentavos, r2.montoAplicadoCentavos, r2.disponibleCentavos, aplicacionA.montoCentavos,
         traza.montoRecibidoCentavos].every(montoValido) ||
       r2.montoAplicadoCentavos > aplicacionA.montoCentavos || aplicacionA.montoCentavos > traza.montoRecibidoCentavos ||
