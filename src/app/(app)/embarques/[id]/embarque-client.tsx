@@ -21,6 +21,7 @@ import { startOfDayBogota } from '@/lib/dates'
 import { EmbarqueFormModal } from '../embarques-client/embarque-form-modal'
 import { LedgerTab } from './ledger-client/ledger-tab'
 import { EstadoOperativo } from './mission-detail/estado-operativo'
+import { HistorialCasos } from './mission-detail/historial-casos'
 import { puedeRegistrarSustitucion } from './mission-detail/sustitucion-form-modal'
 import type { EmbarqueDetalle, PedidoResumen } from './types'
 import type { Trabajador, Ruta, EmbarqueEditable, Pedido } from '../embarques-client/types'
@@ -606,6 +607,9 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
           trabajadorId={embarque.trabajador.id}
           onGoFisico={() => setActiveTab('fisico')}
         />
+
+        {/* #1319: casos ya resueltos, de solo lectura (decisión del dueño: «Mostrar historial»). */}
+        <HistorialCasos casos={embarque.casosResueltos} />
 
         {/* Action bar */}
         {canManage && primaryAction && (
