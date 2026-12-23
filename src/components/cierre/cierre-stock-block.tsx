@@ -6,6 +6,8 @@ import { CheckCircle2, XCircle, AlertTriangle } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { cn } from '@/lib/utils'
+import { consultaHipotetica, leerNumeroConsulta } from '@/lib/inventario-calculado'
+import type { InventarioProductoCierre } from '@/lib/inventario-cierre'
 
 interface CierreStockBlockProps {
   label: string
@@ -32,6 +34,10 @@ interface CierreStockBlockProps {
   aproximadas?: number
   /** #618: botellones llenos: «Llenados» en vez de «Producido» y sin pérdidas. */
   esBotellon?: boolean
+  /** #1029 HU-03-B: de dónde sale el inventario final (último conteo − salidas + entradas) según el servidor. */
+  calculo?: Omit<InventarioProductoCierre, 'producto' | 'selladorId' | 'produccionId'>
+  /** #1029 HU-03-B: ajustes de revisión que entraron este día (suman a lo que debería haber). */
+  ajustes?: number
   /**
    * #1207: con producción pero sin conteo final, enlace a Producción para completarlo. Con esto el bloque dice
    * «Falta el conteo final» y el cierre no se puede confirmar. Sin esto (día cerrado, fuera de la ventana) queda el aviso
@@ -56,6 +62,9 @@ function Diferencia({ valor }: { valor: number }) {
     </span>
   )
 }
+
+/** HU-03-B: los negativos de la consulta se muestran con el signo menos tipográfico, como la diferencia. */
+const conMenos = (n: number): string => (n < 0 ? `−${-n}` : String(n))
 
 /** #1029: insignia gris con el valor reportado; al pasar el cursor, enfocar o tocar explica qué es. */
 function InsigniaReportada({ valor, explicacion }: { valor: number; explicacion: string }) {
@@ -87,15 +96,19 @@ function Insignia({ tono, children, testId }: { tono: 'ok' | 'mal' | 'aviso'; ch
   )
 }
 
-export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon, hrefConteoFinal }: CierreStockBlockProps) {
-  const esperado = ini + prod - vend - perdidas
+const TURNO: Record<string, string> = { MANANA: 'turno mañana', TARDE: 'turno tarde', NOCHE: 'turno noche', JORNADA: 'jornada completa' }
+const quien = (sellador: string | null, turno: string) => [sellador, TURNO[turno] ?? turno].filter(Boolean).join(', ')
+
+export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon, hrefConteoFinal, calculo, ajustes = 0 }: CierreStockBlockProps) {
+  const esperado = ini + ajustes + prod - vend - perdidas
   const falta = !hayProduccion && !sinProduccion
   // Sin producción reportada no hay conteo oficial que mostrar: el campo arranca vacío.
   const finOficial = falta ? null : fin
   const editaOficial = !!onFinChange && !hayProduccion
   // #1029: texto de la consulta. `null` = el campo muestra el conteo oficial. Estado local: nunca sale del bloque.
   const [texto, setTexto] = useState<string | null>(null)
-  const numero = texto !== null && /^\d+$/.test(texto.trim()) ? Number(texto) : null
+  // HU-03-B: acepta negativos («-» del teclado numérico) y números menores; solo consulta, nada se guarda.
+  const numero = texto !== null ? leerNumeroConsulta(texto) : null
   const consulta = !editaOficial && numero !== null && numero !== finOficial
 
   const cuadra = finOficial !== null && finOficial === esperado
@@ -105,14 +118,19 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
 
   // Sin producción: lo producido se estima del conteo de prueba (lo que hay − lo que había + lo que salió).
   const estimado = falta && consulta && numero !== null ? numero - (ini - vend - perdidas) : null
-  const producidoConsulta = consulta && numero !== null ? prod + (numero - esperado) : null
+  const producidoConsulta = consulta && numero !== null ? consultaHipotetica({ numero, esperado, producido: prod }).producidoEstimado : null
+  // HU-03-B: cuadre hipotético de la consulta, al lado del estado oficial.
+  const cuadraria = consulta && numero !== null && !falta && consultaHipotetica({ numero, esperado, producido: prod }).cuadraria
 
   const valorCampo = editaOficial ? fin ?? '' : texto ?? (finOficial ?? '')
   const faltaConteoFinal = hayProduccion && finOficial === null && !!hrefConteoFinal
+  // HU-03-B (pedido del dueño 22-dic): si lo que muestra la etiqueta no cuadra (la consulta o, sin consulta, el
+  // oficial), la tarjeta toma un tinte muy suave del color de la etiqueta; si cuadra, vuelve a su fondo normal.
+  const noCuadra = !falta && !faltaConteoFinal && (consulta ? !cuadraria : finOficial !== null && !cuadra)
 
   return (
-    <div className="bg-gray-50 rounded-lg p-4">
-      <div className="flex items-center gap-2 mb-3">
+    <div data-testid="stock-tarjeta" data-cuadre={noCuadra ? 'no' : 'normal'} className={cn('rounded-lg p-4 transition-none', noCuadra ? 'bg-red-50/60' : 'bg-gray-50')}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
         <span className="text-lg">{icon}</span>
         <h4 className="text-sm font-semibold">{label}</h4>
         {falta ? (
@@ -121,10 +139,15 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
           <Insignia tono="mal" testId="stock-falta-conteo-final">Falta el conteo final</Insignia>
         ) : finOficial === null ? (
           <Insignia tono="aviso">{consulta ? 'Oficial: sin conteo final' : 'Sin conteo final'}</Insignia>
+        ) : consulta ? (
+          <>
+            <Insignia tono={cuadraria ? 'ok' : 'mal'} testId="stock-cuadraria">{cuadraria ? 'Cuadraría' : 'No cuadraría'}</Insignia>
+            <span className="text-xs text-muted-foreground" data-testid="stock-oficial">{pre}{cuadra ? 'cuadrado' : 'no cuadra'}</span>
+          </>
         ) : cuadra ? (
-          <Insignia tono="ok">{pre}{consulta ? 'cuadrado' : 'Cuadrado'}</Insignia>
+          <Insignia tono="ok">Cuadrado</Insignia>
         ) : (
-          <Insignia tono="mal">{pre}{consulta ? 'no cuadra' : 'No cuadra'}</Insignia>
+          <Insignia tono="mal">No cuadra</Insignia>
         )}
       </div>
 
@@ -134,14 +157,23 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
           <span className="text-xs text-muted-foreground">Había al empezar</span>
           <span className="font-bold text-lg">{ini}</span>
         </div>
+        {ajustes !== 0 && (
+          <>
+            <span className="text-muted-foreground text-lg font-medium mt-4">+</span>
+            <div className="flex flex-col items-center" data-testid="stock-ajustes">
+              <span className="text-xs text-muted-foreground">Ajustes<AyudaTermino texto="Correcciones hechas al revisar un caso de inventario de un día anterior. Entran en este día; el cierre de ese día no cambia." /></span>
+              <span className="font-bold text-lg">{ajustes > 0 ? `+${ajustes}` : `−${-ajustes}`}</span>
+            </div>
+          </>
+        )}
         <span className="text-muted-foreground text-lg font-medium mt-4">+</span>
         <div className="flex flex-col items-center" data-testid="stock-producido">
           <span className="text-xs text-muted-foreground">{esBotellon ? 'Llenados' : 'Producido'}</span>
           {falta ? (
-            <span className={cn('font-bold text-lg', estimado !== null && 'text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4')}>{estimado ?? '—'}</span>
+            <span className={cn('font-bold text-lg', estimado !== null && 'text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4')}>{estimado === null ? '—' : conMenos(estimado)}</span>
           ) : consulta ? (
             <>
-              <span className="font-bold text-lg text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4">{producidoConsulta}</span>
+              <span className="font-bold text-lg text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4">{producidoConsulta === null ? null : conMenos(producidoConsulta)}</span>
               <InsigniaReportada valor={prod} explicacion="Producción reportada hasta ahora" />
             </>
           ) : (
@@ -167,11 +199,11 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
           <span className="text-xs text-muted-foreground">Debería haber<AyudaTermino texto="Lo que había al empezar + lo producido − lo vendido − las pérdidas. Compáralo con tu conteo final." /></span>
           {consulta ? (
             <>
-              <span className="font-bold text-lg text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4">{numero}</span>
+              <span className="font-bold text-lg text-slate-500 underline decoration-dotted decoration-slate-400 underline-offset-4">{numero === null ? null : conMenos(numero)}</span>
               {!falta && <InsigniaReportada valor={esperado} explicacion="Esperado según lo reportado" />}
             </>
           ) : (
-            <span className={cn('font-bold text-lg', falta || finOficial === null ? '' : cuadra ? 'text-green-600' : 'text-red-600')}>{falta ? '—' : esperado}</span>
+            <span className={cn('font-bold text-lg', falta || finOficial === null ? '' : cuadra ? 'text-green-600' : 'text-red-600')}>{falta ? '—' : conMenos(esperado)}</span>
           )}
         </div>
       </div>
@@ -187,7 +219,7 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
         <Input
           id={`conteo-${label}`}
           type="number"
-          min="0"
+          min={editaOficial ? 0 : undefined}
           inputMode="numeric"
           placeholder="—"
           value={valorCampo}
@@ -203,8 +235,37 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
             consulta ? 'border-indigo-300 bg-white' : !falta && finOficial !== null && !cuadra && 'border-red-300 bg-red-50')}
         />
         {consulta && <span className="inline-flex rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800">Consulta</span>}
+        {!consulta && calculo?.esCalculado && (
+          <span className="inline-flex items-center gap-1" data-testid="stock-calculado">
+            <span className="inline-flex rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">Calculado</span>
+            <AyudaTermino texto={`El sellador contó ${calculo.conteo}. Después salieron ${calculo.salidas}${calculo.entradas ? ` y volvieron ${calculo.entradas}` : ''}. Si alguien vuelve a contar, se corrige en Producción.`} />
+          </span>
+        )}
         {diferencia !== 0 && <Diferencia valor={diferencia} />}
       </div>
+
+      {calculo?.esCalculado && (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700" data-testid="stock-calculo-detalle">
+          <div className="flex justify-between gap-3 py-0.5"><span>Conteo del sellador ({quien(calculo.sellador, calculo.turno)})</span><b>{calculo.conteo}</b></div>
+          <div className="flex justify-between gap-3 py-0.5"><span>− Salieron después de ese conteo</span><b>{calculo.salidas}</b></div>
+          {calculo.entradas > 0 && <div className="flex justify-between gap-3 py-0.5"><span>+ Volvieron a la fábrica después del conteo</span><b>{calculo.entradas}</b></div>}
+          <div className="mt-1 flex justify-between gap-3 border-t border-slate-200 pt-1 font-bold"><span>Quedan (calculado)</span><b className={calculo.calculado < 0 ? 'text-red-700' : ''}>{conMenos(calculo.calculado)}</b></div>
+        </div>
+      )}
+      {calculo && calculo.conteosDelDia.length > 1 && (
+        <ul className="mt-2 space-y-0.5 text-xs text-slate-600" data-testid="stock-conteos-turnos">
+          {calculo.conteosDelDia.map((c) => (
+            <li key={c.produccionId}>
+              {quien(c.sellador, c.turno)}: contó {c.conteo} · {c.diferenciaPropia === 0 ? 'cuadró en su turno' : c.diferenciaPropia > 0 ? `faltaban ${c.diferenciaPropia} en su turno` : `sobraban ${-c.diferenciaPropia} en su turno`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {calculo && calculo.negativoPor > 0 && (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="stock-negativo">
+          El cálculo da −{calculo.negativoPor}: después del conteo salieron {calculo.negativoPor} pacas más de las que se contaron. El inventario queda en 0 y el día pasa a la lista para revisar.
+        </p>
+      )}
 
       {faltaConteoFinal && hrefConteoFinal && (
         <div className="mt-3 space-y-2" data-testid="stock-conteo-final-en-produccion">

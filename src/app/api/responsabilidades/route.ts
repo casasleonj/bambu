@@ -1,3 +1,4 @@
+import { ACCION_CASO_INVENTARIO_CIERRE } from '@/lib/casos-inventario'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
@@ -45,6 +46,26 @@ export async function GET(_request: NextRequest) {
       }),
     ])
 
+    // #1029 HU-03-B: casos de inventario que dejó el cierre: se pueden corregir con un ajuste. Y los ya revisados con
+    // ajuste en la ventana, para que un administrador corrija un ajuste que quedó mal (una línea nueva, nada se borra).
+    const conDatosInventario = new Set((await prisma.historial.findMany({
+      where: { entidad: 'ResponsibilityCase', accion: ACCION_CASO_INVENTARIO_CIERRE, registroId: { in: abiertos.map((c) => c.id) } },
+      select: { registroId: true },
+    })).map((h) => h.registroId))
+    const ajustados = await prisma.ajusteInventario.findMany({
+      where: { createdAt: { gte: desde } }, orderBy: { createdAt: 'asc' },
+      select: { id: true, casoId: true, cantidad: true, motivo: true, dia: true, corrigeAId: true, createdAt: true,
+        caso: { select: { descripcion: true, trabajador: { select: { nombre: true } } } } },
+    })
+    const porCaso = new Map<string, { casoId: string; descripcion: string; trabajador: string; total: number; ajustes: { id: string; cantidad: number; motivo: string; dia: string; correccion: boolean }[] }>()
+    for (const a of ajustados) {
+      const g = porCaso.get(a.casoId) ?? { casoId: a.casoId, descripcion: a.caso.descripcion, trabajador: a.caso.trabajador?.nombre ?? 'Sin sellador', total: 0, ajustes: [] }
+      g.total += a.cantidad
+      g.ajustes.push({ id: a.id, cantidad: a.cantidad, motivo: a.motivo, dia: a.dia.toISOString(), correccion: a.corrigeAId !== null })
+      porCaso.set(a.casoId, g)
+    }
+    const esAdmin = (auth.user as { role?: string } | undefined)?.role === ROLES.ADMIN
+
     const casos = abiertos.map((c) => {
       const montoEstimado = c.montoEstimado == null ? null : Number(c.montoEstimado)
       return {
@@ -53,6 +74,7 @@ export async function GET(_request: NextRequest) {
         trabajador: { id: c.trabajador?.id ?? c.trabajadorId ?? '', nombre: c.trabajador?.nombre ?? 'Sin repartidor' },
         embarque: c.embarque ? { id: c.embarque.id, numero: c.embarque.numero, fecha: c.embarque.fecha.toISOString() } : null,
         ...clasificarCaso({ tipo: c.tipo, descripcion: c.descripcion, montoEstimado }),
+        corrigeInventario: conDatosInventario.has(c.id),
       }
     })
     const resumen = resumenPorRepartidor(recientes.map((c) => ({
@@ -65,6 +87,8 @@ export async function GET(_request: NextRequest) {
       casos,
       resumen,
       diasResumen: DIAS_RESUMEN,
+      ajustesInventario: [...porCaso.values()],
+      puedeCorregirAjuste: esAdmin,
       autorizadores: autorizadores.map((u) => ({ id: u.id, nombre: [u.nombre, u.apellido].filter(Boolean).join(' ') || u.username })),
     })
   } catch (error) {
