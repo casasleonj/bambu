@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import { useStockDisponible, evaluarStockCarga } from '@/hooks/use-stock-disponible'
+import { PRODUCTOS_SIN_REVISION_DE_STOCK } from '@/shared/domain'
 import { PRODUCTOS_CARGA, totalUnidadesCarga, type ProductoCarga } from './derivar-carga'
 import { sugerirCapacidad } from './sugerir-capacidad'
 import { encolarEmbarqueConPedidos } from './offline'
@@ -261,7 +262,7 @@ export function PasoConfirmar({
                     data-testid={`carga-${k}`}
                     className={`w-20 p-1 border rounded text-center text-sm ${excede ? 'border-red-400 bg-red-50' : ''}`}
                   />
-                  {stockDisponible && (
+                  {stockDisponible && !(PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(k) && (
                     <span className="text-xs text-gray-400">
                       stock {(stockDisponible as unknown as Record<string, number>)[k] ?? 0}
                     </span>

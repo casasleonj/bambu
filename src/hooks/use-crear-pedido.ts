@@ -14,6 +14,8 @@ import type { CobroFiadosAnterioresDTO } from '@/modules/pedidos/application/dto
 
 export interface CrearPedidoPayload {
   clienteId: string
+  /** #353: recoger el botellón donde el cliente (domicilio con botellón; lo marca la oficina). */
+  recogerBotellon?: boolean
   negocioId?: string
   canal: 'PUNTO' | 'DOMICILIO'
   items: Array<{

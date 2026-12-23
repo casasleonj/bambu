@@ -30,7 +30,7 @@ export interface PrecioResuelto {
   precio: number
   cantidad: number
   subtotal: number
-  origen: 'manual' | 'cliente' | 'volumen' | 'base'
+  origen: 'manual' | 'cliente' | 'volumen' | 'base' | 'recogida'
 }
 
 /**
@@ -125,7 +125,7 @@ export async function cargarPreciosEspeciales(
 }
 
 export type TiersByCode = Record<string, Array<{ cantMin: number; cantMax: number | null; precio: number; canal?: CanalTarifa; precioMinimo?: number | null }>>
-export type ProductosByCode = Record<string, { aplicaDomicilio: boolean; sobreCostoDomicilio: number; precioBase: number }>
+export type ProductosByCode = Record<string, { aplicaDomicilio: boolean; sobreCostoDomicilio: number; precioBase: number; precioRecogidaDomicilio?: number | null }>
 
 /**
  * Batch-loads volume tiers + product configs for a set of product codes in
@@ -156,7 +156,7 @@ export async function cargarTiersYProductos(
     }),
     client.producto.findMany({
       where: { codigo: { in: activeCodes } },
-      select: { codigo: true, aplicaDomicilio: true, sobreCostoDomicilio: true, precioBase: true },
+      select: { codigo: true, aplicaDomicilio: true, sobreCostoDomicilio: true, precioBase: true, precioRecogidaDomicilio: true },
     }),
   ])
 
@@ -177,6 +177,7 @@ export async function cargarTiersYProductos(
       aplicaDomicilio: prod.aplicaDomicilio,
       sobreCostoDomicilio: Number(prod.sobreCostoDomicilio),
       precioBase: Number(prod.precioBase),
+      precioRecogidaDomicilio: prod.precioRecogidaDomicilio !== null ? Number(prod.precioRecogidaDomicilio) : null,
     }
   }
 

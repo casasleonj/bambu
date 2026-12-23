@@ -1235,6 +1235,9 @@ model Pedido {
   /// #836 F2b: «hora acordada» (HH:MM, America/Bogota) del día prometido `fechaEntrega`. Solo ordena y agrupa
   /// (franjas «Ya toca / Normales / Más tarde»); no avisa, no bloquea. Distinta de `horaPreferida` (texto libre).
   entregaNoAntesDe String?
+  /// #353: la oficina pidió recoger el botellón vacío donde el cliente (se llena y se devuelve con este mismo
+  /// pedido). Solo en pedidos a domicilio con botellón; cobra el precio «Domicilio con recogida» del producto.
+  recogerBotellon Boolean @default(false)
 
   // Referencia polimórfica: PlantillaRecurrente.id o null
   idOrigen String?
@@ -2734,6 +2737,8 @@ model Producto {
   aplicaDomicilio     Boolean @default(false)
   sobreCostoDomicilio Decimal @default(0) @db.Decimal(10, 2)
   precioBase          Decimal @default(0) @db.Decimal(10, 2)
+  /// #353: precio final «Domicilio con recogida» (solo botellón). NULL = el producto no ofrece recogida.
+  precioRecogidaDomicilio Decimal? @db.Decimal(10, 2)
 
   precios PrecioVolumen[]
 

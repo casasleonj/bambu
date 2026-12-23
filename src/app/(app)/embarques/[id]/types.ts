@@ -1,5 +1,7 @@
 export interface PedidoResumen {
   id: string
+  /** #353: la oficina marcó la recogida del botellón donde el cliente. */
+  recogerBotellon: boolean
   numero: number
   estado: string
   estadoEntrega: string

@@ -42,10 +42,11 @@ describe('endpoints del ledger/plan maestro', () => {
     expect(s).toMatch(/RESUELTA_CON_CARGO_EXIGE_AUTORIZACION/)
   })
 
-  it('POST /api/embarques/[id]/botellones usa movimientos físicos separados', () => {
+  it('POST /api/embarques/[id]/botellones: recogida por pedido y sin entrega suelta (#353)', () => {
     const s = read('src/app/api/embarques/[id]/botellones/route.ts')
     expect(s).toMatch(/construirMovimientoRecogidaBotellon/)
-    expect(s).toMatch(/construirMovimientoEntregaBotellon/)
+    expect(s).not.toMatch(/construirMovimientoEntregaBotellon/)
+    expect(s).toMatch(/ENTREGA_BOTELLON_POR_PEDIDO/)
     expect(s).toMatch(/validarMovimientoFisico/)
   })
 

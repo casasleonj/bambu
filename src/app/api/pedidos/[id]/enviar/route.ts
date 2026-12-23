@@ -1,3 +1,4 @@
+import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -77,6 +78,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
           embarqueId: true,
           estadoEntrega: true,
           envioOfflineId: true,
+          canal: true,
           numero: true,
           // Necesarios para el cálculo de peso
           cPacaAguaPed: true,
@@ -112,6 +114,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (current.embarqueId) {
         throw new Error('PEDIDO_YA_ASIGNADO')
       }
+      // #353: el botellón en punto no sale en un embarque.
+      exigirSinBotellonEnPunto([current])
 
       const embarque = await tx.embarque.findUnique({
         where: { id: embarqueId },
@@ -223,6 +227,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       201,
     )
   } catch (error) {
+    const enPunto = respuestaBotellonEnPunto(error)
+    if (enPunto) return enPunto
     if (error instanceof Error) {
       const messages: Record<string, [string, number]> = {
         PEDIDO_NOT_FOUND: ['Pedido no encontrado', 404],
