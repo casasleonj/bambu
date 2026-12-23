@@ -8,6 +8,10 @@ import {
 import { consultarPedidos } from "@/lib/pedidos-consulta.repository";
 import { logger } from "@/lib/logger";
 
+// #1325: tope de 60 s. Una petición normal tarda menos de 15 s; si algo la
+// deja esperando, falla al minuto en vez de dejar Pedidos cargando 5 minutos.
+export const maxDuration = 60
+
 export async function GET(request: NextRequest) {
   const session = await requireAuth();
   if (session instanceof Response) return session;

@@ -150,6 +150,23 @@ export type { PedidoBase }
 
 const SEVERIDAD_ORDER = { ALTA: 3, MEDIA: 2, BAJA: 1 } as const
 
+/**
+ * #1325: un solo formateador para el día de Bogotá. Crear el formato en cada
+ * `toLocaleDateString(..., { timeZone })` cuesta ~80 µs por llamada; con la
+ * regla «2do+ pedido hoy» eso se multiplicaba por pedidos de hoy × pedidos del
+ * año y bloqueaba la instancia varios segundos. Mismo resultado que
+ * `toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })`, incluida la
+ * cadena de una fecha inválida.
+ */
+const FORMATO_DIA_BOGOTA = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' })
+
+function diaBogota(fecha: string | undefined): string {
+  if (!fecha) return ''
+  const d = new Date(fecha)
+  if (Number.isNaN(d.getTime())) return d.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
+  return FORMATO_DIA_BOGOTA.format(d)
+}
+
 export interface CalcularAlertasOptions {
   /** Umbrales (default: UMBRALES_DEFAULT para preservar comportamiento actual) */
   umbrales?: UmbralesAlertas
@@ -204,7 +221,30 @@ export function calcularAlertas(pedidos: PedidoBase[], options: CalcularAlertasO
   pedidos = pedidos.filter((p) => p.clienteId !== CANONICAL_CONSUMIDOR_FINAL_ID)
 
   const clientesMap = new Map<string, AlertaRow>()
-  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
+  const hoy = diaBogota(new Date().toISOString())
+
+  // #1325: el día de Bogotá de cada pedido se calcula UNA vez, y los pedidos de
+  // hoy y los fiados se agrupan por cliente. Antes cada pedido de hoy recorría
+  // todos los pedidos del año (costo hoy × año). Los grupos conservan el orden
+  // de `pedidos`, igual que el `filter` que reemplazan.
+  const diaPorPedido = pedidos.map((p) => diaBogota(p.fecha))
+  const pedidosHoyPorCliente = new Map<string, PedidoBase[]>()
+  const fechasFiadoPorCliente = new Map<string, string[]>()
+  pedidos.forEach((p, i) => {
+    if (diaPorPedido[i] === hoy) {
+      const lista = pedidosHoyPorCliente.get(p.clienteId)
+      if (lista) lista.push(p)
+      else pedidosHoyPorCliente.set(p.clienteId, [p])
+    }
+    if (Number(p.saldo) > 0) {
+      const fechas = fechasFiadoPorCliente.get(p.clienteId)
+      if (fechas) fechas.push(p.fecha)
+      else fechasFiadoPorCliente.set(p.clienteId, [p.fecha])
+    }
+  })
+  pedidosHoyPorCliente.forEach((lista) => {
+    lista.sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime())
+  })
 
   // Promedio por cliente (excluyendo anulados/cancelados)
   // commit 2 plan antifraude: mediana de los ultimos N pedidos por
@@ -282,22 +322,13 @@ export function calcularAlertas(pedidos: PedidoBase[], options: CalcularAlertasO
       ultimoPrecioPorClienteProducto.set(p.clienteId, map)
     })
 
-  pedidos.forEach((p) => {
+  pedidos.forEach((p, indice) => {
     const alertas: AlertaItem[] = []
-    const fechaColombia = p.fecha
-      ? new Date(p.fecha).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
-      : ''
+    const fechaColombia = diaPorPedido[indice]
 
     // 1. 2do+ pedido hoy
     if (fechaColombia === hoy) {
-      const pedidosHoy = pedidos
-        .filter((p2) => {
-          const fecha2 = p2.fecha
-            ? new Date(p2.fecha).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
-            : ''
-          return p2.clienteId === p.clienteId && fecha2 === hoy
-        })
-        .sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime())
+      const pedidosHoy = pedidosHoyPorCliente.get(p.clienteId) ?? []
       const orden = pedidosHoy.findIndex((p2) => p2.id === p.id) + 1
 
       if (pedidosHoy.length >= 2) {
@@ -368,12 +399,7 @@ export function calcularAlertas(pedidos: PedidoBase[], options: CalcularAlertasO
 
     // 3. Fiado recurrente (2+ pedidos con saldo en 7 dias)
     const hace7Dias = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
-    const fiadosRecientes = pedidos.filter(
-      (p2) =>
-        p2.clienteId === p.clienteId &&
-        Number(p2.saldo) > 0 &&
-        p2.fecha >= hace7Dias,
-    )
+    const fiadosRecientes = (fechasFiadoPorCliente.get(p.clienteId) ?? []).filter((fecha) => fecha >= hace7Dias)
     if (fiadosRecientes.length >= 2) {
       alertas.push({
         tipo: 'FIADO_REcurrente',

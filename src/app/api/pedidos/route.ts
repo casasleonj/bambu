@@ -40,6 +40,10 @@ import { EntregaOficinaError, ESTADO_HTTP_OFICINA } from '@/modules/pedidos/doma
 
 const puedeTrasladar = (rol?: string): boolean => rol === 'ADMIN' || rol === 'ASISTENTE'
 
+// #1325: tope de 60 s. Una petición normal tarda menos de 15 s; si algo la
+// deja esperando, falla al minuto en vez de dejar Pedidos cargando 5 minutos.
+export const maxDuration = 60
+
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
