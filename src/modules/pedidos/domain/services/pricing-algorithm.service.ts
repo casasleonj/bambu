@@ -40,26 +40,6 @@ function precioConRecogida(
   return typeof p === 'number' && p > 0 ? p : null
 }
 
-/**
- * #353 (para #1315): el precio unitario más alto al que se vende un producto, en cualquier canal o modalidad:
- * el rango más caro, el precio base (con su recargo de domicilio si aplica) y, en el botellón, el precio con
- * recogida. 0 si no hay datos.
- */
-export function precioUnitarioMasAlto(tiers: ReadonlyArray<PrecioTier>, config: ProductoConfig | undefined): number {
-  const candidatos: number[] = tiers.map((t) => t.precio)
-  if (config) {
-    // El precio base solo se cobra en el canal que no tiene un rango que lo cubra (ver resolverPreciosPedido).
-    if (config.precioBase > 0) {
-      if (!elegirTramo([...tiers], 1, 'PUNTO')) candidatos.push(config.precioBase)
-      if (!elegirTramo([...tiers], 1, 'DOMICILIO')) {
-        candidatos.push(config.aplicaDomicilio ? sumarPreciosUnitarios(config.precioBase, config.sobreCostoDomicilio) : config.precioBase)
-      }
-    }
-    if (typeof config.precioRecogidaDomicilio === 'number' && config.precioRecogidaDomicilio > 0) candidatos.push(config.precioRecogidaDomicilio)
-  }
-  return candidatos.reduce((max, p) => (p > max ? p : max), 0)
-}
-
 export interface PricingContext {
   items: Array<{ codigo: ProductCode; cantidad: number; precioManual?: number }>
   canal: Canal
@@ -257,8 +237,7 @@ export function resolverPrecioUnitario(
  * `resolverPrecioUnitario` (el precio base y su recargo solo cuentan donde ningún tramo
  * cubre la cantidad). Sin especiales de cliente ni precio manual. 0 si no hay precio.
  *
- * Pendiente (#353, PR 1313): el recargo de recogida del botellón no está en la lista; cuando
- * exista, el faltante de botellón debe incluirlo (Ernei: 10.000).
+ * En el botellón incluye el precio «Domicilio con recogida» de #353 (Ernei: faltante a 10.000).
  */
 export function precioUnitarioMasAlto(
   codigo: ProductCode,
@@ -273,12 +252,16 @@ export function precioUnitarioMasAlto(
   }
   let max = 0
   for (const canal of ['PUNTO', 'DOMICILIO'] as const) {
+    // #353: en domicilio también cuenta el precio con recogida (solo aplica al botellón con precio configurado).
+    const recogidas = canal === 'DOMICILIO' ? [false, true] : [false]
     for (const cantidad of cantidades) {
       const tramo = elegirTramo(tiers, cantidad, canal)
-      const { precio } = resolverPrecioUnitario(
-        codigo, cantidad, canal, null, null, tramo ? [tramo] : [], productoConfig,
-      )
-      if (precio > max) max = precio
+      for (const recoger of recogidas) {
+        const { precio } = resolverPrecioUnitario(
+          codigo, cantidad, canal, null, null, tramo ? [tramo] : [], productoConfig, recoger,
+        )
+        if (precio > max) max = precio
+      }
     }
   }
   return max

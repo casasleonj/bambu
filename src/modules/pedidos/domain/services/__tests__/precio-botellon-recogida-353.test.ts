@@ -69,16 +69,16 @@ describe('precio del botellón según de dónde viene (#353)', () => {
 
 describe('precio unitario más alto de un producto (#353, para el faltante de #1315)', () => {
   it('el botellón con recogida configurada vale 10.000', () => {
-    expect(precioUnitarioMasAlto(TIERS, BOTELLON)).toBe(10_000)
+    expect(precioUnitarioMasAlto('BOTELLON', TIERS, BOTELLON)).toBe(10_000)
   })
   it('sin recogida toma el rango más caro de cualquier canal', () => {
-    expect(precioUnitarioMasAlto(TIERS, { ...BOTELLON, precioRecogidaDomicilio: null })).toBe(8_500)
+    expect(precioUnitarioMasAlto('BOTELLON', TIERS, { ...BOTELLON, precioRecogidaDomicilio: null })).toBe(8_500)
   })
   it('sin rangos usa el precio base más el recargo de domicilio', () => {
-    expect(precioUnitarioMasAlto([], { aplicaDomicilio: true, sobreCostoDomicilio: 500, precioBase: 2_500, precioRecogidaDomicilio: null })).toBe(3_000)
-    expect(precioUnitarioMasAlto([], { aplicaDomicilio: false, sobreCostoDomicilio: 500, precioBase: 2_500, precioRecogidaDomicilio: null })).toBe(2_500)
+    expect(precioUnitarioMasAlto('PACA_AGUA', [], { aplicaDomicilio: true, sobreCostoDomicilio: 500, precioBase: 2_500, precioRecogidaDomicilio: null })).toBe(3_000)
+    expect(precioUnitarioMasAlto('PACA_AGUA', [], { aplicaDomicilio: false, sobreCostoDomicilio: 500, precioBase: 2_500, precioRecogidaDomicilio: null })).toBe(2_500)
   })
   it('sin datos devuelve 0', () => {
-    expect(precioUnitarioMasAlto([], undefined)).toBe(0)
+    expect(precioUnitarioMasAlto('PACA_AGUA', [], undefined)).toBe(0)
   })
 })
