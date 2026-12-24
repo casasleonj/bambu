@@ -66,6 +66,7 @@ export async function prepararPropuestaConciliacion865(
     cents(f.saldo) === cents(f.pedido.saldo) &&
     !['ANULADO', 'CANCELADO'].includes(f.pedido.estadoEntrega) && f.estado !== 'ANULADA'
   if (!coherente(a) || !coherente(b)) return revisar('FACTURA_INCONSISTENTE')
+  if (a.pedido.estadoEntrega !== 'ENTREGADO' || b.pedido.estadoEntrega !== 'ENTREGADO') return revisar('ENTREGA_PENDIENTE')
   // Primera propuesta inequívoca: si hay otro acto sobre los mismos recibos,
   // facturas o caso, no adivinar remanentes ni fusionar expedientes.
   const consumidos = await tx.fiadoConciliacion.count({ where: { OR: [

@@ -3933,6 +3933,9 @@ model FiadoConciliacion {
   fingerprint       String
   previewVersion    String
   monto             Decimal @db.Decimal(10,2)
+  // Porciones documentadas aún no reconocidas/reaplicadas. No son nuevas deudas ni ingresos.
+  pendienteRevisionR1 Decimal @default(0) @db.Decimal(10,2)
+  pendienteRevisionR2 Decimal @default(0) @db.Decimal(10,2)
   fechaRecepcionR2  DateTime @db.Timestamptz()
   createdAt         DateTime @default(now()) @db.Timestamptz()
 

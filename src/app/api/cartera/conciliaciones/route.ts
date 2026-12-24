@@ -49,9 +49,9 @@ export async function GET(req: NextRequest) {
   try {
     const acto = await prisma.fiadoConciliacion.findFirst({
       where: { requestKey: parsed.data, actorId },
-      select: { id: true, casoId: true, monto: true },
+      select: { id: true, casoId: true, monto: true, pendienteRevisionR1: true, pendienteRevisionR2: true },
     })
     return respuestaPrivada865({ resultado: acto ? { estado: 'REGISTRADA', conciliacionId: acto.id, casoId: acto.casoId,
-      montoCentavos: Math.round(Number(acto.monto) * 100), ingresoNuevoCentavos: 0 } : { estado: 'NO_ENCONTRADA' } })
+      montoCentavos: Math.round(Number(acto.monto) * 100), pendienteRevisionR1Centavos: Math.round(Number(acto.pendienteRevisionR1) * 100), pendienteRevisionR2Centavos: Math.round(Number(acto.pendienteRevisionR2) * 100), ingresoNuevoCentavos: 0 } : { estado: 'NO_ENCONTRADA' } })
   } catch (err) { return errorConciliacion865(err) }
 }

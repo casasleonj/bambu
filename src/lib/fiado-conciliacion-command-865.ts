@@ -49,7 +49,7 @@ export async function confirmarConciliacion865(
         const anterior = await tx.fiadoConciliacion.findUnique({ where: { requestKey: input.requestKey } })
         if (!anterior) return null
         if (anterior.fingerprint !== fingerprint) throw new Error('CONCILIACION_865_CONFLICTO')
-        return { conciliacionId: anterior.id, casoId: anterior.casoId, montoCentavos: anterior.monto.mul(100).toNumber(), deduped: true, ingresoNuevoCentavos: 0 as const }
+        return { conciliacionId: anterior.id, casoId: anterior.casoId, montoCentavos: anterior.monto.mul(100).toNumber(), pendienteRevisionR1Centavos: anterior.pendienteRevisionR1.mul(100).toNumber(), pendienteRevisionR2Centavos: anterior.pendienteRevisionR2.mul(100).toNumber(), deduped: true, ingresoNuevoCentavos: 0 as const }
       }
       const previo = await dedup()
       if (previo) return previo
@@ -98,7 +98,7 @@ export async function confirmarConciliacion865(
         clienteIdEnActo: titular, negocioIdEnActo: a.negocioId, reciboR1Clave: r1.reciboId, evidenciaR1Ref: r1.evidenciaRef,
         evidenciaIntencionR2Ref: r2.intencion.evidenciaRef, evidenciaCajaR2Ref: r2.evidenciaCajaRef,
         autorizacionRef: input.autorizacionRef, requestKey: input.requestKey, fingerprint, previewVersion: preview.version,
-        monto: dinero(m), fechaRecepcionR2: new Date(preview.fechaR2),
+        monto: dinero(m), pendienteRevisionR1: dinero(preview.propuesta.pendienteRevisionR1Centavos), pendienteRevisionR2: dinero(preview.propuesta.pendienteRevisionR2Centavos), fechaRecepcionR2: new Date(preview.fechaR2),
       } })
       if (soportes) {
         // Los tres soportes, el evento y el efecto monetario comparten commit.
@@ -125,7 +125,7 @@ export async function confirmarConciliacion865(
         usuarioId: input.actorId, datos: { operacion:'CONCILIACION_FIADO_865', conciliacionId:evento.id, casoId:caso.id,
           autorizadoPorId:input.autorizadoPorId, autorizacionRef:input.autorizacionRef, propuesta:preview.propuesta,
           pagoR1Id:reconocido.id, pagoR2Id:r2.pagoId, version:preview.version, ingresoNuevoCentavos:0 } }, tx)
-      return { conciliacionId: evento.id, casoId: caso.id, montoCentavos: m, deduped: false, ingresoNuevoCentavos: 0 as const }
+      return { conciliacionId: evento.id, casoId: caso.id, montoCentavos: m, pendienteRevisionR1Centavos: preview.propuesta.pendienteRevisionR1Centavos, pendienteRevisionR2Centavos: preview.propuesta.pendienteRevisionR2Centavos, deduped: false, ingresoNuevoCentavos: 0 as const }
     }, { isolationLevel:'ReadCommitted', maxWait:3000, timeout:15000 })
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new Error('CONCILIACION_865_CONFLICTO')

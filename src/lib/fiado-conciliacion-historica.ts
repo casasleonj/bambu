@@ -52,6 +52,13 @@ function leer(datos: string) {
   }
 }
 
+/** Filtro negativo para candidatos: el parser es el mismo de la acreditación.
+ * Encontrar el pedido en la auditoría no demuestra un nexo ni autoriza el acto. */
+export function pedidoOrigenEnAuditoria865(datos: string): string | undefined {
+  const lectura = leer(datos)
+  return lectura?.success ? lectura.data.pedidoEntregadoId : undefined
+}
+
 /** Extraer referencias no otorga acceso: el adaptador restringe los pedidos al mismo titular. */
 export function pedidosEnAuditorias865(filas: readonly AuditoriaFifo865[], clienteId: string): string[] {
   const pedidos = new Set<string>()

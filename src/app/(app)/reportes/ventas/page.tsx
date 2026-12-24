@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { leerMetodosAplicadosVentas } from '@/lib/reporte-ventas-pagos'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { requirePagePermission } from '@/lib/auth-guard'
 import { EstadoEntrega } from '@prisma/client'
@@ -51,16 +52,16 @@ export default async function ReporteVentasPage({
     estadoEntrega: { notIn: [EstadoEntrega.CANCELADO, EstadoEntrega.ANULADO] },
   }
 
-  const [pedidos, total, ventasAgg, pagosPorMetodo, fiadoAgg] = await Promise.all([
-    prisma.pedido.findMany({
+  const [pedidos, total, ventasAgg, pagosPorMetodo, fiadoAgg] = await prisma.$transaction(tx => Promise.all([
+    tx.pedido.findMany({
       where,
-      include: { cliente: { select: { id: true, nombre: true, apellido: true } }, pagos: true },
+      include: { cliente: { select: { id: true, nombre: true, apellido: true } } },
       orderBy: { fecha: 'desc' },
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
-    prisma.pedido.count({ where }),
-    prisma.pedido.aggregate({
+    tx.pedido.count({ where }),
+    tx.pedido.aggregate({
       where,
       _sum: {
         total: true,
@@ -73,21 +74,12 @@ export default async function ReporteVentasPage({
         cBolsaHieloPed: true,
       },
     }),
-    prisma.pago.groupBy({
-      by: ['metodo'],
-      where: {
-        pedido: {
-          fecha: dateFilter,
-          estadoEntrega: { notIn: [EstadoEntrega.CANCELADO, EstadoEntrega.ANULADO] },
-        },
-      },
-      _sum: { monto: true },
-    }),
-    prisma.pedido.aggregate({
+    leerMetodosAplicadosVentas(tx, dateFilter),
+    tx.pedido.aggregate({
       where: { ...where, saldo: { gt: 0 }, estadoEntrega: EstadoEntrega.ENTREGADO },
       _sum: { saldo: true },
     }),
-  ])
+  ]), { isolationLevel: 'RepeatableRead', timeout: 20000 })
 
   const resumen = {
     totalPedidos: total,
@@ -102,9 +94,7 @@ export default async function ReporteVentasPage({
       bolsaAgua: Number(ventasAgg._sum.cBolsaAguaPed ?? 0),
       bolsaHielo: Number(ventasAgg._sum.cBolsaHieloPed ?? 0),
     },
-    porMetodoPago: Object.fromEntries(
-      pagosPorMetodo.map((p) => [p.metodo, Number(p._sum.monto ?? 0)])
-    ),
+    porMetodoPago: pagosPorMetodo,
   }
 
   const totalPages = Math.ceil(total / pageSize)
@@ -150,8 +140,9 @@ export default async function ReporteVentasPage({
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle>Por método de pago</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Por método de pago (antes de correcciones)</CardTitle></CardHeader>
           <CardContent>
+            <p className="mb-2 text-xs text-muted-foreground">Asignaciones a pedidos, no ingresos de caja.</p>
             <div className="space-y-2">
               {Object.entries(resumen.porMetodoPago).length === 0 ? (
                 <div className="text-muted-foreground text-sm">Sin pagos registrados</div>

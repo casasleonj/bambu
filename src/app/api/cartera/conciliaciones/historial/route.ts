@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
     const filas = await prisma.fiadoConciliacion.findMany({
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 31,
       ...(cursor.data ? { cursor: { id: cursor.data }, skip: 1 } : {}),
-      select: { id: true, createdAt: true, monto: true, caso: { select: { id: true, estado: true, trabajador: { select: { nombre: true, activo: true } } } },
+      select: { id: true, createdAt: true, monto: true, pendienteRevisionR1: true, pendienteRevisionR2: true, caso: { select: { id: true, estado: true, trabajador: { select: { nombre: true, activo: true } } } },
         facturaOrigen: { select: { id: true, numero: true } }, facturaDestino: { select: { id: true, numero: true } },
         soportes: { select: { id: true, tipo: true, referencia: true }, orderBy: { tipo: 'asc' } } },
     })

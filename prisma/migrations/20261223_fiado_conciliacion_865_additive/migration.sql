@@ -25,6 +25,16 @@ CREATE TABLE IF NOT EXISTS public."FiadoConciliacion" (
   "fechaRecepcionR2" TIMESTAMPTZ NOT NULL,
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE public."FiadoConciliacion"
+  ADD COLUMN IF NOT EXISTS "pendienteRevisionR1" DECIMAL(10,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "pendienteRevisionR2" DECIMAL(10,2) NOT NULL DEFAULT 0;
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='chk_fiado_conciliacion_865_pendientes' AND conrelid='public."FiadoConciliacion"'::regclass) THEN
+   ALTER TABLE public."FiadoConciliacion" ADD CONSTRAINT chk_fiado_conciliacion_865_pendientes CHECK (
+     "pendienteRevisionR1" >= 0 AND "pendienteRevisionR2" >= 0 AND monto + "pendienteRevisionR1" <= 99999999.99 AND monto + "pendienteRevisionR2" <= 99999999.99
+   );
+ END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS "FiadoConciliacion_pagoR1Id_key" ON public."FiadoConciliacion"("pagoR1Id");
 CREATE UNIQUE INDEX IF NOT EXISTS "FiadoConciliacion_pagoR2Id_key" ON public."FiadoConciliacion"("pagoR2Id");
 CREATE UNIQUE INDEX IF NOT EXISTS "FiadoConciliacion_casoId_key" ON public."FiadoConciliacion"("casoId");
@@ -50,7 +60,7 @@ END $$;
 -- Guardar el vínculo financiero mínimo independientemente del caller.
 -- El caso debe nacer ABIERTA; no materializar un cargo como efecto colateral.
 CREATE OR REPLACE FUNCTION public.guardar_fiado_conciliacion_865() RETURNS trigger
-LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 BEGIN
   IF TG_OP <> 'INSERT' THEN
     RAISE EXCEPTION 'FIADO_CONCILIACION_865_INMUTABLE' USING ERRCODE='23514';
@@ -69,13 +79,30 @@ BEGIN
       AND a."clienteId" = NEW."clienteIdEnActo" AND b."clienteId" = a."clienteId"
       AND a."negocioId" IS NOT DISTINCT FROM NEW."negocioIdEnActo"
       AND b."negocioId" IS NOT DISTINCT FROM a."negocioId"
+      AND pa."estadoEntrega" = 'ENTREGADO' AND pb."estadoEntrega" = 'ENTREGADO'
       AND pa."clienteId" = a."clienteId" AND pb."clienteId" = b."clienteId"
       AND pa."negocioId" IS NOT DISTINCT FROM a."negocioId"
       AND pb."negocioId" IS NOT DISTINCT FROM b."negocioId"
       AND r1."regularizacionId" IS NOT NULL AND r2."regularizacionId" IS NULL AND r2.confirmacion = 'CONFIRMADO'
       AND reg."autorizadoPorId" = NEW."autorizadoPorId" AND reg."ejecutadoPorId" = NEW."actorId"
       AND reg."simulacionHash" = NEW."previewVersion" AND reg.lote = 'conciliacion865:' || NEW."requestKey"
-      AND r1.monto = NEW.monto AND r2.monto >= NEW.monto
+      AND r1.monto = NEW.monto AND r2.monto = NEW.monto + NEW."pendienteRevisionR2"
+      AND r1.confirmacion='CONFIRMADO'
+      AND NOT EXISTS (SELECT 1 FROM public."EntregaEncargadoItem" i LEFT JOIN public."Abono" ab ON ab.id=i."abonoId"
+        WHERE COALESCE(i."pagoId",ab."pagoOrigenId")=r1.id)
+      AND (
+        (r2.metodo='EFECTIVO' AND EXISTS (
+          SELECT 1 FROM public."EntregaEncargadoItem" i LEFT JOIN public."Abono" ab ON ab.id=i."abonoId"
+          WHERE NEW."evidenciaCajaR2Ref"='EntregaEncargadoItem:'||i.id
+            AND (i."pagoId"=r2.id OR (ab."pagoOrigenId"=r2.id AND ab."origenCobro"='ESPEJO_PAGO'))
+            AND i.monto >= NEW.monto AND i.monto <= r2.monto
+        ) AND (SELECT count(*) FROM public."EntregaEncargadoItem" i LEFT JOIN public."Abono" ab ON ab.id=i."abonoId"
+          WHERE i."pagoId"=r2.id OR (ab."pagoOrigenId"=r2.id AND ab."origenCobro"='ESPEJO_PAGO'))=1)
+        OR
+        (r2.metodo IN ('NEQUI','DAVIPLATA','TRANSFERENCIA') AND r2."confirmadoPorId" IS NOT NULL AND r2."confirmadoAt" IS NOT NULL
+          AND r2."confirmadoAt" <= NEW."createdAt"
+          AND NEW."evidenciaCajaR2Ref" = 'PagoConfirmacion:'||r2.id||':'||to_char(r2."confirmadoAt" AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+      )
       AND NOT EXISTS (
         SELECT 1 FROM public."CorreccionAbono" co
         LEFT JOIN public."Abono" ab ON ab.id = co."abonoId"
@@ -93,6 +120,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION public.guardar_fiado_conciliacion_865() FROM PUBLIC;
 DROP TRIGGER IF EXISTS trg_fiado_conciliacion_865 ON public."FiadoConciliacion";
 CREATE TRIGGER trg_fiado_conciliacion_865 BEFORE INSERT OR UPDATE OR DELETE ON public."FiadoConciliacion"
 FOR EACH ROW EXECUTE FUNCTION public.guardar_fiado_conciliacion_865();

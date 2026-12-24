@@ -7,7 +7,8 @@ import { negocioIdentidadSelect, resolverIdentidadComercialFactura } from '@/lib
 import { correccionPagoActiva } from '@/lib/correccion-pago-flag'
 import { leerReaplicacionesFactura865 } from '@/lib/factura-reaplicaciones-865-db'
 import { proyectarVistaConciliada865 } from '@/lib/factura-reaplicaciones-vista-865'
-import { armarHistorialPagos, ocultarDetalleCorrecciones, type HistorialPagos } from '@/lib/factura-historial-pagos'
+import { leerHistorialFactura } from '@/lib/factura-historial-pagos-db'
+import { ocultarDetalleCorrecciones, type HistorialPagos } from '@/lib/factura-historial-pagos'
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authResult = await requireAuth()
@@ -53,43 +54,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     let puedeVerHistorialInterno = false
     let conciliacionVista: ReturnType<typeof proyectarVistaConciliada865> = { estado: 'REVISAR' }
     try {
-      const [pagos, abonosConCorreccion] = await Promise.all([
-        tx.pago.findMany({
-          where: { pedidoId: factura.pedidoId },
-          select: {
-            id: true, metodo: true, monto: true, createdAt: true, ocurridoAt: true, confirmacion: true,
-            // ADR-002: correcciones ancladas al pago (existen solo si el pago no tiene abono).
-            correcciones: {
-              select: {
-                id: true, numero: true, tipo: true, montoRevertido: true, motivo: true, createdAt: true,
-                autorizadoPor: { select: { nombre: true, username: true } },
-              },
-            },
-          },
-        }),
-        tx.abono.findMany({
-          where: { facturaId: factura.id },
-          select: {
-            id: true, numero: true, monto: true, metodoPago: true, fecha: true, pagoOrigenId: true,
-            correcciones: {
-              select: {
-                id: true, numero: true, tipo: true, montoRevertido: true, motivo: true, createdAt: true,
-                autorizadoPor: { select: { nombre: true, username: true } },
-              },
-            },
-          },
-        }),
-      ])
-      const completo = armarHistorialPagos(
-        pagos.map((p) => ({
-          ...p, metodo: String(p.metodo), confirmacion: String(p.confirmacion),
-          correcciones: p.correcciones.map((c) => ({ ...c, autorizadoPor: c.autorizadoPor?.nombre?.trim() || c.autorizadoPor?.username || null })),
-        })),
-        abonosConCorreccion.map((a) => ({
-          ...a,
-          correcciones: a.correcciones.map((c) => ({ ...c, autorizadoPor: c.autorizadoPor?.nombre?.trim() || c.autorizadoPor?.username || null })),
-        })),
-      )
+      const completo = await leerHistorialFactura(tx, factura.id, factura.pedidoId)
       // Condición del PO: no ampliar privilegios. Hoy el ASISTENTE lee la factura pero no el detalle de las correcciones.
       const rol = (authResult.user as { role?: string } | undefined)?.role
       puedeVerHistorialInterno = rol === 'ADMIN' || rol === 'CONTADOR'
@@ -128,9 +93,9 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     })
     respuesta.headers.set('Cache-Control', 'private, no-store')
     return respuesta
-    }, { isolationLevel: 'RepeatableRead' })
+    }, { isolationLevel: 'RepeatableRead', maxWait: 3000, timeout: 20000 })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error fetching factura:')
-    return apiError('Error fetching factura', 500)
+    return apiError('No se pudo verificar la factura. Vuelve a consultarla.', 500)
   }
 }

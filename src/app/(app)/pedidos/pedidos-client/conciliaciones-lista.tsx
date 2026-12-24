@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { MoneyDisplay } from '@/components/money-display'
 
 type Factura = { id: string; numero: string }
-type Item = { id: string; createdAt: string; monto: string; facturaOrigen: Factura; facturaDestino: Factura;
+type Item = { id: string; createdAt: string; monto: string; pendienteRevisionR1: string; pendienteRevisionR2: string; facturaOrigen: Factura; facturaDestino: Factura;
   caso: { id: string; estado: string; trabajador: { nombre: string; activo: boolean } | null };
   soportes: { id: string; tipo: string; referencia: string }[] }
 const estados: Record<string, string> = { ABIERTA: 'En revisión', EN_INVESTIGACION: 'En investigación', CERRADA: 'Cerrado', RESUELTA_CON_CARGO: 'Resuelto con cargo', RESUELTA_SIN_CARGO: 'Resuelto sin cargo' }
@@ -46,6 +46,12 @@ export function ConciliacionesLista({ userRole, onOpenFactura }: { userRole?: st
       <p>{new Date(x.createdAt).toLocaleString('es-CO', { timeZone: 'America/Bogota' })}</p>
       <div className="flex flex-wrap gap-2">{[x.facturaOrigen,x.facturaDestino].map(f => <button key={f.id} type="button" className="min-h-11 text-blue-700 underline" onClick={() => onOpenFactura?.(f.id)}>Factura {f.numero}</button>)}</div>
       <p>Receptor histórico: {x.caso.trabajador?.nombre ?? 'Sin identificar'}{x.caso.trabajador?.activo === false && ' · Inactivo'}</p>
+      {(Number(x.pendienteRevisionR1) > 0 || Number(x.pendienteRevisionR2) > 0) && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+        <b>Porción pendiente de revisión</b>
+        {Number(x.pendienteRevisionR1) > 0 && <p>Pago histórico (R1): <MoneyDisplay value={Number(x.pendienteRevisionR1)} userRole={userRole} /></p>}
+        {Number(x.pendienteRevisionR2) > 0 && <p>Pago registrado (R2): <MoneyDisplay value={Number(x.pendienteRevisionR2)} userRole={userRole} /></p>}
+        <p>No se reconoció ni se trasladó este valor automáticamente.</p>
+      </div>}
       <p className="text-sm text-gray-600">Faltante histórico. Su revisión y autorización son independientes de esta conciliación; aquí no se crea ni se aplica un cargo.</p>
       <details><summary className="min-h-11 cursor-pointer py-3">Soportes privados ({x.soportes.length})</summary>
         {x.soportes.map(s => <a key={s.id} href={'/api/cartera/conciliaciones/soportes/' + encodeURIComponent(s.id)} className="block min-h-11 break-words py-2 text-blue-700 underline" download>{soportes[s.tipo] ?? 'Soporte'} · {s.referencia}</a>)}

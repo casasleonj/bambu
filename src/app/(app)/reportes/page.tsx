@@ -1,5 +1,6 @@
 import { sumarGastosVigentes } from '@/lib/gastos-correcciones'
 import { prisma } from '@/lib/prisma'
+import { leerCobrosRegistradosPedidosPeriodo } from '@/lib/reporte-ventas-pagos'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ReportesFilter } from './reportes-filter'
 import { getTodayString, parseDateParam, rangoFechasBogota } from '@/lib/dates'
@@ -20,36 +21,35 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
   // #746: [00:00 de start, 00:00 del día siguiente a end); start/end ya vienen validados.
   const dateRange = rangoFechasBogota(start, end)!
 
-  const [pedidosCount, ventasAgg, facturasPendientes, facturasSaldoAgg, pagosAgg, gastosAgg] = await Promise.all([
-    prisma.pedido.count({ where: { estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] }, fecha: dateRange } }),
-    prisma.pedido.aggregate({
+  const [pedidosCount, ventasAgg, facturasPendientes, facturasSaldoAgg, cobrosRegistrados, gastosAgg] = await prisma.$transaction(tx => Promise.all([
+    tx.pedido.count({ where: { estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] }, fecha: dateRange } }),
+    tx.pedido.aggregate({
       where: { estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] }, fecha: dateRange },
-      _sum: { total: true },
+      _sum: { total: true, totalPagado: true, saldo: true },
     }),
-    prisma.factura.count({ where: { saldo: { gt: 0 }, fecha: dateRange } }),
-    prisma.factura.aggregate({
+    tx.factura.count({ where: { saldo: { gt: 0 }, fecha: dateRange } }),
+    tx.factura.aggregate({
       where: { saldo: { gt: 0 }, fecha: dateRange },
       _sum: { saldo: true },
     }),
     // Pagos hechos a pedidos del período (no abonos a facturas antiguas)
-    prisma.pago.aggregate({
-      where: { pedido: { fecha: dateRange } },
-      _sum: { monto: true },
-    }),
-    prisma.$transaction(tx => sumarGastosVigentes(tx, { fecha: dateRange }), { isolationLevel: 'RepeatableRead' }),
-  ])
+    leerCobrosRegistradosPedidosPeriodo(tx, dateRange),
+    sumarGastosVigentes(tx, { fecha: dateRange }),
+  ]), { isolationLevel: 'RepeatableRead', timeout: 20000 })
 
   const stats = {
     pedidos: pedidosCount,
     ventas: Number(ventasAgg._sum.total ?? 0),
-    cobros: Number(pagosAgg._sum.monto ?? 0), // Solo pagos a pedidos del período
+    cobros: cobrosRegistrados, // Cobros registrados sin reconocimientos históricos.
+    pagado: Number(ventasAgg._sum.totalPagado ?? 0),
+    saldo: Number(ventasAgg._sum.saldo ?? 0),
     gastos: gastosAgg.toNumber(),
     facturasPendientes,
     facturasPendientesTotal: Number(facturasSaldoAgg._sum.saldo ?? 0),
   }
 
   const balance = stats.cobros - stats.gastos
-  const pendiente = stats.ventas - stats.cobros // Ahora sí refleja lo faltante del período
+  const pendiente = stats.saldo // Saldo canónico de los mismos pedidos, no diferencia de caja.
 
   return (
     <div className="p-4 space-y-4">
@@ -121,7 +121,7 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>Ventas vs Cobros</CardTitle>
+            <CardTitle>Ventas y pagos aplicados</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="space-y-2">
@@ -130,8 +130,8 @@ export default async function ReportesPage({ searchParams }: { searchParams: Pro
                 <span className="font-medium">{formatCOP(stats.ventas)}</span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">Cobrado:</span>
-                <span className="font-medium text-green-600">{formatCOP(stats.cobros)}</span>
+                <span className="text-muted-foreground">Pagado:</span>
+                <span className="font-medium text-green-600">{formatCOP(stats.pagado)}</span>
               </div>
               <div className="flex justify-between items-center border-t pt-2">
                 <span className="text-muted-foreground">Pendiente:</span>

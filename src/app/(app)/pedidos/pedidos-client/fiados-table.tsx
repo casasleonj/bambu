@@ -172,7 +172,7 @@ export function FiadosTable({ clientes, limiteGlobal, pedidos, loading, refetchi
       <p className="text-sm text-gray-600">Pagado <MoneyDisplay value={Number(p.totalPagado)} userRole={userRole} /> · {p.estadoEntrega === 'ENTREGADO' ? 'Entrega completa' : 'Entrega parcial'}</p>
       {puedeCobrar && p.promesaPagoFecha && p.estadoEntrega === 'ENTREGADO' && importeFiadoVisible(p) > 0 && new Date(p.promesaPagoFecha).getTime() < Date.now() && <button type="button" className="mt-2 mr-2 min-h-11 rounded-lg border border-blue-300 px-3 text-sm text-blue-700" onClick={() => setRenovando(p)}>Renovar promesa</button>}
       {puedeCobrar && p.trasladoDisponible && p.versionTraslado && importeFiadoVisible(p) > 0 && <button type="button" className="mt-2 min-h-11 rounded-lg border border-red-300 px-3 text-sm text-red-700" onClick={() => setTrasladando(p)}>Trasladar a trabajador</button>}
-      {userRole === 'ADMIN' && p.factura?.id && importeFiadoVisible(p) > 0 && <button type="button" className="mt-2 mr-2 min-h-11 rounded-lg border border-blue-300 px-3 text-sm text-blue-700" onClick={() => setConciliando(p)}>Conciliar</button>}
+      {userRole === 'ADMIN' && p.factura?.id && p.estadoEntrega === 'ENTREGADO' && importeFiadoVisible(p) > 0 && <button type="button" className="mt-2 mr-2 min-h-11 rounded-lg border border-blue-300 px-3 text-sm text-blue-700" onClick={() => setConciliando(p)}>Conciliar</button>}
       <FiadosActoresDetalle p={p} userRole={userRole ?? undefined} />
       <PedidoDocumentLinks pedidoId={p.id} numero={p.numero} facturaId={p.factura?.id} facturaNumero={p.factura?.numero}
         userRole={userRole} onOpenPedido={onOpenPedido} onOpenFactura={onOpenFactura} />

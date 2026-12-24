@@ -12,7 +12,7 @@ type Propuesta = Exclude<ReturnType<typeof proponerConciliacion865>, { estado: '
 type Preview = { estado: 'PREVIEW'; propuesta: Propuesta; versionRevision: string; versionPropuesta: string;
   facturaOrigenNumero: string; facturaDestinoNumero: string; receptorR1: { nombre: string; activo: boolean };
   receptorR2: { nombre: string; activo: boolean } | null; fechaR1: string; fechaR2: string; montoR1Centavos: number; montoR2Centavos: number; metodoR1: string; metodoR2: string }
-type Resultado = { conciliacionId: string; casoId: string; montoCentavos: number }
+type Resultado = { conciliacionId: string; casoId: string; montoCentavos: number; pendienteRevisionR1Centavos: number; pendienteRevisionR2Centavos: number }
 type Trabajador = { id: string; nombre: string; apellido?: string | null; activo: boolean }
 type Documento = EvidenciaConciliacion865['reciboR1']
 type Campo = 'reciboR1' | 'cajaR1' | 'intencionR2'
@@ -160,7 +160,7 @@ export function ConciliarFiadoDialog({ facturaId, facturaNumero, onClose, onCamb
     } catch (err) {
       // Una respuesta definitiva de rechazo en el primer intento no es un
       // resultado incierto. Nunca descartar una clave previamente incierta.
-      if (!pendiente && err instanceof ErrorConciliacion && err.status >= 400 && err.status < 500) {
+      if (!pendiente && err instanceof ErrorConciliacion && (err.status === 409 && ['CONCILIACION_865_VERSION_OBSOLETA','CONCILIACION_865_CONFLICTO','CONCILIACION_865_DUPLICADO_REQUIERE_REVISION'].includes(err.code ?? ''))) {
         sessionStorage.removeItem(storage); setPendiente('')
         setPreview(null); setEntrada(null); setDocs({}); setAtestacion(false)
         void cargar()
@@ -184,6 +184,7 @@ export function ConciliarFiadoDialog({ facturaId, facturaNumero, onClose, onCamb
       {error && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{error}</p>}
       {resultado ? <div role="status" className="space-y-2 rounded-lg border border-green-300 bg-green-50 p-3 text-sm text-green-900">
         <strong>Conciliación registrada</strong><p>Valor aplicado: {money(resultado.montoCentavos)}. Ingreso nuevo: $0. Cargo al trabajador: $0.</p><p>El faltante quedó como caso en revisión.</p>
+        {(resultado.pendienteRevisionR1Centavos > 0 || resultado.pendienteRevisionR2Centavos > 0) && <p>Quedan en revisión: R1 {money(resultado.pendienteRevisionR1Centavos)}, R2 {money(resultado.pendienteRevisionR2Centavos)}. No se aplicaron automáticamente.</p>}
       </div> : pendiente && !recuperar ? <div className="space-y-3 rounded-lg border p-3 text-sm">
         <p>Consulta el resultado de esta solicitud antes de volver a registrar. No se conservan los documentos al cerrar o recargar.</p>
         <button type="button" className={principal} disabled={busy} onClick={comprobar}>Consultar resultado</button>
@@ -216,7 +217,7 @@ export function ConciliarFiadoDialog({ facturaId, facturaNumero, onClose, onCamb
             const fin = new Date(hasta + 'T00:00:00-05:00'); fin.setTime(fin.getTime() + 86400000)
             void cargar('&desde=' + encodeURIComponent(new Date(desde + 'T00:00:00-05:00').toISOString()) + '&hasta=' + encodeURIComponent(fin.toISOString()))
           }}>Buscar</button></div>}
-        {candidatos?.estado === 'REQUIERE_REVISION' && <p role="alert" className="text-sm">La identidad de la factura requiere revisión. No se cambió ningún saldo.</p>}
+        {candidatos?.estado === 'REQUIERE_REVISION' && <p role="alert" className="text-sm">{candidatos.motivo === 'ENTREGA_PENDIENTE' ? 'Completa la entrega antes de conciliar los pagos históricos. No se cambió ningún saldo.' : 'La identidad de la factura requiere revisión. No se cambió ningún saldo.'}</p>}
         {candidatos?.estado === 'LECTURA' && (!candidatos.candidatos.length ? <p className="text-sm">No encontramos un pago con vínculo comprobado. Revisa los soportes antes de continuar.</p> : <fieldset disabled={busy} className="space-y-3">
           <label className="block text-sm font-medium">Segundo pago (R2) registrado en otra factura
             <select className={control} value={pago} onChange={e => setPago(e.target.value)}><option value="">Elige el pago</option>{candidatos.candidatos.map(c => <option key={c.pagoId} value={c.pagoId}>Factura {c.facturaOrigen.numero} · {money(c.montoCentavos)} · {c.receptor.nombre} · {fecha(c.fecha)}</option>)}</select></label>
