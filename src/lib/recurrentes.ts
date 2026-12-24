@@ -1,3 +1,4 @@
+import { negocioIdParaFactura } from '@/lib/factura-identidad-comercial'
 import { prisma } from "@/lib/prisma";
 import { asegurarIntentoRecurrentes, leerReciboRecurrente, type ObjetivoRecurrente } from "./recurrentes-intento";
 import { getNextNumero } from "@/lib/sequence";
@@ -968,6 +969,7 @@ export async function generarPedidosRecurrentes(
         data: {
           numero: `FAC-${facturaNum.toString().padStart(5, "0")}`,
           clienteId: effectiveClienteId,
+          negocioId: negocioIdParaFactura(effectiveClienteId, { ...creado, negocio: pt.negocio }),
           pedidoId: creado.id,
           subtotal: total,
           total,

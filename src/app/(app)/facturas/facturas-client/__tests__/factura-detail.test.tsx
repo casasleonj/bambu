@@ -203,3 +203,18 @@ describe('FacturaDetail — estado PAGADA (sanity)', () => {
     })
   })
 })
+
+describe('Factura comercial #1328', () => {
+  it('distingue negocio del titular sin alterar el valor de la factura', async () => {
+    render(<FacturaDetail factura={buildFactura({ identidadComercial: { estado: 'NEGOCIO', negocioId: 'pinos', negocioNombre: 'Los Pinos' } })} empresaConfig={empresaConfig} />)
+    expect(await screen.findByText('Los Pinos')).toBeInTheDocument()
+    expect(screen.getByText('Titular registrado')).toBeInTheDocument()
+    expect(screen.getByText('Juan Pérez')).toBeInTheDocument()
+  })
+  it('identidad inconsistente no inventa una tienda', async () => {
+    render(<FacturaDetail factura={buildFactura({ identidadComercial: { estado: 'REVISAR' } })} empresaConfig={empresaConfig} />)
+    expect(await screen.findByText('Identidad por revisar')).toBeInTheDocument()
+    expect(screen.queryByText('Negocio del pedido')).not.toBeInTheDocument()
+    expect(screen.getByTestId('factura-imprimir-cliente')).toBeDisabled()
+  })
+})

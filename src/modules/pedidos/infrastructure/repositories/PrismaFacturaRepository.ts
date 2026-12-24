@@ -3,6 +3,7 @@
  */
 
 import { prisma } from '@/lib/prisma'
+import { negocioIdentidadSelect, negocioIdParaFactura } from '@/lib/factura-identidad-comercial'
 import type { IFacturaRepository } from '../../domain/repositories/IFacturaRepository'
 import type { FacturaSnapshot } from '../../domain/types'
 import { PedidoMapper } from '../mappers/PedidoMapper'
@@ -20,10 +21,15 @@ export class PrismaFacturaRepository implements IFacturaRepository {
 
   async create(factura: FacturaSnapshot, pedidoId: string, clienteId: string, tx?: TransactionClient): Promise<FacturaSnapshot> {
     const client = tx || prisma
+    const pedido = await client.pedido.findUnique({
+      where: { id: pedidoId },
+      select: { clienteId: true, negocioId: true, negocio: { select: negocioIdentidadSelect } },
+    })
     const raw = await client.factura.create({
       data: {
         numero: factura.numero,
         clienteId,
+        negocioId: negocioIdParaFactura(clienteId, pedido),
         pedidoId,
         subtotal: factura.subtotal,
         total: factura.total,

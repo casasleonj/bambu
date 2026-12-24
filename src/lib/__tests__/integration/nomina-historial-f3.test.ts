@@ -4,6 +4,21 @@ import { NextRequest } from 'next/server'
 import { randomUUID } from 'node:crypto'
 
 vi.mock('next/cache', () => ({ unstable_cache: (fn: (...args: unknown[]) => unknown) => fn, revalidateTag: vi.fn() }))
+// Algunos handlers de escritura devuelven la respuesta antes de que termine
+// logAudit(). Observar las promesas reales sin suprimir ninguna auditoría: la
+// foto antes/después de las lecturas no debe capturar escrituras previas en vuelo.
+const auditorias = vi.hoisted(() => ({ pendientes: [] as Promise<void>[] }))
+vi.mock('@/lib/audit', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/audit')>()
+  return { ...real, logAudit: (...args: Parameters<typeof real.logAudit>) => {
+    const resultado = real.logAudit(...args)
+    auditorias.pendientes.push(resultado)
+    return resultado
+  } }
+})
+async function esperarAuditorias() {
+  while (auditorias.pendientes.length > 0) await Promise.all(auditorias.pendientes.splice(0))
+}
 const auth = vi.fn()
 vi.mock('@/lib/auth', () => ({ auth: () => auth() }))
 vi.mock('@/lib/realtime', () => ({ publishRealtimeEvent: vi.fn().mockResolvedValue(undefined) }))
@@ -56,11 +71,14 @@ async function detalle(trabajadorId: string, concepto = 'REPARTO', fechaTrabajo 
   expect(res.status, JSON.stringify(await res.clone().json())).toBe(200)
   return (await res.json() as { detalle: DetalleComision }).detalle
 }
-const estadoFinanciero = () => Promise.all([
-  db.pagoComisionRepartidor.findMany({ orderBy: { id: 'asc' } }), db.pagoComisionEvidencia.findMany({ orderBy: { pagoId: 'asc' } }),
-  db.pagoComisionFechaCorreccion.findMany({ orderBy: { id: 'asc' } }), db.nomina.findMany({ orderBy: { id: 'asc' } }),
-  db.gasto.findMany({ orderBy: { id: 'asc' } }), db.cierreDia.findMany({ orderBy: { id: 'asc' } }), db.historial.findMany({ orderBy: { id: 'asc' } }),
-])
+const estadoFinanciero = async () => {
+  await esperarAuditorias()
+  return Promise.all([
+    db.pagoComisionRepartidor.findMany({ orderBy: { id: 'asc' } }), db.pagoComisionEvidencia.findMany({ orderBy: { pagoId: 'asc' } }),
+    db.pagoComisionFechaCorreccion.findMany({ orderBy: { id: 'asc' } }), db.nomina.findMany({ orderBy: { id: 'asc' } }),
+    db.gasto.findMany({ orderBy: { id: 'asc' } }), db.cierreDia.findMany({ orderBy: { id: 'asc' } }), db.historial.findMany({ orderBy: { id: 'asc' } }),
+  ])
+}
 
 describe('#1010 F3 — ciclo de lectura sin movimiento de dinero', () => {
   beforeAll(async () => {
@@ -68,7 +86,7 @@ describe('#1010 F3 — ciclo de lectura sin movimiento de dinero', () => {
     await db.config.upsert({ where: { clave: CLAVE_GESTION_ADMIN_SIN_EMBARQUE }, create: { clave: CLAVE_GESTION_ADMIN_SIN_EMBARQUE, valor: 'true' }, update: { valor: 'true' } })
   })
   beforeEach(() => como('ADMIN'))
-  afterAll(disconnect)
+  afterAll(async () => { await esperarAuditorias(); await disconnect() })
 
   it('55.000 de trabajo y 20.000 pagados conservan 35.000 en AUTO, cobertura y anulación no borran el pago diario', async () => {
     const t = await trabajador()

@@ -103,6 +103,7 @@ describe('Cierre — reglas de la venta libre (ADR-CIERRE-002 §4)', () => {
     await cerrar(e, [vl({ negocioId: negocio.id, pedidoOrigenId: origen.id, pagos: [{ metodo: 'EFECTIVO', monto: 5600 }] })])
     const ped = await testPrisma.pedido.findFirstOrThrow({ where: { embarqueOrigenId: e.id, origen: 'VENTA_LIBRE' } })
     expect(ped.negocioId).toBe(negocio.id)
+    expect((await testPrisma.factura.findUniqueOrThrow({ where: { pedidoId: ped.id } })).negocioId).toBe(negocio.id)
     expect(ped.pedidoOrigenId).toBe(origen.id)
 
     const otro = await testPrisma.cliente.create({
