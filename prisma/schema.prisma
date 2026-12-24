@@ -3903,6 +3903,7 @@ model ComisionPorRevisar {
 /// Primer patrón inequívoco: un solo recibo original y un destino diferente.
 /// Un remanente no acreditado queda por revisar, no se adjudica automáticamente.
 model FiadoConciliacion {
+  soportes          FiadoConciliacionSoporte[]
   id                String @id @default(cuid())
   pagoR1Id          String @unique
   pagoR1            Pago @relation("ConciliacionPagoR1", fields: [pagoR1Id], references: [id], onDelete: Restrict)
@@ -3938,4 +3939,23 @@ model FiadoConciliacion {
   @@index([facturaOrigenId])
   @@index([facturaDestinoId])
   @@index([auditoriaR2Id])
+}
+
+
+// #865: soportes originales de una conciliación revisada por ADMIN.
+// No son pagos ni un juicio automático de autenticidad. Nunca se incluyen
+// en la factura del cliente ni en el DTO de conciliación de un asistente.
+model FiadoConciliacionSoporte {
+  id              String @id @default(cuid())
+  conciliacionId  String
+  conciliacion    FiadoConciliacion @relation(fields: [conciliacionId], references: [id], onDelete: Restrict)
+  tipo            String
+  sha256          String
+  mime            String
+  contenido       Bytes
+  referencia      String @db.VarChar(160)
+  createdAt       DateTime @default(now()) @db.Timestamptz()
+
+  @@unique([conciliacionId, tipo])
+  @@index([sha256])
 }

@@ -1,4 +1,5 @@
 import type { IdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
+import type { proyectarVistaConciliada865 } from '@/lib/factura-reaplicaciones-vista-865'
 import type { HistorialPagos } from '@/lib/factura-historial-pagos'
 
 export interface Factura {
@@ -34,6 +35,7 @@ export interface Factura {
   }
   abonos?: Abono[]
   /** #796: historial armado desde los pagos (viene aparte en la respuesta de la API). */
+  conciliacionVista?: ReturnType<typeof proyectarVistaConciliada865>
   historialPagos?: HistorialPagos | null
   historialPagosError?: boolean
   /** Lo decide el servidor: solo ADMIN y CONTADOR pueden imprimir el historial interno. */

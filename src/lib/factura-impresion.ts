@@ -1,5 +1,6 @@
 // #796 — Fragmentos HTML de impresión de la factura. Funciones puras (sin DOM), para probar que el documento
 // del CLIENTE nunca incluye información interna (estados, correcciones, motivos, responsables).
+import type { proyectarVistaConciliada865 } from '@/lib/factura-reaplicaciones-vista-865'
 import type { HistorialPagos } from '@/lib/factura-historial-pagos'
 
 export interface FormatosImpresion {
@@ -84,4 +85,27 @@ export function historialInternoHtml(
     ${correcciones}
     ${fila('Total pagado neto', f.moneda(historial.totalNeto))}
     <div style="margin-top:18px;padding:8px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;font-weight:bold;text-align:center;font-size:11px;text-transform:uppercase;">Documento de uso interno · no entregar al cliente</div>`
+}
+
+type Vista865 = Extract<ReturnType<typeof proyectarVistaConciliada865>, { estado: 'CONCILIADO' }>
+/** #865: no confundir recibo físico con asignación efectiva al documento. */
+export function pagosConciliadosCliente865(vista: Vista865['efectivo'], montoPagado: number, f: FormatosImpresion): string {
+  const total = vista.filas.reduce((s,p) => s + centavos(p.monto), 0) - centavos(vista.totalCorrecciones)
+  if (total !== centavos(montoPagado) || centavos(vista.totalNeto) !== total) return pagosRecibidosCliente(null, montoPagado, f)
+  const filas = vista.filas.map(p => fila(f.fecha(p.fecha) + ' — ' + escaparHtml(NOMBRE_MEDIO[p.metodo] ?? p.metodo), f.moneda(p.monto))).join('')
+  return '<div style="margin-bottom:20px;">' + titulo('Pagos recibidos') + filas
+    + (vista.totalCorrecciones > 0 ? fila('Ajuste de pagos', '−' + f.moneda(vista.totalCorrecciones)) : '')
+    + fila('Total pagado', f.moneda(montoPagado)) + '</div>'
+}
+export function historialConciliadoInterno865(
+  datos: { facturaNumero: string; clienteNombre: string }, vista: Vista865['efectivo'],
+  interno: NonNullable<Extract<Vista865, { interno: unknown }>['interno']>, f: FormatosImpresion, impresoEn: string,
+): string {
+  const recibos = interno.recibos.map(p => fila('#' + p.numero + ' ' + f.fechaHora(p.fecha) + ' — ' + escaparHtml(NOMBRE_MEDIO[p.metodo] ?? p.metodo), f.moneda(p.monto))).join('')
+  const movimientos = interno.movimientos.map(m => fila((m.sentido === 'SALIDA' ? 'Aplicado a otra factura' : 'Aplicado desde otra factura') + ' · ' + f.fechaHora(m.fecha), (m.sentido === 'SALIDA' ? '−' : '+') + f.moneda(m.monto))).join('')
+  const correcciones = interno.correcciones.map(c => fila(escaparHtml(c.numero + ' · ' + (c.motivo ?? 'Corrección')), '−' + f.moneda(c.monto))).join('')
+  return titulo('Historial interno de pagos') + fila('Factura', escaparHtml(datos.facturaNumero)) + fila('Cliente', escaparHtml(datos.clienteNombre))
+    + fila('Impreso', escaparHtml(impresoEn)) + titulo('Recibos originales') + recibos + titulo('Reasignaciones (no son nuevos ingresos)') + movimientos
+    + (correcciones ? titulo('Correcciones') + correcciones : '') + fila('Total pagado neto', f.moneda(vista.totalNeto))
+    + '<p>Documento de uso interno · no entregar al cliente</p>'
 }

@@ -6,6 +6,7 @@ import { registrarReceivableEntry } from './receivable-entry'
 import { calcularEstadoPago } from './pedido-utils'
 import { fijarUsuarioDeCambio } from './usuario-transaccion'
 import { logAudit } from './audit'
+import { referenciaSoportes865, type Soporte865 } from './fiado-conciliacion-soportes-865'
 
 /** Comando interno. NO se expone al cliente hasta aprobar la superficie y
  * completar las guardas de operaciones posteriores. Los soportes R1 e
@@ -17,6 +18,8 @@ export interface ConfirmacionConciliacion865 {
   actorId: string
   autorizadoPorId: string
   autorizacionRef: string
+  /** Solo el adaptador de revisión administrativa construye estos bytes. */
+  soportes?: Soporte865[]
 }
 const dinero = (n: number) => new Prisma.Decimal(n).div(100)
 const identificador = (s: string) => typeof s === 'string' && s.trim().length > 0 && s.length <= 160
@@ -27,7 +30,15 @@ export async function confirmarConciliacion865(
   if (![input.requestKey, input.actorId, input.autorizadoPorId, input.autorizacionRef].every(identificador) ||
       !/^[0-9a-f]{64}$/.test(input.version) || !identificador(input.solicitud.reciboR1.reciboId))
     throw new Error('CONCILIACION_865_REQUEST_INVALIDO')
-  const fingerprint = huellaConciliacion865(input)
+  const { soportes, ...acto } = input
+  const manifiesto = soportes?.map(({ tipo, sha256, mime, referencia }) => ({ tipo, sha256, mime, referencia }))
+  if (soportes) {
+    const refs = referenciaSoportes865(soportes)
+    if (refs.r1 !== input.solicitud.reciboR1.evidenciaRef ||
+        input.solicitud.intencionR2.estado !== 'ACREDITADA' ||
+        refs.r2 !== input.solicitud.intencionR2.evidenciaRef) throw new Error('CONCILIACION_865_SOPORTE_INVALIDO')
+  }
+  const fingerprint = huellaConciliacion865({ ...acto, ...(manifiesto ? { soportes: manifiesto } : {}) })
   try {
     return await db.$transaction(async tx => {
       await tx.$executeRaw`SET LOCAL lock_timeout = '5000ms'`
@@ -67,7 +78,9 @@ export async function confirmarConciliacion865(
       const lote = await tx.regularizacion.create({ data: {
         lote: `conciliacion865:${input.requestKey}`,
         motivo: 'Reconocimiento de recibo histórico acreditado, sin ingreso en caja',
-        evidencia: r1.evidenciaRef, ejecutadoPorId: input.actorId, autorizadoPorId: input.autorizadoPorId, simulacionHash: preview.version,
+        evidencia: manifiesto ? JSON.stringify({ tipo: 'REVISION_ADMINISTRATIVA', soportes: manifiesto,
+          declara: 'Documentos R1 y revisión de caja, intención R2 revisados por ADMIN; no constituye autorización de cargo' }) : r1.evidenciaRef,
+        ejecutadoPorId: input.actorId, autorizadoPorId: input.autorizadoPorId, simulacionHash: preview.version,
       } })
       const reconocido = await tx.pago.create({ data: {
         pedidoId: a.pedidoId, monto: dinero(m), metodo: r1.metodo, recibidoPorId: r1.receptorId,
@@ -87,6 +100,13 @@ export async function confirmarConciliacion865(
         autorizacionRef: input.autorizacionRef, requestKey: input.requestKey, fingerprint, previewVersion: preview.version,
         monto: dinero(m), fechaRecepcionR2: new Date(preview.fechaR2),
       } })
+      if (soportes) {
+        // Los tres soportes, el evento y el efecto monetario comparten commit.
+        // La UNIQUE parcial del R1 evita el mismo archivo reconocido en otra ocasión.
+        await tx.fiadoConciliacionSoporte.createMany({ data: soportes.map(soporte => ({
+          conciliacionId: evento.id, ...soporte,
+        })) })
+      }
       // A conserva su saldo: R1 reconocido + R2 reaplicado se compensan.
       // B recibe solo la asignación, sin crear Pago/Abono de caja.
       const pagadoB = b.pagadoCentavos + m, saldoB = b.saldoCentavos - m
