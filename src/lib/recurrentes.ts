@@ -14,6 +14,7 @@ import { logger } from "@/lib/logger";
 import { logAudit } from "@/lib/audit";
 import type { Prisma } from "@prisma/client";
 import { productosSinPrecio } from '@/modules/pedidos/domain/services/precio-no-resuelto.service'
+import { resolverProgramacion } from '@/lib/programar-entrega'
 
 type ProductosMap = {
   PACA_AGUA: number
@@ -894,6 +895,17 @@ export async function generarPedidosRecurrentes(
         })
       }
 
+      // #1329: la hora del habitual usa la MISMA programación que el pedido
+      // normal. Una generación manual anticipada conserva el día del ciclo;
+      // una atrasada se programa para hoy. Sin hora no cambia el comportamiento.
+      const hoyBogota = formatDateISO(new Date())
+      const diaCiclo = formatDateISO(prox)
+      const programacion: ReturnType<typeof resolverProgramacion> = pt.horaPreferida
+        ? resolverProgramacion(diaCiclo < hoyBogota ? hoyBogota : diaCiclo, pt.horaPreferida, hoyBogota)
+        : {}
+      // Un dato legado no válido no debe inventar una hora ni detener el cron.
+      if (programacion.error) logger.warn({ recurrenteId: pt.id }, 'Habitual con hora preferida inválida')
+
       // 7. Crear pedido (dentro de la tx Serializable).
       // Misma secuencia atómica que CrearPedidoUseCase y el resto de writers
       // (desde #401 también es el DEFAULT de la columna).
@@ -931,6 +943,10 @@ export async function generarPedidosRecurrentes(
             : undefined,
           idOrigen: pt.id,
           horaPreferida: pt.horaPreferida,
+          ...(programacion.fechaEntrega ? {
+            fechaEntrega: new Date(programacion.fechaEntrega),
+            entregaNoAntesDe: programacion.entregaNoAntesDe,
+          } : {}),
           items: {
             create: items
               .filter(item => item.cantidad > 0)
