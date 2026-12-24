@@ -21,16 +21,17 @@ vi.mock('@/modules/dashboard/infrastructure/ventas-entregadas.repository', () =>
     porPedidoCentavos: new Map([['venta-sintetica', 50_000]]), pedidosSinPrecio: new Set(['ped-1']), conEntregasAnteriores: new Set(),
   })),
 }))
-const pedido = { fecha: new Date('2026-03-10T17:00:00Z'), numero: 1 } // #631: la fecha del pedido separa ventas de hoy y fiados anteriores
+const pedido = { fecha: new Date('2026-03-10T17:00:00Z'), numero: 1, clienteId: 'cli-1', negocioId: 'neg-1', cliente: { nombre: 'Titular', apellido: 'Sintético' }, negocio: { nombre: 'Tienda Sintética' } } // #631: la fecha del pedido separa ventas de hoy y fiados anteriores
+const registroPago = new Date('2026-03-10T18:00:00Z')
 const pagos = [
   { id: 'g1', pedidoId: 'ped-1', metodo: 'EFECTIVO', monto: '123.10', pedido }, { id: 'g2', pedidoId: 'ped-1', metodo: 'TRANSFERENCIA', monto: '234.20', pedido },
   { id: 'g3', pedidoId: 'ped-1', metodo: 'NEQUI', monto: '345.30', pedido }, { id: 'g4', pedidoId: 'ped-1', metodo: 'DAVIPLATA', monto: '456.40', pedido },
   { id: 'g5', pedidoId: 'ped-1', metodo: 'BONO', monto: '567.00', pedido },
-]
+].map(p => ({ ...p, createdAt: registroPago, recibidoPorId: null, confirmacion: p.metodo === 'EFECTIVO' || p.metodo === 'BONO' ? 'CONFIRMADO' : 'REPORTADO' }))
 // #796: pedido que lee el clasificador (creado y entregado ese día: todo es venta de hoy).
 const pedidoClasificable = {
   id: 'ped-1', fecha: pedido.fecha, estadoEntrega: 'ENTREGADO', total: 1726.0, entregadoAt: pedido.fecha, factura: null, abonos: [],
-  pagos: pagos.map((g) => ({ id: g.id, createdAt: pedido.fecha, monto: g.monto, correcciones: [], abonoEspejo: null })),
+  pagos: pagos.map((g) => ({ id: g.id, createdAt: g.createdAt, monto: g.monto, correcciones: [], abonoEspejo: null })),
 }
 const pagoFind = vi.fn()
 const ventas = [{ id: 'venta-sintetica', entregadoAt: pedido.fecha, origen: 'PEDIDO', estadoEntrega: 'ENTREGADO', total: 500, totalPagado: 120, saldo: 380, cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 }]
@@ -66,6 +67,8 @@ describe('cierre: ventas y caja mantienen sus fuentes', () => {
     expect(cierre.desgloseCobros.digital).toBeCloseTo(1035.9, 2)
     expect(cierre.desgloseCobros.ventasHoy.porMetodo).toEqual({ TRANSFERENCIA: 234.2, NEQUI: 345.3, DAVIPLATA: 456.4 })
     expect(cierre.desgloseCobros.cuadra).toBe(true)
+    expect(cierre.desgloseCobros.detallePagosReporte).toHaveLength(4)
+    expect(cierre.desgloseCobros.detallePagosReporte).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'g1', cliente: 'Tienda Sintética', fecha: registroPago.toISOString(), confirmacion: 'CONFIRMADO', origen: 'ENTREGA', monto: 123.1 })]))
   })
   it('consulta los cobros por registro en Bogotá con límite exclusivo del día siguiente', async () => {
     await construirResumenCierre(tx, '2026-03-10')
@@ -73,7 +76,7 @@ describe('cierre: ventas y caja mantienen sus fuentes', () => {
       where: {
         createdAt: { gte: new Date('2026-03-10T05:00:00Z'), lt: new Date('2026-03-11T05:00:00Z') },
         regularizacionId: null, pedido: { estadoEntrega: { notIn: ['CANCELADO', 'ANULADO'] } },
-      }, select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true } } },
+      }, select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true, clienteId: true, negocioId: true, negocio: { select: { nombre: true } }, cliente: { select: { nombre: true, apellido: true } } } } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     })
   })
