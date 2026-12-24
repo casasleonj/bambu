@@ -23,6 +23,7 @@ import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
 import { importesEntregaPedido } from '@/lib/valor-entregado-pedido'
 import { separarPorConfirmacion } from '@/lib/cierre-cobro-confirmado'
+import { getPedidoClienteDisplay } from '@/lib/pedido-display'
 
 type PagoMetodoMonto = { metodo: MetodoPago; monto: unknown }
 
@@ -162,7 +163,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         // físicamente. `null` = la oficina; con trabajador = se cobró en la calle y puede no
         // haber llegado al cajón todavía. El modelo SÍ distingue oficina de reparto; antes
         // el cierre no lo consultaba y sumaba todo como si ya estuviera en la caja.
-        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true } } },
+        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true, clienteId: true, negocioId: true, negocio: { select: { nombre: true } }, cliente: { select: { nombre: true, apellido: true } } } } },
         // #885: orden estable; el pago por adelantado se toma de los últimos pagos del pedido.
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
@@ -316,12 +317,16 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         const c = clasificados.porCobro.get(pg.id)
         return {
           metodo: pg.metodo, monto: pg.monto, pedidoFecha: pg.pedido.fecha, pedidoNumero: pg.pedido.numero, pedidoId: pg.pedidoId,
+          evidenciaReporte: { id: pg.id, cliente: pg.pedido.cliente ? getPedidoClienteDisplay({
+            clienteId: pg.pedido.clienteId, nombreCli: pg.pedido.cliente.nombre, apellidoCli: pg.pedido.cliente.apellido,
+            negocioId: pg.pedido.negocioId, nombreNegocioCli: pg.pedido.negocio?.nombre,
+          }).nombrePrincipal : 'Sin cliente', fecha: pg.createdAt.toISOString(), confirmacion: pg.confirmacion ?? null },
           ...(c ? { clasificacion: { ventaDiaCentavos: c.ventaDiaCentavos, carteraCentavos: c.carteraCentavos, aproximado: c.aproximado } } : {}),
         }
       }),
       startOfDay, endOfDay, abonos, cobroVentasHoy + cobroCartera,
       // #885: separa el pago por adelantado (producto que aún no sale) del cobro de lo entregado hoy.
-      { entregadoHoyPorPedidoCentavos: valorEntregado.porPedidoCentavos, pedidosSinPrecio: valorEntregado.pedidosSinPrecio },
+      { entregadoHoyPorPedidoCentavos: valorEntregado.porPedidoCentavos, pedidosSinPrecio: valorEntregado.pedidosSinPrecio, detalleReporte: true },
     )
     const ajustesGastos = await ultimasCorreccionesGastos(prisma, { id: { in: gastosLista.map(g => g.id) } })
     const gastosDelDia = listarGastosDelDia(gastosLista.map(g => proyectarGasto(g, ajustesGastos)))

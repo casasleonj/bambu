@@ -101,3 +101,36 @@ describe('#1183 Reporte Jefes en celular', () => {
     for (const c of [num, nombre, medio, valor]) expect(c.className).not.toContain('max-sm:hidden')
   })
 })
+
+describe('#1183 resumen visual y detalle', () => {
+  it('tarjetas y barras usan los valores del modelo; abre el detalle sin perder sus tablas', () => {
+    const conResumen: ReporteJefes = {
+      ...reporte,
+      resumen: {
+        tarjetas: ['Efectivo sin la base','Valor entregado','Pagos confirmados hoy','Fiados del día','Digital sin verificar','Gastos del día'].map(etiqueta => ({ etiqueta, valor: '$1.000' })),
+        graficos: [{ titulo: 'Pagos confirmados', total: 100000, partes: [{ etiqueta: 'Efectivo', centavos: 75000, tono: 'ok' }, { etiqueta: 'Digital', centavos: 25000, tono: 'info' }] }],
+      },
+    }
+    render(<ReporteJefesVista reporte={conResumen} />)
+    expect(screen.getAllByTestId('reporte-kpi')).toHaveLength(6)
+    expect(screen.getByTestId('reporte-grafico')).toHaveTextContent('$750')
+    expect(screen.getByTestId('reporte-grafico')).toHaveTextContent('$250')
+    const detalle = screen.getByText('Ver detalle de Operación e inventario').closest('details')!
+    expect(detalle).not.toHaveAttribute('open')
+    detalle.open = true
+    expect(within(detalle).getByText('Tubulares de agua')).toBeInTheDocument()
+    expect(within(detalle).getAllByTestId('reporte-tabla')).toHaveLength(3)
+  })
+  it('mantiene a la vista el efectivo por entregar después del cierre, sin otro clic', () => {
+    render(<ReporteJefesVista reporte={{ ...reporte, resumen: { tarjetas: [], graficos: [] }, secciones: [...reporte.secciones, {
+      numero: '04', titulo: 'Después del cierre', subtitulo: 'No cambia el cierre.',
+      bloques: [{ tipo: 'destacado', etiqueta: 'Por entregar · Oficina', valor: '$5.000' },
+        { tipo: 'tabla', columnas: ['Qué fue', 'Monto', 'Lo tiene', 'Entrega'], filas: [{ celdas: ['Cobro #2', '$5.000 efectivo', 'Oficina', 'Por entregar'] }] }],
+    }] }} />)
+    const post = screen.getByTestId('reporte-seccion-04')
+    expect(post.querySelector('details')).toBeNull()
+    expect(within(post).getByText('Por entregar · Oficina')).toBeVisible()
+    expect(within(post).getByRole('table')).toBeVisible()
+  })
+
+})

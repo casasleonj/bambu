@@ -45,6 +45,10 @@ class HuecoConOperacionError extends Error {
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
+  // #1183: el detalle financiero del corte no se expone a repartidores ni
+  // producción. Los roles coinciden con el PDF y no se cambian permisos de UI.
+  const rol = (authResult.user as { role?: string } | undefined)?.role
+  if (rol !== 'ADMIN' && rol !== 'ASISTENTE' && rol !== 'CONTADOR') return apiError('No tiene permisos para consultar el cierre.', 403)
   // #1264: la observación general (y las referencias/notas de pago) solo se sirven a ADMIN/CONTADOR.
   const leeNotas = puedeLeerObservaciones((authResult.user as { role?: string } | undefined)?.role)
   try {
