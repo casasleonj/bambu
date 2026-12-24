@@ -2,6 +2,7 @@
 // y la consulta del día cerrado y el PDF salen de ese mismo corte. Handlers y PostgreSQL reales.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { randomUUID } from 'node:crypto'
 import { testPrisma, resetAndSeed, disconnect, getAdminUser, registrarBaseDia } from './setup'
 
 const actor = { id: 'placeholder', role: 'ADMIN' }
@@ -65,6 +66,26 @@ describe('#1183 — Reporte Jefes en el cierre (servidor)', () => {
     expect(await testPrisma.cierreDia.count()).toBe(0)
   })
 
+  it('no expone datos de caja a roles de operación sin permiso, incluso después de cerrar', async () => {
+    const dia = '2026-04-07'
+    await registrarBaseDia(dia, 50000)
+    const req = () => new NextRequest(`http://localhost/api/cierre?fecha=${dia}`)
+    const verificar = async () => {
+      try {
+        for (const rol of ['REPARTIDOR', 'SELLADOR']) {
+          actor.role = rol
+          const res = await consultar(req())
+          expect(res.status).toBe(403)
+          expect((await res.json()).cierre).toBeUndefined()
+        }
+      } finally { actor.role = 'ADMIN' }
+    }
+    await verificar()
+    expect((await cerrar(post(payload(dia, ok)))).status).toBe(201)
+    await verificar()
+    expect((await consultar(req())).status).toBe(200)
+  })
+
   it('con decimales, negativos o textos tampoco cierra', async () => {
     const dia = '2026-04-02'
     await registrarBaseDia(dia, 50000)
@@ -98,6 +119,55 @@ describe('#1183 — Reporte Jefes en el cierre (servidor)', () => {
     expect(archivo.headers.get('content-disposition')).toContain(`Reporte-Jefes-${dia}.pdf`)
     const bytes = Buffer.from(await archivo.arrayBuffer())
     expect(bytes.subarray(0, 5).toString()).toBe('%PDF-')
+  })
+
+  it('conserva el detalle de deuda anterior, pagos no confirmados, gastos digitales y el corte histórico', async () => {
+    const dia = '2026-04-06'
+    const fecha = new Date(`${dia}T12:00:00-05:00`)
+    const anterior = new Date('2026-04-05T12:00:00-05:00')
+    const cliente = await testPrisma.cliente.create({ data: { nombre: 'Titular sintético', telefono: randomUUID(), direccion: 'Prueba', activo: true } })
+    const negocio = await testPrisma.negocio.create({ data: { clienteId: cliente.id, nombre: 'Tienda QA 1183' } })
+    const pedido = (at: Date, total: number) => testPrisma.pedido.create({ data: {
+      clienteId: cliente.id, negocioId: negocio.id, canal: 'DOMICILIO', origen: 'PEDIDO',
+      fecha: at, entregadoAt: at, estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO',
+      total, totalPagado: total, saldo: 0, items: { create: { producto: 'PACA_AGUA', cantPedido: total / 2500, cantEntrega: total / 2500, precio: 2500, subtotal: total } },
+    } })
+    const hoy = await pedido(fecha, 12500), viejo = await pedido(anterior, 5000)
+    await testPrisma.pago.create({ data: { pedidoId: hoy.id, monto: 5000, metodo: 'EFECTIVO', confirmacion: 'CONFIRMADO', createdAt: fecha } })
+    const pendiente = await testPrisma.pago.create({ data: { pedidoId: hoy.id, monto: 7500, metodo: 'NEQUI', confirmacion: 'REPORTADO', createdAt: fecha } })
+    await testPrisma.pago.create({ data: { pedidoId: viejo.id, monto: 5000, metodo: 'TRANSFERENCIA', confirmacion: 'DISCREPANTE', createdAt: fecha } })
+    await testPrisma.gasto.create({ data: { categoria: 'SERVICIOS', descripcion: 'Servicio sintético digital', monto: 1000, metodoPago: 'NEQUI', fecha } })
+    await registrarBaseDia(dia, 50000)
+    const consulta = await consultar(new NextRequest(`http://localhost/api/cierre?fecha=${dia}`))
+    const previo = (await consulta.json()).cierre
+    expect(previo.desgloseCobros.total).toBe(17500)
+    expect(previo.desgloseCobros.detallePagosReporte).toEqual(expect.arrayContaining([
+      expect.objectContaining({ origen: 'ENTREGA', cliente: 'Tienda QA 1183', monto: 5000, confirmacion: 'CONFIRMADO' }),
+      expect.objectContaining({ origen: 'ENTREGA', cliente: 'Tienda QA 1183', monto: 7500, confirmacion: 'REPORTADO' }),
+      expect.objectContaining({ origen: 'CARTERA', cliente: 'Tienda QA 1183', monto: 5000, confirmacion: 'DISCREPANTE' }),
+    ]))
+    const res = await cerrar(post({ ...payload(dia, ok), stockIniAgua: 5, stockFinAgua: 0, reporte: JSON.stringify({ arqueo: { 50000: 1, 5000: 1 } }) }))
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
+    const leer = async () => {
+      const r = await consultar(new NextRequest(`http://localhost/api/cierre?fecha=${dia}`))
+      expect(r.status).toBe(200)
+      return (await r.json()).cierre.reporteJefes as ReporteJefes
+    }
+    const corte = await leer()
+    expect(corte.resumen?.tarjetas).toEqual(expect.arrayContaining([
+      expect.objectContaining({ etiqueta: 'Pagos confirmados hoy', valor: '$5.000' }),
+      expect.objectContaining({ etiqueta: 'Digital sin verificar', valor: '$12.500' }),
+      expect.objectContaining({ etiqueta: 'Gastos del día', valor: '$1.000' }),
+    ]))
+    expect(JSON.stringify(corte.secciones)).toContain('Tienda QA 1183')
+    expect(JSON.stringify(corte.secciones)).toContain('["Gastos de caja","− $0"]')
+    const archivo = await pdf(new NextRequest(`http://localhost/api/cierre/reporte-jefes/pdf?fecha=${dia}`))
+    expect(archivo.status).toBe(200)
+    expect(Buffer.from(await archivo.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-')
+    // Confirmar después no cambia las cifras guardadas al cerrar.
+    await testPrisma.pago.update({ where: { id: pendiente.id }, data: { confirmacion: 'CONFIRMADO', confirmadoPorId: actor.id, confirmadoAt: new Date() } })
+    expect((await leer()).resumen).toEqual(corte.resumen)
+    expect((await leer()).secciones.slice(0, 3)).toEqual(corte.secciones.slice(0, 3))
   })
 
   it('un cierre antiguo sin conteos se consulta con «Sin registrar» y no se le exige nada', async () => {

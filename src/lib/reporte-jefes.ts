@@ -7,6 +7,8 @@
 // #1222 fase 2: página 04 «Después del cierre», solo si quien llama pasa la lectura en vivo de esos cobros.
 
 import type { CobroPostCierre, CobrosPostCierre } from '@/lib/cobros-post-cierre'
+import { centavosReporte, leerCobrosReporte } from './reporte-jefes-cobros'
+import { etiquetaMetodoGasto } from './gastos-medios'
 
 /** Conteos que se piden antes de cerrar (decisión del PO en #1183). `null` en sueltas = no se informaron. */
 export interface ConteosReporteJefes {
@@ -130,6 +132,8 @@ export interface SeccionReporte {
   titulo: string
   subtitulo: string
   bloques: BloqueReporte[]
+  /** Cifras breves de página, en el mismo modelo compartido. */
+  cifras?: { etiqueta: string; valor: string; detalle?: string }[]
 }
 
 export interface ReporteJefes {
@@ -141,6 +145,12 @@ export interface ReporteJefes {
   /** `false` en cierres guardados antes de #1183: lo que no se registró dice «Sin registrar». */
   conConteos: boolean
   secciones: SeccionReporte[]
+  resumen?: ResumenVisualReporte
+}
+
+export interface ResumenVisualReporte {
+  tarjetas: { etiqueta: string; valor: string; detalle?: string; tono?: TonoReporte }[]
+  graficos: { titulo: string; total: number; partes: { etiqueta: string; centavos: number; tono: TonoReporte }[] }[]
 }
 
 export const SIN_REGISTRAR = 'Sin registrar'
@@ -243,12 +253,25 @@ function leerDatosGuardados(reporte: Obj): DatosReporteJefesGuardados | null {
 
 const lista2 = (a: string[]): string => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} y ${a[a.length - 1]}`)
 
+function totalEntregadoReporte(r: Obj, datos: DatosReporteJefesGuardados | null): number | null {
+  if (r.reglaVentas === 'ENTREGA' && num(r.totalVentas) !== null) return num(r.totalVentas)
+  return datos?.ventasPorPrecio ? datos.ventasPorPrecio.reduce((t, v) => t + Math.round(v.subtotal * 100), 0) / 100 : null
+}
+function fechaRegistrada(fecha: string): string {
+  const d = new Date(fecha)
+  return Number.isFinite(+d) ? `${new Date(+d - 5 * 3600000).toISOString().slice(0, 10)} · ${horaBogota(d)}` : SIN_REGISTRAR
+}
+
 function seccionCaja(c: CierreGuardadoParaReporte, r: Obj): SeccionReporte {
   const base = c.baseDia
   const contado = num(r.totalContado)
   const esperado = num(r.efectivoEsperado)
   const diferencia = num(r.diferenciaArqueo) ?? (contado !== null && esperado !== null ? contado - esperado : null)
   const ingresosEfectivo = c.efectivo + n0(r.cobroCarteraEfectivo) + n0(r.abonosDeudaEfectivo)
+  const gastosCaja = num(r.gastosCajaCalculados)
+  // Antes de #755, el cálculo de caja restaba totalGastos cuando no
+  // existía gastosCajaCalculados. Es la regla histórica, no medio inferido.
+  const gastoCajaTexto = `− ${pesos(gastosCaja ?? c.gastos)}`
   const salariosEfectivo = n0(r.salariosEfectivo)
   const bloques: BloqueReporte[] = []
   bloques.push(contado === null
@@ -260,7 +283,7 @@ function seccionCaja(c: CierreGuardadoParaReporte, r: Obj): SeccionReporte {
   const filas: FilaReporte[] = [
     { celdas: ['Base de caja que se queda en la empresa', pesos(base)] },
     { celdas: ['Ingresos en efectivo', pesos(ingresosEfectivo)] },
-    { celdas: ['Gastos de caja', `− ${pesos(c.gastos)}`] },
+    { celdas: ['Gastos de caja', gastoCajaTexto] },
     { celdas: ['Comisiones pagadas en efectivo', `− ${pesos(c.comisiones)}`] },
   ]
   if (salariosEfectivo > 0) filas.push({ celdas: ['Sueldos pagados en efectivo', `− ${pesos(salariosEfectivo)}`] })
@@ -271,6 +294,8 @@ function seccionCaja(c: CierreGuardadoParaReporte, r: Obj): SeccionReporte {
     { celdas: ['Efectivo contado sin base', contado === null ? SIN_REGISTRAR : pesos(contado - base)] },
   )
   bloques.push({ tipo: 'subtitulo', texto: 'Así se concilió la caja' }, { tipo: 'tabla', filas })
+  if (gastosCaja === null) bloques.push({ tipo: 'nota', texto: 'Regla anterior: se restaba el total de gastos; este cierre no guardó el medio por separado.' })
+  else if (n0(r.gastosSinMedio) !== 0) bloques.push({ tipo: 'nota', texto: `La resta guardada incluye ${pesos(n0(r.gastosSinMedio))} de gastos sin medio registrado.` })
   if (diferencia === null || esperado === null) {
     bloques.push({ tipo: 'aviso', tono: 'neutro', texto: 'DIFERENCIA: SIN REGISTRAR', detalle: 'Este cierre se guardó antes de separar el efectivo esperado; no se recalcula.' })
   } else if (diferencia < 0) {
@@ -284,10 +309,10 @@ function seccionCaja(c: CierreGuardadoParaReporte, r: Obj): SeccionReporte {
   bloques.push({ tipo: 'subtitulo', texto: 'Detalle de gastos' })
   if (gastos.length > 0) {
     bloques.push({
-      tipo: 'tabla',
+      tipo: 'tabla', columnas: ['Gasto', 'Medio', 'Valor'],
       filas: [
-        ...gastos.map((g) => ({ celdas: [txt(g.descripcion) || txt(g.categoria) || 'Gasto', pesos(n0(g.monto))] })),
-        { celdas: ['Total de gastos', pesos(c.gastos)], estilo: 'total' as const },
+        ...gastos.map((g) => ({ celdas: [txt(g.descripcion) || txt(g.categoria) || 'Gasto', etiquetaMetodoGasto(txt(g.metodoPago)), pesos(n0(g.monto))] })),
+        { celdas: ['Total de gastos', '', pesos(c.gastos)], estilo: 'total' as const },
       ],
     })
   } else {
@@ -305,10 +330,21 @@ function seccionCaja(c: CierreGuardadoParaReporte, r: Obj): SeccionReporte {
   return { numero: '01', titulo: 'Reporte Jefes', subtitulo: '01 · Cierre de caja', bloques }
 }
 
-function seccionVentas(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporteJefesGuardados | null): SeccionReporte {
+function estadoConfirmacionReporte(estado: string | null): string {
+  return estado === 'CONFIRMADO' ? 'Confirmado' : estado === 'DISCREPANTE' ? 'Discrepante' : estado === 'REPORTADO' ? 'Reportado' : 'Sin verificar'
+}
+function seccionVentas(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporteJefesGuardados | null, resumen: ResumenVisualReporte): SeccionReporte {
   const bloques: BloqueReporte[] = []
   const d = obj(r.desgloseCobros)
-  bloques.push({ tipo: 'subtitulo', texto: 'Medios de pago al cierre' })
+  const evidencia = leerCobrosReporte(d)
+  const valorEntregado = totalEntregadoReporte(r, datos)
+  bloques.push({ tipo: 'destacado', etiqueta: 'Valor entregado', valor: valorEntregado === null ? SIN_REGISTRAR : pesos(valorEntregado), detalle: datos && datos.ventasSinPrecio > 0 ? `Valor guardado; ${cantidad(datos.ventasSinPrecio)} unidades no tienen precio verificable.` : 'Valor guardado; no equivale al dinero cobrado hoy.' })
+  const composicion = resumen.graficos.find(g => g.titulo === 'Cómo quedó lo entregado')
+  // Las tarjetas/gráficas se aprobaron como presentación de pantalla.
+  // El PDF contiene los mismos datos, sin duplicar todo el resumen visual.
+  if (composicion) bloques.push({ tipo: 'subtitulo', texto: composicion.titulo },
+    { tipo: 'tabla', filas: [...composicion.partes.map(p => ({ celdas: [p.etiqueta, pesos(p.centavos / 100)] })), { celdas: ['Total entregado', pesos(composicion.total / 100)], estilo: 'total' }] })
+  bloques.push({ tipo: 'subtitulo', texto: 'Medios de pago al cierre (registrados)' })
   if (Object.keys(d).length > 0) {
     const parte = (p: Obj) => [pesos(n0(p.efectivo)), pesos(n0(p.digital)), pesos(n0(p.total))]
     const ventasHoy = obj(d.ventasHoy)
@@ -322,24 +358,52 @@ function seccionVentas(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporte
       { celdas: ['Fiados de días anteriores', ...parte(anteriores)] },
     ]
     if (n0(abonos.total) !== 0) filas.push({ celdas: ['Abonos de cartera', ...parte(abonos)] })
-    filas.push({ celdas: ['Total cobrado', pesos(n0(d.efectivo)), pesos(n0(d.digital)), pesos(n0(d.total))], estilo: 'total' })
+    filas.push({ celdas: ['Total registrado (incluye por verificar)', pesos(n0(d.efectivo)), pesos(n0(d.digital)), pesos(n0(d.total))], estilo: 'total' })
     bloques.push({ tipo: 'tabla', columnas: ['Concepto', 'Efectivo', 'Digital', 'Total'], filas })
     const porMetodo = new Map<string, number>()
     for (const p of [ventasHoy, ...(anticipos ? [anticipos] : []), anteriores, abonos]) {
       for (const [m, v] of Object.entries(obj(p.porMetodo))) porMetodo.set(m, (porMetodo.get(m) ?? 0) + n0(v))
     }
     const digitales = [...porMetodo.entries()].filter(([, v]) => v !== 0).map(([m, v]) => `${METODO[m] ?? m} ${pesos(v)}`)
-    if (digitales.length > 0) bloques.push({ tipo: 'nota', texto: `Digital: ${digitales.join(' · ')}. No hace parte del efectivo contado.` })
+    if (digitales.length > 0) bloques.push({ tipo: 'nota', texto: `Digital registrado: ${digitales.join(' · ')}. No acredita confirmación ni hace parte del efectivo contado.` })
   } else {
     bloques.push({ tipo: 'nota', texto: 'Este cierre no guardó el desglose por medio de pago.' })
   }
+  if (evidencia) {
+    bloques.push({ tipo: 'subtitulo', texto: 'Pagos confirmados del día' },
+      { tipo: 'tabla', filas: [
+        { celdas: ['Efectivo confirmado', pesos(evidencia.efectivo / 100)] },
+        { celdas: ['Digital confirmado', pesos(evidencia.digital / 100)] },
+        { celdas: ['Total de pagos confirmados', pesos(evidencia.confirmado / 100)], estilo: 'total' },
+        { celdas: ['Digital sin confirmar (incluye discrepantes)', pesos(evidencia.pendienteDigital / 100)] },
+        { celdas: ['Efectivo sin verificar', pesos(evidencia.pendienteEfectivo / 100)] },
+      ] }, { tipo: 'nota', texto: 'Solo pagos del día: otros abonos y ajustes se informan aparte. El bono aplica crédito anterior, no dinero nuevo.' })
+    if (evidencia.pendienteDigital !== 0 || evidencia.pendienteEfectivo !== 0) {
+      bloques.push({ tipo: 'aviso', tono: 'aviso', texto: 'PAGOS SIN VERIFICAR', detalle: 'Los reportados y discrepantes no forman parte de pagos confirmados.' })
+    }
+  } else {
+    bloques.push({ tipo: 'nota', texto: 'Confirmación por pago: Sin registrar. El total registrado no prueba que todo llegó.' })
+  }
+  if (num(r.bono) !== null && n0(r.bono) !== 0) bloques.push({ tipo: 'nota', texto: `Bono aplicado: ${pesos(n0(r.bono))}. Crédito anterior, no dinero recibido hoy.` })
   const porConfirmar = obj(r.porConfirmar)
-  if (n0(porConfirmar.total) > 0) {
-    bloques.push({
-      tipo: 'aviso', tono: 'info',
-      texto: `PAGOS DIGITALES POR CONFIRMAR: ${pesos(n0(porConfirmar.total))} EN ${n0(porConfirmar.count)} ${n0(porConfirmar.count) === 1 ? 'MOVIMIENTO' : 'MOVIMIENTOS'}`,
-      detalle: 'No hacen parte del efectivo contado.',
-    })
+  const hoy = lista(porConfirmar.detalleHoy)
+  const anteriores = lista(porConfirmar.detalleDiasPrevios)
+  if (evidencia) {
+    // Una fila por pago, aunque se aplicara a más de un origen.
+    const porPago = new Map<string, { fecha: string; cliente: string; numero: number | null; metodo: string; estado: string; centavos: number }>()
+    for (const f of evidencia.filas.filter(f => f.confirmacion !== 'CONFIRMADO')) {
+      const previo = porPago.get(f.id)
+      porPago.set(f.id, { fecha: f.fecha, cliente: f.cliente, numero: f.pedidoNumero, metodo: f.metodo, estado: estadoConfirmacionReporte(f.confirmacion), centavos: (previo?.centavos ?? 0) + Math.round(f.monto * 100) })
+    }
+    bloques.push({ tipo: 'subtitulo', texto: 'Pagos de hoy por verificar' })
+    bloques.push(porPago.size ? { tipo: 'tabla', columnas: ['Pedido', 'Cliente o negocio', 'Medio', 'Registrado', 'Estado', 'Valor'], filas: [...porPago.values()].map(f => ({ celdas: [f.numero === null ? SIN_REGISTRAR : `#${f.numero}`, f.cliente, METODO[f.metodo] ?? f.metodo, fechaRegistrada(f.fecha), f.estado, pesos(f.centavos / 100)] })) } : { tipo: 'nota', texto: 'No hay pagos de dinero sin verificar registrados hoy.' })
+  } else if (n0(porConfirmar.total) > 0) {
+    bloques.push({ tipo: 'aviso', tono: 'info', texto: `PAGOS REPORTADOS POR CONFIRMAR: ${pesos(n0(porConfirmar.total))} EN ${n0(porConfirmar.count)} MOVIMIENTOS`, detalle: 'Este total histórico puede incluir bonos; no equivale a dinero nuevo.' })
+    if (hoy.length) bloques.push({ tipo: 'tabla', columnas: ['Pedido', 'Cliente o negocio', 'Medio', 'Valor'], filas: hoy.map(f => ({ celdas: [num(f.numero) === null ? SIN_REGISTRAR : `#${n0(f.numero)}`, txt(f.cliente) || SIN_REGISTRAR, METODO[txt(f.metodo)] ?? txt(f.metodo), pesos(n0(f.monto))] })) })
+  }
+  if (n0(porConfirmar.diasPreviosCount) > 0) {
+    bloques.push({ tipo: 'aviso', tono: 'neutro', texto: `De días anteriores: ${n0(porConfirmar.diasPreviosCount)} reportados por ${pesos(n0(porConfirmar.diasPreviosTotal))}`, detalle: 'No son cobros de hoy; el total incluye los medios que se guardaron, incluso créditos. Se muestran hasta 50 movimientos.' })
+    if (anteriores.length) bloques.push({ tipo: 'tabla', columnas: ['Pedido', 'Cliente o negocio', 'Medio', 'Registrado', 'Valor'], filas: anteriores.map(f => ({ celdas: [num(f.numero) === null ? SIN_REGISTRAR : `#${n0(f.numero)}`, txt(f.cliente) || SIN_REGISTRAR, METODO[txt(f.metodo)] ?? txt(f.metodo), txt(f.fecha) ? fechaRegistrada(txt(f.fecha)) : SIN_REGISTRAR, pesos(n0(f.monto))] })) })
   }
 
   bloques.push({ tipo: 'subtitulo', texto: 'Fiados de entregas del día' })
@@ -356,23 +420,37 @@ function seccionVentas(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporte
     bloques.push({ tipo: 'nota', texto: c.fiado > 0 ? `Total de fiados ${pesos(c.fiado)}; este cierre no guardó la lista.` : 'No quedaron fiados de las entregas del día.' })
   }
 
+  bloques.push({ tipo: 'subtitulo', texto: 'Cobros de deudas anteriores', nota: '(ya incluidos en lo registrado)' })
+  if (evidencia) {
+    const cartera = evidencia.filas.filter(f => f.origen === 'CARTERA')
+    bloques.push(cartera.length ? { tipo: 'tabla', columnas: ['Pedido', 'Cliente o negocio', 'Medio', 'Estado', 'Valor'], filas: [
+      ...cartera.map(f => ({ celdas: [f.pedidoNumero === null ? SIN_REGISTRAR : `#${f.pedidoNumero}`, f.cliente, METODO[f.metodo] ?? f.metodo, estadoConfirmacionReporte(f.confirmacion), pesos(f.monto)] })),
+      { celdas: ['', 'Total registrado', '', '', pesos(evidencia.cartera / 100)], estilo: 'total' },
+    ] } : { tipo: 'nota', texto: 'No hubo pagos aplicados a deudas anteriores.' })
+    if (evidencia.aproximado) bloques.push({ tipo: 'nota', texto: 'Algunas fechas son aproximadas por evidencia de entrega incompleta; no se reconstruyen.' })
+  } else bloques.push({ tipo: 'nota', texto: `Total registrado ${num(obj(d.fiadosAnteriores).total) === null ? SIN_REGISTRAR : pesos(n0(obj(d.fiadosAnteriores).total))}; el detalle por pago no se guardó.` })
+
   bloques.push({ tipo: 'subtitulo', texto: 'Abonos de pedidos anteriores' })
   const abonos = lista(obj(r.abonosDelDia).abonos)
   if (abonos.length > 0) {
-    const total = abonos.reduce((s, a) => s + n0(a.monto) - n0(a.corregido), 0)
+    const total = abonos.reduce((s, a) => s + (txt(a.metodo) === 'BONO' ? 0 : Math.round((n0(a.monto) - n0(a.corregido)) * 100)), 0) / 100
     bloques.push({
       tipo: 'tabla', columnas: ['N.º', 'Cliente o negocio', 'Medio', 'Valor'],
       filas: [
         ...abonos.map((a) => ({
-          celdas: [num(a.pedidoNumero) !== null ? `#${n0(a.pedidoNumero)}` : txt(a.numero) || '—', txt(a.cliente) || '—', METODO[txt(a.metodo)] ?? txt(a.metodo), pesos(n0(a.monto) - n0(a.corregido))],
+          celdas: [num(a.pedidoNumero) !== null ? `#${n0(a.pedidoNumero)}` : txt(a.numero) || '—', txt(a.cliente) || '—', txt(a.metodo) === 'BONO' ? 'Bono (crédito, no dinero)' : METODO[txt(a.metodo)] ?? txt(a.metodo), pesos(n0(a.monto) - n0(a.corregido))],
         })),
         { celdas: ['', 'Total de abonos', '', pesos(total)], estilo: 'total' as const },
       ],
     })
-    bloques.push({ tipo: 'nota', texto: 'Los abonos son cobros de pedidos de otros días: no suman a las ventas del día.' })
+    bloques.push({ tipo: 'nota', texto: 'Abonos independientes y saldo a favor registrado: no suman a las ventas del día. Los bonos no entran al total de dinero y los ajustes se informan aparte.' })
   } else {
-    bloques.push({ tipo: 'nota', texto: 'No hubo abonos de pedidos anteriores.' })
+    bloques.push({ tipo: 'nota', texto: Array.isArray(obj(r.abonosDelDia).abonos) ? 'No hubo abonos independientes registrados.' : 'Abonos independientes: Sin registrar.' })
   }
+  if (num(obj(d.abonos).total) !== null) bloques.push({ tipo: 'nota', texto: `Abonos y ajustes netos: ${pesos(n0(obj(d.abonos).total))} (ya incluidos en el total registrado).` })
+  const correcciones = lista(obj(r.abonosDelDia).correcciones)
+  bloques.push({ tipo: 'subtitulo', texto: 'Correcciones y devoluciones' })
+  bloques.push(correcciones.length ? { tipo: 'tabla', columnas: ['Referencia', 'Cliente', 'Medio', 'Motivo', 'Importe'], filas: correcciones.map(a => ({ celdas: [txt(a.abonoNumero) || txt(a.numero) || SIN_REGISTRAR, txt(a.cliente) || SIN_REGISTRAR, txt(a.metodo) === 'BONO' ? 'Bono (crédito, no dinero)' : METODO[txt(a.metodo)] ?? SIN_REGISTRAR, txt(a.motivo) || SIN_REGISTRAR, num(a.monto) === null ? SIN_REGISTRAR : pesos(n0(a.monto))] })) } : { tipo: 'nota', texto: Array.isArray(obj(r.abonosDelDia).correcciones) ? 'No se registraron correcciones.' : SIN_REGISTRAR })
 
   bloques.push({ tipo: 'subtitulo', texto: 'Ventas por precio y producto' })
   const ventas = datos?.ventasPorPrecio ?? null
@@ -443,30 +521,43 @@ function seccionVentas(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporte
     })
     bloques.push({ tipo: 'nota', texto: 'Unidades entregadas, regalos incluidos; el valor es solo de las unidades con precio.' })
   }
-  return { numero: '02', titulo: 'Ventas y cartera', subtitulo: '02 · Cómo se cobraron las entregas y los fiados', bloques }
+  return { numero: '02', titulo: 'Ventas y cartera', subtitulo: '02 · Cómo se cobraron las entregas y los fiados', bloques, cifras: [
+    { etiqueta: 'Cobros de deudas anteriores', valor: num(obj(d.fiadosAnteriores).total) === null ? SIN_REGISTRAR : pesos(n0(obj(d.fiadosAnteriores).total)), detalle: 'Ya incluidos en pagos registrados' },
+    { etiqueta: 'Abonos y ajustes netos', valor: num(obj(d.abonos).total) === null ? SIN_REGISTRAR : pesos(n0(obj(d.abonos).total)), detalle: 'Otros movimientos, no duplican pagos' },
+  ] }
 }
 
 function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporteJefesGuardados | null): SeccionReporte {
   const bloques: BloqueReporte[] = []
   const prod = obj(r.produccion)
   const perdidas = (sufijo: 'Agua' | 'Hielo') => n0(prod[`filtradas${sufijo}`]) + n0(prod[`rotas${sufijo}`]) + n0(prod[`consumoInterno${sufijo}`])
-  type FilaInv = { nombre: string; plural: string; ini: number; prod: number; ent: number; perd: number; fin: number }
+  const ajustes = obj(r.ajustesInventario)
+  const marcados = lista(obj(r.inventarioMarcado).marcados)
+  type FilaInv = { producto: string; nombre: string; plural: string; ini: number; prod: number; ent: number; perd: number; ajuste: number; fin: number }
   const filasInv: FilaInv[] = [
-    { nombre: 'Pacas de agua', plural: 'pacas de agua', ini: c.stockIniAgua, prod: c.prodAgua, ent: c.aguaVendida, perd: perdidas('Agua'), fin: c.stockFinAgua },
-    { nombre: 'Pacas de hielo', plural: 'pacas de hielo', ini: c.stockIniHielo, prod: c.prodHielo, ent: c.hieloVendido, perd: perdidas('Hielo'), fin: c.stockFinHielo },
+    { producto: 'PACA_AGUA', nombre: 'Pacas de agua', plural: 'pacas de agua', ajuste: n0(ajustes.agua), ini: c.stockIniAgua, prod: c.prodAgua, ent: c.aguaVendida, perd: perdidas('Agua'), fin: c.stockFinAgua },
+    { producto: 'PACA_HIELO', nombre: 'Pacas de hielo', plural: 'pacas de hielo', ajuste: n0(ajustes.hielo), ini: c.stockIniHielo, prod: c.prodHielo, ent: c.hieloVendido, perd: perdidas('Hielo'), fin: c.stockFinHielo },
   ]
   if (c.stockIniBotellon !== null && c.stockFinBotellon !== null) {
-    filasInv.push({ nombre: 'Botellones', plural: 'botellones', ini: c.stockIniBotellon, prod: c.prodBotellon ?? 0, ent: c.botellonVendido, perd: 0, fin: c.stockFinBotellon })
+    filasInv.push({ producto: 'BOTELLON', nombre: 'Botellones', plural: 'botellones', ajuste: n0(ajustes.botellon), ini: c.stockIniBotellon, prod: c.prodBotellon ?? 0, ent: c.botellonVendido, perd: 0, fin: c.stockFinBotellon })
   }
   const conPerdidas = filasInv.some((f) => f.perd > 0)
+  const conAjustes = filasInv.some(f => f.ajuste !== 0)
+  const esperadoDe = (f: FilaInv) => {
+    const marcado = marcados.find(m => m.producto === f.producto)
+    const dif = num(marcado?.diferencia)
+    return dif === null ? f.ini + f.prod - f.ent - f.perd + f.ajuste : f.fin - dif
+  }
+  const negativoDe = (f: FilaInv) => n0(marcados.find(m => m.producto === f.producto)?.negativoPor)
+  const negativos: string[] = []
   bloques.push({ tipo: 'subtitulo', texto: 'Inventario al cierre' })
   bloques.push({
     tipo: 'tabla',
-    columnas: ['Producto', 'Inicio', 'Produjo', 'Entregó', ...(conPerdidas ? ['Pérdidas'] : []), 'Esperado', 'Físico', 'Estado'],
+    columnas: ['Producto', 'Inicio', 'Produjo', 'Entregó', ...(conPerdidas ? ['Pérdidas'] : []), ...(conAjustes ? ['Ajustes'] : []), 'Esperado', r.inventarioCalculadoV1 === true ? 'Inventario final' : 'Físico', 'Estado'],
     filas: filasInv.map((f) => {
-      const esperado = f.ini + f.prod - f.ent - f.perd
+      const esperado = esperadoDe(f)
       return {
-        celdas: [f.nombre, cantidad(f.ini), cantidad(f.prod), cantidad(f.ent), ...(conPerdidas ? [cantidad(f.perd)] : []), cantidad(esperado), cantidad(f.fin), f.fin === esperado ? 'Cuadra' : 'No cuadra'],
+        celdas: [f.nombre, cantidad(f.ini), cantidad(f.prod), cantidad(f.ent), ...(conPerdidas ? [cantidad(f.perd)] : []), ...(conAjustes ? [cantidad(f.ajuste)] : []), cantidad(esperado), cantidad(f.fin), f.fin === esperado && negativoDe(f) === 0 ? 'Cuadra' : 'No cuadra'],
       }
     }),
   })
@@ -474,18 +565,20 @@ function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosRepo
   const sobran: string[] = []
   const cuadran: string[] = []
   for (const f of filasInv) {
-    const dif = f.fin - (f.ini + f.prod - f.ent - f.perd)
+    const dif = f.fin - esperadoDe(f)
+    if (negativoDe(f) > 0) negativos.push(`${f.nombre}: cálculo bajo cero por ${cantidad(negativoDe(f))}`)
     if (dif < 0) faltan.push(`${cantidad(-dif)} ${f.plural}`)
     else if (dif > 0) sobran.push(`${cantidad(dif)} ${f.plural} de más`)
-    else cuadran.push(f.plural)
+    else if (negativoDe(f) === 0) cuadran.push(f.plural)
   }
-  if (faltan.length + sobran.length === 0) {
+  if (faltan.length + sobran.length + negativos.length === 0) {
     bloques.push({ tipo: 'aviso', tono: 'ok', texto: 'CUADRA: todos los productos' })
   } else {
-    const partes = [faltan.length ? `faltan ${lista2(faltan)}` : '', sobran.length ? `hay ${lista2(sobran)}` : ''].filter(Boolean)
+    const partes = [faltan.length ? `faltan ${lista2(faltan)}` : '', sobran.length ? `hay ${lista2(sobran)}` : '', ...negativos].filter(Boolean)
     bloques.push({ tipo: 'aviso', tono: 'mal', texto: `NO CUADRA: ${partes.join('; ')}`, ...(cuadran.length ? { detalle: `Cuadra: ${lista2(cuadran)}.` } : {}) })
   }
   if (conPerdidas) bloques.push({ tipo: 'nota', texto: 'Pérdidas: filtradas, merma y consumo interno registrados en Producción.' })
+  if (conAjustes) bloques.push({ tipo: 'nota', texto: 'Ajustes de inventario guardados al cierre; no se reconstruyen días anteriores.' })
 
   const com = obj(r.comisionesAuto)
   // #1029 HU-06: los cierres guardados desde el redondeo traen, por persona, lo ENTREGADO y su saldo de redondeo.
@@ -571,7 +664,7 @@ function seccionOperacion(c: CierreGuardadoParaReporte, r: Obj, datos: DatosRepo
     ],
   })
   if (!ct) bloques.push({ tipo: 'nota', texto: 'Este cierre es anterior a los conteos obligatorios. No se pide completarlo.' })
-  return { numero: '03', titulo: 'Operación e inventario', subtitulo: '03 · Producción, existencias y comisiones', bloques }
+  return { numero: '03', titulo: 'Operación e inventario', subtitulo: '03 · Producción, existencias y comisiones', bloques, cifras: filasInv.map(f => ({ etiqueta: f.nombre, valor: cantidad(f.fin), detalle: `Produjo ${cantidad(f.prod)} · inventario final guardado` })) }
 }
 
 const TIPO_POST: Record<CobroPostCierre['tipo'], string> = {
@@ -618,6 +711,37 @@ function seccionDespuesDelCierre(cobros: CobrosPostCierre, hora: string | null):
   }
 }
 
+function resumenVisual(c: CierreGuardadoParaReporte, r: Obj, datos: DatosReporteJefesGuardados | null): ResumenVisualReporte {
+  const d = obj(r.desgloseCobros), ev = leerCobrosReporte(d)
+  const contado = num(r.totalContado), esperado = num(r.efectivoEsperado)
+  const diferencia = esperado === null || contado === null ? null : num(r.diferenciaArqueo) ?? contado - esperado
+  const valor = totalEntregadoReporte(r, datos)
+  const fmt = (n: number | null) => n === null ? SIN_REGISTRAR : pesos(n)
+  const tarjetas: ResumenVisualReporte['tarjetas'] = [
+    { etiqueta: 'Efectivo sin la base', valor: fmt(contado === null ? null : contado - c.baseDia), detalle: diferencia === null ? 'Diferencia sin registrar' : diferencia === 0 ? 'Caja cuadrada' : `Diferencia ${pesos(diferencia)}`, tono: diferencia === null ? 'neutro' : diferencia === 0 ? 'ok' : 'mal' },
+    { etiqueta: 'Valor entregado', valor: fmt(valor), detalle: 'No equivale a cobros de hoy' },
+    { etiqueta: 'Pagos confirmados hoy', valor: fmt(ev ? ev.confirmado / 100 : null), detalle: ev ? `Efectivo ${pesos(ev.efectivo / 100)} · digital ${pesos(ev.digital / 100)}; abonos y ajustes aparte` : 'No se guardó confirmación por pago' },
+    { etiqueta: 'Fiados del día', valor: pesos(c.fiado), detalle: 'De las entregas del día' },
+    { etiqueta: 'Digital sin verificar', valor: fmt(ev ? ev.pendienteDigital / 100 : null), tono: ev && ev.pendienteDigital > 0 ? 'aviso' : 'neutro', detalle: 'Pagos de hoy; no incluye crédito aplicado' },
+    { etiqueta: 'Gastos del día', valor: pesos(c.gastos), detalle: `Comisiones en caja ${pesos(c.comisiones)}; gastos de nómina ya incluidos` },
+  ]
+  const graficos: ResumenVisualReporte['graficos'] = []
+  const agregar = (titulo: string, total: number | null, partes: typeof graficos[number]['partes']) => {
+    if (total !== null && total > 0 && partes.every(p => p.centavos >= 0) && partes.reduce((s, p) => s + p.centavos, 0) === total) graficos.push({ titulo, total, partes })
+  }
+  if (ev) {
+    agregar('Cómo entraron los pagos confirmados', ev.confirmado, [{ etiqueta: 'Efectivo', centavos: ev.efectivo, tono: 'ok' }, { etiqueta: 'Digital', centavos: ev.digital, tono: 'info' }])
+    // Sin evidencia exacta de todos los pedidos ni si se mezclan anticipos previos,
+    // no se inventa una composición del valor entregado; solo si el corte concilia.
+    if (!ev.aproximado && r.reglaVentas === 'ENTREGA' && datos?.ventasSinPrecio === 0 && n0(r.bono) === 0 && n0(r.totalNotasCredito) === 0) agregar('Cómo quedó lo entregado', centavosReporte(valor), [
+      { etiqueta: 'Pagos confirmados del día', centavos: ev.entregaConfirmada, tono: 'ok' },
+      { etiqueta: 'Pagos por verificar', centavos: ev.entregaPendiente, tono: 'aviso' },
+      { etiqueta: 'Fiado', centavos: centavosReporte(c.fiado) ?? -1, tono: 'neutro' },
+    ])
+  }
+  return { tarjetas, graficos }
+}
+
 /**
  * Arma el Reporte Jefes del cierre guardado. No consulta nada ni recalcula el día. `postCierre` (#1222) es la
  * lectura en vivo de lo que entró después; si llega, agrega la sección 04 sin tocar las otras tres.
@@ -626,6 +750,7 @@ export function construirReporteJefes(c: CierreGuardadoParaReporte, postCierre?:
 
   const r = obj(c.reporte)
   const datos = leerDatosGuardados(r)
+  const resumen = resumenVisual(c, r, datos)
   const hora = c.horaCierre ?? c.createdAt
   const horaTexto = hora ? horaBogota(hora) : null
   const despues = postCierre ? seccionDespuesDelCierre(postCierre, horaTexto) : null
@@ -635,7 +760,8 @@ export function construirReporteJefes(c: CierreGuardadoParaReporte, postCierre?:
     horaCierre: horaTexto,
     archivo: `Reporte-Jefes-${c.fecha}.pdf`,
     conConteos: datos !== null,
-    secciones: [seccionCaja(c, r), seccionVentas(c, r, datos), seccionOperacion(c, r, datos), ...(despues ? [despues] : [])],
+    resumen,
+    secciones: [seccionCaja(c, r), seccionVentas(c, r, datos, resumen), seccionOperacion(c, r, datos), ...(despues ? [despues] : [])],
   }
 }
 

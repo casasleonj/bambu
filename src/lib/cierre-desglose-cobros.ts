@@ -18,6 +18,8 @@ export interface PagoParaDesglose {
   pedidoNumero?: number
   /** #885: pedido del cobro, para separar el pago por adelantado de lo que salió hoy. */
   pedidoId?: string
+  /** #1183: evidencia de este pago, de la misma consulta y partición. Nunca se infiere confirmación por método. */
+  evidenciaReporte?: { id: string; cliente: string; fecha: string; confirmacion: string | null }
 }
 
 /** #885: valor de lo que salió hoy por pedido (misma valoración que «Entregado hoy»). */
@@ -25,6 +27,7 @@ export interface OpcionesAnticipo {
   entregadoHoyPorPedidoCentavos: ReadonlyMap<string, number>
   /** Pedidos cuyo valor de hoy no se pudo calcular: no se les inventa un adelanto. */
   pedidosSinPrecio: ReadonlySet<string>
+  detalleReporte?: boolean
 }
 
 export interface ParteDesglose {
@@ -33,6 +36,18 @@ export interface ParteDesglose {
   total: number
   /** Solo dinero nuevo digital (Nequi, transferencia, Daviplata). BONO no entra aquí. */
   porMetodo: Record<string, number>
+}
+
+export interface DetallePagoReporte {
+  id: string
+  cliente: string
+  fecha: string
+  confirmacion: string | null
+  pedidoNumero: number | null
+  metodo: string
+  origen: 'ENTREGA' | 'CARTERA' | 'ANTICIPO'
+  monto: number
+  aproximado: boolean
 }
 
 export interface DesgloseCobros {
@@ -51,6 +66,7 @@ export interface DesgloseCobros {
   cuadra: boolean
   /** #796: cobros clasificados por la fecha de creación porque el pedido entregado no tiene fecha de entrega. */
   aproximados?: { cantidad: number; monto: number; pedidos: number[] }
+  detallePagosReporte?: DetallePagoReporte[]
 }
 
 function parteVacia(): { efectivo: number; digital: number; porMetodo: Record<string, number> } {
@@ -103,6 +119,11 @@ export function desglosarCobros(
       destino.porMetodo[metodo] = (destino.porMetodo[metodo] ?? 0) + c
     }
   }
+  const detallePagosReporte: DetallePagoReporte[] = []
+  const detalle = (p: PagoParaDesglose, origen: DetallePagoReporte['origen'], c: number, aproximado: boolean) => {
+    if (!p.evidenciaReporte || c === 0) return
+    detallePagosReporte.push({ ...p.evidenciaReporte, pedidoNumero: p.pedidoNumero ?? null, metodo: p.metodo, origen, monto: deCentavos(c), aproximado })
+  }
   let aproxCantidad = 0
   let aproxCentavos = 0
   const aproxPedidos = new Set<number>()
@@ -114,6 +135,9 @@ export function desglosarCobros(
       sumar(hoy, p.metodo, p.clasificacion.ventaDiaCentavos - adelanto)
       sumar(adelantado, p.metodo, adelanto)
       sumar(anteriores, p.metodo, p.clasificacion.carteraCentavos)
+      detalle(p, 'ENTREGA', p.clasificacion.ventaDiaCentavos - adelanto, p.clasificacion.aproximado)
+      detalle(p, 'ANTICIPO', adelanto, p.clasificacion.aproximado)
+      detalle(p, 'CARTERA', p.clasificacion.carteraCentavos, p.clasificacion.aproximado)
       if (p.clasificacion.aproximado) {
         aproxCantidad += 1
         aproxCentavos += p.clasificacion.ventaDiaCentavos + p.clasificacion.carteraCentavos
@@ -121,7 +145,9 @@ export function desglosarCobros(
       }
       return
     }
-    sumar(p.pedidoFecha >= desde && p.pedidoFecha < hasta ? hoy : anteriores, p.metodo, aCentavos(p.monto))
+    const esHoy = p.pedidoFecha >= desde && p.pedidoFecha < hasta
+    sumar(esHoy ? hoy : anteriores, p.metodo, aCentavos(p.monto))
+    detalle(p, esHoy ? 'ENTREGA' : 'CARTERA', aCentavos(p.monto), true)
   })
   const abEfectivo = aCentavos(abonos.totalEfectivo)
   const abDigital = aCentavos(abonos.total) - abEfectivo
@@ -140,6 +166,7 @@ export function desglosarCobros(
     abonos: { ...ab, independientes: abonos.abonosIndependientes, ajustes: abonos.ajustesDeCobros },
     efectivo, digital, total, esperado, diferencia, cuadra: diferencia === 0,
     aproximados: { cantidad: aproxCantidad, monto: deCentavos(aproxCentavos), pedidos: [...aproxPedidos].sort((a, b) => a - b) },
+    ...(opciones?.detalleReporte && pagos.every(p => p.evidenciaReporte !== undefined) ? { detallePagosReporte } : {}),
   }
 }
 
