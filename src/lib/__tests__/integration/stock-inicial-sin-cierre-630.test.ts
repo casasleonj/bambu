@@ -15,9 +15,11 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn().mockRe
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefined) }))
 
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
-import { POST as crearProduccion } from '@/app/api/produccion/route'
+import { GET as leerProduccion, POST as crearProduccion } from '@/app/api/produccion/route'
+import { PUT as editarProduccion } from '@/app/api/produccion/[id]/route'
 import { GET as previewProduccion } from '@/app/api/produccion/preview/route'
 import { resolverStockInicial, resolverStockInicialDetallado } from '@/lib/stock-inicial'
+import { calcularInventarioCierre } from '@/lib/inventario-cierre'
 import { dayInBogota, startOfDayInBogota } from '@/lib/date-helpers'
 
 const dia = (atras: number) => dayInBogota(new Date(Date.now() - atras * 86_400_000))
@@ -166,6 +168,153 @@ describe('#630 F2-C — stock inicial sin cierre del día anterior (opción B)',
     const prod = await producir(d, 20, 135, 'DIA')
     const guardado = await testPrisma.produccionItem.findFirst({ where: { produccionId: prod.id, producto: 'PACA_AGUA' }, select: { stockIni: true } })
     expect(guardado?.stockIni).toBe(115)
+  })
+
+  it('BODEGA-3 · el arrastre de un cierre físico no vuelve a restar la entrega de la carga de ayer', async () => {
+    const [d3, d2, d1, d] = [dia(4), dia(3), dia(2), dia(1)]
+    await testPrisma.cierreDia.create({ data: { fecha: startOfDayInBogota(d3), createdAt: new Date(startOfDayInBogota(d3).getTime()+18*3600000), cerradoPor: adminId, stockFinAgua: 100, stockFinHielo: 0, stockFinBotellon: 0, reporte: { inventarioCalculadoV1: true } } })
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const carga = new Date(startOfDayInBogota(d2).getTime()+10*3600000)
+    const e = await testPrisma.embarque.create({ data: { trabajadorId: rep.id, fecha: carga, estado: 'EN_RUTA', numeroDia: 990, horaSalida: carga, pacasAgua: 20, productos: { create: [{ producto: 'PACA_AGUA', cargadas: 20 }] }, cargas: { create: [{ createdAt: carga, productos: { create: [{ producto: 'PACA_AGUA', cantidad: 20 }] } }] } } })
+    expect(await inicialAgua(d1)).toBe(80)
+    const entrega = new Date(startOfDayInBogota(d1).getTime()+10*3600000)
+    const cliente = await testPrisma.cliente.findFirstOrThrow()
+    await testPrisma.pedido.create({ data: { clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO', estadoPago: 'PENDIENTE', total: 1000, saldo: 1000, totalPagado: 0, fecha: carga, entregadoAt: entrega, cPacaAguaEnt: 15, embarqueId: e.id } })
+    const llegada = new Date(startOfDayInBogota(d1).getTime()+14*3600000)
+    await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'CERRADO', horaLlegada: llegada, devueltasAgua: 5, productos: { update: { where: { embarqueId_producto: { embarqueId: e.id, producto: 'PACA_AGUA' } }, data: { devueltas: 5 } } } } })
+    expect(await inicialAgua(d)).toBe(85)
+  })
+
+  it('BODEGA-4 · conteo de bodega del día 100 y carga 20 posterior al conteo, inicial siguiente 80', async () => {
+    const [d2, d1, d] = [dia(3), dia(2), dia(1)]
+    await cerrar(d2, 100)
+    const prod = await producir(d1, 0, 100, 'DIA')
+    const corte = new Date(startOfDayInBogota(d1).getTime()+12*3600000)
+    await testPrisma.produccionItem.update({ where: { produccionId_producto: { produccionId: prod.id, producto: 'PACA_AGUA' } }, data: { conteoFinalAt: corte, fotoBodega: { version: 1, corte: corte.toISOString(), salidas: 0, entradas: 0, ajustes: 0 } } })
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const carga = new Date(+corte+3600000)
+    await testPrisma.embarque.create({ data: { trabajadorId: rep.id, fecha: carga, estado: 'EN_RUTA', numeroDia: 991, horaSalida: carga, pacasAgua: 20, productos: { create: [{ producto: 'PACA_AGUA', cargadas: 20 }] }, cargas: { create: [{ createdAt: carga, productos: { create: [{ producto: 'PACA_AGUA', cantidad: 20 }] } }] } } })
+    expect(await inicialAgua(d)).toBe(80)
+  })
+
+  it('BODEGA-7 · conserva el conteo y suma la producción y los movimientos posteriores del mismo día', async () => {
+    const [d2, d1, d] = [dia(3), dia(2), dia(1)]
+    await cerrar(d2, 100)
+    const prod = await producir(d1, 0, 100, 'DIA')
+    const corte = new Date(+startOfDayInBogota(d1)+10*3600000)
+    await testPrisma.produccion.update({ where: { id: prod.id }, data: { createdAt: new Date(+corte-1) } })
+    await testPrisma.produccionItem.update({ where: { produccionId_producto: { produccionId: prod.id, producto: 'PACA_AGUA' } }, data: { conteoFinalAt: corte, fotoBodega: { version: 1, corte: corte.toISOString(), salidas: 0, entradas: 0, ajustes: 0 } } })
+    const tarde = await producir(d1, 50, null, null)
+    await testPrisma.produccion.update({ where: { id: tarde.id }, data: { turno: 'TARDE', createdAt: new Date(+corte+2*3600000) } })
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const carga = new Date(+corte+3*3600000)
+    await testPrisma.embarque.create({ data: { trabajadorId: rep.id, fecha: carga, estado: 'EN_RUTA', numeroDia: 992, horaSalida: carga, pacasAgua: 30, productos: { create: [{ producto: 'PACA_AGUA', cargadas: 30 }] }, cargas: { create: [{ createdAt: carga, productos: { create: [{ producto: 'PACA_AGUA', cantidad: 30 }] } }] } } })
+    expect(await inicialAgua(d)).toBe(120)
+  })
+
+  it('BODEGA-8 · un movimiento confirmado tarde con hora anterior al corte no desaparece ni repite lo ya incluido', async () => {
+    const [d2, d1, d] = [dia(3), dia(2), dia(1)]
+    await cerrar(d2, 100)
+    const prod = await producir(d1, 0, 90, 'DIA')
+    const corte = new Date(+startOfDayInBogota(d1)+10*3600000)
+    await testPrisma.produccion.update({ where: { id: prod.id }, data: { createdAt: new Date(+corte-1) } })
+    await testPrisma.produccionItem.update({ where: { produccionId_producto: { produccionId: prod.id, producto: 'PACA_AGUA' } }, data: { conteoFinalAt: corte, fotoBodega: { version: 1, corte: corte.toISOString(), salidas: 10, entradas: 0, ajustes: 0 } } })
+    // El evento 1 estaba en la foto. El 2 se confirma luego, aunque su marca horaria quedó antes.
+    for (const [numeroDia, cantidad, hora] of [[993,10,2],[994,20,1]]) {
+      const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+      const carga = new Date(+corte-hora*3600000)
+      await testPrisma.embarque.create({ data: { trabajadorId: rep.id, fecha: carga, estado: 'EN_RUTA', numeroDia, horaSalida: carga, pacasAgua: cantidad, productos: { create: [{ producto: 'PACA_AGUA', cargadas: cantidad }] }, cargas: { create: [{ createdAt: carga, productos: { create: [{ producto: 'PACA_AGUA', cantidad }] } }] } } })
+    }
+    expect(await inicialAgua(d)).toBe(70)
+  })
+
+  it('BODEGA-9 · producción de ese día registrada tarde después de un conteo preciso no se infiere como producción físicamente posterior', async () => {
+    const [d2, d1, d] = [dia(3), dia(2), dia(1)]
+    await cerrar(d2, 100)
+    const prod = await producir(d1, 0, 100, 'DIA')
+    const corte = new Date(+startOfDayInBogota(d1)+10*3600000)
+    await testPrisma.produccion.update({ where: { id: prod.id }, data: { createdAt: new Date(+corte-1) } })
+    await testPrisma.produccionItem.update({ where: { produccionId_producto: { produccionId: prod.id, producto: 'PACA_AGUA' } }, data: { conteoFinalAt: corte, fotoBodega: { version: 1, corte: corte.toISOString(), salidas: 0, entradas: 0, ajustes: 0 } } })
+    const tarde = await producir(d1, 50, null, null)
+    await testPrisma.produccion.update({ where: { id: tarde.id }, data: { turno: 'TARDE', createdAt: new Date(+startOfDayInBogota(d)+3600000) } })
+    const ini = await resolverStockInicialDetallado(testPrisma, startOfDayInBogota(d))
+    expect(ini.stockIniAgua).toBe(100)
+    expect(ini.incertidumbreProduccion?.PACA_AGUA).toBe(d1)
+    expect(ini.incertidumbreFisica??[]).not.toContain('PACA_AGUA')
+  })
+
+  it('BODEGA-10 H1 · una MAÑANA registrada a las 17h no se suma otra vez al conteo DIA de TARDE',async()=>{
+    const [d2,d1,d]=[dia(3),dia(2),dia(1)]
+    await cerrar(d2,100)
+    const prod=await producir(d1,0,150,'DIA')
+    const corte=new Date(+startOfDayInBogota(d1)+15*3600000)
+    await testPrisma.produccion.update({where:{id:prod.id},data:{turno:'TARDE',createdAt:new Date(+corte-1)}})
+    await testPrisma.produccionItem.update({where:{produccionId_producto:{produccionId:prod.id,producto:'PACA_AGUA'}},data:{conteoFinalAt:corte,fotoBodega:{version:1,corte:corte.toISOString(),salidas:0,entradas:0,ajustes:0}}})
+    const anterior=await producir(d1,50,null,null)
+    await testPrisma.produccion.update({where:{id:anterior.id},data:{turno:'MANANA',createdAt:new Date(+corte+2*3600000)}})
+    expect(await inicialAgua(d)).toBe(150)
+    const siguiente=await producir(d,0,150,'DIA')
+    expect((await testPrisma.produccionItem.findUniqueOrThrow({where:{produccionId_producto:{produccionId:siguiente.id,producto:'PACA_AGUA'}}})).diferencia).toBe(0)
+    // La recuperación del día pendiente tampoco debe atribuir al último
+    // sellador la diferencia del conteo anterior que incluyó producción
+    // todavía no registrada.
+    const previa=await previewProduccion(new NextRequest(`http://localhost/api/produccion/preview?registroId=${anterior.id}`))
+    const datos=await previa.json()
+    const previo=await testPrisma.produccion.findUniqueOrThrow({where:{id:anterior.id}})
+    const r=await editarProduccion(new NextRequest(`http://localhost/api/produccion/${anterior.id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      expectedUpdatedAt:previo.updatedAt.toISOString(),conteoFinalAlcance:'DIA',items:[{producto:'PACA_AGUA',stockFinFisico:150},{producto:'PACA_HIELO',stockFinFisico:0}],
+      stockInicialEsperado:{stockIniAgua:datos.stockIniAgua,stockIniHielo:datos.stockIniHielo},huellaBodegaEsperada:datos.bodega.huella,
+    })}),{params:Promise.resolve({id:anterior.id})})
+    expect(r.status,JSON.stringify(await r.clone().json())).toBe(200)
+    const registros=await testPrisma.produccion.findMany({where:{fecha:startOfDayInBogota(d1)},include:{items:true},orderBy:{createdAt:'asc'}})
+    const inv=(await calcularInventarioCierre(testPrisma,registros,startOfDayInBogota(d))).PACA_AGUA!
+    expect(inv.conteosDelDia.map(c=>c.diferenciaPropia)).toEqual([0,0])
+    const historial=await leerProduccion(new NextRequest(`http://localhost/api/produccion?fecha=${d1}&turno=TARDE`))
+    expect(historial.status).toBe(200)
+    const visible=(await historial.json()).produccion
+    expect(visible).toHaveLength(1)
+    expect(visible[0].items.find((i:{producto:string})=>i.producto==='PACA_AGUA')).toMatchObject({
+      diferencia:-50,diferenciaRevision:{diferencia:0,corregida:true,produccionTardia:true}
+    })
+    expect((await testPrisma.produccionItem.findUniqueOrThrow({where:{produccionId_producto:{produccionId:prod.id,producto:'PACA_AGUA'}}})).diferencia).toBe(-50)
+
+  })
+
+  it.each(['TARDE','JORNADA'] as const)('BODEGA-11 H2 · registro tardío %s sin orden fiable: no suma ni inventa carga; se recupera con un recuento real',async turno=>{
+    const [d2,d1,d]=[dia(3),dia(2),dia(1)]
+    await cerrar(d2,100)
+    const prod=await producir(d1,0,100,'DIA')
+    const corte=new Date(+startOfDayInBogota(d1)+15*3600000)
+    await testPrisma.produccion.update({where:{id:prod.id},data:{turno:'TARDE',createdAt:new Date(+corte-1)}})
+    await testPrisma.produccionItem.update({where:{produccionId_producto:{produccionId:prod.id,producto:'PACA_AGUA'}},data:{conteoFinalAt:corte,fotoBodega:{version:1,corte:corte.toISOString(),salidas:0,entradas:0,ajustes:0}}})
+    const tarde=await producir(d1,50,null,null)
+    await testPrisma.produccion.update({where:{id:tarde.id},data:{turno,createdAt:new Date(+corte+2*3600000)}})
+    const inicial=await resolverStockInicialDetallado(testPrisma,startOfDayInBogota(d))
+    expect(inicial.stockIniAgua).toBe(100)
+    expect(inicial.incertidumbreProduccion?.PACA_AGUA).toBe(d1)
+    expect(inicial.incertidumbreFisica??[]).not.toContain('PACA_AGUA')
+    const prev=await previewProduccion(new NextRequest(`http://localhost/api/produccion/preview?fecha=${d}`))
+    const b=(await prev.json()).bodega.movimientos.agua
+    expect(b).toMatchObject({incierta:true,produccionInciertaDesde:d1})
+    const s=await sellador()
+    const bloqueado=await crearProduccion(post({fecha:d,turno:'MANANA',trabajadorId:s.id,items:[item('PACA_AGUA',0,150),item('PACA_HIELO',0,0)],conteoFinalAlcance:'DIA'}))
+    expect(bloqueado.status).toBe(409)
+    expect((await bloqueado.json()).error.code).toBe('BODEGA_PRODUCCION_INCIERTA')
+    expect(await testPrisma.produccion.count({where:{fecha:startOfDayInBogota(d)}})).toBe(0)
+    const previa=await previewProduccion(new NextRequest(`http://localhost/api/produccion/preview?registroId=${tarde.id}`))
+    const datos=await previa.json()
+    const previo=await testPrisma.produccion.findUniqueOrThrow({where:{id:tarde.id}})
+    const r=await editarProduccion(new NextRequest(`http://localhost/api/produccion/${tarde.id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      expectedUpdatedAt:previo.updatedAt.toISOString(),conteoFinalAlcance:'DIA',items:[{producto:'PACA_AGUA',stockFinFisico:150},{producto:'PACA_HIELO',stockFinFisico:0}],
+      stockInicialEsperado:{stockIniAgua:datos.stockIniAgua,stockIniHielo:datos.stockIniHielo},huellaBodegaEsperada:datos.bodega.huella,
+    })}),{params:Promise.resolve({id:tarde.id})})
+    expect(r.status,JSON.stringify(await r.clone().json())).toBe(200)
+    expect((await testPrisma.produccionItem.findUniqueOrThrow({where:{produccionId_producto:{produccionId:tarde.id,producto:'PACA_AGUA'}}})).diferencia).toBe(0)
+    const recuperado=await resolverStockInicialDetallado(testPrisma,startOfDayInBogota(d))
+    expect(recuperado.stockIniAgua).toBe(150)
+    expect(recuperado.incertidumbreProduccion?.PACA_AGUA).toBeUndefined()
+    const siguiente=await producir(d,0,150,'DIA')
+    expect((await testPrisma.produccionItem.findUniqueOrThrow({where:{produccionId_producto:{produccionId:siguiente.id,producto:'PACA_AGUA'}}})).diferencia).toBe(0)
   })
 
   it('sin cierre alguno se conserva el empalme por Config (no se inventa ancla)', async () => {

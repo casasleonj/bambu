@@ -330,9 +330,13 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
         const data = await res.json().catch(() => ({}))
         // #515: una revisión de deuda caducada no es un pago aplicado. Conservar
         // el cuerpo en la DLQ existente para revisión humana, no anunciar éxito.
-        if ((req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') ||
+        // Producción confirma un reintento idéntico con 200 + deduped. Un
+        // 409 sin esa evidencia (incluidos los nuevos BODEGA_*) no guardó
+        // el turno: preservar el cuerpo íntegro, no darlo por sincronizado.
+        const esProduccion = req.url.split('?')[0].endsWith('/api/produccion')
+        if ((req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
-          const reason = data.error?.message || 'El cobro requiere revisión antes de registrarse.'
+          const reason = data.error?.message || (esProduccion ? 'La producción requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
           await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++

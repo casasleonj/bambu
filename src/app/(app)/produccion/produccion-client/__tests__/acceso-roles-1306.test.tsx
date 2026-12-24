@@ -35,13 +35,15 @@ const REG_CERRADO: ProduccionRegistro = {
 
 const fetchMock = vi.fn()
 let estadoHistorial = 200
+let bodegaPreview:import('@/lib/foto-bodega').VistaBodega|undefined
 beforeEach(() => {
   estadoHistorial = 200
+  bodegaPreview=undefined
   push.mockReset()
   fetchMock.mockReset()
   fetchMock.mockImplementation(async (url: string) => {
     const u = String(url)
-    if (u.startsWith('/api/produccion/preview')) return { ok: true, status: 200, json: async () => ({ stockIniAgua: 0, stockIniHielo: 0, stockIniBotellon: 0, ventasAgua: 0, ventasHielo: 0, ventasBotellon: 0 }) }
+    if (u.startsWith('/api/produccion/preview')) return { ok: true, status: 200, json: async () => ({ stockIniAgua: 0, stockIniHielo: 0, stockIniBotellon: 0, ventasAgua: 0, ventasHielo: 0, ventasBotellon: 0,bodega:bodegaPreview }) }
     if (u.startsWith('/api/produccion?')) return {
       ok: estadoHistorial < 400, status: estadoHistorial,
       json: async () => estadoHistorial < 400 ? { produccion: [REG_ABIERTO, REG_CERRADO], diasCerrados: ['2026-12-22'] } : { success: false, error: { message: 'No' } },
@@ -83,6 +85,19 @@ describe('#1306 · Producción según el rol', () => {
     render(<ProduccionClient rol="ADMIN" />)
     expect(await screen.findByTestId('editar-p23')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'En Cierre' })).toBeInTheDocument()
+  })
+
+  it('H2: el admin no abre panel de cargas si solo hay producción atrasada; sí cuando existe causa de carga',async()=>{
+    const normal={version:1 as const,corte:'2026-12-23T15:00:00.000Z',salidas:0,entradas:0,ajustes:0}
+    bodegaPreview={esperadoPrevio:{agua:0,hielo:0,botellon:0},huella:{agua:'a',hielo:'h',botellon:'b'},
+      movimientos:{agua:{...normal,incierta:true,produccionInciertaDesde:'2026-12-22'},hielo:normal,botellon:normal}}
+    render(<ProduccionClient rol="ADMIN"/>)
+    await screen.findByTestId('formulario-produccion')
+    expect(screen.queryByTestId('conciliar-cargas-panel')).toBeNull()
+    cleanup()
+    bodegaPreview.movimientos.agua.cargaIncierta=true
+    render(<ProduccionClient rol="ADMIN"/>)
+    expect(await screen.findByTestId('conciliar-cargas-panel')).toBeInTheDocument()
   })
 
   it('cada ayudante dice qué hizo en el turno', async () => {

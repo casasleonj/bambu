@@ -19,7 +19,7 @@
  *     embarque no está cerrado (al cerrar, el cierre escribe todo en el ledger):
  *       - embarque en modo «entrega viva»: `/entrega` ya escribió el evento atribuido, así que los pedidos
  *         normales NO se leen (se duplicaría); solo las ventas libres sin evento, que hoy no escriben en vivo (#354).
- *       - embarque anterior a la entrega viva: todo pedido del embarque, porque su ledger está vacío hasta el cierre.
+ *       - embarque anterior a la entrega viva: la lectura Prisma reutiliza la atribución del cierre, con cantidades de PedidoItem.
  *  3. BOTELLÓN (#353): ya no hay entrega manual suelta, así que se lee igual que los demás productos. Excepción: un
  *     embarque con una entrega manual de botellón ANTERIOR a #353 (`metadata.tipoEnvase = 'ENTREGADO'`) sigue con
  *     la regla vieja (solo ledger), para no contar dos veces lo que esa entrega manual ya restó.
@@ -29,13 +29,16 @@
  * Límites (documentados, no resueltos aquí):
  *  - RETORNO no suma a lo disponible: hoy el botellón recogido (vacío) también es un RETORNO y no es mercancía
  *    para vender; ignorarlo nunca sobreestima lo libre.
- *  - Un pedido entregado en parte y luego sacado del embarque (`embarqueId` null) ya no se ve: puede
- *    sobreestimar lo libre, nunca subestimarlo, y no toca el cierre.
+ *  - El cliente genérico de lectura conserva la proyección histórica aproximada para pruebas sin historial;
+ *    la lectura Prisma descuenta lo de misiones anteriores y suma los pedidos soltados por entrega parcial.
  */
 
 import type { Prisma } from '@prisma/client'
 import { CAPTURA_ENTREGA_PEDIDO, embarqueUsaEntregaVivaPorFlag, leerMetadata } from '@/lib/entrega-fisica-viva'
 import { emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
+import { buildPedidoLegacyFields } from '@/lib/pedido-legacy'
+import { SalidasMisionService } from './salidas-mision.service'
+import { seleccionarFuenteCarga, leerConciliacionesCarga, proyectarCarga } from '@/lib/conciliacion-carga'
 
 type ProductCode = keyof StockSnapshot
 
@@ -95,18 +98,18 @@ export class EmbarqueNoEncontradoError extends Error {
 const esProducto = (p: string): p is ProductCode => (PRODUCTOS_DISPONIBILIDAD as string[]).includes(p)
 const ESTADOS_SIN_PENDIENTE = ['ENTREGADO', 'CANCELADO', 'ANULADO', 'NO_ENTREGADO']
 
-export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad, embarqueId: string): Promise<DisponibilidadFisica> {
+export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad, embarqueId: string, leerSalidasLegadas?: () => Promise<StockSnapshot>, leerCargas?: () => Promise<Array<{ producto: string; cantidad: number }>>): Promise<DisponibilidadFisica> {
   const embarque = await client.embarque.findUnique({ where: { id: embarqueId }, select: { id: true, estado: true, createdAt: true } })
   if (!embarque) throw new EmbarqueNoEncontradoError(embarqueId)
 
   const [cargas, movimientos, atribuidos, pedidos] = await Promise.all([
-    client.embarqueCargaProducto.findMany({ where: { carga: { embarqueId } }, select: { producto: true, cantidad: true } }),
+    leerCargas ? leerCargas() : client.embarqueCargaProducto.findMany({ where: { carga: { embarqueId } }, select: { producto: true, cantidad: true } }),
     client.embarqueMovimiento.findMany({
       where: { embarqueId, tipo: { in: [...TIPOS_SALIDA, 'AJUSTE_AUTORIZADO', 'RETORNO'] } },
       select: { tipo: true, producto: true, cantidad: true, origen: true, metadata: true },
     }),
     client.embarqueMovimiento.count({
-      where: { embarqueId, tipo: 'ENTREGA', metadata: { path: ['captura'], equals: CAPTURA_ENTREGA_PEDIDO } },
+      where: { embarqueId, tipo: { in: ['ENTREGA','PROMOCION'] }, metadata: { path: ['captura'], equals: CAPTURA_ENTREGA_PEDIDO } },
     }),
     client.pedido.findMany({
       where: { embarqueId },
@@ -151,10 +154,14 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
 
   // Salidas que aún solo viven en el Pedido (ver cabecera). Cerrado: ya están en el ledger.
   const salidasPedidos = emptyStock()
+  // Salidas ordinarias legadas: misma autoridad por misión que conciliación.
+  const legadoAtribuido = modo === 'ANTERIOR' && leerSalidasLegadas ? await leerSalidasLegadas() : null
+  if (legadoAtribuido) Object.assign(salidasPedidos, legadoAtribuido)
+  if (entregaManualBotellon) salidasPedidos.BOTELLON = 0
   const comprometido = emptyStock()
   for (const p of pedidos) {
     const activo = !ESTADOS_SIN_PENDIENTE.includes(p.estadoEntrega)
-    const leeEntregas = !cerrado && (!modoVivo || (p.origen === 'VENTA_LIBRE' && !pedidosConEvento.has(p.id)))
+    const leeEntregas = !legadoAtribuido && !cerrado && (!modoVivo || (p.origen === 'VENTA_LIBRE' && !pedidosConEvento.has(p.id)))
     for (const it of p.items) {
       if (!esProducto(it.producto)) continue
       const desdePedido = PRODUCTOS_DESDE_PEDIDO.includes(it.producto) && !(it.producto === 'BOTELLON' && entregaManualBotellon)
@@ -162,6 +169,8 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
         salidasPedidos[it.producto] += it.cantEntrega
       }
       const seDevuelveEnOtroEmbarque = it.producto === 'BOTELLON' && pedidosBotellonRecogido.has(p.id)
+      // #630 solo corrige custodia física. El compromiso comercial por
+      // regalos pendientes se mantiene en el frente #452/#429.
       if (activo && !seDevuelveEnOtroEmbarque) comprometido[it.producto] += Math.max(0, it.cantPedido - it.cantEntrega)
     }
   }
@@ -180,8 +189,32 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
 
 /** Misma lectura sobre un cliente de Prisma o una transacción (un solo cast, aquí). */
 export function calcularDisponibilidadFisicaPrisma(
-  db: Pick<Prisma.TransactionClient, 'embarque' | 'embarqueCargaProducto' | 'embarqueMovimiento' | 'pedido'>,
+  db: Prisma.TransactionClient,
   embarqueId: string,
 ): Promise<DisponibilidadFisica> {
-  return calcularDisponibilidadFisica(db as unknown as ClienteDisponibilidad, embarqueId)
+  return calcularDisponibilidadFisica(db as unknown as ClienteDisponibilidad, embarqueId, async () => {
+    const pedidos = await db.pedido.findMany({
+      where: { embarqueId, estadoEntrega: { notIn: ['CANCELADO','ANULADO'] } },
+      include: { items: true, factura: { select: { id: true } } },
+    })
+    // PedidoItem es la fuente de la disponibilidad física (#311). Los
+    // campos legacy pueden estar desfasados: proyectarlos antes de descontar
+    // los acumulados de otras misiones, sin escribir ni sumar dos fuentes.
+    const proyectados = pedidos.map(p => {
+      const porProducto = new Map<string, { producto: string; cantidad: number; cantEntrega: number }>()
+      for (const i of p.items) {
+        const previo = porProducto.get(i.producto) ?? { producto: i.producto, cantidad: 0, cantEntrega: 0 }
+        previo.cantidad += i.cantPedido
+        previo.cantEntrega += i.cantEntrega
+        porProducto.set(i.producto, previo)
+      }
+      return { ...p, ...buildPedidoLegacyFields([...porProducto.values()], p.canal === 'PUNTO' ? 'PUNTO' : 'DOMICILIO') }
+    })
+    return new SalidasMisionService().entregadasLegadas(db, embarqueId, proyectados, [], [], true)
+  }, async () => {
+    const e = await db.embarque.findUnique({ where: { id: embarqueId }, select: seleccionarFuenteCarga })
+    if (!e) return []
+    const registros = await leerConciliacionesCarga(db, [embarqueId])
+    return PRODUCTOS_DISPONIBILIDAD.flatMap(producto => proyectarCarga(e, producto, registros).cargas.map(c=>({ producto, cantidad: c.cantidad })))
+  })
 }

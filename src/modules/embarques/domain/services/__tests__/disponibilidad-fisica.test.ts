@@ -56,6 +56,23 @@ describe('calcularDisponibilidadFisica (aritmética)', () => {
     expect(d.comprometido.PACA_AGUA).toBe(15)
   })
 
+  it('el regalo entregado sale una sola vez por PROMOCION sin cambiar compromiso comercial', async () => {
+    const d = await calcularDisponibilidadFisica(cliente({
+      cargas: [{ producto: 'PACA_AGUA', cantidad: 10 }],
+      atribuidos: 1,
+      movimientos: [
+        { tipo: 'ENTREGA', producto: 'PACA_AGUA', cantidad: 2, metadata: { captura: 'ENTREGA_PEDIDO', pedidoId: 'p1' } },
+        { tipo: 'PROMOCION', producto: 'PACA_AGUA', cantidad: 1, metadata: { captura: 'ENTREGA_PEDIDO', pedidoId: 'p1' } },
+      ],
+      pedidos: [{ id: 'p1', origen: 'PEDIDO', estadoEntrega: 'EN_RUTA', items: [
+        { producto: 'PACA_AGUA', cantPedido: 6, cantEntrega: 2 },
+      ] }],
+    }), 'e1')
+    expect(d.custodia.PACA_AGUA).toBe(7)
+    expect(d.comprometido.PACA_AGUA).toBe(4)
+    expect(d.disponible.PACA_AGUA).toBe(3)
+  })
+
   it('un embarque inexistente lanza el error claro', async () => {
     const vacio = { ...cliente({}), embarque: { findUnique: async () => null } }
     await expect(calcularDisponibilidadFisica(vacio, 'x')).rejects.toMatchObject({ code: 'EMBARQUE_NO_ENCONTRADO' })

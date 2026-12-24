@@ -77,6 +77,11 @@ test.describe('Producción — E2E Exhaustivo', () => {
     await page.locator('#pc-fin-agua').fill('1')
     await page.locator('#pc-prod-hielo').fill('10')
     await page.locator('#pc-fin-hielo').fill('1')
+    // El conteo físico se declara para los tres productos: vacío no es cero.
+    // El criterio previo de justificar diferencias se mantiene.
+    await expect(page.getByTestId('guardar-produccion')).toBeDisabled()
+    await expect(page.getByTestId('produccion-motivo')).toContainText('Escribe el conteo de los tres productos')
+    await page.locator('#pc-fin-botellones').fill('0')
     await expect(page.getByTestId('produccion-diferencia')).toBeVisible()
     await expect(page.getByTestId('guardar-produccion')).toBeDisabled()
     await page.locator('#pc-obs').fill('Diferencia explicada en la prueba E2E')

@@ -58,6 +58,7 @@ function parse(datos: string): Record<string, unknown> | null {
 export async function leerEntregadoMisionesAnteriores(
   client: Cliente, embarqueId: string,
   pedidos: Array<{ id: string } & Partial<Record<CampoEntrega, unknown>>>,
+  botellonFisico = false,
 ): Promise<Map<string, EntregadoPorCampo>> {
   const res = new Map<string, EntregadoPorCampo>()
   if (pedidos.length === 0) return res
@@ -68,7 +69,7 @@ export async function leerEntregadoMisionesAnteriores(
   })
   const porPedido = agrupar(filas)
   for (const p of pedidos) {
-    const base = baseDesdeFilas(porPedido.get(p.id) ?? [], embarqueId, leerCampos(p))
+    const base = baseDesdeFilas(porPedido.get(p.id) ?? [], embarqueId, leerCampos(p), botellonFisico)
     if (base) res.set(p.id, base)
   }
   return res
@@ -83,14 +84,22 @@ function agrupar<T extends Fila>(filas: T[]): Map<string, T[]> {
 }
 
 /** Lo que el pedido traía de otras misiones según sus registros (más nuevo primero), sin pasar de `actual`. */
-function baseDesdeFilas(filas: Fila[], embarqueId: string, actual: EntregadoPorCampo): EntregadoPorCampo | null {
+function baseDesdeFilas(filas: Fila[], embarqueId: string, actual: EntregadoPorCampo, botellonFisico = false): EntregadoPorCampo | null {
   for (const f of filas) {
     const d = parse(f.datos)
     if (!d) continue
     if (f.accion === ACCION_ACUMULADO_SALIDA) {
       if (d.embarqueId === embarqueId || typeof d.acumulado !== 'object' || !d.acumulado) continue
       const a = leerCampos(d.acumulado as Record<string, unknown>)
-      return Object.fromEntries(CAMPOS_ENTREGA.map((c) => [c, Math.min(a[c], actual[c])])) as EntregadoPorCampo
+      const base = Object.fromEntries(CAMPOS_ENTREGA.map((c) => [c, Math.min(a[c], actual[c])])) as EntregadoPorCampo
+      if (botellonFisico) {
+        // Una unidad física sigue siendo BOTELLON aunque el espejo histórico
+        // la haya clasificado en otro canal. No trasladar dinero ni pedidos.
+        const total = Math.min(a.cBotellonFabEnt + a.cBotellonDomEnt, actual.cBotellonFabEnt + actual.cBotellonDomEnt)
+        base.cBotellonFabEnt = Math.min(total, actual.cBotellonFabEnt)
+        base.cBotellonDomEnt = total - base.cBotellonFabEnt
+      }
+      return base
     }
     // Registro viejo: solo el total. Los nuevos llevan embarque y van con su ACUMULADO_SALIDA_MISION.
     if ('embarqueId' in d || d.completo === true) continue
@@ -114,6 +123,7 @@ function baseDesdeFilas(filas: Fila[], embarqueId: string, actual: EntregadoPorC
  */
 export async function leerEntregadoPedidosSoltados(
   client: Cliente & Pick<Prisma.TransactionClient, 'pedidoItem'>, embarqueId: string, idsEnEmbarque: string[],
+  botellonFisico = false,
 ): Promise<EntregadoPorCampo> {
   const total = ceroEntregado()
   const propias = (await client.historial.findMany({
@@ -137,7 +147,7 @@ export async function leerEntregadoPedidosSoltados(
     if (conRegalo.has(pedidoId)) continue
     const alSoltarse = leerCampos(((parse(f.datos)?.acumulado) ?? {}) as Record<string, unknown>)
     const previas = (anteriores.get(pedidoId) ?? []).filter((x) => x.fecha < f.fecha)
-    const base = baseDesdeFilas(previas, embarqueId, alSoltarse) ?? ceroEntregado()
+    const base = baseDesdeFilas(previas, embarqueId, alSoltarse, botellonFisico) ?? ceroEntregado()
     for (const c of CAMPOS_ENTREGA) total[c] += Math.max(0, alSoltarse[c] - base[c])
   }
   return total

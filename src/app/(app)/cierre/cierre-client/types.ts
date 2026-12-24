@@ -235,7 +235,7 @@ export interface CierreData {
   /** #645: una fila por producción registrada ese día */
   producciones?: { id: string; turno: string; trabajadorId: string; trabajador: string; prodAgua: number; prodHielo: number; botellonesLlenados: number }[]
   /** #545: stock inicial (último cierre o Config) para días sin producción registrada */
-  stockInicialSugerido?: { stockIniAgua: number; stockIniHielo: number; stockIniBotellon?: number }
+  stockInicialSugerido?: { stockIniAgua: number; stockIniHielo: number; stockIniBotellon?: number; incertidumbreProduccion?: Partial<Record<'PACA_AGUA'|'PACA_HIELO'|'BOTELLON',string>> }
 
   // #499: comisiones del día calculadas por el servidor (repartidores con lo pagado y lo pendiente + sellador)
   comisionesAuto?: {

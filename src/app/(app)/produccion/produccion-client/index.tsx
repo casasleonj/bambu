@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
@@ -10,6 +10,8 @@ import { todayStringBogota } from '@/lib/dates'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { ProduccionPendingBadge } from '@/components/produccion/pending-sync-badge'
 import { FormularioProduccion } from '@/components/produccion/formulario-produccion'
+import { ConciliarCargasPanel } from '@/components/cierre/conciliar-cargas-panel'
+import { hayCargaSinVerificar } from '@/lib/foto-bodega'
 import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import type { PreviewData, ProduccionRegistro, TrabajadorOption } from './types'
 import { textoRepartoTurno } from './reparto-turno'
@@ -31,17 +33,18 @@ function ConteoFinal({ r }: { r: ProduccionRegistro }) {
   const alcance = r.conteoFinalAlcance === 'DIA' ? 'del día' : r.conteoFinalAlcance === 'TURNO' ? 'del turno' : ''
   const partes = ([['agua', agua], ['hielo', hielo]] as const).flatMap(([nombre, i]) => {
     if (!i || i.stockFinFisico == null) return []
-    const dif = -i.diferencia
+    const dif = -(i.diferenciaRevision?.diferencia ?? i.diferencia)
     return [(
       <span key={nombre}>
         {nombre} {i.stockFinFisico}
-        {dif !== 0 && (
+        {i.diferenciaRevision?.sinEvidencia ? <span className="ml-1 text-amber-800 text-[11px]">diferencia sin verificar</span> : dif !== 0 && (
           <span data-diferencia={dif < 0 ? 'faltan' : 'sobran'} className={dif < 0
             ? 'ml-1 inline-block whitespace-nowrap rounded-full border border-red-200 bg-red-100 px-2 text-[11px] font-bold text-red-800'
             : 'ml-1 inline-block whitespace-nowrap rounded-full border border-amber-200 bg-amber-100 px-2 text-[11px] font-bold text-amber-800'}>
             {dif < 0 ? 'faltan' : 'sobran'} {Math.abs(dif)}
           </span>
         )}
+        {i.diferenciaRevision?.corregida && <span className="ml-1 text-[11px] text-muted-foreground">{i.diferenciaRevision?.produccionTardia ? (dif===0?'cuadra tras revisar producción':'revisado con producción registrada después') : (dif===0?'cuadra tras revisar carga':'revisado con evidencia')}</span>}
       </span>
     )]
   })
@@ -74,7 +77,9 @@ export default function ProduccionClient({ fechaInicial, rol = null }: { fechaIn
   const router = useRouter()
   const hoy = todayStringBogota()
   const [fecha, setFecha] = useState(() => fechaInicialValida(fechaInicial, hoy))
-  const [preview, setPreview] = useState<PreviewData | null>(null)
+  const [previewGuardada, setPreview] = useState<{ fecha: string; data: PreviewData } | null>(null)
+  const preview = previewGuardada?.fecha === fecha ? previewGuardada.data : null
+  const secuenciaPreview = useRef(0)
   const [loading, setLoading] = useState(gestiona)
   const [sinAcceso, setSinAcceso] = useState(false)
   const [errorPreview, setErrorPreview] = useState(false)
@@ -101,6 +106,7 @@ export default function ProduccionClient({ fechaInicial, rol = null }: { fechaIn
 
   const fetchPreview = useCallback(async (signal?: AbortSignal) => {
     if (!gestiona) return
+    const secuencia = ++secuenciaPreview.current
     try {
       // Hoy sin parámetro (como siempre); otro día, con su fecha: el inicial sale del último cierre anterior a ese día.
       const qs = fecha === hoy ? '' : `?fecha=${fecha}`
@@ -108,12 +114,15 @@ export default function ProduccionClient({ fechaInicial, rol = null }: { fechaIn
       if (res.status === 401) return login()
       if (res.status === 403) { setSinAcceso(true); return }
       if (!res.ok) throw new Error('preview')
-      setPreview(await res.json())
+      const data = await res.json() as PreviewData
+      if (signal?.aborted || secuencia !== secuenciaPreview.current) return
+      setPreview({ fecha, data })
       setErrorPreview(false)
+      return data
     } catch {
-      if (!signal?.aborted) setErrorPreview(true)
+      if (!signal?.aborted && secuencia === secuenciaPreview.current) setErrorPreview(true)
     } finally {
-      setLoading(false)
+      if (secuencia === secuenciaPreview.current) setLoading(false)
     }
   }, [fecha, hoy, login, gestiona])
 
@@ -187,7 +196,7 @@ export default function ProduccionClient({ fechaInicial, rol = null }: { fechaIn
 
   usePollingRefetch(() => { void fetchPreview(); void fetchHistorial() }, 60_000)
 
-  const esperadoPrevio = useMemo(() => preview ? {
+  const esperadoPrevio = useMemo(() => preview ? preview.bodega?.esperadoPrevio ?? {
     // #1029 HU-03-B: los ajustes de revisión del día suman a lo esperado (el servidor hace lo mismo).
     agua: preview.stockIniAgua + (preview.ajustesAgua ?? 0) - preview.ventasAgua,
     hielo: preview.stockIniHielo + (preview.ajustesHielo ?? 0) - preview.ventasHielo,
@@ -249,21 +258,27 @@ export default function ProduccionClient({ fechaInicial, rol = null }: { fechaIn
           <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700" data-testid="produccion-dia-cerrado">
             Cierre confirmado: este día es solo lectura. Para registrar producción de un día cerrado se requiere regularización.
           </p>
-        ) : errorPreview ? (
+        ) : errorPreview && !preview ? (
           <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800" role="alert" data-testid="produccion-error-preview">
             No se pudo cargar el stock del día.{' '}
             <button type="button" className="font-semibold underline" onClick={() => { setLoading(true); void fetchPreview() }}>Reintentar</button>
           </p>
         ) : esperadoPrevio && preview ? (
+          <>
+          {esAdmin && preview.bodega && (Object.values(preview.bodega.movimientos).some(hayCargaSinVerificar)||Object.values(preview.bodega.custodia??{}).some(m=>m.enRuta===null||m.cargadasSinSalir===null)) && <ConciliarCargasPanel key={'conciliar-'+fecha} fecha={fecha} onActualizada={()=>void fetchPreview()} />}
           <FormularioProduccion
             key={fecha}
             modo="produccion"
             fecha={fecha}
             esperadoPrevio={esperadoPrevio}
+            bodega={preview.bodega}
+            errorBodega={errorPreview}
+            onReleerBodega={async () => (await fetchPreview())?.bodega}
             botellonesVendidos={preview.ventasBotellon}
             onGuardada={alGuardar}
             textoAyuda="Una cifra por producto. El mismo formulario se usa en Cierre."
           />
+          </>
         ) : null}
       </section>}
 

@@ -26,6 +26,15 @@ describe('#1029 HU-03-B bloque de stock con inventario calculado', () => {
     expect(within(por).getAllByText('90').length).toBeGreaterThan(0)
   })
 
+  it('evidencia contradictoria: no declara cuadre ni faltante del sellador', () => {
+    render(<CierreStockBlock {...props} calculo={calculo({ incierta: true })} />)
+    expect(screen.getByTestId('stock-sin-evidencia')).toHaveTextContent('Sin verificar')
+    expect(screen.queryByText('Cuadrado')).toBeNull()
+    expect(screen.queryByText('No cuadra')).toBeNull()
+    expect(screen.queryByTestId('stock-diferencia')).toBeNull()
+    expect(screen.queryByTestId('stock-calculo-detalle')).toBeNull()
+  })
+
   it('sin salidas después del conteo se ve como hoy: sin «Calculado» ni detalle', () => {
     render(<CierreStockBlock {...props} calculo={calculo({ salidas: 0, calculado: 100, valor: 100, esCalculado: false })} fin={100} />)
     expect(screen.queryByTestId('stock-calculado')).toBeNull()
@@ -61,6 +70,17 @@ describe('#1029 HU-03-B bloque de stock con inventario calculado', () => {
     const turnos = screen.getByTestId('stock-conteos-turnos')
     expect(turnos).toHaveTextContent('Juan, turno mañana: contó 150 · faltaban 3 en su turno')
     expect(turnos).toHaveTextContent('Pedro, turno tarde: contó 97 · cuadró en su turno')
+  })
+
+  it('turnos conciliados no atribuyen la diferencia antigua ni un faltante no verificable', () => {
+    render(<CierreStockBlock {...props} calculo={calculo({conteosDelDia:[
+      { produccionId:'p1',sellador:'Juan',turno:'MANANA',conteo:93,conteoAt:'2026-12-22T15:00:00.000Z',diferenciaAcumulada:0,diferenciaPropia:0,diferenciaRegistrada:2 },
+      { produccionId:'p2',sellador:'Pedro',turno:'TARDE',conteo:90,conteoAt:'2026-12-22T19:00:00.000Z',diferenciaAcumulada:3,diferenciaPropia:3,diferenciaSinEvidencia:true },
+    ]})}/>)
+    const turnos=screen.getByTestId('stock-conteos-turnos')
+    expect(turnos).toHaveTextContent('Juan, turno mañana: contó 93 · cuadró en su turno · revisado con evidencia de carga')
+    expect(turnos).toHaveTextContent('Pedro, turno tarde: contó 90 · diferencia histórica sin verificar')
+    expect(turnos).not.toHaveTextContent('faltaban')
   })
 
   it('ajustes de revisión: columna «Ajustes» y cuentan en lo que debería haber', () => {

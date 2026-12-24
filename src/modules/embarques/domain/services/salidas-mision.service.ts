@@ -86,11 +86,12 @@ export class SalidasMisionService {
     pedidosRaw: PedidoRawInput[],
     ventasLibres: VentaLibreCantidades[],
     entregasDelCierre: EntregaDelCierre[] = [],
+    botellonFisico = false,
   ): Promise<Record<ProductCode, number>> {
     const conRegalo = new Set(pedidosRaw.filter(p => p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)).map(p => p.id))
     const sinRegalo = pedidosRaw.filter(p => !conRegalo.has(p.id))
     // #447: el acumulado del pedido incluye lo de misiones anteriores (parcial reprogramado); solo cuenta lo de esta.
-    const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo)
+    const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo, botellonFisico)
     const entregadas = this.entregadasPorAcumulado(sinRegalo.map(p => restarMisionesAnteriores(p, previas.get(p.id))), ventasLibres)
     // #1298/#437: `pedidosRaw` se leyó ANTES de procesar el cierre, así que su acumulado
     // no trae lo que este mismo cierre entrega. Sin este delta, 5 cargadas = 2
@@ -100,7 +101,7 @@ export class SalidasMisionService {
       if (!conRegalo.has(d.pedidoId) && d.producto in entregadas) entregadas[d.producto as ProductCode] += d.cantidad
     }
     // #447 (QA ronda 4, R4.2): + lo que se llevaron los pedidos que una entrega parcial en la calle soltó del embarque.
-    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id))
+    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id), botellonFisico)
     entregadas.PACA_AGUA += soltados.cPacaAguaEnt
     entregadas.PACA_HIELO += soltados.cPacaHieloEnt
     entregadas.BOTELLON += soltados.cBotellonFabEnt + soltados.cBotellonDomEnt

@@ -1,3 +1,4 @@
+import { EDICION_CARGA } from '@/lib/edicion-carga'
 import { z } from 'zod'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -120,6 +121,9 @@ export async function POST(
     if (!parsed.success) {
       return apiError(formatZodError(parsed.error), 400)
     }
+
+    if (parsed.data.metadata?.motivo === EDICION_CARGA || parsed.data.authorization === EDICION_CARGA)
+      return apiError('La edición de carga se registra desde el formulario de embarque.', 400)
 
     const errores = validarMovimientoFisico({
       tipo: parsed.data.tipo,

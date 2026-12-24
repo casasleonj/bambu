@@ -1,3 +1,4 @@
+import { ajustarCargaAbierta, CargaBodegaError } from '@/modules/embarques/domain/services/carga-bodega.service'
 import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
 import { cargarCasosEmbarque } from '@/lib/embarque-casos'
 import { formatZodError } from '@/lib/utils'
@@ -306,6 +307,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
       // Handle carga update — replace all EmbarqueProducto records
       if (carga && currentEmbarque.estado === 'ABIERTO') {
+        await ajustarCargaAbierta(tx, id, currentEmbarque.productos, carga, (authResult.user as { id?: string } | undefined)?.id ?? '', currentEmbarque.trabajador.capacidadKg || 500)
         await tx.embarqueProducto.deleteMany({ where: { embarqueId: id } })
         if (carga.length > 0) {
           await tx.embarqueProducto.createMany({
@@ -467,6 +469,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ embarque: serialized })
   } catch (error) {
+    if (error instanceof CargaBodegaError) return apiError(error.message, 409, { code: error.code })
     const enPunto = respuestaBotellonEnPunto(error)
     if (enPunto) return enPunto
     // Mapear errores thrown desde dentro del lock a HTTP responses

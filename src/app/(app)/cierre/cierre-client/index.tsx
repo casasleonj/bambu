@@ -25,6 +25,8 @@ import { PorEntregarPorPersona } from '@/components/cierre/entrega-encargado-dia
 import CierreEfectivoEsperado, { efectivoEsperadoDelCierre } from '@/components/cierre/cierre-efectivo-esperado'
 import CierreSection from '@/components/cierre/cierre-section'
 import CierreStockBlock from '@/components/cierre/cierre-stock-block'
+import { mensajeProduccionSinVerificar } from '@/lib/foto-bodega'
+import { ConciliarCargasPanel } from '@/components/cierre/conciliar-cargas-panel'
 import AvisoUnidadesAproximadas, { unidadesAproximadasDe } from '@/components/cierre/aviso-unidades-aproximadas'
 import CierreValidationList from '@/components/cierre/cierre-validation-list'
 // #1183: conteos del Reporte Jefes y el reporte que aparece al cerrar (pantalla y PDF del mismo corte guardado).
@@ -126,7 +128,14 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const esperadoBotellon = stockIniBotellon + ajustesBotellon + prodBotellon - (data?.botellonVendido || 0)
   // #1029 HU-03-B («cerrar y marcar»): si no cuadra, o el cálculo dio menos de cero, se cierra igual con una explicación.
   const inv = sinProduccion ? undefined : data?.inventario
-  const inventarioPorMarcar = !!inv && (
+  const cargaSinEvidencia = !!inv && Object.values(inv).some(p => p?.incierta)
+  const produccionIncierta = data?.stockInicialSugerido?.incertidumbreProduccion
+  const fechaProduccionIncierta=Object.values(produccionIncierta??{}).filter((f):f is string=>!!f).sort()[0]
+  const inventarioSinEvidencia = cargaSinEvidencia || !!fechaProduccionIncierta
+  const mensajeInventarioIncierto = fechaProduccionIncierta
+    ? mensajeProduccionSinVerificar(fechaProduccionIncierta)+(cargaSinEvidencia?' También revisa las cargas de embarque.':'')
+    : 'Hay cargas de embarque sin verificar. Revisa su historial antes de cerrar.'
+  const inventarioPorMarcar = !!inv && !inventarioSinEvidencia && (
     (inv.PACA_AGUA !== undefined && (stockFinAgua !== esperadoAgua || inv.PACA_AGUA.negativoPor > 0)) ||
     (inv.PACA_HIELO !== undefined && (stockFinHielo !== esperadoHielo || inv.PACA_HIELO.negativoPor > 0)) ||
     (inv.BOTELLON !== undefined && (stockFinBotellon !== esperadoBotellon || inv.BOTELLON.negativoPor > 0)))
@@ -334,6 +343,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     }
     if (statusCierre === 'INCOMPLETO') {
       toast.error(`No se puede cerrar: ${embarquesPendientes.length} embarque(s) abierto(s). Ciérralos primero.`)
+      return
+    }
+    if (inventarioSinEvidencia) {
+      toast.error(mensajeInventarioIncierto)
       return
     }
     if (!baseLista) {
@@ -797,10 +810,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       detail: conteosListos ? 'Tubulares y reempaques escritos' : 'Escribe tubulares de agua, de hielo y reempaques de agua (sección 5)',
     },
     {
-      label: 'Inventario cuadrado',
-      ok: esperadoAgua === stockFinAgua && esperadoHielo === stockFinHielo && esperadoBotellon === stockFinBotellon,
-      optional: true,
+      label: inventarioSinEvidencia ? 'Inventario por verificar' : 'Inventario cuadrado',
+      ok: !inventarioSinEvidencia && esperadoAgua === stockFinAgua && esperadoHielo === stockFinHielo && esperadoBotellon === stockFinBotellon,
+      optional: !inventarioSinEvidencia,
       detail: (() => {
+        if (inventarioSinEvidencia) return mensajeInventarioIncierto
         if (stockFinAgua === null || stockFinHielo === null) return 'Falta el conteo final: se completa en Producción'
         const diffAgua = stockFinAgua - esperadoAgua
         const diffHielo = stockFinHielo - esperadoHielo
@@ -820,6 +834,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     if (!baseLista) return { label: 'Ingresa la base de caja del día', section: 1 }
     if (!arqueoConfirmado) return { label: 'Cuenta el efectivo', section: 4 }
     if (statusCierre === 'INCOMPLETO') return { label: 'Cierra los embarques pendientes', section: 1 }
+    if (inventarioSinEvidencia) return { label: fechaProduccionIncierta?'Revisa la producción pendiente':'Revisa las cargas de embarque sin verificar', section: 2 }
     if (!conteosListos) return { label: 'Escribe los conteos del Reporte Jefes', section: 5 }
     // #1029 HU-03-B (QA PR #1316, obs. 1): si el inventario no cuadra, falta escribir por qué antes de cerrar.
     if (inventarioPorMarcar && !justificacionInventario.trim()) return { label: 'Escribe por qué no cuadra el inventario', section: 2 }
@@ -846,7 +861,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   ) : null
   // #1029 HU-03-B (QA corta PR #1316): si el inventario no cuadra, falta la explicación; el pie no se da por listo.
   const faltaJustificacionInventario = inventarioPorMarcar && !justificacionInventario.trim()
-  const pasosPreviosListos = baseLista && arqueoConfirmado && statusCierre === 'COMPLETO' && conteosListos
+  const pasosPreviosListos = baseLista && arqueoConfirmado && statusCierre === 'COMPLETO' && conteosListos && !inventarioSinEvidencia
   const allReady = pasosPreviosListos && !faltaJustificacionInventario
 
   return (
@@ -944,6 +959,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             }}
           />
 
+          {cargaSinEvidencia && userRole === 'ADMIN' && <ConciliarCargasPanel key={fecha} fecha={fecha} onActualizada={()=>{const signal=abortControllerRef.current?.signal;if(signal)void fetchCierre(fecha,signal)}} />}
           {/* Stock blocks */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <CierreStockBlock
@@ -960,6 +976,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               sinProduccion={sinProduccion}
               hrefConteoFinal={faltaConteoFinal && stockFinAgua === null ? hrefProduccionDelDia(fecha) : undefined}
               calculo={inv?.PACA_AGUA}
+              produccionInciertaDesde={produccionIncierta?.PACA_AGUA}
               ajustes={ajustesAgua}
             />
             <CierreStockBlock
@@ -976,6 +993,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               sinProduccion={sinProduccion}
               hrefConteoFinal={faltaConteoFinal && stockFinHielo === null ? hrefProduccionDelDia(fecha) : undefined}
               calculo={inv?.PACA_HIELO}
+              produccionInciertaDesde={produccionIncierta?.PACA_HIELO}
               ajustes={ajustesHielo}
             />
             <CierreStockBlock
@@ -991,6 +1009,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               sinProduccion={sinProduccion}
               esBotellon
               calculo={inv?.BOTELLON}
+              produccionInciertaDesde={produccionIncierta?.BOTELLON}
               ajustes={ajustesBotellon}
             />
           </div>
@@ -1204,6 +1223,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           {/* Action buttons */}
           {canClose ? (
             <form onSubmit={handleCerrar} className="space-y-2">
+              {inventarioSinEvidencia && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="cierre-inventario-sin-evidencia">{mensajeInventarioIncierto}</p>}
               {faltaConteoFinal && (
                 <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800" data-testid="cierre-falta-conteo-final">
                   Falta el conteo final de la producción de este día. Agrégalo en Producción con el botón de Inventario y vuelve aquí para cerrar.
@@ -1221,7 +1241,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               )}
               <Button
                 type="submit"
-                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || !arqueoConfirmado || faltaProduccion || faltaConteoFinal || !conteosListos}
+                disabled={cerrando || !!diaBloqueante || estadoPendientes !== 'ok' || statusCierre === 'INCOMPLETO' || !baseLista || !arqueoConfirmado || faltaProduccion || faltaConteoFinal || inventarioSinEvidencia || !conteosListos}
                 className="w-full py-6 text-lg"
               >
                 {cerrando ? 'Cerrando...' : 'Cerrar Día'}

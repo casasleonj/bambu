@@ -1,3 +1,5 @@
+import type { VistaBodega, FotoBodega } from '@/lib/produccion-bodega'
+
 export interface StockInicial {
   stockIniAgua: number
   stockIniHielo: number
@@ -49,6 +51,7 @@ export interface RepartidorOption {
 }
 
 export interface PreviewData {
+  bodega?: VistaBodega
   stockIniAgua: number
   stockIniHielo: number
   ventasAgua: number
@@ -72,9 +75,12 @@ export interface ProduccionItem {
   stockIni: number
   ventas: number
   stockFinEsperado: number
+  fotoBodega?: FotoBodega | null
+  conteoFinalAt?: string | null
   /** #630 F4A: null = «sin dato» (no se contó). No es 0. */
   stockFinFisico: number | null
   diferencia: number
+  diferenciaRevision?: { diferencia:number; corregida?:true; sinEvidencia?:true; produccionTardia?:true }
   filtradas: number
   rotas: number
   consumoInterno: number

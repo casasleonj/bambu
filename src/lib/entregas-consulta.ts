@@ -15,6 +15,8 @@ export interface EntregaConsulta {
   cantidades: Array<{ producto: string; cantidad: number; cantidadRegalo?: number }> | null;
   /** Solo se conserva cuando la captura declaró expresamente la misión. */
   embarqueId?: string;
+  /** Origen físico del delta: null es retiro/venta directa, ausente es desconocido. */
+  embarqueSalidaId?: string | null;
   regalosPedido?: boolean;
   fuente: "AUDITORIA" | "MOVIMIENTO" | "HISTORICO";
   precisionDia?: boolean;
@@ -134,6 +136,7 @@ export async function leerEntregasConsulta(
         cantidad: true,
         metadata: true,
         createdAt: true,
+        embarqueId: true,
         embarque: { select: { trabajadorId: true } },
       },
     }),
@@ -264,6 +267,8 @@ export async function leerEntregasConsulta(
         repartidorId: texto(detalle.repartidorId),
         cantidades,
         fuente: "AUDITORIA",
+        ...(detalle.embarqueSalidaId === null ? { embarqueSalidaId: null } :
+          texto(detalle.embarqueSalidaId) ? { embarqueSalidaId: texto(detalle.embarqueSalidaId)! } : {}),
         ...(detalle.posCierre === true ? { incompleto: true } : {}),
         ...(detalle.regalosPedido === true ? { regalosPedido: true,
           ...(texto(detalle.embarqueId) ? { embarqueId: texto(detalle.embarqueId)! } : {}),
@@ -303,6 +308,7 @@ export async function leerEntregasConsulta(
           ? null
           : [{ producto: m.producto, cantidad: m.cantidad }],
       fuente: "MOVIMIENTO",
+      ...(m.embarqueId ? { embarqueSalidaId: m.embarqueId } : {}),
     });
   }
   for (const p of historicos) {

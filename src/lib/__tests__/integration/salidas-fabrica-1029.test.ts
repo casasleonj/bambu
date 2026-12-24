@@ -1,7 +1,7 @@
 // @tests #1029 HU-03-B — lo que sale y vuelve a la fábrica en un intervalo. PostgreSQL real; datos sintéticos.
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { testPrisma, resetAndSeed, disconnect } from './setup'
+import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { movimientoFabrica } from '@/lib/salidas-fabrica'
 
 const dia = '2026-03-24'
@@ -11,6 +11,7 @@ const finDia = new Date(`2026-03-25T00:00:00-05:00`)
 const despues = { desde: conteo, hasta: finDia }
 
 let repartidorId: string
+let adminId: string
 async function pedido(fecha: Date, agua: number, extra: { embarqueId?: string; embarqueOrigenId?: string } = {}) {
   const cliente = await testPrisma.cliente.create({ data: { nombre: `Sintético ${randomUUID()}`, telefono: randomUUID(), direccion: 'Prueba', activo: true } })
   return testPrisma.pedido.create({ data: {
@@ -32,6 +33,7 @@ async function embarque(o: { carga: Date; cantidad: number; estado: 'EN_RUTA' | 
 describe('#1029 HU-03-B — salidas y entradas de la fábrica', () => {
   beforeAll(async () => {
     await resetAndSeed()
+    adminId = (await getAdminUser()).id
     repartidorId = (await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })).id
   })
   afterAll(disconnect)
@@ -61,6 +63,29 @@ describe('#1029 HU-03-B — salidas y entradas de la fábrica', () => {
     await pedido(h('16:00:00'), 12, { embarqueOrigenId: e.id })
     const m = await movimientoFabrica(testPrisma, despues)
     expect(m.salidas.PACA_AGUA).toBe(20)
+  })
+
+  it('#452: una recarga posterior en una misión de hace más de dos días sale en el intervalo real', async () => {
+    const previa = new Date(+h('13:00:00') - 4 * 86_400_000)
+    const e = await embarque({ carga: previa, cantidad: 5, estado: 'EN_RUTA' })
+    await testPrisma.embarqueCarga.create({ data: { embarqueId: e.id, createdAt: h('15:00:00'), productos: { create: { producto: 'PACA_AGUA', cantidad: 3 } } } })
+    await testPrisma.embarqueProducto.update({ where: { embarqueId_producto: { embarqueId: e.id, producto: 'PACA_AGUA' } }, data: { cargadas: 8 } })
+    const m = await movimientoFabrica(testPrisma, despues)
+    expect(m.salidas.PACA_AGUA).toBe(3)
+    expect(m.entradas.PACA_AGUA).toBe(0)
+  })
+
+  it('#452: los cambios autorizados de carga se atribuyen al instante real, sin contar otros ajustes', async () => {
+    const previa = new Date(+h('13:00:00') - 4 * 86_400_000)
+    const e = await embarque({ carga: previa, cantidad: 5, estado: 'EN_RUTA' })
+    await testPrisma.embarqueMovimiento.createMany({ data: [
+      { embarqueId: e.id, tipo: 'AJUSTE_AUTORIZADO', producto: 'PACA_AGUA', cantidad: 2, destino: 'VEHICULO', createdAt: h('15:00:00'), userId: adminId, authorization: 'EDICION_CARGA_ABIERTO', metadata: { motivo: 'EDICION_CARGA_ABIERTO', effect: 'INCREASE', antes: 5, despues: 7 } },
+      { embarqueId: e.id, tipo: 'AJUSTE_AUTORIZADO', producto: 'PACA_AGUA', cantidad: 1, origen: 'VEHICULO', createdAt: h('16:00:00'), userId: adminId, authorization: 'EDICION_CARGA_ABIERTO', metadata: { motivo: 'EDICION_CARGA_ABIERTO', effect: 'DECREASE', antes: 7, despues: 6 } },
+      { embarqueId: e.id, tipo: 'AJUSTE_AUTORIZADO', producto: 'PACA_AGUA', cantidad: 4, destino: 'VEHICULO', createdAt: h('16:00:00'), userId: adminId, authorization: 'OTRO', metadata: { effect: 'INCREASE' } },
+    ] })
+    const m = await movimientoFabrica(testPrisma, despues)
+    expect(m.salidas.PACA_AGUA).toBe(2)
+    expect(m.entradas.PACA_AGUA).toBe(1)
   })
 
   it('un embarque cancelado no cuenta', async () => {

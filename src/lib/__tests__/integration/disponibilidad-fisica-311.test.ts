@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { calcularDisponibilidadFisicaPrisma, EmbarqueNoEncontradoError } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
+import { registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 import { CAPTURA_ENTREGA_PEDIDO } from '@/lib/entrega-fisica-viva'
 
 let trabajadorId: string
@@ -72,6 +73,44 @@ describe('#311 calcularDisponibilidadFisica (Postgres real)', () => {
     expect(d.custodia.PACA_AGUA).toBe(47) // 60 − 10 (pedido) − 3 (cambio)
     expect(d.comprometido.PACA_AGUA).toBe(15)
     expect(d.disponible.PACA_AGUA).toBe(32)
+  })
+
+  it('modo anterior: usa items canónicos aunque el espejo legacy discrepe, y descuenta misiones anteriores', async () => {
+    const anterior = await embarqueConCarga({ PACA_AGUA: 10 }, 'CERRADO')
+    const actual = await embarqueConCarga({ PACA_AGUA: 20 })
+    const p = await pedidoEn(actual, [{ producto: 'PACA_AGUA', pedido: 15, entregado: 9 }])
+    await testPrisma.pedido.update({ where: { id: p.id }, data: { cPacaAguaEnt: 12 } })
+    await registrarAcumuladoAlSalir(testPrisma, p, anterior, { cPacaAguaEnt: 4 }, adminId)
+    const d = await calcularDisponibilidadFisicaPrisma(testPrisma, actual)
+    expect(d.salidas.pedidos.PACA_AGUA).toBe(5)
+    expect(d.custodia.PACA_AGUA).toBe(15)
+    expect(d.comprometido.PACA_AGUA).toBe(6)
+    expect(d.disponible.PACA_AGUA).toBe(9)
+    expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: p.id } })).cPacaAguaEnt).toBe(12)
+  })
+
+  it('modo anterior: suma líneas duplicadas del mismo producto y no suma el espejo', async () => {
+    const e = await embarqueConCarga({ PACA_AGUA: 30 })
+    const p = await pedidoEn(e, [{ producto: 'PACA_AGUA', pedido: 8, entregado: 3 }, { producto: 'PACA_AGUA', pedido: 5, entregado: 2 }])
+    await testPrisma.pedido.update({ where: { id: p.id }, data: { cPacaAguaEnt: 19 } })
+    const d = await calcularDisponibilidadFisicaPrisma(testPrisma, e)
+    expect(d.salidas.pedidos.PACA_AGUA).toBe(5)
+    expect(d.custodia.PACA_AGUA).toBe(25)
+    expect(d.comprometido.PACA_AGUA).toBe(8)
+    expect(d.disponible.PACA_AGUA).toBe(17)
+  })
+
+  it('modo anterior: botellones históricos mal clasificados por canal se descuentan por total físico', async () => {
+    const anterior = await embarqueConCarga({ BOTELLON: 10 }, 'CERRADO')
+    const actual = await embarqueConCarga({ BOTELLON: 20 })
+    const p = await pedidoEn(actual, [{ producto: 'BOTELLON', pedido: 10, entregado: 7 }])
+    await testPrisma.pedido.update({ where: { id: p.id }, data: { canal: 'PUNTO', cBotellonDomEnt: 7 } })
+    await registrarAcumuladoAlSalir(testPrisma, p, anterior, { cBotellonDomEnt: 4 }, adminId)
+    const d = await calcularDisponibilidadFisicaPrisma(testPrisma, actual)
+    expect(d.salidas.pedidos.BOTELLON).toBe(3)
+    expect(d.custodia.BOTELLON).toBe(17)
+    expect(d.comprometido.BOTELLON).toBe(3)
+    expect(d.disponible.BOTELLON).toBe(14)
   })
 
   it('modo entrega viva: la entrega atribuida cuenta UNA vez (del ledger), no también del pedido; el cambio sí descuenta', async () => {

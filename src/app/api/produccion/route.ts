@@ -1,4 +1,6 @@
 import { diferenciaFisica } from '@/lib/produccion-conteo'
+import { correccionesDocumentalesEnRango } from '@/lib/conciliacion-carga'
+import { revisarDiferenciaDocumental, revisarDiferenciaProduccionTardia, revisionConteoGuardada, type ProduccionRevisionTurno } from '@/lib/conteo-conciliacion-carga'
 import { construirFiltroProduccion } from '@/lib/produccion-filtros'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
@@ -11,9 +13,7 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia, type VentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
-import { horaDelConteo } from '@/lib/inventario-calculado'
-import { ajustesInventarioEntre } from '@/lib/ajustes-inventario'
-import type { PorProducto } from '@/lib/salidas-fabrica'
+import { esperadoEnBodega, huellaBodega, leerFotoBodega, exigirFotoBodegaCierta, mensajeProduccionSinVerificar } from '@/lib/produccion-bodega'
 import { resolverTarifaProduccion, resolverTarifasProduccionLote, resumenTarifa, TarifaNoInterpretableError } from '@/lib/produccion-tarifa'
 import { DIAS_MAX_PRODUCCION_ATRASADA, motivoFechaProduccionInvalida } from '@/lib/produccion-fecha'
 import { netoPrevioDelDia, type ProduccionPrevia } from '@/lib/produccion-previas'
@@ -53,12 +53,40 @@ export async function GET(request: NextRequest) {
       },
     })
     // #630 F4A: días del rango con cierre confirmado (el historial los muestra en solo lectura).
-    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lt: filtro.where.fecha.lt } }, select: { fecha: true } })
+    const cierres = await prisma.cierreDia.findMany({ where: { fecha: { gte: filtro.where.fecha.gte, lt: filtro.where.fecha.lt } }, select: { fecha: true, reporte: true } })
     // #630 F4B-1: qué tarifa le corresponde a cada registro (la vigente en su fecha). `null` = no se pudo determinar: no se muestra nada.
     const tarifas = await resolverTarifasProduccionLote(prisma, registros.map((r) => ({ trabajadorId: r.trabajadorId, dia: dayInBogota(r.fecha) })))
+    const resumenCerrado = new Map(cierres.map(c=>[dayInBogota(c.fecha),c.reporte]))
+    const abiertos=registros.filter(r=>!resumenCerrado.has(dayInBogota(r.fecha)))
+    const correcciones=abiertos.length ? await correccionesDocumentalesEnRango(prisma,
+      startOfDayInBogota(dayInBogota(abiertos[0].fecha)),dateRangeForDay(dayInBogota(abiertos[abiertos.length-1].fecha)).lt) : []
+    // Si el historial tiene filtros, la diferencia de un conteo igualmente
+    // depende de la jornada completa. Solo se devuelven los registros visibles.
+    const jornadasParaRevision= abiertos.length && (filtro.where.trabajadorId || filtro.where.turno) ?
+      await prisma.produccion.findMany({where:{fecha:{in:[...new Set(abiertos.map(r=>r.fecha.toISOString()))].map(f=>new Date(f))}},select:{
+        id:true,fecha:true,createdAt:true,turno:true,conteoFinalAlcance:true,items:{select:{producto:true,producido:true,rotas:true,filtradas:true,consumoInterno:true}}
+      }}) : abiertos
+    const porJornada=new Map<string,ProduccionRevisionTurno[]>()
+    for(const p of jornadasParaRevision){
+      const d=dayInBogota(p.fecha)
+      const otros=porJornada.get(d)??[]
+      otros.push(p);porJornada.set(d,otros)
+    }
     const produccion = registros.map((r) => {
       const t = tarifas.get(`${r.trabajadorId}|${dayInBogota(r.fecha)}`)
-      return { ...r, tarifaComision: t ? resumenTarifa(t) : null }
+      // El historial cerrado retiene exactamente sus cifras originales. En
+      // jornada abierta, la corrección se presenta aparte del valor guardado.
+      const dia=dayInBogota(r.fecha)
+      const cerrado=resumenCerrado.has(dia)
+      const items=r.items.map(i=>{
+        if(i.stockFinFisico===null)return i
+        const revision=cerrado ? revisionConteoGuardada(resumenCerrado.get(dia)??null,i.producto,r.id,i.diferencia) :
+          revisarDiferenciaProduccionTardia(revisarDiferenciaDocumental({producto:i.producto,inicio:startOfDayInBogota(dia),
+            conteoAt:i.conteoFinalAt,registradoAt:r.createdAt,diferencia:i.diferencia,fotoBodega:i.fotoBodega,correcciones}),
+            {produccion:r,producto:i.producto,inicio:startOfDayInBogota(dia),conteoAt:i.conteoFinalAt,fotoBodega:i.fotoBodega,registros:porJornada.get(dia)??[]})
+        return revision?.corregida || revision?.sinEvidencia ? {...i,diferenciaRevision:revision} : i
+      })
+      return { ...r, items, tarifaComision: t ? resumenTarifa(t) : null }
     })
     return apiSuccess({ produccion, diasCerrados: cierres.map((c) => dayInBogota(c.fecha)) })
   } catch (error) {
@@ -139,23 +167,23 @@ export async function POST(request: NextRequest) {
   // #668: se calcula DOS veces — acá para avisar pronto, y otra vez dentro del lock con lo que haya en ese momento, que es lo
   // que se guarda. Si no, dos selladores a la vez guardarían el mismo inicial sin ver lo del otro.
   // #1029 HU-03-B: `ajustes` = correcciones de revisión que entraron en este día; suman al esperado, no al inicial.
-  const cuadrar = (prev: PreviaTurno[], base: Awaited<ReturnType<typeof resolverStockInicial>>, ventas: VentasDelDia, ajustes: PorProducto) => {
+  const cuadrar = (prev: PreviaTurno[], base: Awaited<ReturnType<typeof resolverStockInicial>>, ventas: VentasDelDia, foto: Awaited<ReturnType<typeof leerFotoBodega>>) => {
     const stockIniAgua = base.stockIniAgua + netoPrevioDelDia(prev, 'PACA_AGUA')
     const stockIniHielo = base.stockIniHielo + netoPrevioDelDia(prev, 'PACA_HIELO')
     // #618: botellones llenos (sin pérdidas): lo llenado por las producciones anteriores del día suma al inicial.
     const stockIniBotellon = base.stockIniBotellon + netoPrevioDelDia(prev, 'BOTELLON')
-    const stockFinEsperadoAgua = stockIniAgua + ajustes.PACA_AGUA + prodAgua - ventas.aguaVendida
-    const stockFinEsperadoHielo = stockIniHielo + ajustes.PACA_HIELO + prodHielo - ventas.hieloVendido
+    const stockFinEsperadoAgua = esperadoEnBodega(stockIniAgua, prodAgua, foto.porProducto('PACA_AGUA'))
+    const stockFinEsperadoHielo = esperadoEnBodega(stockIniHielo, prodHielo, foto.porProducto('PACA_HIELO'))
     const diferenciaAgua = diferenciaFisica(stockFinEsperadoAgua, itemAgua.stockFinFisico, perdidasAgua)
     const diferenciaHielo = diferenciaFisica(stockFinEsperadoHielo, itemHielo.stockFinFisico, perdidasHielo)
     // #618: inventario de botellones llenos. Sin conteo se asume que cuadra (clientes anteriores).
-    const stockFinEsperadoBotellon = stockIniBotellon + ajustes.BOTELLON + parsed.data.botellonesLlenados - ventas.botellonVendido
+    const stockFinEsperadoBotellon = esperadoEnBodega(stockIniBotellon, parsed.data.botellonesLlenados, foto.porProducto('BOTELLON'))
     const stockFinFisicoBotellon = parsed.data.stockFinBotellones ?? stockFinEsperadoBotellon
     const itemBot = itemBotellon(parsed.data.botellonesLlenados, 0, ventas.botellonVendido, { stockIni: stockIniBotellon, stockFinFisico: stockFinFisicoBotellon })
     const diferenciaBotellon = stockFinEsperadoBotellon - stockFinFisicoBotellon
     const hayDiferencia = diferenciaAgua !== 0 || diferenciaHielo !== 0 || diferenciaBotellon !== 0
     return {
-      stockIniAgua, stockIniHielo, stockFinEsperadoAgua, stockFinEsperadoHielo, diferenciaAgua, diferenciaHielo, itemBot, hayDiferencia,
+      stockIniAgua, stockIniHielo, stockFinEsperadoAgua, stockFinEsperadoHielo, diferenciaAgua, diferenciaHielo, itemBot: { ...itemBot, stockFinEsperado: stockFinEsperadoBotellon, diferencia: diferenciaBotellon }, hayDiferencia,
     }
   }
   // Esta validación se hace dentro del lock para no impedir un replay legítimo
@@ -255,10 +283,23 @@ export async function POST(request: NextRequest) {
           if (conflictoJornada(previasTx)) throw new Error('JORNADA_CON_OTRO_TURNO')
           const baseTx = await resolverStockInicial(tx, parsed.data.fecha ? fechaProduccion : undefined)
           const ventasTx = await getVentasDelDia(new Date(fechaProduccion.getTime() + 12 * 3_600_000), tx)
-          const ajustesTx = await ajustesInventarioEntre(tx, { desde: fechaProduccion, hasta: new Date(fechaProduccion.getTime() + 86_400_000) })
-          const cuadre = cuadrar(previasTx, baseTx, ventasTx, ajustesTx)
-          // #1029 HU-03-B: el conteo final y la foto de ventas son del mismo instante (el de esta transacción).
-          const conteoAt = horaDelConteo(new Date(), fechaProduccion)
+          const foto = await leerFotoBodega(tx, fechaProduccion, new Date(), baseTx.incertidumbreFisica,baseTx.incertidumbreProduccion)
+          const cuadre = cuadrar(previasTx, baseTx, ventasTx, foto)
+          exigirFotoBodegaCierta([
+            ...(itemAgua.stockFinFisico!=null?[foto.porProducto('PACA_AGUA')]:[]),
+            ...(itemHielo.stockFinFisico!=null?[foto.porProducto('PACA_HIELO')]:[]),
+            ...(parsed.data.stockFinBotellones!==undefined?[foto.porProducto('BOTELLON')]:[]),
+          ])
+          const espera = parsed.data.huellaBodegaEsperada
+          if (espera) {
+            const cambios = [
+              ['agua', itemAgua.stockFinFisico != null, huellaBodega(cuadre.stockIniAgua, foto.porProducto('PACA_AGUA'))],
+              ['hielo', itemHielo.stockFinFisico != null, huellaBodega(cuadre.stockIniHielo, foto.porProducto('PACA_HIELO'))],
+              ['botellon', parsed.data.stockFinBotellones !== undefined, huellaBodega(baseTx.stockIniBotellon + netoPrevioDelDia(previasTx, 'BOTELLON'), foto.porProducto('BOTELLON'))],
+            ] as const
+            if (cambios.some(([p, contado, vigente]) => contado && espera[p] !== vigente)) throw new Error('BODEGA_CAMBIO_CONCURRENTE')
+          }
+          const conteoAt = foto.corte
           if (cuadre.hayDiferencia && obsTrim === '') throw new Error('OBS_REQUERIDA')
 
           const trabajador = await tx.trabajador.findUnique({
@@ -349,6 +390,7 @@ export async function POST(request: NextRequest) {
                     stockFinEsperado: cuadre.stockFinEsperadoAgua,
                     stockFinFisico: itemAgua.stockFinFisico,
                     conteoFinalAt: itemAgua.stockFinFisico == null ? null : conteoAt,
+                    fotoBodega: { ...foto.porProducto('PACA_AGUA') },
                     diferencia: cuadre.diferenciaAgua,
                     filtradas: itemAgua.filtradas,
                     rotas: itemAgua.rotas,
@@ -365,6 +407,7 @@ export async function POST(request: NextRequest) {
                     stockFinEsperado: cuadre.stockFinEsperadoHielo,
                     stockFinFisico: itemHielo.stockFinFisico,
                     conteoFinalAt: itemHielo.stockFinFisico == null ? null : conteoAt,
+                    fotoBodega: { ...foto.porProducto('PACA_HIELO') },
                     diferencia: cuadre.diferenciaHielo,
                     filtradas: itemHielo.filtradas,
                     rotas: itemHielo.rotas,
@@ -373,7 +416,8 @@ export async function POST(request: NextRequest) {
                   },
                   // #645: botellones llenados (los vendidos del día quedan como referencia; sin ciclo de stock).
                   { ...cuadre.itemBot, comSellador: comSell.comBotellon,
-                    conteoFinalAt: parsed.data.stockFinBotellones === undefined ? null : conteoAt },
+                    conteoFinalAt: parsed.data.stockFinBotellones === undefined ? null : conteoAt,
+                    fotoBodega: { ...foto.porProducto('BOTELLON') } },
                 ],
               },
             },
@@ -457,6 +501,14 @@ export async function POST(request: NextRequest) {
       }
       if (lastError.message === 'JORNADA_CON_OTRO_TURNO') {
         return apiError('Ese sellador ya tiene producción ese día con otro tipo de turno: la jornada completa no se combina con mañana, tarde o noche', 409, { code: 'JORNADA_CON_OTRO_TURNO' })
+      }
+      if (lastError.message.startsWith('BODEGA_PRODUCCION_INCIERTA:')) {
+        const fecha=lastError.message.split(':')[1]
+        return apiError(mensajeProduccionSinVerificar(fecha),409,{code:'BODEGA_PRODUCCION_INCIERTA',impacto:{fecha}})
+      }
+      if (lastError.message === 'BODEGA_SIN_EVIDENCIA') return apiError('Hay una carga de embarque sin verificar. Revisa la carga o registra la producción sin conteo final.', 409, { code: 'BODEGA_SIN_EVIDENCIA' })
+      if (lastError.message === 'BODEGA_CAMBIO_CONCURRENTE') {
+        return apiError('Cambió el inventario de bodega. Revisa el conteo con las cifras actualizadas antes de guardar.', 409, { code: 'BODEGA_CAMBIO_CONCURRENTE' })
       }
       if (lastError.message === 'OBS_REQUERIDA') {
         return apiError('Si hay diferencia de stock debés explicar la causa en observaciones', 400)

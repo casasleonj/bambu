@@ -134,4 +134,55 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(JSON.stringify(r.body)).toContain(ajeno)
     expect(await embarqueDe(ajeno)).toBe(dueno.id)
   })
+  it.each([3, 7])('#630: la carga editada conserva autoridad física y bodega (%i)', async unidades => {
+    const desde = new Date()
+    const e = await crearEmbarque(`qa630-editar-${unidades}-${Date.now()}`)
+    expect(e.status).toBe(201)
+    const r = await asignar(e.id, { carga: [{ producto: 'PACA_AGUA', cargadas: unidades }] })
+    expect(r.status).toBe(200)
+    const { calcularDisponibilidadFisicaPrisma } = await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+    const { movimientoFabrica } = await import('@/lib/salidas-fabrica')
+    expect((await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)).custodia.PACA_AGUA).toBe(unidades)
+    const m = await movimientoFabrica(testPrisma, { desde, hasta: new Date(Date.now()+1) })
+    expect(m.salidas.PACA_AGUA-m.entradas.PACA_AGUA).toBe(unidades)
+  })
+
+  it('#630: quitar agua de una carga sin eliminar hielo no crea incertidumbre falsa', async () => {
+    const desde = new Date()
+    const e = await crearEmbarque(`qa630-cero-${Date.now()}`)
+    expect(e.status).toBe(201)
+    expect((await asignar(e.id, { carga: [{ producto: 'PACA_AGUA', cargadas: 5 }, { producto: 'PACA_HIELO', cargadas: 3 }] })).status).toBe(200)
+    expect((await asignar(e.id, { carga: [{ producto: 'PACA_HIELO', cargadas: 3 }] })).status).toBe(200)
+    const { movimientoFabrica } = await import('@/lib/salidas-fabrica')
+    const { leerCustodiaBodega } = await import('@/lib/produccion-bodega')
+    const m = await movimientoFabrica(testPrisma, { desde, hasta: new Date(Date.now()+1) })
+    expect(m.salidas.PACA_AGUA - m.entradas.PACA_AGUA).toBe(0)
+    expect(m.salidas.PACA_HIELO - m.entradas.PACA_HIELO).toBe(3)
+    expect(m.inciertos ?? []).not.toContain('PACA_AGUA')
+    expect((await leerCustodiaBodega(testPrisma)).agua.cargadasSinSalir).not.toBeNull()
+  })
+
+  it('#630/#452: una entrega parcial soltada no vuelve a descontar de bodega lo ya cargado', async () => {
+    const desde = new Date()
+    const e = await crearEmbarque(`qa452-bodega-parcial-${Date.now()}`)
+    const p = await pedidoNuevo()
+    expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+    await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
+    const { entregarPedidoUseCase } = await import('@/modules/pedidos')
+    await entregarPedidoUseCase.execute({ pedidoId: p, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 3 }], pagos: [], actorId: adminId })
+    const pedido = await testPrisma.pedido.findUniqueOrThrow({ where: { id: p } })
+    expect(pedido).toMatchObject({ embarqueId: null, estadoEntrega: 'PENDIENTE', cPacaAguaEnt: 3 })
+    const { movimientoFabrica } = await import('@/lib/salidas-fabrica')
+    const movimientos = await movimientoFabrica(testPrisma, { desde, hasta: new Date(Date.now() + 1) })
+    expect(movimientos.salidas.PACA_AGUA).toBe(5)
+    // Después el cliente recoge en fábrica el saldo pendiente. El primer
+    // delta ya salió con el vehículo; las 2 siguientes sí salen de bodega.
+    const b = await crearEmbarque(`qa452-bodega-pickup-${Date.now()}`)
+    expect((await asignar(b.id, { pedidoIds: [p] })).status).toBe(200)
+    await entregarPedidoUseCase.execute({ pedidoId: p, clienteRetiro: true, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 2 }], pagos: [], actorId: adminId })
+    const despues = await movimientoFabrica(testPrisma, { desde, hasta: new Date(Date.now() + 1) })
+    expect(despues.salidas.PACA_AGUA).toBe(12) // 5 + 5 cargadas + 2 retiro directo
+  })
+
+
 })

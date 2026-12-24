@@ -1,10 +1,10 @@
 'use client'
 
 import { DIAS_MAX_PRODUCCION_ATRASADA } from '@/lib/produccion-fecha'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { Modal } from '@/components/modal'
 import { toast } from 'sonner'
-import type { ProduccionRegistro } from './types'
+import type { PreviewData, ProduccionRegistro } from './types'
 import { TURNO_LABEL } from './types'
 import { AcompanantesProduccion, EQUIPO_VACIO, equipoParaEnviar, erroresEquipo, repartoEnPantalla, type EquipoTurno } from '@/components/produccion/acompanantes-produccion'
 
@@ -19,6 +19,7 @@ const diaBogota = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { t
 
 const diaCorto = (iso: string) => new Date(iso).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', timeZone: 'America/Bogota' }).replace('.', '')
 import { diferenciaFisica } from '@/lib/produccion-conteo'
+import { fechaProduccionSinVerificar, mensajeProduccionSinVerificar, hayCargaSinVerificar, esConflictoBodega } from '@/lib/foto-bodega'
 // #740: lectura del 409 STOCK_INICIAL_CAMBIO (mismo formato que el aviso del cierre).
 import { leerCambioStockInicial, type CambioStockInicial } from '@/components/cierre/stock-inicial-cambio'
 
@@ -101,6 +102,10 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
   const [errorTarifa, setErrorTarifa] = useState<string | null>(null)
   const [conflicto, setConflicto] = useState<{ actualizadoEn: string; agua: number; hielo: number } | null>(null)
   const [versionBase, setVersionBase] = useState<string | null>(null)
+  const [vistaReconteo, setVistaReconteo] = useState<PreviewData | null>(null)
+  const [errorReconteo, setErrorReconteo] = useState(false)
+  const [revisionReconteo, setRevisionReconteo] = useState(false)
+  const [intentoReconteo, setIntentoReconteo] = useState(0)
 
   // Reset form when registro changes
   if (open && registro && formData.obs !== (registro.obs ?? '')) {
@@ -110,14 +115,39 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
   const agua = useMemo(() => registro?.items.find(i => i.producto === 'PACA_AGUA'), [registro])
   const hielo = useMemo(() => registro?.items.find(i => i.producto === 'PACA_HIELO'), [registro])
 
+  const botellon = registro?.items.find(i => i.producto === 'BOTELLON')
+  const recuentaAgua = formData.stockFinFisicoAgua != null && formData.stockFinFisicoAgua !== (agua?.stockFinFisico ?? null)
+  const recuentaHielo = formData.stockFinFisicoHielo != null && formData.stockFinFisicoHielo !== (hielo?.stockFinFisico ?? null)
+  const recuentaBot = !!botellon && formData.stockFinBotellones !== botellon.stockFinFisico
+  const recuenta = recuentaAgua || recuentaHielo || recuentaBot
+  const idRegistro = registro?.id
+  useEffect(() => {
+    if (!open || !idRegistro || !recuenta) return
+    const ctrl = new AbortController()
+    void (async () => {
+      try {
+        const res = await fetch('/api/produccion/preview?registroId=' + encodeURIComponent(idRegistro), { signal: ctrl.signal })
+        if (!res.ok) throw new Error('preview')
+        const datos = await res.json() as PreviewData
+        if (!datos.bodega) throw new Error('preview')
+        if (!ctrl.signal.aborted) { setVistaReconteo(datos); setErrorReconteo(false) }
+      } catch { if (!ctrl.signal.aborted) setErrorReconteo(true) }
+    })()
+    return () => ctrl.abort()
+  }, [open, idRegistro, recuenta, intentoReconteo])
+  const sinEvidencia = !!vistaReconteo?.bodega && ((recuentaAgua && vistaReconteo.bodega.movimientos.agua.incierta) || (recuentaHielo && vistaReconteo.bodega.movimientos.hielo.incierta) || (recuentaBot && vistaReconteo.bodega.movimientos.botellon.incierta))
+  const fotosReconteo=[...(recuentaAgua?[vistaReconteo?.bodega?.movimientos.agua]:[]),...(recuentaHielo?[vistaReconteo?.bodega?.movimientos.hielo]:[]),...(recuentaBot?[vistaReconteo?.bodega?.movimientos.botellon]:[])]
+  const fechaIncierta=fechaProduccionSinVerificar(fotosReconteo)
+  const cargaIncierta=fotosReconteo.some(hayCargaSinVerificar)
+  const bloqueoBodega = recuenta && (!vistaReconteo?.bodega || errorReconteo || revisionReconteo || sinEvidencia)
   const prodAgua = formData.producidoAgua
   const prodHielo = formData.producidoHielo
 
-  const iniAgua = inicialAjustado?.agua ?? agua?.stockIni ?? 0
-  const iniHielo = inicialAjustado?.hielo ?? hielo?.stockIni ?? 0
+  const iniAgua = inicialAjustado?.agua ?? (recuentaAgua ? vistaReconteo?.stockIniAgua : undefined) ?? agua?.stockIni ?? 0
+  const iniHielo = inicialAjustado?.hielo ?? (recuentaHielo ? vistaReconteo?.stockIniHielo : undefined) ?? hielo?.stockIni ?? 0
   // #1029 HU-03-B: el esperado guardado ya trae los ajustes de revisión del día; se conservan al recalcular.
-  const stockFinEsperadoAgua = useMemo(() => iniAgua + ajusteDe(agua) + prodAgua - (agua?.ventas ?? 0), [iniAgua, agua, prodAgua])
-  const stockFinEsperadoHielo = useMemo(() => iniHielo + ajusteDe(hielo) + prodHielo - (hielo?.ventas ?? 0), [iniHielo, hielo, prodHielo])
+  const stockFinEsperadoAgua = recuentaAgua && vistaReconteo?.bodega ? vistaReconteo.bodega.esperadoPrevio.agua + prodAgua : iniAgua + ajusteDe(agua) + prodAgua - (agua?.ventas ?? 0)
+  const stockFinEsperadoHielo = recuentaHielo && vistaReconteo?.bodega ? vistaReconteo.bodega.esperadoPrevio.hielo + prodHielo : iniHielo + ajusteDe(hielo) + prodHielo - (hielo?.ventas ?? 0)
 
   const perdidasAgua = useMemo(() => formData.rotasAgua + formData.filtradasAgua + formData.consumoInternoAgua, [formData])
   const perdidasHielo = useMemo(() => formData.rotasHielo + formData.filtradasHielo + formData.consumoInternoHielo, [formData])
@@ -128,9 +158,9 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
   const hayConteoFinal = formData.stockFinFisicoAgua !== null || formData.stockFinFisicoHielo !== null
 
   // #618: botellones llenos (sin pérdidas)
-  const botellon = registro?.items.find(i => i.producto === 'BOTELLON')
-  const diferenciaBotellon = (botellon?.stockIni ?? 0) + formData.botellonesLlenados - (botellon?.ventas ?? 0) - formData.stockFinBotellones
-  const hayDiferencia = diferenciaAgua !== 0 || diferenciaHielo !== 0 || (botellon !== undefined && diferenciaBotellon !== 0)
+  const esperadoBotellon = recuentaBot && vistaReconteo?.bodega ? vistaReconteo.bodega.esperadoPrevio.botellon + formData.botellonesLlenados : (botellon?.stockIni ?? 0) + ajusteDe(botellon) + formData.botellonesLlenados - (botellon?.ventas ?? 0)
+  const diferenciaBotellon = botellon?.fotoBodega && !botellon.conteoFinalAt && !recuentaBot ? 0 : esperadoBotellon - formData.stockFinBotellones
+  const hayDiferencia = !bloqueoBodega && (diferenciaAgua !== 0 || diferenciaHielo !== 0 || (botellon !== undefined && diferenciaBotellon !== 0))
 
   // #630 F4B-2: el equipo solo se envía si cambió; así una corrección de conteo no toca lo ya repartido.
   const equipoCambio = JSON.stringify(equipoParaEnviar(equipo)) !== JSON.stringify(equipoParaEnviar(equipoInicial(registro)))
@@ -139,7 +169,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
   const bloqueoEquipo = erroresAcomp ? 'Abre «¿Quién te acompañó?» y revisa lo marcado en rojo.' : repartoSePasa ? 'Las partes se pasan del total del equipo.' : null
 
   const handleSubmit = async () => {
-    if (!registro || bloqueoEquipo) return
+    if (!registro || bloqueoEquipo || bloqueoBodega) return
     if (hayDiferencia && !formData.obs.trim()) {
       toast.error('Si hay diferencia de stock debés explicar la causa en observaciones')
       return
@@ -156,6 +186,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
           obs: formData.obs,
           // #630 F4A: precondición de versión; `confirmarVersion` sustituye la vieja tras «Aplicar mi cambio encima».
           expectedUpdatedAt: versionBase ?? registro.updatedAt,
+          ...(recuenta && vistaReconteo?.bodega ? { huellaBodegaEsperada: vistaReconteo.bodega.huella } : {}),
           conteoFinalAlcance: hayConteoFinal ? formData.conteoFinalAlcance : null,
           botellonesLlenados: formData.botellonesLlenados,
           // #740: el inicial que esta pantalla cree vigente. Si el servidor sabe que cambió (un cierre
@@ -163,6 +194,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
           stockInicialEsperado: {
             stockIniAgua: iniAgua,
             stockIniHielo: iniHielo,
+            ...(recuentaBot && vistaReconteo ? { stockIniBotellon: vistaReconteo.stockIniBotellon } : {}),
           },
           // Registros anteriores a #618 no tienen ítem de botellones: sin conteo se asume que cuadra.
           ...(botellon ? { stockFinBotellones: formData.stockFinBotellones } : {}),
@@ -196,6 +228,8 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
         // Nada se guardó. La persona elige: ver lo nuevo (se pierde lo digitado) o aplicar su cambio sobre la versión nueva.
         const i = data.error?.impacto ?? {}
         setConflicto({ actualizadoEn: String(i.actualizadoEn ?? ''), agua: Number(i.producidoAgua ?? 0), hielo: Number(i.producidoHielo ?? 0) })
+      } else if (res.status === 409 && esConflictoBodega(data.error?.code)) {
+        setVistaReconteo(null); setRevisionReconteo(true); setErrorReconteo(false); setIntentoReconteo(x => x+1)
       } else if (res.status === 409 && data.error?.code === 'STOCK_INICIAL_CAMBIO') {
         // #740: no se guardó nada. Se explica qué cambió y se recarga el registro para que la
         // persona vea el inicial vigente; su conteo físico y sus observaciones siguen en el formulario.
@@ -262,6 +296,13 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
           Se puede corregir la producción de hoy y de los {DIAS_MAX_PRODUCCION_ATRASADA} días anteriores mientras el día no esté cerrado. El sistema recalculará automáticamente las diferencias y comisiones.
         </p>
 
+        {recuenta && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="reconteo-bodega">
+          <b>Nuevo conteo de bodega</b>
+          {sinEvidencia ? <p>{fechaIncierta?mensajeProduccionSinVerificar(fechaIncierta)+(cargaIncierta?' También revisa las cargas.':''):'Hay una carga sin verificar. Revisa el embarque antes de cambiar el conteo.'}</p> : vistaReconteo?.bodega ? <p>Debería haber: {recuentaAgua && <>agua {stockFinEsperadoAgua - perdidasAgua}; </>}{recuentaHielo && <>hielo {stockFinEsperadoHielo - perdidasHielo}; </>}{recuentaBot && <>botellones {esperadoBotellon}.</>} Solo cambia la foto de lo que vuelves a contar.</p> : <p>{errorReconteo ? 'No pudimos actualizar las cifras. Conservamos lo digitado.' : 'Buscando las cifras vigentes…'}</p>}
+          {revisionReconteo && <p>El inventario cambió; revisa los nuevos números antes de guardar.</p>}
+          {(errorReconteo || sinEvidencia) && <button type="button" className="underline min-h-11" onClick={() => { setErrorReconteo(false); setIntentoReconteo(x=>x+1) }}>Reintentar</button>}
+          {revisionReconteo && vistaReconteo?.bodega && !sinEvidencia && !errorReconteo && <button type="button" className="underline min-h-11 ml-2" onClick={() => setRevisionReconteo(false)}>Ya revisé el conteo</button>}
+        </div>}
         {registro?.tarifaComision?.origen === 'VERSION' && (
           <div data-testid="aviso-tarifa-version" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
             Comisión calculada con la tarifa vigente el <b>{diaCorto(registro.fecha)}</b> (agua {registro.tarifaComision.comPacaAgua} · hielo {registro.tarifaComision.comPacaHielo}).
@@ -394,7 +435,7 @@ export function ProduccionEditModal({ open, onClose, registro, onSaved, onRecarg
           </button>
           <button
             onClick={handleSubmit}
-            disabled={submitting || !!bloqueoEquipo}
+            disabled={submitting || !!bloqueoEquipo || bloqueoBodega}
             data-testid="produccion-editar-guardar"
             className="flex-1 bg-blue-600 text-white py-3 rounded-xl font-semibold hover:bg-blue-700 transition-colors disabled:opacity-50"
           >

@@ -456,6 +456,12 @@ export class EntregarPedidoUseCase {
                 ...(misionRegalo.estado === 'CERRADO' ? { posCierre: true } : {}),
               } : {}),
             } : {}),
+            // #630/#452: origen físico de ESTA entrega, no la asignación
+            // que tenga el pedido cuando se consulte. null = retiro directo;
+            // ausencia = oficina sin evidencia suficiente de custodia.
+            ...(input.clienteRetiro ? { embarqueSalidaId: null } : oficina ? {} : {
+              embarqueSalidaId: eventoFisico?.embarqueId ?? misionRegalo?.id ?? embarqueAntesDeEntregar ?? null,
+            }),
             eventoEntregaId: eventoFisico?.eventoEntregaId ?? null,
             cantidades: entregasClampeadas.map(e => ({ producto: e.producto,
               cantidad: e.cantidadAEntregar + e.cantidadRegaloAEntregar,
