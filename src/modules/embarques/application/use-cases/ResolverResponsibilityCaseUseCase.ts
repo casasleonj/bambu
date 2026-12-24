@@ -46,6 +46,13 @@ export class ResolverResponsibilityCaseUseCase {
         throw new Error('RESPONSIBILITY_CASE_NOT_FOUND')
       }
 
+      // #865: el faltante de un reconocimiento histórico no es un
+      // faltante ordinario de embarque. Su resolución posterior necesita
+      // su propia autorización y vínculo con las recuperaciones del caso.
+      if (await tx.fiadoConciliacion.findUnique({ where: { casoId: caso.id }, select: { id: true } })) {
+        throw new Error('CONCILIACION_865_REQUIERE_REVISION_DEDICADA')
+      }
+
       // Métrica §24: investigación de responsabilidad sin embarque activo.
       if (!caso.embarqueId) {
         incrementMetric('responsibility_case_without_embarque_count')

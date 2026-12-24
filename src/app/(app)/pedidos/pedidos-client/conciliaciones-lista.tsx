@@ -46,7 +46,7 @@ export function ConciliacionesLista({ userRole, onOpenFactura }: { userRole?: st
       <p>{new Date(x.createdAt).toLocaleString('es-CO', { timeZone: 'America/Bogota' })}</p>
       <div className="flex flex-wrap gap-2">{[x.facturaOrigen,x.facturaDestino].map(f => <button key={f.id} type="button" className="min-h-11 text-blue-700 underline" onClick={() => onOpenFactura?.(f.id)}>Factura {f.numero}</button>)}</div>
       <p>Receptor histórico: {x.caso.trabajador?.nombre ?? 'Sin identificar'}{x.caso.trabajador?.activo === false && ' · Inactivo'}</p>
-      <a className="inline-flex min-h-11 items-center text-blue-700 underline" href="/casos">Ver casos de revisión</a>
+      <p className="text-sm text-gray-600">Faltante histórico. Su revisión y autorización son independientes de esta conciliación; aquí no se crea ni se aplica un cargo.</p>
       <details><summary className="min-h-11 cursor-pointer py-3">Soportes privados ({x.soportes.length})</summary>
         {x.soportes.map(s => <a key={s.id} href={'/api/cartera/conciliaciones/soportes/' + encodeURIComponent(s.id)} className="block min-h-11 break-words py-2 text-blue-700 underline" download>{soportes[s.tipo] ?? 'Soporte'} · {s.referencia}</a>)}
       </details>

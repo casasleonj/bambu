@@ -22,7 +22,7 @@ export async function construirRevision865(tx: Prisma.TransactionClient, actorId
   }
   const pago = await tx.pago.findFirst({
     where: { id: entrada.pagoR2Id, pedido: { clienteId: destino.clienteId, negocioId: destino.negocioId } },
-    select: { pedido: { select: { factura: { select: { id: true, numero: true, clienteId: true, negocioId: true } } } } },
+    select: { recibidoPor: { select: { nombre: true, activo: true } }, pedido: { select: { factura: { select: { id: true, numero: true, clienteId: true, negocioId: true } } } } },
   })
   const origen = pago?.pedido.factura
   if (!origen || origen.clienteId !== destino.clienteId || origen.negocioId !== destino.negocioId) {
@@ -42,7 +42,7 @@ export async function construirRevision865(tx: Prisma.TransactionClient, actorId
     }, intencionR2: { estado: 'ACREDITADA', facturaId: entrada.facturaDestinoId, evidenciaRef: refs.r2 },
   }
   const preview = await prepararPropuestaConciliacion865(tx, solicitud)
-  return { solicitud, preview, soportes, receptor, facturaOrigenNumero: origen.numero, facturaDestinoNumero: destino.numero }
+  return { solicitud, preview, soportes, receptor, receptorR2: pago?.recibidoPor ?? null, facturaOrigenNumero: origen.numero, facturaDestinoNumero: destino.numero }
 }
 
 export async function leerRevision865(db: Pick<PrismaClient,'$transaction'>, actorId: string, entrada: EvidenciaConciliacion865) {

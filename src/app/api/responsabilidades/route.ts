@@ -31,11 +31,11 @@ export async function GET(_request: NextRequest) {
     } as const
     const [abiertos, recientes, autorizadores] = await Promise.all([
       prisma.responsibilityCase.findMany({
-        where: { tipo: { in: [...TIPOS_CASO_REVISION] }, estado: { in: ['ABIERTA', 'EN_INVESTIGACION'] } },
+        where: { fiadoConciliacion: { is: null }, tipo: { in: [...TIPOS_CASO_REVISION] }, estado: { in: ['ABIERTA', 'EN_INVESTIGACION'] } },
         select, orderBy: { createdAt: 'desc' }, take: 200,
       }),
       prisma.responsibilityCase.findMany({
-        where: { tipo: { in: [...TIPOS_CASO_REVISION] }, createdAt: { gte: desde } },
+        where: { fiadoConciliacion: { is: null }, tipo: { in: [...TIPOS_CASO_REVISION] }, createdAt: { gte: desde } },
         select: { tipo: true, descripcion: true, montoEstimado: true, trabajadorId: true, trabajador: { select: { nombre: true } } },
       }),
       prisma.user.findMany({

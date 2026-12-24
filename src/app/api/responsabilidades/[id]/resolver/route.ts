@@ -56,6 +56,7 @@ export async function POST(
     return apiSuccess(result, result.deduped ? 200 : 200)
   } catch (error) {
     if (error instanceof Error) {
+      if (error.message === 'CONCILIACION_865_REQUIERE_REVISION_DEDICADA') return apiError('Este faltante histórico se revisa desde Conciliaciones. No se modificó ni creó un cargo.', 409)
       if (error.message === 'RESPONSIBILITY_CASE_NOT_FOUND') return apiError('Caso de responsabilidad no encontrado', 404)
       if (error.message === 'RESUELTA_CON_CARGO_EXIGE_AUTORIZACION') return apiError('El cargo exige autorizadoPorId', 403)
       if (error.message === 'RESUELTA_CON_CARGO_EXIGE_RESOLUTOR') return apiError('El cargo exige resueltoPorId', 403)

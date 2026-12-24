@@ -11,7 +11,7 @@ type Candidatos = Awaited<ReturnType<typeof leerCandidatosConciliacion865>>
 type Propuesta = Exclude<ReturnType<typeof proponerConciliacion865>, { estado: 'REQUIERE_REVISION' }>
 type Preview = { estado: 'PREVIEW'; propuesta: Propuesta; versionRevision: string; versionPropuesta: string;
   facturaOrigenNumero: string; facturaDestinoNumero: string; receptorR1: { nombre: string; activo: boolean };
-  fechaR1: string; fechaR2: string; montoR1Centavos: number; montoR2Centavos: number; metodoR1: string; metodoR2: string }
+  receptorR2: { nombre: string; activo: boolean } | null; fechaR1: string; fechaR2: string; montoR1Centavos: number; montoR2Centavos: number; metodoR1: string; metodoR2: string }
 type Resultado = { conciliacionId: string; casoId: string; montoCentavos: number }
 type Trabajador = { id: string; nombre: string; apellido?: string | null; activo: boolean }
 type Documento = EvidenciaConciliacion865['reciboR1']
@@ -123,12 +123,13 @@ export function ConciliarFiadoDialog({ facturaId, facturaNumero, onClose, onCamb
       .then(d => { if (vivo) setTrabajadores(d.trabajadores) }).catch(() => { if (vivo) setError('No se pudo cargar la lista de repartidores.') })
     return () => { vivo = false }
   }, [facturaId])
+  const seleccionado = candidatos?.estado === 'LECTURA' ? candidatos.candidatos.find(c => c.pagoId === pago) : null
   const centavos = /^\d+(?:[.,]\d{1,2})?$/.test(monto.trim()) ? Math.round(Number(monto.replace(',', '.')) * 100) : 0
   const listo = pago && receptor && dia && hora && centavos > 0 && centavos <= 9_999_999_999 && docs.reciboR1 && docs.cajaR1 && docs.intencionR2 && atestacion
   const ejecutar = async (fn: () => Promise<void>) => {
     if (lock.current) return
     lock.current = true; setBusy(true); setError('')
-    try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo confirmar el resultado.') }
+    try { await fn() } catch (e) { setError(e instanceof ErrorConciliacion ? e.message : 'No pudimos confirmar el resultado. Verifica la conexión y consulta antes de reintentar.') }
     finally { lock.current = false; setBusy(false) }
   }
   const revisar = () => ejecutar(async () => {
@@ -193,7 +194,7 @@ export function ConciliarFiadoDialog({ facturaId, facturaNumero, onClose, onCamb
         {pendiente && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">Esta revisión conserva la misma referencia. Si la solicitud anterior ya se registró, no se aplicará un segundo pago.</p>}
         <div className="grid gap-2 sm:grid-cols-2 text-sm">
           <div className="rounded border p-3"><b>Pago histórico (R1)</b><p>{preview.receptorR1.nombre}{!preview.receptorR1.activo && ' · Inactivo'}</p><p>{fecha(preview.fechaR1)} · {preview.metodoR1}</p><p>{money(preview.montoR1Centavos)}</p></div>
-          <div className="rounded border p-3"><b>Pago registrado (R2)</b><p>{fecha(preview.fechaR2)} · {preview.metodoR2}</p><p>{money(preview.montoR2Centavos)}</p></div>
+          <div className="rounded border p-3"><b>Pago registrado (R2)</b>{preview.receptorR2 && <p>{preview.receptorR2.nombre}{!preview.receptorR2.activo && ' · Inactivo'}</p>}<p>{fecha(preview.fechaR2)} · {preview.metodoR2}</p><p>{money(preview.montoR2Centavos)}</p></div>
         </div>
         <div className="rounded-lg border divide-y text-sm">
           {[[preview.facturaOrigenNumero, preview.propuesta.facturaA], [preview.facturaDestinoNumero, preview.propuesta.facturaDestino]].map(([numero, factura], i) => {
@@ -219,6 +220,10 @@ export function ConciliarFiadoDialog({ facturaId, facturaNumero, onClose, onCamb
         {candidatos?.estado === 'LECTURA' && (!candidatos.candidatos.length ? <p className="text-sm">No encontramos un pago con vínculo comprobado. Revisa los soportes antes de continuar.</p> : <fieldset disabled={busy} className="space-y-3">
           <label className="block text-sm font-medium">Segundo pago (R2) registrado en otra factura
             <select className={control} value={pago} onChange={e => setPago(e.target.value)}><option value="">Elige el pago</option>{candidatos.candidatos.map(c => <option key={c.pagoId} value={c.pagoId}>Factura {c.facturaOrigen.numero} · {money(c.montoCentavos)} · {c.receptor.nombre} · {fecha(c.fecha)}</option>)}</select></label>
+          {seleccionado && <div className="break-words rounded-lg bg-gray-50 p-3 text-sm">
+            <p>Factura {seleccionado.facturaOrigen.numero} · {money(seleccionado.montoCentavos)}</p>
+            <p>{seleccionado.receptor.nombre} · {fecha(seleccionado.fecha)}</p>
+          </div>}
           <h3 className="font-semibold">Pago histórico (R1)</h3>
           <label className="block text-sm font-medium">Quién recibió ese dinero<select className={control} value={receptor} onChange={e => setReceptor(e.target.value)}><option value="">Elige el repartidor</option>{trabajadores.map(t => <option key={t.id} value={t.id}>{t.nombre} {t.apellido}{!t.activo && ' · Inactivo'}</option>)}</select></label>
           <div className="grid min-w-0 gap-2 sm:grid-cols-2"><label className="block min-w-0 text-sm">Fecha<input type="date" className={control} value={dia} onChange={e => setDia(e.target.value)} /></label><label className="block min-w-0 text-sm">Hora (Colombia)<input type="time" className={control} value={hora} onChange={e => setHora(e.target.value)} /></label></div>

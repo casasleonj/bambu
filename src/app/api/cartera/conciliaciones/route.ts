@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
         estado: 'PREVIEW', propuesta: r.preview.propuesta, versionPropuesta: r.preview.version,
         versionRevision: versionRevision865(actorId, r.preview.version, r.soportes),
         facturaOrigenNumero: r.facturaOrigenNumero, facturaDestinoNumero: r.facturaDestinoNumero,
-        receptorR1: r.receptor, fechaR1: r.preview.fechaR1, fechaR2: r.preview.fechaR2,
+        receptorR1: r.receptor, receptorR2: r.receptorR2, fechaR1: r.preview.fechaR1, fechaR2: r.preview.fechaR2,
         montoR1Centavos: r.preview.entrada.reciboR1.montoCentavos,
         montoR2Centavos: r.preview.entrada.reciboR2.disponibleCentavos,
         metodoR1: r.preview.entrada.reciboR1.metodo, metodoR2: r.preview.entrada.reciboR2.metodo,
