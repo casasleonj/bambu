@@ -11,6 +11,7 @@ import { executeSerializableWithRetry } from '@/lib/serializable'
 import { calcularDeduccionesDeuda } from '@/lib/nomina-deudas'
 import { calcularComisionRepartidor, tarifasRepartidor } from '@/lib/comision-repartidor'
 import { comisionPagadaEnPeriodo } from '@/lib/comision-pagada'
+import { comisionaReparto } from '@/lib/comision-repartidor-eligibilidad'
 import { comisionaProduccion } from '@/lib/roles-produccion'
 import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
@@ -145,7 +146,7 @@ export async function POST(request: NextRequest) {
         // COMISION/MIXTO cobra comision por entregas de embarque, sin
         // depender de rol=REPARTIDOR. El cálculo vive en `comision-repartidor.ts`
         // (fuente única de la nómina, la vista del día y el cierre, #499).
-        if (trabajador.usaMoto && comisionesEnabled) {
+        if (comisionaReparto(trabajador.usaMoto, trabajador.tipoPago)) {
           const com = await calcularComisionRepartidor(
             tx,
             trabajadorId,

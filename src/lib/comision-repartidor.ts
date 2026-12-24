@@ -1,3 +1,4 @@
+import { comisionaReparto, TIPOS_PAGO_COMISION_REPARTO } from './comision-repartidor-eligibilidad'
 import { Prisma } from '@prisma/client'
 import { endOfDayBogota, limiteExclusivo, startOfDayBogota } from '@/lib/dates'
 import { embarqueUsaEntregaVivaPorFlag, leerMetadata, CAPTURA_ENTREGA_PEDIDO, CAPTURA_CIERRE } from '@/lib/entrega-fisica-viva'
@@ -314,7 +315,7 @@ export async function comisionDeEmbarque(tx: TxComision, embarqueId: string): Pr
   const e = await tx.embarque.findUniqueOrThrow({ where: { id: embarqueId }, include: { ...seleccion, trabajador: true } })
   const config = await tx.config.findUnique({ where: { clave: 'COM_REPARTIDOR' } })
   const tarifas = tarifasRepartidor(e.trabajador, config ? Number(config.valor) : undefined)
-  if (!e.trabajador.usaMoto || !['COMISION', 'MIXTO'].includes(e.trabajador.tipoPago)) return calcularPorFuentes([], tarifas)
+  if (!comisionaReparto(e.trabajador.usaMoto, e.trabajador.tipoPago)) return calcularPorFuentes([], tarifas)
   const { fuentes, revisiones } = await fuentesDeMisiones(tx, [e], true)
   return calcularPorFuentes(fuentes, tarifas, revisiones)
 }
@@ -342,7 +343,7 @@ export async function comisionRepartidoresDelDia(tx: TxComision, fecha: string, 
   const ini = startOfDayBogota(fecha), fin = endOfDayBogota(fecha)
   const [config, trabajadores] = await Promise.all([
     tx.config.findUnique({ where: { clave: 'COM_REPARTIDOR' } }),
-    tx.trabajador.findMany({ where: { activo: true, usaMoto: true, tipoPago: { in: ['COMISION', 'MIXTO'] } }, select: { id: true, nombre: true, comRepartAgua: true, comRepartHielo: true, comRepartBotellon: true }, orderBy: { nombre: 'asc' } }),
+    tx.trabajador.findMany({ where: { activo: true, usaMoto: true, tipoPago: { in: [...TIPOS_PAGO_COMISION_REPARTO] } }, select: { id: true, nombre: true, comRepartAgua: true, comRepartHielo: true, comRepartBotellon: true }, orderBy: { nombre: 'asc' } }),
   ])
   const filas: ComisionRepartidorDia[] = []
   for (const t of trabajadores) {
