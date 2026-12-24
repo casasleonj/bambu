@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { EmptyState } from '@/components/empty-state'
 import { DateRangeFilter } from '@/components/date-range-filter'
 import { UnifiedSearch } from '@/components/unified-search'
-import type { UnifiedSelection, ClienteOption, FacturaOption } from '@/components/unified-search'
+import type { UnifiedSelection, ClienteOption, FacturaOption, NegocioOption } from '@/components/unified-search'
 import { MIN_SEARCH_CHARS } from '@/lib/cliente-search'
 import { Modal } from '@/components/modal'
 import { FacturaDetail } from './factura-detail'
@@ -104,9 +104,10 @@ export default function FacturasPage() {
   const openedFromUrl = useRef<string | null>(null)
   const [selection, setSelection] = useState<UnifiedSelection>(null)
   const [selectedLabel, setSelectedLabel] = useState('')
-  const [clienteSeleccionado, setClienteSeleccionado] = useState<{ id: string; nombre: string } | null>(null)
-  const [searchResults, setSearchResults] = useState<{ clientes: ClienteOption[]; facturas: FacturaOption[] }>({
+  const [clienteSeleccionado, setClienteSeleccionado] = useState<{ id: string; nombre: string; negocioId?: string } | null>(null)
+  const [searchResults, setSearchResults] = useState<{ clientes: ClienteOption[]; negocios: NegocioOption[]; facturas: FacturaOption[] }>({
     clientes: [],
+    negocios: [],
     facturas: [],
   })
   const [searchQuery, setSearchQuery] = useState('')
@@ -185,6 +186,7 @@ export default function FacturasPage() {
 
   const selectedClienteId = selection?.type === 'cliente' ? selection.id : null
   const selectedFacturaId = selection?.type === 'factura' ? selection.id : null
+  const selectedNegocioId = selection?.type === 'negocio' ? selection.id : null
 
   const fetchFacturas = useCallback(async () => {
     // Si el usuario cambia un filtro mientras otra consulta sigue en vuelo,
@@ -203,6 +205,7 @@ export default function FacturasPage() {
       if (estadoFilter !== 'TODAS') query.set('estado', estadoFilter)
       if (selectedClienteId) query.set('clienteId', selectedClienteId)
       if (selectedFacturaId) query.set('facturaId', selectedFacturaId)
+      if (selectedNegocioId) query.set('negocioId', selectedNegocioId)
       if (incluirAnuladas) query.set('incluirAnuladas', 'true')
       const res = await fetch(`/api/facturas?${query.toString()}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -215,6 +218,11 @@ export default function FacturasPage() {
       setConteos(data.conteosPorEstado || CONTEOS_VACIOS)
     } catch (e) {
       if (seq !== fetchSeqRef.current) return
+      setFacturas([])
+      setTotal(0)
+      setTotalPages(0)
+      setTotales(TOTALES_VACIOS)
+      setConteos(CONTEOS_VACIOS)
       console.error(e)
       toast.error('Error cargando facturas')
     } finally {
@@ -223,7 +231,7 @@ export default function FacturasPage() {
         setInitialLoading(false)
       }
     }
-  }, [dateRange, page, pageSize, sortField, sortDir, estadoFilter, selectedClienteId, selectedFacturaId, incluirAnuladas])
+  }, [dateRange, page, pageSize, sortField, sortDir, estadoFilter, selectedClienteId, selectedFacturaId, selectedNegocioId, incluirAnuladas])
 
   useEffect(() => {
     // Fetch de datos al montar / cambiar page-pageSize-dateRange — side
@@ -338,14 +346,23 @@ export default function FacturasPage() {
 
   const handleQueryChange = (q: string) => {
     setSearchQuery(q)
-    if (q.trim().length < MIN_SEARCH_CHARS) {
-      // Invalida cualquier búsqueda en vuelo para que no reaparezcan resultados viejos.
-      searchSeqRef.current++
-      setSearchResults({ clientes: [], facturas: [] })
-    }
+    // A cada cambio, no solamente al borrar: nunca ofrecer tiendas de la consulta anterior.
+    searchSeqRef.current++
+    setSearchResults({ clientes: [], negocios: [], facturas: [] })
   }
 
   const handleSelectionChange = (next: UnifiedSelection) => {
+    // Si el criterio y la página no cambian, el efecto de búsqueda no vuelve a correr.
+    // No invalidar una consulta vigente ni vaciar la lista al repetir la misma selección.
+    if (page === 1 && next?.type === selection?.type && next?.id === selection?.id) return
+    // Descartar la consulta anterior y sus totales antes de escoger otra cuenta.
+    fetchSeqRef.current++
+    setFacturas([])
+    setTotal(0)
+    setTotalPages(0)
+    setTotales(TOTALES_VACIOS)
+    setConteos(CONTEOS_VACIOS)
+    setLoading(true)
     setSelection(next)
     setPage(1)
     if (!next) {
@@ -358,6 +375,10 @@ export default function FacturasPage() {
       const nombre = c ? [c.nombre, c.apellido].filter(Boolean).join(' ') : ''
       setSelectedLabel(nombre)
       setClienteSeleccionado({ id: next.id, nombre })
+    } else if (next.type === 'negocio') {
+      const n = searchResults.negocios.find(x => x.id === next.id)
+      setSelectedLabel(n?.nombre ?? '')
+      setClienteSeleccionado(n ? { id: n.clienteId, nombre: n.nombre, negocioId: n.id } : null)
     } else {
       const f = searchResults.facturas.find(x => x.id === next.id)
       setSelectedLabel(f ? `#${f.numero}` : '')
@@ -376,7 +397,7 @@ export default function FacturasPage() {
         if (!res.ok) return
         const data = await res.json()
         if (seq !== searchSeqRef.current) return
-        setSearchResults({ clientes: data.clientes ?? [], facturas: data.facturas ?? [] })
+        setSearchResults({ clientes: data.clientes ?? [], negocios: data.negocios ?? [], facturas: data.facturas ?? [] })
       } catch {
         /* Sin red: la búsqueda simplemente no ofrece resultados. */
       }
@@ -538,13 +559,14 @@ export default function FacturasPage() {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <UnifiedSearch
             clientes={searchResults.clientes}
+            negocios={searchResults.negocios}
             facturas={searchResults.facturas}
             selection={selection}
             onChange={handleSelectionChange}
             onQueryChange={handleQueryChange}
             remote
             selectedLabel={selectedLabel}
-            placeholder="Buscar cliente o factura..."
+            placeholder="Buscar cliente, negocio o factura..."
           />
           <button
             type="button"
@@ -596,6 +618,7 @@ export default function FacturasPage() {
           <Link
             href={`/resumen-facturas?${new URLSearchParams({
               clienteId: clienteSeleccionado.id,
+              ...(clienteSeleccionado.negocioId ? { alcance: 'seleccion', negocioId: clienteSeleccionado.negocioId, personal: 'false' } : {}),
               ...(dateRange.desde ? { desde: dateRange.desde } : {}),
               ...(dateRange.hasta ? { hasta: dateRange.hasta } : {}),
               // #758: el consolidado conserva el estado elegido y, en «Todas»,
@@ -676,6 +699,8 @@ export default function FacturasPage() {
                         )}
                       </td>
                       <td className="px-4 py-3">
+                        {factura.identidadComercial?.estado === 'NEGOCIO' && <div className="font-semibold text-sm break-words">{factura.identidadComercial.negocioNombre}</div>}
+                        {factura.identidadComercial?.estado === 'REVISAR' && <div className="text-xs text-amber-700">Identidad por revisar</div>}
                         {factura.cliente ? (
                           getAnonymousClientDisplayName(factura.cliente.id) ? (
                             <span className="text-sm font-medium text-gray-800">
@@ -687,7 +712,7 @@ export default function FacturasPage() {
                               className="text-sm font-medium text-gray-800 hover:text-blue-600 hover:underline"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              {formatClienteNombre(factura.cliente)}
+                              {factura.identidadComercial?.estado === 'NEGOCIO' ? `Titular: ${formatClienteNombre(factura.cliente)}` : formatClienteNombre(factura.cliente)}
                             </a>
                           )
                         ) : (
@@ -788,12 +813,14 @@ export default function FacturasPage() {
                 >
                   <div className="flex justify-between items-start mb-2">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="font-bold text-gray-900">#{factura.numero}</span>
-                        <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium border ${estadoBadgeClass(factura.estado)}`}>
+                      <div className="flex flex-wrap items-center gap-1 mb-1">
+                        <span className="font-bold text-gray-900 min-w-0 break-all">#{factura.numero}</span>
+                        <span className={`inline-flex shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium border ${estadoBadgeClass(factura.estado)}`}>
                           {factura.estado}
                         </span>
                       </div>
+                      {factura.identidadComercial?.estado === 'NEGOCIO' && <div className="font-semibold text-sm break-words">{factura.identidadComercial.negocioNombre}</div>}
+                      {factura.identidadComercial?.estado === 'REVISAR' && <div className="text-xs text-amber-700">Identidad por revisar</div>}
                       {factura.cliente ? (
                         getAnonymousClientDisplayName(factura.cliente.id) ? (
                           <span className="text-sm font-medium text-gray-800 block truncate">
@@ -802,10 +829,10 @@ export default function FacturasPage() {
                         ) : (
                           <a
                             href={`/clientes?openCliente=${factura.cliente.id}`}
-                            className="text-sm font-medium text-gray-800 hover:text-blue-600 hover:underline block truncate"
+                            className="text-sm font-medium text-gray-800 hover:text-blue-600 hover:underline block break-words"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {formatClienteNombre(factura.cliente)}
+                            {factura.identidadComercial?.estado === 'NEGOCIO' ? `Titular: ${formatClienteNombre(factura.cliente)}` : formatClienteNombre(factura.cliente)}
                           </a>
                         )
                       ) : (
