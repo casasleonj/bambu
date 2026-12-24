@@ -193,12 +193,16 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
       resultado:{referencia:ref,clienteId:c.id,montoRecibido:23000,montoAplicado:23000,montoSobrante:0,pagosAplicados:[{pedidoId:a.id,numero:a.numero,montoAplicado:23000}]}
     }) } })
     await db.entregaEncargado.create({ data: { fecha:new Date('2026-12-02T00:00:00Z'), encargadoId:admin.id, registradaPorId:admin.id, total:23000, items:{create:{pagoId:pago.id,monto:23000}} } })
+    const {prepararSoportes865, referenciaSoportes865, claveReciboHistorico865}=await import('../../fiado-conciliacion-soportes-865')
+    const doc=(tipo:string)=>({referencia:tipo+'-'+key,base64:Buffer.from('%PDF-SINTETICO-'+tipo+'-'+key).toString('base64')})
+    const soportes=prepararSoportes865({facturaDestinoId:fb.id,pagoR2Id:pago.id,receptorR1Id:ra.id,fechaR1:'2026-12-01T15:00:00-05:00',metodoR1:'EFECTIVO',montoR1Centavos:2300000,reciboR1:doc('R1'),cajaR1:doc('CAJA'),intencionR2:doc('R2'),revisionAdministrativa:true})
+    const refs=referenciaSoportes865(soportes)
     const solicitud = {
       clienteId:c.id,pagoR2Id:pago.id,facturaDestinoId:fb.id,fechaR1:'2026-12-01T15:00:00-05:00',
-      reciboR1:{reciboId:`QA-R1:${key}`,evidenciaRef:'soporte-R1-revisado-QA',facturaId:fa.id,receptorId:ra.id,metodo:'EFECTIVO' as const,montoCentavos:2300000,estado:'ACREDITADO_NO_REGISTRADO_NO_ENTREGADO' as const},
-      intencionR2:{estado:'ACREDITADA' as const,facturaId:fb.id,evidenciaRef:'soporte-intención-R2-revisado-QA'},
+      reciboR1:{reciboId:claveReciboHistorico865(ra.id,doc('R1').referencia),evidenciaRef:refs.r1,facturaId:fa.id,receptorId:ra.id,metodo:'EFECTIVO' as const,montoCentavos:2300000,estado:'ACREDITADO_NO_REGISTRADO_NO_ENTREGADO' as const},
+      intencionR2:{estado:'ACREDITADA' as const,facturaId:fb.id,evidenciaRef:refs.r2},
     }
-    return { leerPreviewConciliacion865, solicitud, a,b,ra,c,admin,fa,fb,pago }
+    return { leerPreviewConciliacion865, solicitud, soportes, a,b,ra,c,admin,fa,fb,pago }
   }
   it('solo propone R2 con nexo exacto a la factura B, no por importe coincidente', async () => {
     const { c, a, b, fa, fb, pago, admin } = await prepararPreview()
@@ -445,7 +449,7 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     const { leerCobrosPeriodo } = await import('../../cobros-periodo')
     const { REGLAS, PARAMETROS_POR_DEFECTO } = await import('../../integridad/reglas')
     const { leerFiadoAlCorte } = await import('../../fiado-al-corte-db')
-    const { leerPreviewConciliacion865, solicitud,a,b,ra,admin,fa,fb,pago }=await prepararPreview()
+    const { leerPreviewConciliacion865, solicitud,soportes,a,b,ra,admin,fa,fb,pago }=await prepararPreview()
     await db.pedido.update({where:{id:a.id},data:{canal:'DOMICILIO',estado:'ENTREGADO',entregadoPorId:ra.id,cPacaAguaPed:10,cPacaAguaEnt:10}})
     const {leerFuentesComisionRepartidor}=await import('../../comision-repartidor')
     const {leerCobrosPostCierre}=await import('../../cobros-post-cierre')
@@ -457,7 +461,7 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     expect(fuentesAntes.fuentes.length).toBeGreaterThan(0)
     const previo=await leerPreviewConciliacion865(db,solicitud)
     if(previo.estado!=='PREVIEW')throw new Error(JSON.stringify(previo))
-    const request = { solicitud,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID() }
+    const request = { solicitud,soportes,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID() }
     const fecha=new Date('2026-12-02T05:00:00Z')
     const cierre=await db.cierreDia.upsert({where:{fecha},update:{},create:{fecha,efectivo:23000,cobrado:23000,totalVentas:46000,fiado:23000,horaCierre:new Date('2026-12-03T02:00:00Z')}})
     const corte=new Date('2026-12-03T05:00:00Z')
@@ -525,7 +529,7 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     await expect(confirmarConciliacion865(db,{...request,requestKey:randomUUID(),autorizacionRef:randomUUID()})).rejects.toThrow('CONCILIACION_865_VERSION_OBSOLETA')
   })
   it('reportes de ventas por fecha del pedido y método conservan las asignaciones efectivas; caja no recibe R1', async () => {
-    const { leerPreviewConciliacion865, solicitud: original, admin }=await prepararPreview()
+    const { leerPreviewConciliacion865, solicitud: original, soportes, admin, a:pedidoA }=await prepararPreview()
     const solicitud={...original,reciboR1:{...original.reciboR1,metodo:'NEQUI' as const}}
     const { confirmarConciliacion865 }=await import('../../fiado-conciliacion-command-865')
     const { leerCobrosPeriodo }=await import('../../cobros-periodo')
@@ -541,12 +545,26 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     const { leerCobrosRegistradosPedidosPeriodo }=await import('../../reporte-ventas-pagos')
     const registradoA=()=>leerCobrosRegistradosPedidosPeriodo(db,{gte:new Date('2026-12-01T05:00:00Z'),lt:new Date('2026-12-02T05:00:00Z')})
     const registradoB=()=>leerCobrosRegistradosPedidosPeriodo(db,{gte:new Date('2026-12-02T05:00:00Z'),lt:new Date('2026-12-03T05:00:00Z')})
+    // N1: conservar los lotes ajenos de registro histórico que antes
+    // pertenecían al reporte de ventas (no alterar la semántica de caja).
+    const registradoAntes=await registradoA()
+    const otroLote=await db.regularizacion.create({data:{lote:'QA-otro-lote:'+randomUUID(),motivo:'QA registro ajeno a 865',autorizadoPorId:admin.id,ejecutadoPorId:admin.id}})
+    const otroPedido=await db.pedido.create({data:{clienteId:pedidoA.clienteId,total:1000,totalPagado:1000,saldo:0,estadoEntrega:'ENTREGADO',estadoPago:'PAGADO',fecha:new Date('2026-12-01T18:00:00Z')}})
+    await db.pago.create({data:{pedidoId:otroPedido.id,metodo:'NEQUI',monto:1000,regularizacionId:otroLote.id,ocurridoAt:new Date('2026-12-01T18:00:00Z'),confirmacion:'CONFIRMADO'}})
+    expect(await registradoA()).toBe(registradoAntes+1000)
+    const {startOfDayBogota}=await import('../../dates')
+    const {leerCobrosPostCierre}=await import('../../cobros-post-cierre')
+    const inicioHoy=startOfDayBogota(),finHoy=new Date(+inicioHoy+86400000)
+    const cajaHoy=()=>leerCobrosPeriodo(db,inicioHoy,finHoy)
+    const pendienteHoy=()=>leerCobrosPostCierre(db,{horaCierre:inicioHoy,finDia:finHoy})
+    const [digitalHoyAntes,pendienteDigitalAntes]=await Promise.all([cajaHoy(),pendienteHoy()])
     const antes=await Promise.all([reporte('2026-12-01'),reporte('2026-12-02'),cajaR1(),cajaR2(),registradoA(),registradoB()])
     const preview=await leerPreviewConciliacion865(db,solicitud)
     if(preview.estado!=='PREVIEW')throw new Error(JSON.stringify(preview))
-    await confirmarConciliacion865(db,{solicitud,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
+    await confirmarConciliacion865(db,{solicitud,soportes,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
     const [a,b,c1,c2]=await Promise.all([reporte('2026-12-01'),reporte('2026-12-02'),cajaR1(),cajaR2()])
     expect(c1).toEqual(antes[2]);expect(c2).toEqual(antes[3])
+    expect(await cajaHoy()).toEqual(digitalHoyAntes);expect(await pendienteHoy()).toEqual(pendienteDigitalAntes)
     expect(await registradoA()).toBe(antes[4]);expect(await registradoB()).toBe(antes[5])
     const delta=(x:typeof a,y:typeof a,k:string)=>(x.porMetodoPago[k]??0)-(y.porMetodoPago[k]??0)
     expect([a.totalPagado-antes[0].totalPagado,b.totalPagado-antes[1].totalPagado]).toEqual([0,23000])
@@ -563,15 +581,17 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     expect(vistaB.pagosAplicados).toMatchObject({estado:'CONCILIADO',efectivo:{totalNeto:23000,filas:[{metodo:'EFECTIVO',monto:23000}]}})
     expect(vistaA.pagosDetalle).toEqual([]);expect(vistaB.pagosDetalle).toEqual([])
     expect(vistaA.pagos).toEqual([{metodo:'NEQUI',monto:23000}]);expect(vistaB.pagos).toEqual([{metodo:'EFECTIVO',monto:23000}])
+    const {leerCandidatosConciliacion865}=await import('../../fiado-conciliacion-candidatos-865')
+    expect(await leerCandidatosConciliacion865(db,evento.facturaDestinoId)).toEqual({estado:'REQUIERE_REVISION',motivo:'RECIBO_REUTILIZADO'})
 
   })
   it('protege el ítem de entrega de R2 y su encabezado sin bloquear otra entrega normal', async () => {
-    const {leerPreviewConciliacion865,solicitud,pago,admin}=await prepararPreview()
+    const {leerPreviewConciliacion865,solicitud,soportes,pago,admin}=await prepararPreview()
     const {confirmarConciliacion865}=await import('../../fiado-conciliacion-command-865')
     const previo=await leerPreviewConciliacion865(db,solicitud)
     if(previo.estado!=='PREVIEW')throw new Error(JSON.stringify(previo))
     const item=await db.entregaEncargadoItem.findUniqueOrThrow({where:{pagoId:pago.id}})
-    await confirmarConciliacion865(db,{solicitud,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
+    await confirmarConciliacion865(db,{solicitud,soportes,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
     await expect(db.entregaEncargadoItem.update({where:{id:item.id},data:{monto:1}})).rejects.toThrow('La entrega al encargado se conserva')
     await expect(db.entregaEncargadoItem.delete({where:{id:item.id}})).rejects.toThrow('La entrega al encargado se conserva')
     await expect(db.entregaEncargado.update({where:{id:item.entregaId},data:{fecha:new Date('2026-12-20T00:00:00Z'),total:1}})).rejects.toThrow('La entrega al encargado se conserva')
@@ -582,12 +602,12 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     await expect(db.entregaEncargado.update({where:{id:otro.entregaId},data:{total:22000}})).rejects.toThrow('La entrega al encargado se conserva')
   })
   it.each([[3000000,2300000,700000,0],[1500000,1500000,0,800000]])('persiste el remanente sin reconocerlo automáticamente: R1=%s',async(monto,aplicado,restoR1,restoR2)=>{
-    const {leerPreviewConciliacion865,solicitud:original,b,admin}=await prepararPreview()
+    const {leerPreviewConciliacion865,solicitud:original,soportes,b,admin}=await prepararPreview()
     const solicitud={...original,reciboR1:{...original.reciboR1,montoCentavos:monto}}
     const {confirmarConciliacion865}=await import('../../fiado-conciliacion-command-865')
     const previo=await leerPreviewConciliacion865(db,solicitud)
     if(previo.estado!=='PREVIEW')throw new Error(JSON.stringify(previo))
-    const request={solicitud,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()}
+    const request={solicitud,soportes,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()}
     const salida=await confirmarConciliacion865(db,request)
     expect(salida).toMatchObject({montoCentavos:aplicado,pendienteRevisionR1Centavos:restoR1,pendienteRevisionR2Centavos:restoR2,ingresoNuevoCentavos:0})
     expect(await confirmarConciliacion865(db,request)).toMatchObject({deduped:true,pendienteRevisionR1Centavos:restoR1,pendienteRevisionR2Centavos:restoR2})
@@ -605,7 +625,7 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     expect((await h.json()).items.find((x:{id:string})=>x.id===evento.id)).toMatchObject({pendienteRevisionR1:String(restoR1/100),pendienteRevisionR2:String(restoR2/100)})
   })
   it('un cobro posterior y su corrección no duplican la conciliación ni generan falsos hallazgos',async()=>{
-    const {leerPreviewConciliacion865,solicitud:original,a,b,c,fa,fb,pago,admin}=await prepararPreview()
+    const {leerPreviewConciliacion865,solicitud:original,soportes,a,b,c,fa,fb,pago,admin}=await prepararPreview()
     await db.pedido.updateMany({where:{id:{in:[a.id,b.id]}},data:{estado:'ENTREGADO'}})
     const solicitud={...original,reciboR1:{...original.reciboR1,montoCentavos:1500000}}
     const {confirmarConciliacion865}=await import('../../fiado-conciliacion-command-865')
@@ -621,7 +641,7 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     const antes=await hallazgos()
     const preview=await leerPreviewConciliacion865(db,solicitud)
     if(preview.estado!=='PREVIEW')throw new Error(JSON.stringify(preview))
-    const acto=await confirmarConciliacion865(db,{solicitud,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
+    const acto=await confirmarConciliacion865(db,{solicitud,soportes,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
     expect((await hallazgos()).filter(x=>!antes.includes(x))).toEqual([])
     auth865.mockResolvedValue({user:{id:admin.id,role:'ADMIN'},expires:'2099-01-01'})
     const {POST:cobrar}=await import('@/app/api/pedidos/pagar-fiado/route')
@@ -650,6 +670,30 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     expect(stats.status).toBe(200)
     expect((await stats.json()).stats).toMatchObject({totalPagado:45000,metodosPago:[{metodo:'EFECTIVO',count:3,total:46000}]})
 
+  })
+  it('anulación de pedido conciliado y cascada de su padre: impacto bloqueado y 409, sin cambios', async()=>{
+    const {leerPreviewConciliacion865,solicitud,soportes,b,c,admin,fb}=await prepararPreview()
+    const {confirmarConciliacion865}=await import('../../fiado-conciliacion-command-865')
+    const preview=await leerPreviewConciliacion865(db,solicitud)
+    if(preview.estado!=='PREVIEW')throw new Error(JSON.stringify(preview))
+    await confirmarConciliacion865(db,{solicitud,soportes,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
+    const padre=await db.pedido.create({data:{clienteId:c.id,estadoEntrega:'ENTREGADO',estado:'ENTREGADO',total:1000,saldo:1000,fecha:new Date(),entregadoAt:new Date()}})
+    await db.pedido.update({where:{id:b.id},data:{pedidoOrigenId:padre.id}})
+    auth865.mockResolvedValue({user:{id:admin.id,role:'ADMIN'},expires:'2099-01-01'})
+    const {GET:impacto}=await import('@/app/api/pedidos/[id]/anular/impacto/route')
+    const {POST:anular}=await import('@/app/api/pedidos/[id]/anular/route')
+    const antes=await db.pedido.findMany({where:{id:{in:[b.id,padre.id]}},orderBy:{id:'asc'}})
+    for(const id of [b.id,padre.id]){
+      const r=await impacto(new NextRequest('http://localhost/test'),{params:Promise.resolve({id})})
+      expect(r.status).toBe(200)
+      expect(await r.json()).toMatchObject({puedeAnular:false,motivoBloqueo:expect.stringContaining('conciliación histórica')})
+      const post=new NextRequest('http://localhost/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({motivo:'QA pedido conciliado'})})
+      const bloqueado=await anular(post,{params:Promise.resolve({id})})
+      expect(bloqueado.status).toBe(409)
+      expect(await bloqueado.json()).toMatchObject({error:{code:'CONCILIACION_865_PROTEGIDA'}})
+    }
+    expect(await db.pedido.findMany({where:{id:{in:[b.id,padre.id]}},orderBy:{id:'asc'}})).toEqual(antes)
+    expect((await db.factura.findUniqueOrThrow({where:{id:fb.id}})).montoPagado.toNumber()).toBe(23000)
   })
   it('comando y soportes funcionan con el rol app_write real sin conceder modificación ni lectura pública', async()=>{
     const {fb,pago,ra,admin}=await prepararPreview()
@@ -689,14 +733,54 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
       expect(permiso.lectura).toBe(false)
     }
   })
+  it('un escritor sin lock asesor retiene la fila; al cambiarla la versión caduca sin reconocer dinero', async()=>{
+    const {leerPreviewConciliacion865,solicitud,soportes,b,admin,pago}=await prepararPreview()
+    const {confirmarConciliacion865}=await import('../../fiado-conciliacion-command-865')
+    const previo=await leerPreviewConciliacion865(db,solicitud)
+    if(previo.estado!=='PREVIEW')throw new Error(JSON.stringify(previo))
+    const entrada={solicitud,soportes,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()}
+    let abrir!:()=>void, liberar!:()=>void
+    const bloqueado=new Promise<void>(r=>{abrir=r}), continuar=new Promise<void>(r=>{liberar=r})
+    const escritor=db.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM "Pedido" WHERE id=${b.id} FOR UPDATE`
+      abrir(); await continuar
+      await tx.pedido.update({where:{id:b.id},data:{entregaNoAntesDe:'10:00'}})
+    },{timeout:10000})
+    await bloqueado
+    const acto=confirmarConciliacion865(db,entrada).then(()=>null,e=>e)
+    let esperaObservada=false
+    try {
+      for(let i=0;i<30;i++){
+        const [fila]=await db.$queryRaw<Array<{bloqueado:boolean}>>`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query LIKE '%FROM "Pedido" WHERE id IN%FOR UPDATE%') AS bloqueado`
+        if(fila.bloqueado){esperaObservada=true;break}
+        await new Promise(r=>setTimeout(r,50))
+      }
+    } finally{ liberar() }
+    await escritor
+    expect(esperaObservada).toBe(true)
+    expect(await acto).toMatchObject({message:'CONCILIACION_865_VERSION_OBSOLETA'})
+    expect(await db.fiadoConciliacion.count({where:{pagoR2Id:pago.id}})).toBe(0)
+    expect((await db.pedido.findUniqueOrThrow({where:{id:b.id}})).saldo.toNumber()).toBe(23000)
+  })
+  it('el comando de escritura rechaza soportes omitidos, manipulados o no vinculados a su clave',async()=>{
+    const {leerPreviewConciliacion865,solicitud,soportes,admin,pago}=await prepararPreview()
+    const {confirmarConciliacion865}=await import('../../fiado-conciliacion-command-865')
+    const previo=await leerPreviewConciliacion865(db,solicitud)
+    if(previo.estado!=='PREVIEW')throw new Error(JSON.stringify(previo))
+    const entrada={solicitud,soportes,version:previo.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()}
+    await expect(confirmarConciliacion865(db,{...entrada,soportes:undefined} as unknown as typeof entrada)).rejects.toThrow('CONCILIACION_865_SOPORTE_INVALIDO')
+    await expect(confirmarConciliacion865(db,{...entrada,soportes:soportes.slice(0,2)})).rejects.toThrow('CONCILIACION_865_SOPORTE_INVALIDO')
+    await expect(confirmarConciliacion865(db,{...entrada,solicitud:{...solicitud,reciboR1:{...solicitud.reciboR1,reciboId:randomUUID()}}})).rejects.toThrow('CONCILIACION_865_SOPORTE_INVALIDO')
+    expect(await db.fiadoConciliacion.count({where:{pagoR2Id:pago.id}})).toBe(0)
+  })
   it('rechaza rol no ADMIN y revierte la transacción íntegra si hay un fallo después de escribir', async () => {
     const { confirmarConciliacion865 } = await import('../../fiado-conciliacion-command-865')
-    const { leerPreviewConciliacion865, solicitud, b, admin }=await prepararPreview()
+    const { leerPreviewConciliacion865, solicitud, soportes, b, admin }=await prepararPreview()
     const preview=await leerPreviewConciliacion865(db,solicitud)
     if(preview.estado!=='PREVIEW')throw new Error(JSON.stringify(preview))
     const noAdmin=await db.user.create({data:{username:`qa-asist-${randomUUID()}`,password:'NO-LOGIN',rol:'ASISTENTE'}})
-    const request={solicitud,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()}
-    const conteo=()=>Promise.all([db.pago.count(),db.regularizacion.count(),db.responsibilityCase.count(),db.receivableEntry.count(),db.fiadoConciliacion.count(),db.historial.count()])
+    const request={solicitud,soportes,version:preview.version,requestKey:randomUUID(),actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()}
+    const conteo=()=>Promise.all([db.pago.count(),db.regularizacion.count(),db.responsibilityCase.count(),db.receivableEntry.count(),db.fiadoConciliacion.count(),db.fiadoConciliacionSoporte.count(),db.historial.count()])
     const antes=await conteo()
     await expect(confirmarConciliacion865(db,{...request,actorId:noAdmin.id})).rejects.toThrow('CONCILIACION_865_SIN_AUTORIZACION')
     const falla={ $transaction: ((fn:(tx:Prisma.TransactionClient)=>Promise<unknown>)=>db.$transaction(async tx=>{await fn(tx);throw new Error('FALLO_QA_DESPUES_DE_ESCRIBIR')})) as unknown as PrismaClient['$transaction'] }

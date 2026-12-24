@@ -33,6 +33,13 @@ describe('accionesDetalle', () => {
     expect(a.primaria).toBeNull()
     expect(a.secundarias.map((x) => x.label)).toEqual(['Anular Pedido'])
   })
+  it('pedido entregado conciliado: no promete anulación por flujo anterior', () => {
+    for (const gestionAdmin of [true,false]) {
+      const a=accionesDetalle('ENTREGADO',null,{conciliacionHistorica:true,gestionAdmin})
+      expect(a.secundarias).toEqual([])
+      expect(a.sinAcciones).toContain('conciliación histórica')
+    }
+  })
   it('CANCELADO/ANULADO: sin acciones y con mensaje', () => {
     expect(accionesDetalle('CANCELADO').sinAcciones).toContain('cancelado')
     expect(accionesDetalle('ANULADO').sinAcciones).toContain('anulado')

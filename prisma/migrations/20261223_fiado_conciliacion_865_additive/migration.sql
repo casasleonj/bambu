@@ -127,7 +127,12 @@ FOR EACH ROW EXECUTE FUNCTION public.guardar_fiado_conciliacion_865();
 
 ALTER TABLE public."FiadoConciliacion" ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public."FiadoConciliacion" FROM PUBLIC;
-DO $$ BEGIN
+DO $$ DECLARE r text; BEGIN
+  FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=r) THEN
+      EXECUTE format('REVOKE ALL ON TABLE public."FiadoConciliacion" FROM %I',r);
+    END IF;
+  END LOOP;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='app_write') THEN
     REVOKE ALL ON TABLE public."FiadoConciliacion" FROM app_write;
     GRANT SELECT, INSERT ON TABLE public."FiadoConciliacion" TO app_write;

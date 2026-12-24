@@ -126,7 +126,7 @@ export function PedidoDetalle({
       toast.error('No se pudo copiar el enlace. Prueba desde el navegador.')
     }
   }
-  const acciones = accionesDetalle(pedido.estadoEntrega, pedido.embarqueResumen?.estado, { gestionAdmin, puedeEditar: canEditPedidos(userRole) })
+  const acciones = accionesDetalle(pedido.estadoEntrega, pedido.embarqueResumen?.estado, { gestionAdmin, puedeEditar: canEditPedidos(userRole), conciliacionHistorica: pedido.pagosAplicados?.estado === 'CONCILIADO' })
   const busy = updatingId === pedido.id
   const pasos = lineaDeTiempo(pedido)
   const items = itemsDe(pedido)

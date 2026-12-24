@@ -44,7 +44,7 @@ export async function leerMetodosAplicadosVentas(
   return Object.fromEntries(grupos.map(g => [g.metodo, Number(g.monto)]))
 }
 
-/** Ingresos registrados de pedidos del período, sin reconocimientos históricos.
+/** Ingresos registrados de pedidos del período, sin el nuevo reconocimiento histórico #865.
  * Conserva el eje temporal por fecha de pedido del resumen existente.
  */
 export async function leerCobrosRegistradosPedidosPeriodo(
@@ -52,7 +52,7 @@ export async function leerCobrosRegistradosPedidosPeriodo(
   rango: Partial<RangoPedido>,
 ): Promise<number> {
   const r = await tx.pago.aggregate({
-    where: { regularizacionId: null, pedido: { fecha: rango } },
+    where: { conciliacionReciboHistorico: null, pedido: { fecha: rango } },
     _sum: { monto: true },
   })
   return Number(r._sum.monto ?? 0)

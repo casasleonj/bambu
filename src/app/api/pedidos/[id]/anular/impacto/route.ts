@@ -1,3 +1,4 @@
+import { pedidosConConciliacion865 } from '@/lib/fiado-conciliacion-guardas-865'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
@@ -24,6 +25,10 @@ export async function GET(
     if (!pedido) return apiError('Pedido no encontrado', 404)
     const evaluacion = await evaluarAnulacion(prisma, id)
     const rol = (authResult as { user?: { role?: string } }).user?.role
+    if (await pedidosConConciliacion865(prisma, evaluacion.pedidoIds)) {
+      return apiSuccess({ ...evaluacion, puedeAnular: false,
+        motivoBloqueo: 'Este pedido o uno de sus pedidos vinculados tiene una conciliación histórica. Revisa primero la conciliación.' })
+    }
     return apiSuccess({ ...evaluacion, puedeAnular: !evaluacion.requiereRevision || rol === ROLES.ADMIN })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error revisando el impacto de anular:')

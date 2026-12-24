@@ -2,6 +2,7 @@
  * AnularPedidoUseCase.
  */
 
+import { pedidosConConciliacion865, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 import { getNextNumero } from '@/lib/sequence'
 import { revertirCreditoDelPedido } from '../services/saldo-favor-excedente.service'
 import { logAudit } from '@/lib/audit'
@@ -66,6 +67,7 @@ export class AnularPedidoUseCase {
       // mismo cálculo que cierre y nómina. El lock del día de hoy la serializa con pagos de comisión y el cierre.
       await acquireAdvisoryLockTx(tx, 'CIERRE', startOfDayBogota().toISOString())
       const evaluacion = await evaluarAnulacion(tx, pedido.id.get())
+      if (await pedidosConConciliacion865(tx, evaluacion.pedidoIds)) throw new Error(CONCILIACION_865_PROTEGIDA)
       exigirReglasAnulacion(evaluacion, { rol: input.actorRol, motivo: input.motivo, token: input.impactoToken, decision: input.decisionComision })
 
       const { updated, revertido: revertidoRaiz, yaUsado: yaUsadoRaiz, bonoRestituido: bonoRaiz } = await this.aplicar(tx, pedido, 'ANULAR', input.motivo, input.offlineId, input.actorId)

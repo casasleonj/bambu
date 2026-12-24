@@ -19,6 +19,7 @@ export interface ImpactoAnulacion {
   token: string
   requiereRevision: boolean
   puedeAnular: boolean
+  motivoBloqueo?: string
 }
 
 export interface DatosAnulacion {
@@ -140,9 +141,9 @@ export function AnularPedidoDialog({ pedidoId, aviso, onCancel, onConfirm }: {
         {impacto && !impacto.puedeAnular && (
           <>
             <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900" data-testid="anular-solo-admin">
-              {conComision
+              {impacto.motivoBloqueo ?? (conComision
                 ? `Este pedido le dio comisión a ${nombres.join(' y ')}. Solo un administrador puede anularlo y decidir si la comisión le corresponde.`
-                : `El ${diaCorto(impacto.diasCerrados[0])} ya está cerrado. Solo un administrador puede anular este pedido.`}
+                : `El ${diaCorto(impacto.diasCerrados[0])} ya está cerrado. Solo un administrador puede anular este pedido.`)}
             </p>
             <div className="mt-4 flex justify-end">
               <button type="button" onClick={onCancel} className="min-h-11 rounded-lg border border-gray-300 bg-gray-100 px-4 text-sm font-semibold text-gray-900">Entendido</button>

@@ -25,6 +25,8 @@ export async function leerCandidatosConciliacion865(
       return { estado: 'REQUIERE_REVISION', motivo: 'IDENTIDAD_INCONSISTENTE' } as const
     }
     if (destino.pedido.estadoEntrega !== 'ENTREGADO') return { estado: 'REQUIERE_REVISION', motivo: 'ENTREGA_PENDIENTE' } as const
+    if (await tx.fiadoConciliacion.findFirst({where:{OR:[{facturaOrigenId:destino.id},{facturaDestinoId:destino.id}]},select:{id:true}}))
+      return { estado: 'REQUIERE_REVISION', motivo: 'RECIBO_REUTILIZADO' } as const
     const grupo = { clienteId: destino.clienteId, negocioId: destino.negocioId }
     const pagos = await tx.pago.findMany({
       where: {
