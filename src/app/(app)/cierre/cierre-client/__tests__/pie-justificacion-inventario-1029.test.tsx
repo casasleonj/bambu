@@ -90,4 +90,28 @@ describe('#1029 HU-03-B — pie del cierre cuando el inventario no cuadra', () =
     fireEvent.change(campo, { target: { value: '   ' } })
     expect(screen.getByText('Escribe por qué no cuadra el inventario')).toBeInTheDocument()
   })
+  it('#630: nunca marca inventario cuadrado si las cargas son inciertas', async () => {
+    montarCon({ ...conProduccion, inventario: { PACA_AGUA: { ...calculo, incierta: true, valor: 110, calculado: 110 } } })
+    render(<CierreClient initialFecha={FECHA} />)
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
+    await llenarConteosReporte()
+    fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
+    expect(screen.queryByText('Inventario de agua, hielo y botellones cuadrado')).toBeNull()
+    expect(screen.getByText('Inventario por verificar')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cerrar Día' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Ir a Cerrar' })).toBeNull()
+  })
+
+  it('H2: producción de otro día sin verificar no fabrica faltante, ni presenta conciliación de cargas',async()=>{
+    montarCon({...conProduccion,stockInicialSugerido:{stockIniAgua:50,stockIniHielo:0,stockIniBotellon:0,incertidumbreProduccion:{PACA_AGUA:'2026-12-22'}}})
+    render(<CierreClient initialFecha={FECHA}/>)
+    await screen.findByRole('heading',{name:'Agua',level:4})
+    expect(screen.getByTestId('stock-sin-evidencia')).toHaveTextContent('Sin verificar')
+    expect(screen.getByTestId('cierre-inventario-sin-evidencia')).toHaveTextContent('producción del 2026-12-22')
+    expect(screen.getByTestId('cierre-inventario-sin-evidencia')).not.toHaveTextContent('cargas')
+    expect(screen.queryByTestId('conciliar-cargas-panel')).toBeNull()
+    expect(screen.queryByTestId('cierre-justificacion-inventario-bloque')).toBeNull()
+    expect(screen.getByRole('button',{name:'Cerrar Día'})).toBeDisabled()
+  })
+
 })

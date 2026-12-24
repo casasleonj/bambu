@@ -782,6 +782,8 @@ export const ProduccionCreateSchema = z.object({
   // Offline-first: si la request se encola offline y se reintenta, el server
   // detecta el duplicado via offlineId y devuelve la Produccion existente.
   offlineId: z.string().min(1).max(64).optional(),
+  // #630: precondición por producto (opcional para clientes anteriores).
+  huellaBodegaEsperada: z.object({ agua: z.string().max(128), hielo: z.string().max(128), botellon: z.string().max(128) }).strict().optional(),
   // #630 F4B-2: equipo del turno. Omitido = como antes (el sellador solo, cobra todo).
   equipo: EquipoTurnoSchema.optional(),
 }).strict().refine(
@@ -822,6 +824,7 @@ export const ProduccionUpdateSchema = z.object({
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
   // #740: inicial del día que la pantalla cree vigente. El servidor lo contrasta y pide revisión si cambió.
   // Opcional: un cliente anterior no lo envía y se mantiene el comportamiento previo.
+  huellaBodegaEsperada: z.object({ agua: z.string().max(128), hielo: z.string().max(128), botellon: z.string().max(128) }).strict().optional(),
   stockInicialEsperado: z.object({
     stockIniAgua: z.coerce.number().int().min(0).optional(),
     stockIniHielo: z.coerce.number().int().min(0).optional(),

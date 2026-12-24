@@ -15,8 +15,10 @@
  *
  * Solo lectura y puro: no consulta la base. `stock-inicial.ts` reúne los datos y resta las entregas.
  */
+import type { Prisma } from '@prisma/client'
+import { interpretarFotoBodega, type FotoBodega } from './foto-bodega'
 import { dateRangeForDay, dayInBogota } from './date-helpers'
-import { netoPrevioDelDia } from './produccion-previas'
+import { netoPrevioDelDia, ordenarProduccionTardia } from './produccion-previas'
 import { PRODUCTOS_ARRASTRE, type ProductoArrastre } from './stock-arrastre-diagnostico'
 
 export type FuenteStockInicial =
@@ -35,6 +37,7 @@ export interface ProduccionSinCierre {
   id: string
   fecha: Date
   registradaEn: Date
+  turno?: string | null
   conteoFinalAlcance: string | null
   items: {
     producto: string
@@ -43,6 +46,8 @@ export interface ProduccionSinCierre {
     filtradas: number
     consumoInterno: number
     stockFinFisico: number | null
+    conteoFinalAt?: Date | null
+    fotoBodega?: Prisma.JsonValue | null
   }[]
 }
 
@@ -56,6 +61,11 @@ export interface PlanProducto {
   desde: Date
   /** Producción neta (producido − rotas − filtradas − consumo interno) en [desde, hasta). */
   produccionNeta: number
+  /** Nuevo conteo físico versionado: el día no vuelve a descontar lo ya contado. */
+  corteBodega?: Date
+  fotoBodega?: FotoBodega
+  /** Una producción atrasada no demuestra si estaba incluida en el conteo. */
+  produccionPosteriorIncierta?: true
   fuente: Exclude<FuenteStockInicial, 'CIERRE_PREVIO' | 'CONFIG'>
 }
 
@@ -67,7 +77,20 @@ export function ultimoConteoDelDia(producciones: ProduccionSinCierre[], producto
   for (const p of [...producciones].sort(porRegistro)) {
     if (p.conteoFinalAlcance !== 'DIA') continue
     const item = p.items.find((i) => i.producto === producto && i.stockFinFisico !== null)
-    if (item && item.stockFinFisico !== null) return { dia: dayInBogota(p.fecha), cantidad: item.stockFinFisico }
+    if (item && item.stockFinFisico !== null) {
+      const foto = interpretarFotoBodega(item.fotoBodega ?? null)
+      // Botellón de un cliente anterior: se guardó un esperado, no un conteo.
+      if (foto && (!item.conteoFinalAt || foto.incierta)) continue
+      const dia = dayInBogota(p.fecha)
+      const rango = dateRangeForDay(dia)
+      const corte = foto && item.conteoFinalAt && +item.conteoFinalAt === Date.parse(foto.corte) && +item.conteoFinalAt >= +rango.gte && +item.conteoFinalAt < +rango.lt ? item.conteoFinalAt : null
+      // El último milisegundo de un día pasado es la hora convencional
+      // de un conteo atrasado, no evidencia de lo observado a esa hora.
+      // Su alcance DIA conserva la regla ya aprobada: incluye todo ese día.
+      const registradaFoto = foto?.capturadaEn ? Date.parse(foto.capturadaEn) : +p.registradaEn
+      const exacto = corte && foto && !(+corte === +rango.lt - 1 && registradaFoto >= +rango.lt)
+      return { dia, cantidad: item.stockFinFisico, ...(corte && foto ? { corteBodega: corte, ...(exacto ? { fotoBodega: foto, registroId: p.id, registradaEn: new Date(registradaFoto), turno: p.turno } : {}) } : {}) }
+    }
   }
   return null
 }
@@ -93,13 +116,33 @@ export function planificarStockInicialSinCierre(args: {
     const diaAncla = conteo?.dia ?? diaCierre
     const desde = conteo ? dateRangeForDay(conteo.dia).lt : desdeCierre
     const posteriores = producciones.filter((p) => p.fecha >= desde && p.fecha < hasta)
+    // El registro más tarde no prueba que se fabricó más tarde. Solo el
+    // orden declarado de turnos concretos permite aplicar la regla DIA.
+    // Una MAÑANA antes de TARDE ya pertenece al conteo del día; no sumar.
+    // TARDE después de MAÑANA (misma jornada) puede ampliar el ancla.
+    // Igual turno, JORNADA, sin turno o registro en otra fecha: sin evidencia.
+    // Los turnos no son timestamps físicos; un turno mal declarado exige
+    // corregirlo o confirmar el nuevo conteo del último registro del día.
+    const mismoDia = conteo?.corteBodega && conteo.fotoBodega ? producciones.filter(p =>
+      p.id !== conteo.registroId && dayInBogota(p.fecha) === conteo.dia && p.registradaEn > conteo.corteBodega!
+    ) : []
+    const registradosPosteriores: ProduccionSinCierre[] = []
+    let produccionPosteriorIncierta = false
+    for (const p of mismoDia) {
+      if (netoPrevioDelDia([p], producto) === 0) continue
+      const orden=ordenarProduccionTardia(conteo?.turno,p.turno,p.registradaEn,desde)
+      if(orden==='INCIERTA')produccionPosteriorIncierta=true
+      else if(orden==='POSTERIOR')registradosPosteriores.push(p)
+      // turno anterior declarado: incluida en alcance DIA, no repetir.
+    }
     const fuente = !conteo ? 'TEORICO' as const : +desde >= +hasta ? 'CONTEO_DIA' as const : 'CONTEO_DIA_MAS_TEORICO' as const
     return {
       producto,
       base: conteo ? conteo.cantidad : stockCierre[producto],
       diaAncla,
       desde,
-      produccionNeta: netoPrevioDelDia(posteriores, producto),
+      produccionNeta: netoPrevioDelDia([...posteriores, ...registradosPosteriores], producto),
+      ...(conteo?.corteBodega ? { corteBodega: conteo.corteBodega, fotoBodega: conteo.fotoBodega, ...(produccionPosteriorIncierta ? { produccionPosteriorIncierta: true as const } : {}) } : {}),
       fuente,
     }
   })

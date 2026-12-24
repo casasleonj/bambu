@@ -17,6 +17,8 @@ vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn(async ()
 vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn(async () => {}) }))
 
 import { GET as leerCierre, POST as cerrar } from '@/app/api/cierre/route'
+import { cargasPorConciliar, conciliarCargaAdmin } from '@/lib/conciliar-carga-admin'
+import { ENTIDAD_CONCILIACION_CARGA } from '@/lib/conciliacion-carga'
 import { conConteosReporte } from './conteos-reporte-fixture'
 
 // Las operaciones sintéticas solo necesitan orden temporal dentro de una misma jornada.
@@ -84,6 +86,107 @@ describe('#1029 HU-03-B — inventario calculado en el cierre', () => {
     const c = await testPrisma.cierreDia.findFirstOrThrow()
     expect(c.stockFinAgua).toBe(90)
     expect(await testPrisma.responsibilityCase.count({ where: { tipo: 'DISCREPANCIA_INVENTARIO' } })).toBe(0)
+  })
+
+  it.each([
+    { nombre: 'confirmación tardía anterior al corte', incluido: 350, conteo: 100, horaVenta: 10, salidas: 10 },
+    { nombre: 'entrega ya incluida con hora igual al corte', incluido: 360, conteo: 90, horaVenta: 11, salidas: 0 },
+  ])('#630: usa la foto guardada también en el cierre ($nombre)', async caso => {
+    await venta(350, instante(9))
+    await produccion(caso.conteo, instante(11))
+    await testPrisma.produccionItem.updateMany({ where: { producto: 'PACA_AGUA' }, data: { fotoBodega: { version: 1, corte: instante(11).toISOString(), salidas: caso.incluido, entradas: 0, ajustes: 0 } } })
+    await venta(10, instante(caso.horaVenta))
+    const res = await leerCierre(new NextRequest(`http://localhost/api/cierre?fecha=${DIA}`))
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    const inv = json.data?.cierre?.inventario ?? json.cierre?.inventario
+    expect(inv.PACA_AGUA).toMatchObject({ conteo: caso.conteo, salidas: caso.salidas, entradas: 0, valor: 90 })
+    const r = await cerrar(post(payload(90)))
+    expect(r.status, JSON.stringify(await r.clone().json())).toBe(201)
+    expect((await testPrisma.cierreDia.findFirstOrThrow()).stockFinAgua).toBe(90)
+    expect(await testPrisma.responsibilityCase.count({ where: { tipo: 'DISCREPANCIA_INVENTARIO' } })).toBe(0)
+  })
+
+  it('#630: una carga cerrada contradictoria no fabrica un caso contra el sellador ni se consolida como inventario cierto', async () => {
+    await venta(350, instante(9))
+    await produccion(100, instante(11))
+    await testPrisma.produccionItem.updateMany({ where: { producto: 'PACA_AGUA' }, data: { fotoBodega: { version: 1, corte: instante(11).toISOString(), salidas: 350, entradas: 0, ajustes: 0 } } })
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const e = await testPrisma.embarque.create({ data: { trabajadorId: rep.id, fecha: instante(12), estado: 'CERRADO', numeroDia: 995, horaSalida: instante(12), horaLlegada: instante(13), pacasAgua: 7, devueltasAgua: 5, productos: { create: [{ producto: 'PACA_AGUA', cargadas: 7, devueltas: 5 }] }, cargas: { create: [{ createdAt: instante(12), productos: { create: [{ producto: 'PACA_AGUA', cantidad: 5 }] } }] } } })
+    try {
+      const res = await leerCierre(new NextRequest(`http://localhost/api/cierre?fecha=${DIA}`))
+      expect(res.status).toBe(200)
+      const json = await res.json()
+      expect((json.data?.cierre?.inventario ?? json.cierre?.inventario).PACA_AGUA.incierta).toBe(true)
+      const r = await cerrar(post(payload(100, { justificacionInventario: 'No demuestra una pérdida' })))
+      expect(r.status, JSON.stringify(await r.clone().json())).toBe(409)
+      expect((await r.json()).error.code).toBe('INVENTARIO_SIN_EVIDENCIA')
+      expect(await testPrisma.cierreDia.count()).toBe(0)
+      expect(await testPrisma.responsibilityCase.count({ where: { tipo: 'DISCREPANCIA_INVENTARIO' } })).toBe(0)
+      const candidata=(await cargasPorConciliar(testPrisma,DIA)).find(c=>c.embarqueId===e.id && c.producto==='PACA_AGUA')!
+      expect(candidata).toMatchObject({historial:5,espejo:7})
+      const input={embarqueId:e.id,producto:'PACA_AGUA' as const,eleccion:'HISTORIAL' as const,evidencia:'Comprobante sintético confirma 5 pacas cargadas.',huella:candidata.huella,referencia:randomUUID()}
+      const asistente=await testPrisma.user.findUniqueOrThrow({where:{username:'asistente'}})
+      await expect(testPrisma.$transaction(tx=>conciliarCargaAdmin(tx,asistente.id,input))).rejects.toMatchObject({status:403})
+      expect(await testPrisma.$transaction(tx=>conciliarCargaAdmin(tx,actor.id,input))).toEqual({deduped:false})
+      expect(await testPrisma.$transaction(tx=>conciliarCargaAdmin(tx,actor.id,input))).toEqual({deduped:true})
+      await expect(testPrisma.$transaction(tx=>conciliarCargaAdmin(tx,actor.id,{...input,referencia:randomUUID()}))).rejects.toMatchObject({status:409})
+      const audit=await testPrisma.historial.findMany({where:{entidad:ENTIDAD_CONCILIACION_CARGA,registroId:e.id}})
+      expect(audit).toHaveLength(1)
+      expect(audit[0].usuarioId).toBe(actor.id)
+      expect(JSON.parse(audit[0].datos)).toMatchObject({totalAntes:5,espejoAntes:7,antes:5,despues:5})
+      expect((await testPrisma.embarque.findUniqueOrThrow({where:{id:e.id}})).pacasAgua).toBe(7)
+      expect((await cargasPorConciliar(testPrisma,DIA)).some(c=>c.embarqueId===e.id)).toBe(false)
+      const nuevo=await leerCierre(new NextRequest(`http://localhost/api/cierre?fecha=${DIA}`))
+      const conciliado=(await nuevo.json()).cierre.inventario.PACA_AGUA
+      expect(conciliado.incierta).toBeUndefined()
+      expect(conciliado.valor).toBe(100)
+      const final=await cerrar(post(payload(100)))
+      expect(final.status,JSON.stringify(await final.clone().json())).toBe(201)
+      expect(await testPrisma.responsibilityCase.count({where:{tipo:'DISCREPANCIA_INVENTARIO'}})).toBe(0)
+    } finally {
+      await testPrisma.embarque.delete({ where: { id: e.id } })
+    }
+  })
+
+  it('#630: la conciliación y el cierre concurrentes nunca sellan un faltante falso',async()=>{
+    await venta(350,instante(9))
+    await produccion(100,instante(11))
+    await testPrisma.produccionItem.updateMany({where:{producto:'PACA_AGUA'},data:{fotoBodega:{version:1,corte:instante(11).toISOString(),salidas:350,entradas:0,ajustes:0}}})
+    const rep=await testPrisma.trabajador.create({data:{nombre:`Rep ${randomUUID()}`,rol:'REPARTIDOR',tipoPago:'COMISION'}})
+    const e=await testPrisma.embarque.create({data:{trabajadorId:rep.id,fecha:instante(12),estado:'CERRADO',numeroDia:996,horaSalida:instante(12),horaLlegada:instante(13),pacasAgua:7,devueltasAgua:5,productos:{create:[{producto:'PACA_AGUA',cargadas:7,devueltas:5}]},cargas:{create:[{createdAt:instante(12),productos:{create:[{producto:'PACA_AGUA',cantidad:5}]}}]}}})
+    let liberar:()=>void=()=>undefined
+    let avisar:()=>void=()=>undefined
+    const lista=new Promise<void>(r=>{avisar=r})
+    const liberada=new Promise<void>(r=>{liberar=r})
+    const candidata=(await cargasPorConciliar(testPrisma,DIA)).find(c=>c.embarqueId===e.id&&c.producto==='PACA_AGUA')!
+    const conciliar=testPrisma.$transaction(async tx=>{
+      await conciliarCargaAdmin(tx,actor.id,{embarqueId:e.id,producto:'PACA_AGUA',eleccion:'HISTORIAL',evidencia:'Comprobante sintético 5 cargadas y 5 regresadas.',huella:candidata.huella,referencia:randomUUID()})
+      avisar()
+      await liberada
+    },{timeout:15000})
+    try{
+      await lista
+      const peticion=cerrar(post(payload(100)))
+      await new Promise(r=>setTimeout(r,250))
+      liberar()
+      await conciliar
+      let respuesta=await peticion
+      if(respuesta.status===409){
+        expect((await respuesta.json()).error.code).toBe('INVENTARIO_SIN_EVIDENCIA')
+        expect(await testPrisma.cierreDia.count()).toBe(0)
+        respuesta=await cerrar(post(payload(100)))
+      }
+      expect(respuesta.status,JSON.stringify(await respuesta.clone().json())).toBe(201)
+      expect(await testPrisma.cierreDia.count()).toBe(1)
+      expect((await testPrisma.cierreDia.findFirstOrThrow()).stockFinAgua).toBe(100)
+      expect(await testPrisma.responsibilityCase.count({where:{tipo:'DISCREPANCIA_INVENTARIO'}})).toBe(0)
+      expect(await testPrisma.historial.count({where:{entidad:ENTIDAD_CONCILIACION_CARGA,registroId:e.id}})).toBe(1)
+    }finally{
+      liberar()
+      await conciliar.catch(()=>undefined)
+      await testPrisma.embarque.delete({where:{id:e.id}})
+    }
   })
 
   it('la pantalla manda el conteo viejo (100): 409 y no cierra', async () => {

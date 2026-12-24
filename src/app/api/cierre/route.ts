@@ -1,4 +1,5 @@
-import { InventarioCambioError, JustificacionInventarioError, resolverInventarioAGuardar } from '@/lib/inventario-cierre-guardar'
+import { mensajeProduccionSinVerificar } from '@/lib/foto-bodega'
+import { InventarioCambioError, InventarioSinEvidenciaError, JustificacionInventarioError, resolverInventarioAGuardar } from '@/lib/inventario-cierre-guardar'
 import { abrirCasosInventario } from '@/lib/casos-inventario'
 import { leerNovedadesGastosCierre } from '@/lib/gastos-correcciones'
 import { formatZodError } from '@/lib/utils'
@@ -347,6 +348,8 @@ export async function POST(request: NextRequest) {
         // contaría el mismo trabajo dos veces—. Distinto es el inicial de un REGISTRO, que sí incorpora lo producido
         // antes por otros turnos; esa suma vive en el alta y en el PUT, no en el cierre.
         const anclaCierre = await resolverStockInicial(tx, startOfDay)
+        const fechaIncierta = Object.values(anclaCierre.incertidumbreProduccion??{}).filter((f):f is string=>!!f).sort()[0]
+        if(fechaIncierta)throw new Error('BODEGA_PRODUCCION_INCIERTA:'+fechaIncierta)
         const stockIniVigenteAgua = anclaCierre.stockIniAgua
         const stockIniVigenteHielo = anclaCierre.stockIniHielo
         const stockIniVigenteBotellon = anclaCierre.stockIniBotellon
@@ -408,6 +411,8 @@ export async function POST(request: NextRequest) {
             - perdidas(prodR?.filtradasHielo ?? 0, prodR?.rotasHielo ?? 0, prodR?.consumoInternoHielo ?? 0) + resumen.ajustesInventario.hielo,
           BOTELLON: stockIniVigenteBotellon + (prodR?.botellonesLlenados ?? 0) - resumen.botellonVendido + resumen.ajustesInventario.botellon,
         }
+        const sinEvidencia = (Object.keys(resumen.inventario ?? {}) as Array<keyof typeof resumen.inventario>).filter(p => resumen.inventario?.[p]?.incierta)
+        if (sinEvidencia.length) throw new InventarioSinEvidenciaError(sinEvidencia)
         const guardarInventario = resolverInventarioAGuardar({
           inventario: parsed.data.sinProduccion ? {} : resumen.inventario,
           declarado: { PACA_AGUA: parsed.data.stockFinAgua, PACA_HIELO: parsed.data.stockFinHielo, BOTELLON: parsed.data.stockFinBotellon },
@@ -562,6 +567,11 @@ export async function POST(request: NextRequest) {
           { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
         )
       }
+      if(error instanceof Error && error.message.startsWith('BODEGA_PRODUCCION_INCIERTA:')){
+        const fecha=error.message.split(':')[1]
+        return apiError(mensajeProduccionSinVerificar(fecha),409,{code:'BODEGA_PRODUCCION_INCIERTA',impacto:{fecha}})
+      }
+      if (error instanceof InventarioSinEvidenciaError) return apiError('Hay cargas de embarque sin verificar. Revisa su historial antes de cerrar; no se registró un faltante.', 409, { code: error.code, productos: error.productos })
       if (error instanceof InventarioCambioError) {
         return apiError('Salieron o volvieron pacas mientras cerrabas. Revisa el inventario calculado y confirma de nuevo.', 409, {
           code: error.code,

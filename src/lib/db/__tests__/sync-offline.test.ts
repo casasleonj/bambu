@@ -372,6 +372,25 @@ describe('syncWithServer', () => {
     } finally { window.removeEventListener('bambu:sync-item-done', listener) }
   })
 
+  it.each(['BODEGA_CAMBIO_CONCURRENTE', 'BODEGA_SIN_EVIDENCIA', 'BODEGA_PRODUCCION_INCIERTA', 'DIA_CERRADO', 'OFFLINE_ID_CONFLICTO'])('#630: %s conserva íntegra la producción offline para revisar', async code => {
+    const req = { id: 630, url: '/api/produccion', method: 'POST',
+      body: JSON.stringify({ offlineId: 'prod-630', huellaBodegaEsperada: { agua: 'antes' }, items: [{ producto: 'PACA_AGUA', producido: 50, stockFinFisico: 130 }] }),
+      offlineId: 'prod-630', localEndpoint: 'produccion', createdAt: new Date(), attempts: 0 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: { code, message: 'Revisa el conteo' } }) })
+    const events: unknown[] = []
+    const listener = (event: Event) => events.push((event as CustomEvent).detail)
+    window.addEventListener('bambu:sync-item-done', listener)
+    try {
+      const result = await syncWithServer()
+      expect(result.synced).toBe(0)
+      expect(result.conflicts).toBe(0)
+      expect(result.failedPermanently).toBe(1)
+      expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ body: req.body, offlineId: req.offlineId, lastError: 'Revisa el conteo' }))
+      expect(events).toContainEqual(expect.objectContaining({ offlineId: 'prod-630', status: 'dlq' }))
+    } finally { window.removeEventListener('bambu:sync-item-done', listener) }
+  })
+
   // Fix pedidos offline (post bug Aponte): un rechazo permanente (ej.
   // límite de fiado) debe llevar el motivo real del servidor en el evento
   // bambu:sync-item-done, para que la fila pendiente pueda mostrar POR QUÉ

@@ -8,6 +8,7 @@ import { AyudaTermino } from '@/components/ui/ayuda-termino'
 import { cn } from '@/lib/utils'
 import { consultaHipotetica, leerNumeroConsulta } from '@/lib/inventario-calculado'
 import type { InventarioProductoCierre } from '@/lib/inventario-cierre'
+import { mensajeProduccionSinVerificar } from '@/lib/foto-bodega'
 
 interface CierreStockBlockProps {
   label: string
@@ -35,6 +36,7 @@ interface CierreStockBlockProps {
   /** #618: botellones llenos: «Llenados» en vez de «Producido» y sin pérdidas. */
   esBotellon?: boolean
   /** #1029 HU-03-B: de dónde sale el inventario final (último conteo − salidas + entradas) según el servidor. */
+  produccionInciertaDesde?: string
   calculo?: Omit<InventarioProductoCierre, 'producto' | 'selladorId' | 'produccionId'>
   /** #1029 HU-03-B: ajustes de revisión que entraron este día (suman a lo que debería haber). */
   ajustes?: number
@@ -99,7 +101,7 @@ function Insignia({ tono, children, testId }: { tono: 'ok' | 'mal' | 'aviso'; ch
 const TURNO: Record<string, string> = { MANANA: 'turno mañana', TARDE: 'turno tarde', NOCHE: 'turno noche', JORNADA: 'jornada completa' }
 const quien = (sellador: string | null, turno: string) => [sellador, TURNO[turno] ?? turno].filter(Boolean).join(', ')
 
-export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon, hrefConteoFinal, calculo, ajustes = 0 }: CierreStockBlockProps) {
+export default function CierreStockBlock({ label, icon, ini, prod, vend, perdidas, fin, onFinChange, hayProduccion, sinProduccion, aproximadas = 0, esBotellon, hrefConteoFinal, calculo, produccionInciertaDesde, ajustes = 0 }: CierreStockBlockProps) {
   const esperado = ini + ajustes + prod - vend - perdidas
   const falta = !hayProduccion && !sinProduccion
   // Sin producción reportada no hay conteo oficial que mostrar: el campo arranca vacío.
@@ -127,6 +129,13 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
   // HU-03-B (pedido del dueño 22-dic): si lo que muestra la etiqueta no cuadra (la consulta o, sin consulta, el
   // oficial), la tarjeta toma un tinte muy suave del color de la etiqueta; si cuadra, vuelve a su fondo normal.
   const noCuadra = !falta && !faltaConteoFinal && (consulta ? !cuadraria : finOficial !== null && !cuadra)
+
+  if (calculo?.incierta || produccionInciertaDesde) return (
+    <div data-testid="stock-tarjeta" className="rounded-lg bg-amber-50 p-4">
+      <div className="flex items-center gap-2"><span>{icon}</span><h4 className="text-sm font-semibold">{label}</h4><Insignia tono="aviso" testId="stock-sin-evidencia">Sin verificar</Insignia></div>
+      <p className="mt-2 text-sm text-amber-900">{produccionInciertaDesde?mensajeProduccionSinVerificar(produccionInciertaDesde):'Hay cargas de embarque sin verificar.'}{produccionInciertaDesde&&calculo?.incierta&&' También revisa las cargas.'}{calculo&&<> Último conteo registrado: <b>{calculo.conteo}</b>.</>} No es un faltante comprobado.</p>
+    </div>
+  )
 
   return (
     <div data-testid="stock-tarjeta" data-cuadre={noCuadra ? 'no' : 'normal'} className={cn('rounded-lg p-4 transition-none', noCuadra ? 'bg-red-50/60' : 'bg-gray-50')}>
@@ -256,7 +265,7 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
         <ul className="mt-2 space-y-0.5 text-xs text-slate-600" data-testid="stock-conteos-turnos">
           {calculo.conteosDelDia.map((c) => (
             <li key={c.produccionId}>
-              {quien(c.sellador, c.turno)}: contó {c.conteo} · {c.diferenciaPropia === 0 ? 'cuadró en su turno' : c.diferenciaPropia > 0 ? `faltaban ${c.diferenciaPropia} en su turno` : `sobraban ${-c.diferenciaPropia} en su turno`}
+              {quien(c.sellador, c.turno)}: contó {c.conteo} · {c.diferenciaSinEvidencia ? 'diferencia histórica sin verificar' : c.diferenciaPropia === 0 ? 'cuadró en su turno' : c.diferenciaPropia > 0 ? `faltaban ${c.diferenciaPropia} en su turno` : `sobraban ${-c.diferenciaPropia} en su turno`}{!c.diferenciaSinEvidencia && c.diferenciaRegistrada!==undefined && (c.diferenciaRevisionProduccion ? ' · revisado por producción registrada después' : ' · revisado con evidencia de carga')}
             </li>
           ))}
         </ul>

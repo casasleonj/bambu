@@ -32,7 +32,7 @@ import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { getVentasDelDia } from '@/lib/ventas'
 import { calcComSellador, itemBotellon } from '@/lib/comisiones'
-import { horaDelConteo } from '@/lib/inventario-calculado'
+import { esperadoEnBodega, huellaBodega, interpretarFotoBodega, leerFotoBodega, exigirFotoBodegaCierta, mensajeProduccionSinVerificar } from '@/lib/produccion-bodega'
 import { ajustesInventarioEntre } from '@/lib/ajustes-inventario'
 import { resolverTarifaProduccion, resumenTarifa, TarifaNoInterpretableError, type ResumenTarifaProduccion } from '@/lib/produccion-tarifa'
 import { startOfDayInBogota, todayInBogota, dayInBogota } from '@/lib/date-helpers'
@@ -204,7 +204,8 @@ export async function PUT(
         itemHielo.producido = prodHielo
         // #1029 HU-03-B: la foto de ventas es la del momento del conteo final. Solo un conteo nuevo (otro número, o
         // contar donde no había) la renueva junto con su hora; corregir producido o pérdidas ya no la mueve.
-        const ahoraConteo = horaDelConteo(new Date(), startOfDayInBogota(diaProduccion))
+        const fotoActual = await leerFotoBodega(tx, startOfDayInBogota(diaProduccion), new Date(), anclaDia.incertidumbreFisica,anclaDia.incertidumbreProduccion)
+        const ahoraConteo = fotoActual.corte
         const recontado = (producto: string, nuevo: number | null) => {
           const antes = existing.items.find((i) => i.producto === producto)
           return !antes || (antes.stockFinFisico ?? null) !== nuevo
@@ -212,13 +213,19 @@ export async function PUT(
         for (const [it, vendidoAhora] of [[itemAgua, ventas.aguaVendida], [itemHielo, ventas.hieloVendido]] as const) {
           if (recontado(it.producto, it.stockFinFisico ?? null)) {
             it.ventas = vendidoAhora
+            it.fotoBodega = { ...fotoActual.porProducto(it.producto === 'PACA_AGUA' ? 'PACA_AGUA' : 'PACA_HIELO') }
             it.conteoFinalAt = it.stockFinFisico == null ? null : ahoraConteo
           }
         }
         // #1029 HU-03-B: los ajustes de revisión del día suman al esperado (no al inicial).
         const ajustesDia = await ajustesInventarioEntre(tx, { desde: startOfDayInBogota(diaProduccion), hasta: new Date(startOfDayInBogota(diaProduccion).getTime() + 86_400_000) })
-        itemAgua.stockFinEsperado = stockIniAgua + ajustesDia.PACA_AGUA + prodAgua - itemAgua.ventas
-        itemHielo.stockFinEsperado = stockIniHielo + ajustesDia.PACA_HIELO + prodHielo - itemHielo.ventas
+        const fotoAgua = interpretarFotoBodega(itemAgua.fotoBodega)
+        const fotoHielo = interpretarFotoBodega(itemHielo.fotoBodega)
+        // Legado sin foto: no reconstruir ni cambiar su semántica sin un conteo nuevo.
+        itemAgua.stockFinEsperado = fotoAgua ? esperadoEnBodega(stockIniAgua, prodAgua, fotoAgua)
+          : stockIniAgua + ajustesDia.PACA_AGUA + prodAgua - itemAgua.ventas
+        itemHielo.stockFinEsperado = fotoHielo ? esperadoEnBodega(stockIniHielo, prodHielo, fotoHielo)
+          : stockIniHielo + ajustesDia.PACA_HIELO + prodHielo - itemHielo.ventas
         const perdidasAgua = itemAgua.rotas + itemAgua.filtradas + itemAgua.consumoInterno
         const perdidasHielo = itemHielo.rotas + itemHielo.filtradas + itemHielo.consumoInterno
         itemAgua.diferencia = diferenciaFisica(itemAgua.stockFinEsperado, itemAgua.stockFinFisico, perdidasAgua)
@@ -232,9 +239,25 @@ export async function PUT(
         const stockIniBot = inicialVigente.stockIniBotellon
         // #1029 HU-03-B: misma regla que agua y hielo: solo un conteo nuevo renueva la foto de ventas y su hora.
         const recontadoBot = !itemBot || (parsed.data.stockFinBotellones !== undefined && parsed.data.stockFinBotellones !== itemBot.stockFinFisico)
+        exigirFotoBodegaCierta([
+          ...(itemAgua.stockFinFisico!=null&&recontado('PACA_AGUA',itemAgua.stockFinFisico)?[fotoActual.porProducto('PACA_AGUA')]:[]),
+          ...(itemHielo.stockFinFisico!=null&&recontado('PACA_HIELO',itemHielo.stockFinFisico)?[fotoActual.porProducto('PACA_HIELO')]:[]),
+          ...(parsed.data.stockFinBotellones!==undefined&&recontadoBot?[fotoActual.porProducto('BOTELLON')]:[]),
+        ])
+        const precondicion = parsed.data.huellaBodegaEsperada
+        if (precondicion) {
+          const cambios = [
+            ['agua', itemAgua.stockFinFisico != null && recontado('PACA_AGUA', itemAgua.stockFinFisico), huellaBodega(stockIniAgua, fotoActual.porProducto('PACA_AGUA'))],
+            ['hielo', itemHielo.stockFinFisico != null && recontado('PACA_HIELO', itemHielo.stockFinFisico), huellaBodega(stockIniHielo, fotoActual.porProducto('PACA_HIELO'))],
+            ['botellon', parsed.data.stockFinBotellones !== undefined && recontadoBot, huellaBodega(stockIniBot, fotoActual.porProducto('BOTELLON'))],
+          ] as const
+          if (cambios.some(([p, cambia, vigente]) => cambia && precondicion[p] !== vigente)) throw new Error('BODEGA_CAMBIO_CONCURRENTE')
+        }
         const vendidoBot = recontadoBot ? ventas.botellonVendido : itemBot?.ventas ?? ventas.botellonVendido
-        const esperadoBot = stockIniBot + ajustesDia.BOTELLON + llenados - vendidoBot
-        const finBot = parsed.data.stockFinBotellones ?? itemBot?.stockFinFisico ?? esperadoBot
+        const fotoBot = recontadoBot ? fotoActual.porProducto('BOTELLON') : interpretarFotoBodega(itemBot?.fotoBodega ?? null)
+        const esperadoBot = fotoBot ? esperadoEnBodega(stockIniBot, llenados, fotoBot)
+          : stockIniBot + ajustesDia.BOTELLON + llenados - vendidoBot
+        const finBot = fotoBot && !recontadoBot && itemBot?.conteoFinalAt == null ? esperadoBot : parsed.data.stockFinBotellones ?? itemBot?.stockFinFisico ?? esperadoBot
         const diferenciaBot = esperadoBot - finBot
 
         // 7. FIX 1.5: obs requerida si hay diferencia
@@ -299,7 +322,10 @@ export async function PUT(
           itemBot.conteoB = llenados
           itemBot.producido = llenados
           itemBot.ventas = vendidoBot
-          if (recontadoBot) itemBot.conteoFinalAt = parsed.data.stockFinBotellones === undefined ? null : ahoraConteo
+          if (recontadoBot) {
+            itemBot.conteoFinalAt = parsed.data.stockFinBotellones === undefined ? null : ahoraConteo
+            itemBot.fotoBodega = { ...fotoActual.porProducto('BOTELLON') }
+          }
           itemBot.stockFinEsperado = esperadoBot
           itemBot.stockFinFisico = finBot
           itemBot.diferencia = diferenciaBot
@@ -327,6 +353,7 @@ export async function PUT(
             comSellador: new Prisma.Decimal(Number(it.comSellador)),
             ventas: it.ventas,
             conteoFinalAt: it.conteoFinalAt,
+            fotoBodega: it.fotoBodega === null ? Prisma.DbNull : it.fotoBodega,
           },
         }))
 
@@ -349,7 +376,9 @@ export async function PUT(
             // Updates anidados de items
             items: {
               update: itemUpdates,
-              ...(itemBot ? {} : { create: [itemBotellon(llenados, comSell.comBotellon, ventas.botellonVendido, { stockIni: stockIniBot, stockFinFisico: finBot })] }),
+              ...(itemBot ? {} : { create: [{ ...itemBotellon(llenados, comSell.comBotellon, ventas.botellonVendido, { stockIni: stockIniBot, stockFinFisico: finBot }),
+                stockFinEsperado: esperadoBot, diferencia: diferenciaBot, fotoBodega: { ...fotoActual.porProducto('BOTELLON') },
+                conteoFinalAt: parsed.data.stockFinBotellones === undefined ? null : ahoraConteo }] }),
             },
           },
           include: { items: true, trabajador: true, participantes: true },
@@ -421,6 +450,12 @@ export async function PUT(
     if (error instanceof TarifaNoInterpretableError) {
       return apiError('No se pudo recalcular la comisión: la tarifa vigente de ese día no se pudo leer. No se guardó nada.', 422, { code: 'TARIFA_NO_INTERPRETABLE' })
     }
+    if (err.message.startsWith('BODEGA_PRODUCCION_INCIERTA:')) {
+      const fecha=err.message.split(':')[1]
+      return apiError(mensajeProduccionSinVerificar(fecha),409,{code:'BODEGA_PRODUCCION_INCIERTA',impacto:{fecha}})
+    }
+    if (err.message === 'BODEGA_SIN_EVIDENCIA') return apiError('Hay una carga de embarque sin verificar. Revisa la carga antes de cambiar el conteo.', 409, { code: 'BODEGA_SIN_EVIDENCIA' })
+    if (err.message === 'BODEGA_CAMBIO_CONCURRENTE') return apiError('Cambió el inventario de bodega. Revisa el conteo con las cifras actualizadas antes de guardar.', 409, { code: 'BODEGA_CAMBIO_CONCURRENTE' })
     if (err.message === 'PRODUCCION_NO_ENCONTRADA') {
       return apiError('Producción no encontrada', 404)
     }

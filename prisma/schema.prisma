@@ -2529,6 +2529,8 @@ model ProduccionItem {
   // #1029 HU-03-B: instante en que se contó `stockFinFisico` (NULL = registro anterior: se usa createdAt de la
   // producción como aproximado). Solo cambia cuando llega un conteo nuevo, no al corregir otros campos.
   conteoFinalAt    DateTime? @db.Timestamptz()
+  // #630: foto versionada de movimientos físicos. NULL = semántica histórica; no reconstruir.
+  fotoBodega       Json?
   diferencia       Int @default(0) // stockFinEsperado - stockFinFisico - perdidasTotales (0 si stockFinFisico es NULL)
 
   // Pérdidas

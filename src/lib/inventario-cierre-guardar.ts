@@ -21,6 +21,11 @@ export class JustificacionInventarioError extends Error {
   }
 }
 
+export class InventarioSinEvidenciaError extends Error {
+  readonly code = 'INVENTARIO_SIN_EVIDENCIA'
+  constructor(readonly productos: ProductoInventario[]) { super('INVENTARIO_SIN_EVIDENCIA') }
+}
+
 export interface ProductoMarcado {
   producto: ProductoInventario
   /** Inventario guardado − esperado: negativo = faltan, positivo = sobran. */
@@ -30,11 +35,13 @@ export interface ProductoMarcado {
 }
 
 export function resolverInventarioAGuardar(p: {
-  inventario: Partial<Record<ProductoInventario, { valor: number; negativoPor: number }>>
+  inventario: Partial<Record<ProductoInventario, { valor: number; negativoPor: number; incierta?: true }>>
   declarado: PorProductoParcial
   esperado: Record<ProductoInventario, number>
   justificacion: string | null | undefined
 }): { stockFin: PorProductoParcial; marcados: ProductoMarcado[]; justificacion: string | null } {
+  const sinEvidencia = (Object.keys(p.inventario) as ProductoInventario[]).filter(producto => p.inventario[producto]?.incierta)
+  if (sinEvidencia.length) throw new InventarioSinEvidenciaError(sinEvidencia)
   const stockFin: PorProductoParcial = { ...p.declarado }
   const cambios: InventarioCambioError['impacto'] = {}
   const marcados: ProductoMarcado[] = []
