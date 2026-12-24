@@ -104,3 +104,11 @@ scripts/sql-crudas/715-checks-dinero.sql
 # antes del escaneo del VALIDATE (que toma ShareUpdateExclusive).
 20261223_cliente_saldo_favor_nonneg_561_r1_add
 20261223_cliente_saldo_favor_nonneg_561_r2_validate
+
+# #865 B: tabla de conciliación neutra, append-only y sin activación.
+20261223_fiado_conciliacion_865_additive
+
+20261223_fiado_conciliacion_865_guardas
+
+# #865 B4: soportes reales privados de la revisión de administración, sin alterar movimientos.
+20261223_fiado_conciliacion_865_soportes

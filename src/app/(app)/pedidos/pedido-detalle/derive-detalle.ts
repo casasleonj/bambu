@@ -42,6 +42,7 @@ export interface OpcionesAcciones {
    * ofrece «Editar». Sin dato se conserva lo de antes (se ofrece); la pantalla de pedidos siempre lo pasa.
    */
   puedeEditar?: boolean
+  conciliacionHistorica?: boolean
 }
 
 /**
@@ -52,6 +53,9 @@ export interface OpcionesAcciones {
  * sigue un solo botón y el sistema decide solo (ver `resolverEntrega`).
  */
 export function accionesDetalle(estadoEntrega: string, embarqueEstado?: string | null, opciones: OpcionesAcciones = {}): AccionesDetalle {
+  if (estadoEntrega === 'ENTREGADO' && opciones.conciliacionHistorica) {
+    return { primaria: null, secundarias: [], sinAcciones: 'Este pedido tiene una conciliación histórica. Revísala antes de anularlo.' }
+  }
   if (opciones.gestionAdmin) {
     const base = accionesDetalle(estadoEntrega, embarqueEstado, { puedeEditar: opciones.puedeEditar })
     if (estadoEntrega === 'PENDIENTE') {

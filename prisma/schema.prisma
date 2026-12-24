@@ -232,6 +232,8 @@ enum ImportDecision {
 // ====================
 
 model User {
+  fiadoConciliacionesActor FiadoConciliacion[] @relation("FiadoConciliacionActor")
+  fiadoConciliacionesAutor FiadoConciliacion[] @relation("FiadoConciliacionAutor")
   unificacionesClientes ClienteUnificacion[] @relation("ClienteUnificacionAutor")
   correccionesGastos CorreccionGasto[] @relation("CorreccionGastoAutor")
   fiadoReasignacionesActor FiadoReasignacion[] @relation("FiadoReasignacionActor")
@@ -1359,6 +1361,8 @@ model PedidoItem {
 // ====================
 
 model Pago {
+  conciliacionReciboHistorico FiadoConciliacion? @relation("ConciliacionPagoR1")
+  conciliacionReciboReaplicado FiadoConciliacion? @relation("ConciliacionPagoR2")
   id               String            @id @default(cuid())
   pedidoId         String
   pedido           Pedido            @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
@@ -1942,6 +1946,7 @@ model ReceivableEntry {
 // porque una investigación puede ocurrir días después de la operación.
 
 model ResponsibilityCase {
+  fiadoConciliacion FiadoConciliacion?
   fiadoTraslado FiadoTraslado?
   id            String         @id @default(cuid())
   embarqueId    String?
@@ -2187,6 +2192,8 @@ model DescuentoRepartidor {
 // ====================
 
 model Factura {
+  conciliacionesOrigen FiadoConciliacion[] @relation("ConciliacionFacturaOrigen")
+  conciliacionesDestino FiadoConciliacion[] @relation("ConciliacionFacturaDestino")
   id          String   @id @default(cuid())
   createdById String?
   createdBy   User?    @relation("FacturaCreador", fields: [createdById], references: [id])
@@ -3003,6 +3010,7 @@ model NotificationRuleTargetUser {
 // ====================
 
 model Historial {
+  fiadoConciliaciones FiadoConciliacion[]
   id         String   @id @default(cuid())
   entidad    String
   registroId String
@@ -3888,4 +3896,69 @@ model ComisionPorRevisar {
   @@unique([pedidoId, trabajadorId, dia])
   @@index([estado])
   @@index([trabajadorId])
+}
+
+/// #865 B: prueba inmutable de reconocimiento histórico R1 + reaplicación
+/// neutral del Pago R2, sin nuevo ingreso. Pedido/Factura siguen canónicos.
+/// Primer patrón inequívoco: un solo recibo original y un destino diferente.
+/// Un remanente no acreditado queda por revisar, no se adjudica automáticamente.
+model FiadoConciliacion {
+  soportes          FiadoConciliacionSoporte[]
+  id                String @id @default(cuid())
+  pagoR1Id          String @unique
+  pagoR1            Pago @relation("ConciliacionPagoR1", fields: [pagoR1Id], references: [id], onDelete: Restrict)
+  pagoR2Id          String @unique
+  pagoR2            Pago @relation("ConciliacionPagoR2", fields: [pagoR2Id], references: [id], onDelete: Restrict)
+  facturaOrigenId   String
+  facturaOrigen     Factura @relation("ConciliacionFacturaOrigen", fields: [facturaOrigenId], references: [id], onDelete: Restrict)
+  facturaDestinoId  String
+  facturaDestino    Factura @relation("ConciliacionFacturaDestino", fields: [facturaDestinoId], references: [id], onDelete: Restrict)
+  casoId            String @unique
+  caso              ResponsibilityCase @relation(fields: [casoId], references: [id], onDelete: Restrict)
+  auditoriaR2Id     String
+  auditoriaR2       Historial @relation(fields: [auditoriaR2Id], references: [id], onDelete: Restrict)
+  actorId           String
+  actor             User @relation("FiadoConciliacionActor", fields: [actorId], references: [id], onDelete: Restrict)
+  autorizadoPorId   String
+  autorizadoPor     User @relation("FiadoConciliacionAutor", fields: [autorizadoPorId], references: [id], onDelete: Restrict)
+  // Identidad comprobada en el acto: snapshot, no una nueva FK que impida unificar clientes.
+  clienteIdEnActo   String
+  negocioIdEnActo   String?
+  reciboR1Clave     String @unique
+  evidenciaR1Ref    String
+  evidenciaIntencionR2Ref String
+  evidenciaCajaR2Ref      String
+  autorizacionRef   String @unique
+  requestKey        String @unique
+  fingerprint       String
+  previewVersion    String
+  monto             Decimal @db.Decimal(10,2)
+  // Porciones documentadas aún no reconocidas/reaplicadas. No son nuevas deudas ni ingresos.
+  pendienteRevisionR1 Decimal @default(0) @db.Decimal(10,2)
+  pendienteRevisionR2 Decimal @default(0) @db.Decimal(10,2)
+  fechaRecepcionR2  DateTime @db.Timestamptz()
+  createdAt         DateTime @default(now()) @db.Timestamptz()
+
+  @@index([facturaOrigenId])
+  @@index([facturaDestinoId])
+  @@index([auditoriaR2Id])
+}
+
+
+// #865: soportes originales de una conciliación revisada por ADMIN.
+// No son pagos ni un juicio automático de autenticidad. Nunca se incluyen
+// en la factura del cliente ni en el DTO de conciliación de un asistente.
+model FiadoConciliacionSoporte {
+  id              String @id @default(cuid())
+  conciliacionId  String
+  conciliacion    FiadoConciliacion @relation(fields: [conciliacionId], references: [id], onDelete: Restrict)
+  tipo            String
+  sha256          String
+  mime            String
+  contenido       Bytes
+  referencia      String @db.VarChar(160)
+  createdAt       DateTime @default(now()) @db.Timestamptz()
+
+  @@unique([conciliacionId, tipo])
+  @@index([sha256])
 }

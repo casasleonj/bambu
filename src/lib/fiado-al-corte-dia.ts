@@ -5,7 +5,7 @@ import { leerExigibles } from './entregas-exigibles-db'
 import { startOfDayBogota, inicioDiaSiguienteBogota, todayStringBogota } from './dates'
 import { logger } from './logger'
 
-type Db = Pick<Prisma.TransactionClient, 'pedido' | 'receivableEntry' | 'historial'>
+type Db = Pick<Prisma.TransactionClient, 'pedido' | 'receivableEntry' | 'historial' | 'fiadoConciliacion'>
 
 /** Bloque que el Cierre de un día PASADO suma a su respuesta (#796 fase 2). Cierres guardados: solo `pendienteHoy`. */
 export interface FiadoAlCorteDelDia {

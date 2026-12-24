@@ -151,6 +151,7 @@ export interface Pedido {
   actoresError?: boolean
   entregaHoraVerificable?: boolean
   pagosDetalle?: PagoDetalle[]
+  pagosAplicados?: ReturnType<typeof import('@/lib/factura-reaplicaciones-vista-865').proyectarVistaConciliada865>
   embarqueResumen?: {
     id: string
     numeroDia: number

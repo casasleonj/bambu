@@ -1,3 +1,4 @@
+import { esConciliacion865Protegida, MENSAJE_CONCILIACION_865_PROTEGIDA, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
@@ -182,6 +183,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       result.deduped ? 200 : 201,
     )
   } catch (error) {
+    if (esConciliacion865Protegida(error)) return apiError(MENSAJE_CONCILIACION_865_PROTEGIDA, 409, { code: CONCILIACION_865_PROTEGIDA })
     if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     const msg = error instanceof Error ? error.message : 'Unknown'
     if (msg === 'BONO_AUDITORIA_INVALIDA') return apiError('La procedencia del BONO requiere conciliación; no se modificó el pago.', 409, { code: msg })

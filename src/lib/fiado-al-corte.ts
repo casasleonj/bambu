@@ -53,6 +53,10 @@ export interface PedidoParaFiadoAlCorte {
   pagos: readonly MovimientoDeDinero[]
   /** Reversiones de dinero (`ReceivableEntry REVERSION`), en positivo. */
   reversiones: readonly MovimientoDeDinero[]
+  /** Reclasificación de una captura histórica, no ingreso/reversión de caja.
+   * Se fecha en la recepción real del R2; el cierre guardado no se reescribe. */
+  conciliacionesEntrada?: readonly MovimientoDeDinero[]
+  conciliacionesSalida?: readonly MovimientoDeDinero[]
   /** Hay ajustes de cantidad (no soportados aún por la reconstrucción). */
   tieneAjusteDeCantidad?: boolean
   /** #865: instante en que el pedido se trasladó a un trabajador; desde entonces ya no es fiado del cliente. */
@@ -110,7 +114,7 @@ export function calcularFiadoAlCorte(p: PedidoParaFiadoAlCorte, corte: Date): Fi
     entregado = total
   }
 
-  const pagadoNeto = sumar(p.pagos, t) - sumar(p.reversiones, t)
+  const pagadoNeto = sumar(p.pagos, t) - sumar(p.reversiones, t) + sumar(p.conciliacionesEntrada ?? [], t) - sumar(p.conciliacionesSalida ?? [], t)
   return {
     pedidoId: p.id, existia: true, totalAlCorteCentavos: total, entregadoCentavos: entregado, pagadoNetoCentavos: pagadoNeto,
     exigibleCentavos: p.trasladadoAt && p.trasladadoAt.getTime() < t ? 0 : Math.max(0, entregado - pagadoNeto), aproximado: motivos.length > 0, motivosAproximado: motivos,

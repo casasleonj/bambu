@@ -9,7 +9,7 @@ import { getAnonymousClientDisplayName } from '@/lib/cliente-canonical'
 import type { Factura, EmpresaConfig } from './types'
 import { pedidoEnConsulta } from '@/lib/pedidos-contexto'
 import { formatPrecioUnitario, formatImportePedido as formatCurrency } from '@/lib/precio-formato'
-import { historialInternoHtml, pagosRecibidosCliente, type FormatosImpresion } from '@/lib/factura-impresion'
+import { historialInternoHtml, pagosRecibidosCliente, pagosConciliadosCliente865, historialConciliadoInterno865, type FormatosImpresion } from '@/lib/factura-impresion'
 import type { FilaPago } from '@/lib/factura-historial-pagos'
 import { CorregirModal } from '@/components/cartera/corregir-modal'
 
@@ -124,13 +124,17 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
     email: factura.empresaEmail || empresaConfig.email,
   }
 
+  const conciliada = factura.conciliacionVista?.estado === 'CONCILIADO' ? factura.conciliacionVista : null
+  const interno865 = conciliada && 'interno' in conciliada ? conciliada.interno : null
   const handlePrintInterno = () => protegerImpresion(() => {
     const h = factura.historialPagos
-    if (!h || !factura.puedeVerHistorialInterno) return
-    const cuerpo = historialInternoHtml(
+    if (!factura.puedeVerHistorialInterno || (!h && !interno865)) return
+    const cuerpo = conciliada && interno865 ? historialConciliadoInterno865(
+      { facturaNumero: factura.numero, clienteNombre: clienteDisplayName }, conciliada.efectivo, interno865, FORMATOS_IMPRESION, formatFechaHora(new Date().toISOString())
+    ) : h ? historialInternoHtml(
       { facturaNumero: factura.numero, clienteNombre: clienteDisplayName },
       h, FORMATOS_IMPRESION, formatFechaHora(new Date().toISOString()),
-    )
+    ) : ''
     imprimirEnIframe(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Historial interno ${escapar(factura.numero)}</title><style>body{font-family:Arial,sans-serif;margin:15mm;color:#000;background:#fff}@page{margin:15mm;size:letter}</style></head><body>${cuerpo}</body></html>`)
   })
 
@@ -159,7 +163,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
     }).join('')
 
     // #796: la factura que se ENTREGA al cliente lleva «Pagos recibidos» (fecha, medio, importe), sin información interna.
-    const abonosHtml = pagosRecibidosCliente(factura.historialPagos, pagado, FORMATOS_IMPRESION)
+    const abonosHtml = conciliada ? pagosConciliadosCliente865(conciliada.efectivo, pagado, FORMATOS_IMPRESION) : pagosRecibidosCliente(factura.historialPagos, pagado, FORMATOS_IMPRESION)
 
     const notasCreditoHtml = factura.notasCredito && factura.notasCredito.length > 0
       ? `
@@ -310,7 +314,7 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
           </svg>
           Factura para el cliente
         </Button>
-        {factura.puedeVerHistorialInterno && factura.historialPagos && (
+        {factura.puedeVerHistorialInterno && (factura.historialPagos || interno865) && (
           <Button onClick={handlePrintInterno} variant="outline" size="sm" disabled={imprimiendo} data-testid="factura-imprimir-interno"
             className="w-full min-h-11 h-auto whitespace-normal border-orange-700 text-orange-800 hover:bg-orange-50 sm:w-auto sm:min-h-9">
             Historial interno de pagos
@@ -602,7 +606,19 @@ export function FacturaDetail({ factura, empresaConfig, onRegistrarAbono, onOpen
               {onReintentarPagos && <button className="rounded-lg border border-blue-600 bg-white px-3 py-1 text-xs font-semibold text-blue-700" onClick={onReintentarPagos}>Reintentar</button>}
             </div>
           )}
-          {factura.historialPagos ? (
+          {conciliada ? <section className="mb-8 space-y-3" data-testid="factura-pagos-conciliados">
+            <h3 className="text-sm font-bold">Pagos aplicados a esta factura</h3>
+            {conciliada.efectivo.filas.map((p,i) => <div key={i} className="flex flex-wrap justify-between gap-2 rounded-lg bg-green-50 p-3 text-sm"><span>{formatFechaHora(p.fecha)} · {p.metodo}</span><strong>{formatCurrency(p.monto)}</strong></div>)}
+            {conciliada.efectivo.totalCorrecciones > 0 && <p className="text-sm">Ajuste de pagos: −{formatCurrency(conciliada.efectivo.totalCorrecciones)}</p>}
+            <p className="text-sm font-semibold">Total pagado: {formatCurrency(conciliada.efectivo.totalNeto)}</p>
+            {interno865 && <details className="space-y-2 rounded-lg border p-3 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold">Historial interno: recibos y reasignaciones</summary>
+              {interno865.recibos.map(p => <div key={p.clave} className="flex flex-wrap justify-between gap-2 border-b py-2"><span>Recibo #{p.numero} · {formatFechaHora(p.fecha)} · {p.metodo}</span><strong>{formatCurrency(p.monto)}</strong>
+                {p.corregir && <button type="button" className="min-h-11 text-blue-700 underline" onClick={() => setCorrigiendo(p)}>Corregir</button>}</div>)}
+              {interno865.movimientos.map(m => <div key={m.id} className="flex flex-wrap justify-between gap-2 border-b py-2"><span>{m.sentido === 'SALIDA' ? 'Aplicado a otra factura' : 'Aplicado desde otra factura'} · {formatFechaHora(m.fecha)}</span><strong>{m.sentido === 'SALIDA' ? '−' : '+'}{formatCurrency(m.monto)}</strong></div>)}
+              {interno865.correcciones.map(c => <div key={c.id} className="flex flex-wrap justify-between gap-2 border-b py-2"><span>{c.numero} · {c.motivo ?? 'Corrección'}</span><strong>−{formatCurrency(c.monto)}</strong></div>)}
+              <p className="text-gray-600">Las reasignaciones no representan nuevos ingresos.</p>
+            </details>}
+          </section> : factura.historialPagos ? (
             <div className="mb-8" data-testid="factura-historial-pagos">
               <h3 className="text-xs font-bold uppercase tracking-wider mb-4 flex items-center gap-1.5" style={{ color: BRAND.green }}>
                 Historial de pagos ({factura.historialPagos.pagos.length})

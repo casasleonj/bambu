@@ -65,6 +65,14 @@ describe('AnularPedidoDialog (#1029 HU-05)', () => {
     expect(onCancel).toHaveBeenCalled()
   })
 
+  it('conciliación histórica: explica el bloqueo incluso para ADMIN y no ofrece confirmar', async () => {
+    servidor(impacto({ puedeAnular: false, comision: [], diasCerrados: [], motivoBloqueo: 'Este pedido tiene una conciliación histórica. Revisa primero la conciliación.' }))
+    render(<AnularPedidoDialog pedidoId="p1" onCancel={vi.fn()} onConfirm={vi.fn()} />)
+    await waitFor(() => screen.getByTestId('anular-solo-admin'))
+    expect(screen.getByTestId('anular-solo-admin').textContent).toContain('conciliación histórica')
+    expect(screen.queryByTestId('anular-confirmar')).toBeNull()
+    expect(screen.getByText('Entendido')).toBeTruthy()
+  })
   it('día cerrado sin comisión: avisa que el cierre guardado no cambia y no pide decisión', async () => {
     servidor(impacto({ comision: [], diasCerrados: ['2026-12-02'] }))
     const onConfirm = vi.fn()

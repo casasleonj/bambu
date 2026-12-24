@@ -1,3 +1,4 @@
+import { esConciliacion865Protegida, MENSAJE_CONCILIACION_865_PROTEGIDA, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 import { z } from 'zod'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -43,6 +44,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     })
     return apiSuccess(result, result.deduped ? 200 : 201)
   } catch (error) {
+    if (esConciliacion865Protegida(error)) return apiError(MENSAJE_CONCILIACION_865_PROTEGIDA, 409, { code: CONCILIACION_865_PROTEGIDA })
     if (error instanceof CorreccionFechaPagoError) return apiError(error.message, error.status, { code: error.code })
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error corrigiendo la fecha de un pago')
     return apiError('Error al corregir la fecha del cobro', 500)

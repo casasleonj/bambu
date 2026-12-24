@@ -1,3 +1,7 @@
+import { leerHistorialFactura } from '@/lib/factura-historial-pagos-db'
+import { leerReaplicacionesFactura865 } from '@/lib/factura-reaplicaciones-865-db'
+import { proyectarVistaConciliada865 } from '@/lib/factura-reaplicaciones-vista-865'
+import { esConciliacion865Protegida, MENSAJE_CONCILIACION_865_PROTEGIDA, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 import { respuestaRecogidaBotellon } from '@/lib/recogida-botellon-http'
 import { formatZodError } from '@/lib/utils'
 import { AnulacionProtegidaError } from '@/lib/anulacion-comision'
@@ -52,7 +56,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const { PrismaPedidoRepository } = await import('@/modules/pedidos/infrastructure/repositories/PrismaPedidoRepository')
     const { prisma } = await import('@/lib/prisma')
     const repo = new PrismaPedidoRepository()
-    const { found, exigible, pagosDetalleRows } = await prisma.$transaction(async tx => {
+    const { found, exigible, pagosDetalleRows, pagosAplicados } = await prisma.$transaction(async tx => {
       const [found, exigibles, pagosDetalleRows] = await Promise.all([
         repo.findByIdWithFactura(PedidoId.from(id), tx),
         leerExigibles(tx, { id }),
@@ -67,7 +71,25 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
             },
           } }),
       ])
-      return { found, exigible: exigibles.get(id) ?? 0, pagosDetalleRows }
+      let pagosAplicados: ReturnType<typeof proyectarVistaConciliada865> = { estado: 'NO_APLICA' }
+      if (found?.factura) {
+        try {
+          const facturaId = found.factura.id
+          const evento = await tx.fiadoConciliacion.findFirst({
+            where: { OR: [{ facturaOrigenId: facturaId }, { facturaDestinoId: facturaId }] }, select: { id: true },
+          })
+          if (evento) {
+            const historial = await leerHistorialFactura(tx, facturaId, id)
+            const lectura = await leerReaplicacionesFactura865(tx, facturaId, historial, Math.round(found.pedido.totalPagado.toDecimal() * 100))
+            pagosAplicados = proyectarVistaConciliada865(lectura, historial, 'DOCUMENTO_CLIENTE')
+          }
+        } catch {
+          // Una lectura incierta no autoriza a presentar los recibos físicos
+          // originales como si fueran los pagos aplicados al pedido.
+          pagosAplicados = { estado: 'REVISAR' }
+        }
+      }
+      return { found, exigible: exigibles.get(id) ?? 0, pagosDetalleRows, pagosAplicados }
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 })
     if (!found) return apiError('Not found', 404)
 
@@ -291,7 +313,12 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
         entregaResumen,
         recurrencia,
         // P1-1 PR B (#379)
-        pagosDetalle,
+        pagosDetalle: pagosAplicados.estado === 'NO_APLICA' ? pagosDetalle : [],
+        pagosAplicados,
+        ...(pagosAplicados.estado === 'NO_APLICA' ? {} : {
+          pagos: pagosAplicados.estado === 'CONCILIADO' ? pagosAplicados.efectivo.filas.map(({ metodo, monto }) => ({ metodo, monto })) : [],
+          factura: dto.factura ? { ...dto.factura, abonos: [] } : null,
+        }),
         creadoPor: selfRow?.createdBy?.nombre ?? null,
       },
     })
@@ -406,6 +433,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ pedido: result.pedido, aplicado: result.aplicado })
   } catch (error) {
+    if (esConciliacion865Protegida(error)) return apiError(MENSAJE_CONCILIACION_865_PROTEGIDA, 409, { code: CONCILIACION_865_PROTEGIDA })
     if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
@@ -534,6 +562,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
       return apiSuccess({ pedido: result.pedido })
     }
   } catch (error) {
+    if (esConciliacion865Protegida(error)) return apiError(MENSAJE_CONCILIACION_865_PROTEGIDA, 409, { code: CONCILIACION_865_PROTEGIDA })
     if (esPedidoTrasladado(error)) return apiError(MENSAJE_PEDIDO_TRASLADADO, 409, { code: 'PEDIDO_TRASLADADO' })
     if (error instanceof Error && error.message === 'PEDIDO_NOT_FOUND') {
       return apiError('Pedido no encontrado', 404)
