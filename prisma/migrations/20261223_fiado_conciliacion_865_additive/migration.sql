@@ -76,6 +76,11 @@ BEGIN
       AND reg."autorizadoPorId" = NEW."autorizadoPorId" AND reg."ejecutadoPorId" = NEW."actorId"
       AND reg."simulacionHash" = NEW."previewVersion" AND reg.lote = 'conciliacion865:' || NEW."requestKey"
       AND r1.monto = NEW.monto AND r2.monto >= NEW.monto
+      AND NOT EXISTS (
+        SELECT 1 FROM public."CorreccionAbono" co
+        LEFT JOIN public."Abono" ab ON ab.id = co."abonoId"
+        WHERE co."pagoId" IN (r1.id, r2.id) OR ab."pagoOrigenId" IN (r1.id, r2.id)
+      )
       AND r1."recibidoPorId" IS NOT NULL AND ca."trabajadorId" = r1."recibidoPorId"
       AND ca."clienteId" = a."clienteId" AND ca.tipo = 'FALTANTE_CAJA' AND ca.estado = 'ABIERTA'
       AND ca."montoEstimado" = NEW.monto AND ca."hechoEconomicoId" IS NULL

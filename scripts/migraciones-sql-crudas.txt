@@ -107,3 +107,5 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #865 B: tabla de conciliación neutra, append-only y sin activación.
 20261223_fiado_conciliacion_865_additive
+
+20261223_fiado_conciliacion_865_guardas

@@ -1,3 +1,4 @@
+import { esConciliacion865Protegida, MENSAJE_CONCILIACION_865_PROTEGIDA, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -58,6 +59,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     })
     return apiSuccess({ debtId: resultado.debtId, monto: resultado.amount / 100 })
   } catch (error) {
+    if (esConciliacion865Protegida(error)) return apiError(MENSAJE_CONCILIACION_865_PROTEGIDA, 409, { code: CONCILIACION_865_PROTEGIDA })
     if (error instanceof AbrirCasoFiadoError) {
       if (error.code === 'PEDIDO_NO_ENCONTRADO') return apiError('Pedido no encontrado', 404, { code: error.code })
       return apiError('Este pedido no tiene saldo exigible para trasladar.', 409, { code: error.code })

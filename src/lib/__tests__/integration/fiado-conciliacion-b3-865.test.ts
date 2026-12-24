@@ -57,6 +57,50 @@ describe('infraestructura neutra #865 B3 (sin habilitar escritor)', () => {
     await db.fiadoConciliacion.create({data:input})
     await expect(db.fiadoConciliacion.create({data:{...input,reciboR1Clave:randomUUID(),autorizacionRef:randomUUID(),requestKey:randomUUID()}})).rejects.toThrow()
   })
+  it('app_write privado ve el evento y la guarda rechaza cambiar R2; no hay política pública', async () => {
+    const { r2,input }=await fixture()
+    await db.fiadoConciliacion.create({data:input})
+    await expect(db.$transaction(async tx=>{
+      // Solo fixtures: reproducir los permisos de escritura de la aplicación, revertidos al fallar.
+      await tx.$executeRaw`GRANT USAGE ON SCHEMA public TO app_write`
+      await tx.$executeRaw`GRANT SELECT, UPDATE ON public."Pago" TO app_write`
+      await tx.$executeRaw`CREATE POLICY qa865_pago ON public."Pago" FOR ALL TO app_write USING (true) WITH CHECK (true)`
+      await tx.$executeRaw`SET LOCAL ROLE app_write`
+      expect(await tx.fiadoConciliacion.count({where:{pagoR2Id:r2.id}})).toBe(1)
+      await tx.$executeRaw`UPDATE public."Pago" SET monto=22000 WHERE id=${r2.id}`
+    })).rejects.toThrow('CONCILIACION_865_PROTEGIDA')
+    expect(Number((await db.pago.findUniqueOrThrow({where:{id:r2.id}})).monto)).toBe(23000)
+    const politicas = await db.$queryRaw<Array<{roles:string[]}>>`SELECT roles FROM pg_policies WHERE tablename='FiadoConciliacion' AND schemaname='public'`
+    expect(politicas.length).toBeGreaterThan(0)
+    expect(politicas.every(p=>p.roles.every(r=>r==='app_write'||r==='app_read'))).toBe(true)
+  })
+  it('protege recibos consumidos y sus espejos, correcciones y precios; no bloquea otro recibo', async () => {
+    const { a,b,r1,r2,input }=await fixture()
+    const item=await db.pedidoItem.create({ data:{pedidoId:b.id,producto:'PACA_AGUA',cantPedido:10,cantEntrega:10,precio:2300,subtotal:23000} })
+    const espejo=await db.abono.create({ data:{numero:`QA-ABO-${randomUUID()}`,facturaId:input.facturaOrigenId,clienteId:input.clienteIdEnActo,pedidoId:a.id,monto:23000,metodoPago:'EFECTIVO',origenCobro:'ESPEJO_PAGO',pagoOrigenId:r2.id} })
+    await db.fiadoConciliacion.create({data:input})
+    const protegido='CONCILIACION_865_PROTEGIDA'
+    await expect(db.pago.update({where:{id:r2.id},data:{monto:22000}})).rejects.toThrow(protegido)
+    await expect(db.pago.update({where:{id:r1.id},data:{ocurridoAt:new Date('2026-12-04T12:00:00Z')}})).rejects.toThrow(protegido)
+    await expect(db.correccionAbono.create({data:{numero:`QA-COR-${randomUUID()}`,pagoId:r1.id,tipo:'MONTO',montoRevertido:1000,motivo:'QA no debe revertir',autorizadoPorId:input.autorizadoPorId}})).rejects.toThrow(protegido)
+    await expect(db.correccionAbono.create({data:{numero:`QA-COR-${randomUUID()}`,abonoId:espejo.id,tipo:'MONTO',montoRevertido:1000,motivo:'QA no debe revertir',autorizadoPorId:input.autorizadoPorId}})).rejects.toThrow(protegido)
+    await expect(db.pagoFechaCorreccion.create({data:{pagoId:r2.id,fechaAnterior:r2.createdAt,fechaNueva:new Date('2026-12-04T12:00:00Z'),motivo:'QA fecha',corregidoPorId:input.autorizadoPorId}})).rejects.toThrow(protegido)
+    await expect(db.abono.update({where:{id:espejo.id},data:{monto:22000}})).rejects.toThrow(protegido)
+    await expect(db.abono.delete({where:{id:espejo.id}})).rejects.toThrow(protegido)
+    await expect(db.pedido.update({where:{id:b.id},data:{total:22000,saldo:22000}})).rejects.toThrow(protegido)
+    await expect(db.pedido.update({where:{id:a.id},data:{estadoEntrega:'ANULADO'}})).rejects.toThrow(protegido)
+    await expect(db.factura.update({where:{id:input.facturaDestinoId},data:{total:22000,subtotal:22000,saldo:22000}})).rejects.toThrow(protegido)
+    await expect(db.pedidoItem.update({where:{id:item.id},data:{precio:2200}})).rejects.toThrow(protegido)
+    const otro=await db.pago.create({data:{pedidoId:b.id,monto:1000,metodo:'EFECTIVO',confirmacion:'CONFIRMADO'}})
+    const nueva=await db.correccionAbono.create({data:{numero:`QA-COR-${randomUUID()}`,pagoId:otro.id,tipo:'MONTO',montoRevertido:100,motivo:'QA recibo distinto',autorizadoPorId:input.autorizadoPorId}})
+    expect(nueva.pagoId).toBe(otro.id)
+    expect(await db.pago.findUnique({where:{id:r2.id}})).toEqual(r2)
+  })
+  it('no admite reconocer un recibo que ya tiene una corrección previa', async () => {
+    const { r2,input }=await fixture()
+    await db.correccionAbono.create({data:{numero:`QA-COR-${randomUUID()}`,pagoId:r2.id,tipo:'MONTO',montoRevertido:100,motivo:'QA previo',autorizadoPorId:input.autorizadoPorId}})
+    await expect(db.fiadoConciliacion.create({data:input})).rejects.toThrow('FIADO_CONCILIACION_865_NEXO_INVALIDO')
+  })
   it('la política de escritura no concede modificación ni borrado', async () => {
     const [p] = await db.$queryRawUnsafe<Array<{s:boolean;i:boolean;u:boolean;d:boolean}>>(
       `SELECT has_table_privilege('app_write','public."FiadoConciliacion"','SELECT') s, has_table_privilege('app_write','public."FiadoConciliacion"','INSERT') i, has_table_privilege('app_write','public."FiadoConciliacion"','UPDATE') u, has_table_privilege('app_write','public."FiadoConciliacion"','DELETE') d`)
@@ -143,6 +187,22 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     expect(saldos.map(p=>[Number(p.saldo),Number(p.totalPagado),p.estadoPago])).toEqual([[0,23000,'PAGADO'],[0,23000,'PAGADO']])
     const facturas=await db.factura.findMany({where:{id:{in:[fa.id,fb.id]}},select:{saldo:true,montoPagado:true,estado:true}})
     expect(facturas.map(f=>[Number(f.saldo),Number(f.montoPagado),f.estado])).toEqual([[0,23000,'PAGADA'],[0,23000,'PAGADA']])
+    const { armarHistorialPagos } = await import('../../factura-historial-pagos')
+    const { leerReaplicacionesFactura865 } = await import('../../factura-reaplicaciones-865-db')
+    const proyecciones=await db.$transaction(async tx=>{
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`
+      return Promise.all([fa.id,fb.id].map(async id=>{
+        const f=await tx.factura.findUniqueOrThrow({where:{id},select:{pedidoId:true,montoPagado:true}})
+        const pagos=await tx.pago.findMany({where:{pedidoId:f.pedidoId}})
+        const h=armarHistorialPagos(pagos,[])
+        return leerReaplicacionesFactura865(tx,id,h,Math.round(Number(f.montoPagado)*100))
+      }))
+    },{isolationLevel:'RepeatableRead'})
+    expect(proyecciones).toEqual([
+      expect.objectContaining({estado:'CONCILIADO',totalNeto:23000,recibos:expect.arrayContaining([expect.objectContaining({clave:pago.id,corregir:null})]),filasCliente:[expect.objectContaining({tipo:'RECONOCIDO',monto:23000})]}),
+      expect.objectContaining({estado:'CONCILIADO',totalNeto:23000,recibos:[],filasCliente:[expect.objectContaining({tipo:'APLICADO',monto:23000})]}),
+    ])
+
     expect(await db.cierreDia.findUnique({where:{id:cierre.id}})).toEqual(cierre)
     expect(await caja()).toEqual(cajaAntes); expect(await cajaHoy()).toEqual(hoyAntes)
     expect(await Promise.all([db.deudaTrabajador.count(),db.abono.count(),db.pago.count(),db.regularizacion.count()])).toEqual([antes[0],antes[1],antes[2]+1,antes[3]+1])
@@ -164,7 +224,7 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     const conteo=()=>Promise.all([db.pago.count(),db.regularizacion.count(),db.responsibilityCase.count(),db.receivableEntry.count(),db.fiadoConciliacion.count(),db.historial.count()])
     const antes=await conteo()
     await expect(confirmarConciliacion865(db,{...request,actorId:noAdmin.id})).rejects.toThrow('CONCILIACION_865_SIN_AUTORIZACION')
-    const falla={ $transaction: ((fn:(tx:Prisma.TransactionClient)=>Promise<unknown>)=>db.$transaction(async tx=>{await fn(tx);throw new Error('FALLO_QA_DESPUES_DE_ESCRIBIR')})) as PrismaClient['$transaction'] }
+    const falla={ $transaction: ((fn:(tx:Prisma.TransactionClient)=>Promise<unknown>)=>db.$transaction(async tx=>{await fn(tx);throw new Error('FALLO_QA_DESPUES_DE_ESCRIBIR')})) as unknown as PrismaClient['$transaction'] }
     await expect(confirmarConciliacion865(falla,request)).rejects.toThrow('FALLO_QA_DESPUES_DE_ESCRIBIR')
     expect(await conteo()).toEqual(antes)
     expect(await db.pedido.findUniqueOrThrow({where:{id:b.id}})).toMatchObject({saldo:b.saldo,totalPagado:b.totalPagado})
