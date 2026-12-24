@@ -8,6 +8,7 @@ import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { rolLabels, tipoPagoLabels } from '../trabajadores-client/types'
 import DeudasTab from './deudas-tab'
 import { formatearTelefonoParaInput } from '@/lib/telefono'
+import { comisionaReparto } from '@/lib/comision-repartidor-eligibilidad'
 import { comisionaProduccion } from '@/lib/roles-produccion'
 
 interface TrabajadorDetail {
@@ -175,7 +176,7 @@ function InfoTab({ trabajador }: { trabajador: TrabajadorDetail }) {
               </div>
             </>
           )}
-          {trabajador.usaMoto && (trabajador.tipoPago === 'COMISION' || trabajador.tipoPago === 'MIXTO') && (
+          {comisionaReparto(trabajador.usaMoto, trabajador.tipoPago) && (
             <>
               <div className="flex justify-between">
                 <span className="text-sm text-gray-500">Com. reparto agua</span>
