@@ -19,7 +19,7 @@
  *     embarque no está cerrado (al cerrar, el cierre escribe todo en el ledger):
  *       - embarque en modo «entrega viva»: `/entrega` ya escribió el evento atribuido, así que los pedidos
  *         normales NO se leen (se duplicaría); solo las ventas libres sin evento, que hoy no escriben en vivo (#354).
- *       - embarque anterior a la entrega viva: la lectura Prisma reutiliza SalidasMisionService (misma atribución del cierre).
+ *       - embarque anterior a la entrega viva: la lectura Prisma reutiliza la atribución del cierre, con cantidades de PedidoItem.
  *  3. BOTELLÓN (#353): ya no hay entrega manual suelta, así que se lee igual que los demás productos. Excepción: un
  *     embarque con una entrega manual de botellón ANTERIOR a #353 (`metadata.tipoEnvase = 'ENTREGADO'`) sigue con
  *     la regla vieja (solo ledger), para no contar dos veces lo que esa entrega manual ya restó.
@@ -36,6 +36,7 @@
 import type { Prisma } from '@prisma/client'
 import { CAPTURA_ENTREGA_PEDIDO, embarqueUsaEntregaVivaPorFlag, leerMetadata } from '@/lib/entrega-fisica-viva'
 import { emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
+import { buildPedidoLegacyFields } from '@/lib/pedido-legacy'
 import { SalidasMisionService } from './salidas-mision.service'
 import { seleccionarFuenteCarga, leerConciliacionesCarga, proyectarCarga } from '@/lib/conciliacion-carga'
 
@@ -196,7 +197,20 @@ export function calcularDisponibilidadFisicaPrisma(
       where: { embarqueId, estadoEntrega: { notIn: ['CANCELADO','ANULADO'] } },
       include: { items: true, factura: { select: { id: true } } },
     })
-    return new SalidasMisionService().entregadasLegadas(db, embarqueId, pedidos, [])
+    // PedidoItem es la fuente de la disponibilidad física (#311). Los
+    // campos legacy pueden estar desfasados: proyectarlos antes de descontar
+    // los acumulados de otras misiones, sin escribir ni sumar dos fuentes.
+    const proyectados = pedidos.map(p => {
+      const porProducto = new Map<string, { producto: string; cantidad: number; cantEntrega: number }>()
+      for (const i of p.items) {
+        const previo = porProducto.get(i.producto) ?? { producto: i.producto, cantidad: 0, cantEntrega: 0 }
+        previo.cantidad += i.cantPedido
+        previo.cantEntrega += i.cantEntrega
+        porProducto.set(i.producto, previo)
+      }
+      return { ...p, ...buildPedidoLegacyFields([...porProducto.values()], p.canal === 'PUNTO' ? 'PUNTO' : 'DOMICILIO') }
+    })
+    return new SalidasMisionService().entregadasLegadas(db, embarqueId, proyectados, [], [], true)
   }, async () => {
     const e = await db.embarque.findUnique({ where: { id: embarqueId }, select: seleccionarFuenteCarga })
     if (!e) return []
