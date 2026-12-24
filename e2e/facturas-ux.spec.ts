@@ -92,7 +92,7 @@ test.describe('Facturas — experiencia de usuario', () => {
   const kpis = (page: import('@playwright/test').Page) => page.getByTestId('facturas-kpis')
 
   async function elegirSandra(page: import('@playwright/test').Page) {
-    const buscar = page.getByPlaceholder('Buscar cliente o factura...')
+    const buscar = page.getByPlaceholder('Buscar cliente, negocio o factura...', { exact: true })
     await buscar.click()
     await buscar.fill('sandra')
     await page.getByRole('button', { name: /sandra leon/i }).first().click()
