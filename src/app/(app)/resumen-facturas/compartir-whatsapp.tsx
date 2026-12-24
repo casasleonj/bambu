@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/modal'
+import type { SeleccionCuentasFactura } from '@/lib/factura-identidad-comercial'
 import { enlaceWhatsapp, telefonoWhatsapp } from '@/lib/whatsapp'
 
 type Fase = 'cerrado' | 'confirmar' | 'generando' | 'listo' | 'error' | 'sin-telefono'
@@ -11,6 +12,8 @@ type Fase = 'cerrado' | 'confirmar' | 'generando' | 'listo' | 'error' | 'sin-tel
 interface Props {
   clienteId: string
   clienteNombre: string
+  seleccion?: SeleccionCuentasFactura
+  nombreCuenta?: string
   telefono: string
   /** Estado elegido en las pestañas. «ANULADA» no se comparte con el cliente. */
   estado: 'TODAS' | 'POR_COBRAR' | 'EMITIDA' | 'PARCIAL' | 'PAGADA' | 'ANULADA'
@@ -52,7 +55,7 @@ function sistemaPuedeCompartirPdf(): boolean {
  * El menú exige un toque justo antes, por eso se prepara el PDF y luego se pulsa «Compartir PDF».
  * La comunicación es opcional y best-effort (ADR-COMUNICACIONES-001).
  */
-export function CompartirWhatsapp({ clienteId, clienteNombre, telefono, estado, desde, hasta, facturas, saldo }: Props) {
+export function CompartirWhatsapp({ clienteId, clienteNombre, telefono, estado, desde, hasta, facturas, saldo, seleccion, nombreCuenta }: Props) {
   const [fase, setFase] = useState<Fase>('cerrado')
   const [mensajeError, setMensajeError] = useState('')
   const [archivo, setArchivo] = useState<{ file: File; url: string } | null>(null)
@@ -115,6 +118,11 @@ export function CompartirWhatsapp({ clienteId, clienteNombre, telefono, estado, 
     abortRef.current = ctrl
     try {
       const query = new URLSearchParams({ estado })
+      if (seleccion?.tipo === 'SELECCION') {
+        query.set('alcance', 'seleccion')
+        seleccion.negocioIds.forEach(id => query.append('negocioId', id))
+        query.set('personal', String(seleccion.personal))
+      }
       if (desde) query.set('desde', desde)
       if (hasta) query.set('hasta', hasta)
       const res = await fetch(`/api/clientes/${clienteId}/resumen-facturas/pdf?${query.toString()}`, { signal: ctrl.signal })
@@ -126,6 +134,12 @@ export function CompartirWhatsapp({ clienteId, clienteNombre, telefono, estado, 
             ? (err as { error: { message: string } }).error.message
             : `Error ${res.status}`
         throw new Error(msg)
+      }
+      const cantidadPdf = res.headers.get('x-resumen-facturas')
+      const saldoPdf = res.headers.get('x-resumen-saldo-centavos')
+      if ((cantidadPdf !== null && Number(cantidadPdf) !== facturas) ||
+          (saldoPdf !== null && Number(saldoPdf) !== Math.round(saldo * 100))) {
+        throw new Error('La cuenta cambió desde que abriste el resumen. Cierra y actualiza la pantalla antes de compartir.')
       }
       const blob = await res.blob()
       const file = new File([blob], nombreDeArchivo(res.headers.get('content-disposition')), { type: 'application/pdf' })
@@ -146,7 +160,7 @@ export function CompartirWhatsapp({ clienteId, clienteNombre, telefono, estado, 
       void fetch(`/api/clientes/${clienteId}/resumen-facturas/compartir`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ canal: 'whatsapp', estado: estado === 'ANULADA' ? undefined : estado, desde: desde ?? undefined, hasta: hasta ?? undefined, facturas }),
+        body: JSON.stringify({ canal: 'whatsapp', estado: estado === 'ANULADA' ? undefined : estado, desde: desde ?? undefined, hasta: hasta ?? undefined, facturas, seleccion }),
       }).catch(() => undefined)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
@@ -205,7 +219,8 @@ export function CompartirWhatsapp({ clienteId, clienteNombre, telefono, estado, 
                 : 'Se generará un PDF para el cliente y se descargará. Después abres el chat de WhatsApp del cliente y adjuntas el archivo tú; por el enlace de WhatsApp solo viaja el mensaje.'}
             </p>
             <dl className="border border-gray-200 rounded-xl p-3 text-sm space-y-1">
-              <div><dt className="inline text-gray-500">Cliente: </dt><dd className="inline font-semibold">{clienteNombre}</dd></div>
+              <div><dt className="inline text-gray-500">Titular: </dt><dd className="inline font-semibold">{clienteNombre}</dd></div>
+              {nombreCuenta && nombreCuenta !== clienteNombre && <div><dt className="inline text-gray-500">Cuenta: </dt><dd className="inline font-semibold">{nombreCuenta}</dd></div>}
               {whatsappOk && <div><dt className="inline text-gray-500">WhatsApp: </dt><dd className="inline font-semibold">{telefono}</dd></div>}
               <div><dt className="inline text-gray-500">Incluye: </dt><dd className="inline">{facturas} factura{facturas === 1 ? '' : 's'} con productos, abonos y saldo total {money(saldo)}</dd></div>
               <div><dt className="inline text-gray-500">No incluye: </dt><dd className="inline">facturas anuladas</dd></div>

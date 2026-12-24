@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
+import { negocioIdentidadSelect, resolverIdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
 import { correccionPagoActiva } from '@/lib/correccion-pago-flag'
 import { armarHistorialPagos, ocultarDetalleCorrecciones, type HistorialPagos } from '@/lib/factura-historial-pagos'
 
@@ -23,6 +24,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
         pedido: {
           include: {
             items: true,
+            negocio: { select: negocioIdentidadSelect },
           },
         },
         abonos: {
@@ -101,7 +103,12 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       logger.error({ err: err instanceof Error ? err.message : 'Unknown', facturaId: id }, 'factura: no se pudo armar el historial de pagos')
     }
 
-    return apiSuccess({ factura, historialPagos, historialPagosError, puedeVerHistorialInterno })
+    const identidadComercial = resolverIdentidadComercialFactura(factura)
+    const { negocio: _negocio, ...pedidoSinNegocio } = factura.pedido
+    return apiSuccess({
+      factura: { ...factura, pedido: pedidoSinNegocio, identidadComercial },
+      historialPagos, historialPagosError, puedeVerHistorialInterno,
+    })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error fetching factura:')
     return apiError('Error fetching factura', 500)

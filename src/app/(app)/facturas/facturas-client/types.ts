@@ -1,6 +1,8 @@
+import type { IdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
 import type { HistorialPagos } from '@/lib/factura-historial-pagos'
 
 export interface Factura {
+  identidadComercial?: IdentidadComercialFactura
   id: string
   numero: string
   fecha: string

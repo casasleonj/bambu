@@ -276,9 +276,9 @@ it('negocio-only conserva su contexto y consulta la deuda del propietario en el 
   expect((await send('CON_PENDIENTES', 'probe-negocio-bad')).status).toBe(400)
   expect(await db.pedido.count({ where: { idOrigen: pt.id } })).toBe(0)
   expect((await send('NORMAL', 'probe-negocio-good')).status).toBe(201)
-  expect(
-    await db.pedido.findFirst({ where: { idOrigen: pt.id } }),
-  ).toMatchObject({ clienteId: cliente.id, negocioId: negocio.id })
+  const pedidoNegocio = await db.pedido.findFirstOrThrow({ where: { idOrigen: pt.id } })
+  expect(pedidoNegocio).toMatchObject({ clienteId: cliente.id, negocioId: negocio.id })
+  expect((await db.factura.findUniqueOrThrow({ where: { pedidoId: pedidoNegocio.id } })).negocioId).toBe(negocio.id)
   await db.plantillaRecurrente.update({
     where: { id: pt.id },
     data: { activo: false },
