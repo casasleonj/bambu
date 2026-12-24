@@ -17,6 +17,9 @@ export async function leerReaplicacionesFactura865(
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   })
+  // Preservar el contrato histórico de facturas sin conciliación.
+  // Una divergencia anterior a #865 no se convierte en alerta #865.
+  if (filas.length === 0) return { estado: 'NO_APLICA' } as const
   return proyectarReaplicaciones865(facturaId, historial, filas.map(f => ({
     id: f.id, facturaOrigenId: f.facturaOrigenId, facturaDestinoId: f.facturaDestinoId,
     pagoR1Id: f.pagoR1Id, pagoR2Id: f.pagoR2Id, montoCentavos: Math.round(Number(f.monto) * 100),
