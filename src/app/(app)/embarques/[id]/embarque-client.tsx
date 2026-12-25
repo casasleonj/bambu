@@ -15,12 +15,15 @@ import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { calcularEstadoPagoVisual } from '@/modules/pedidos/presentation/visual-states'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
-import { getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
+import { getCapacidadInfo, proyectarCompromisosAsignacion, cantidadFisicaProductoPedido, pedidoParaCargaPendiente, esEstadoAsignableEmbarque } from '@/lib/embarque-capacidad'
+import { getPedidoClienteDisplay } from '@/lib/pedido-display'
 import { derivarSiguientePaso, BADGES, LABELS } from '@/lib/embarque-ui-estado'
 import { startOfDayBogota } from '@/lib/dates'
 import { EmbarqueFormModal } from '../embarques-client/embarque-form-modal'
 import { LedgerTab } from './ledger-client/ledger-tab'
 import { EstadoOperativo } from './mission-detail/estado-operativo'
+import { ComandoRutaPendientePanel } from '@/components/comando-ruta-pendiente-panel'
+import { RecargaModal } from './mission-detail/recarga-modal'
 import { HistorialCasos } from './mission-detail/historial-casos'
 import { puedeRegistrarSustitucion } from './mission-detail/sustitucion-form-modal'
 import type { EmbarqueDetalle, PedidoResumen } from './types'
@@ -28,8 +31,8 @@ import type { Trabajador, Ruta, EmbarqueEditable, Pedido } from '../embarques-cl
 
 /**
  * Mismo criterio que src/lib/pedidos-sin-asignar.ts (whereAtrasadosSinAsignar):
- * pendiente, de un día anterior a hoy (Bogotá). Acá `p.estado === 'PENDIENTE'`
- * y "sin otro embarque" ya vienen garantizados por loadAvailablePedidos.
+ * pendiente o no entregado, de un día anterior a hoy (Bogotá), y sin
+ * otro embarque. Ambos estados y la asignación ya se filtran en loadAvailablePedidos.
  */
 function esPedidoAtrasado(p: Pedido): boolean {
   if (!p.fecha) return false
@@ -187,7 +190,7 @@ function toEmbarqueEditable(embarque: EmbarqueDetalle): EmbarqueEditable {
   }
 }
 
-export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas, userRole }: EmbarqueClientProps) {
+export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas, userRole, userId }: EmbarqueClientProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { confirm, modal } = useConfirm()
@@ -198,6 +201,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const [activeTab, setActiveTab] = useState<'pedidos' | 'clientes' | 'fisico'>('pedidos')
   const [showAssignModal, setShowAssignModal] = useState(false)
   const [showEditModal, setShowEditModal] = useState(false)
+  const [showRecargaModal, setShowRecargaModal] = useState(false)
   const [availablePedidos, setAvailablePedidos] = useState<Pedido[]>([])
   const [selectedPedidoIds, setSelectedPedidoIds] = useState<string[]>([])
   const [loadingAvailable, setLoadingAvailable] = useState(false)
@@ -412,16 +416,12 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const loadAvailablePedidos = useCallback(async () => {
     setLoadingAvailable(true)
     try {
-      const [pedidosRes, embarquesRes] = await Promise.all([
-        fetch('/api/pedidos?all=true', { credentials: 'include' }),
-        fetch('/api/embarques?all=true', { credentials: 'include' }),
-      ])
+      const pedidosRes = await fetch('/api/pedidos?all=true&estadoEntrega=PENDIENTE&estadoEntrega=NO_ENTREGADO&pageSize=1000', { credentials: 'include' })
+      if (!pedidosRes.ok) throw new Error('No se pudo consultar los pedidos')
       const pedidosData = await pedidosRes.json()
-      const embarquesData = await embarquesRes.json()
       const allPedidos: Pedido[] = pedidosData.pedidos || pedidosData.data || []
-      const allEmbarques: Array<{ id: string; pedidos?: Pedido[] }> = embarquesData.embarques || embarquesData.data || []
       const disponibles = allPedidos.filter(
-        (p) => p.estado === 'PENDIENTE' && !allEmbarques.some((e) => e.id !== embarque.id && e.pedidos?.some((ep) => ep.id === p.id))
+        p => esEstadoAsignableEmbarque(p.estadoEntrega ?? p.estado) && p.embarqueId === null
       )
       setAvailablePedidos(disponibles)
     } catch {
@@ -429,7 +429,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     } finally {
       setLoadingAvailable(false)
     }
-  }, [embarque.id])
+  }, [])
 
   const [prevShowAssignModal, setPrevShowAssignModal] = useState(showAssignModal)
   // Limpia la selección al abrir el modal, durante el render en vez de en
@@ -449,35 +449,12 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   }, [showAssignModal, loadAvailablePedidos])
 
   const capacidadKg = embarque.capacidadKg || 500
-  const currentPacas = embarque.totalPacas || pedidos.reduce((s, p) => s + pacasCount(p), 0)
-  const currentPeso = embarque.pesoKg || pedidos.reduce((s, p) => {
-    return s +
-      (p.cPacaAguaPed || 0) * PESOS_KG.PACA_AGUA +
-      (p.cPacaHieloPed || 0) * PESOS_KG.PACA_HIELO +
-      (p.cBotellonFabPed || 0) * PESOS_KG.BOTELLON +
-      (p.cBotellonDomPed || 0) * PESOS_KG.BOTELLON +
-      (p.cBolsaAguaPed || 0) * PESOS_KG.BOLSA_AGUA +
-      (p.cBolsaHieloPed || 0) * PESOS_KG.BOLSA_HIELO
-  }, 0)
-
-  const selectedNuevosPacas = selectedPedidoIds.reduce((s, id) => {
-    const p = availablePedidos.find((ap) => ap.id === id)
-    return s + (p ? pacasCount(p) : 0)
-  }, 0)
-  const selectedNuevosPeso = selectedPedidoIds.reduce((s, id) => {
-    const p = availablePedidos.find((ap) => ap.id === id)
-    if (!p) return s
-    return s +
-      (p.cPacaAguaPed || 0) * PESOS_KG.PACA_AGUA +
-      (p.cPacaHieloPed || 0) * PESOS_KG.PACA_HIELO +
-      (p.cBotellonFabPed || 0) * PESOS_KG.BOTELLON +
-      (p.cBotellonDomPed || 0) * PESOS_KG.BOTELLON +
-      (p.cBolsaAguaPed || 0) * PESOS_KG.BOLSA_AGUA +
-      (p.cBolsaHieloPed || 0) * PESOS_KG.BOLSA_HIELO
-  }, 0)
-
-  const proyectadaTotal = currentPacas + selectedNuevosPacas
-  const proyectadaPeso = currentPeso + selectedNuevosPeso
+  // La carga existente es mercancía a bordo, no un compromiso adicional.
+  // Proyectar la misma obligación física pendiente que valida el servidor.
+  const { unidades: proyectadaTotal, pesoKg: proyectadaPeso } = proyectarCompromisosAsignacion(
+    pedidos,
+    availablePedidos.filter(p => selectedPedidoIds.includes(p.id)),
+  )
   const capacidadProyectada = getCapacidadInfo(proyectadaTotal, proyectadaPeso, capacidadKg)
   const excedeUnidades = proyectadaTotal > maxUnidades
 
@@ -611,6 +588,9 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
         {/* #1319: casos ya resueltos, de solo lectura (decisión del dueño: «Mostrar historial»). */}
         <HistorialCasos casos={embarque.casosResueltos} />
 
+        {userRole === 'ADMIN' && <ComandoRutaPendientePanel ownerId={userId ?? ''} embarqueId={embarque.id} accion="recarga" onDone={()=>void refresh()} />}
+        {showRecargaModal && userRole === 'ADMIN' && isEnRuta && <RecargaModal userId={userId ?? ''} embarqueId={embarque.id} onClose={() => setShowRecargaModal(false)} onDone={() => { setShowRecargaModal(false); void refresh() }} />}
+
         {/* Action bar */}
         {canManage && primaryAction && (
           <div className="flex items-center gap-2">
@@ -670,6 +650,9 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                         {submittingAction === 'cancelar' ? 'Cancelando...' : 'Cancelar embarque'}
                       </button>
                     </>
+                  )}
+                  {userRole === 'ADMIN' && isEnRuta && (
+                    <button type="button" className="w-full text-left px-4 py-2 text-sm hover:bg-gray-50" onClick={() => { setActionsOpen(false); setShowRecargaModal(true) }}>Registrar recarga</button>
                   )}
                   {isEnRuta && (
                     <button
@@ -1086,10 +1069,26 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
         ) : (
           <div className="space-y-2 max-h-96 overflow-y-auto">
             {[
-              ...availablePedidos.filter(esPedidoAtrasado),
-              ...availablePedidos.filter((p) => !esPedidoAtrasado(p)),
+              ...availablePedidos.filter(p => p.prioridadRecuperacion),
+              ...availablePedidos.filter(p => !p.prioridadRecuperacion && esPedidoAtrasado(p)),
+              ...availablePedidos.filter(p => !p.prioridadRecuperacion && !esPedidoAtrasado(p)),
             ].map((p) => {
               const atrasado = esPedidoAtrasado(p)
+              const nombre = getPedidoClienteDisplay({
+                clienteId: p.clienteId ?? p.cliente?.id ?? '',
+                nombreCli: p.nombreCli ?? p.cliente?.nombre ?? '',
+                apellidoCli: p.apellidoCli ?? p.cliente?.apellido,
+                negocioId: p.negocioId,
+                nombreNegocioCli: p.nombreNegocioCli,
+              })
+              const pendiente = pedidoParaCargaPendiente(p)
+              const cantidades = [
+                ['PACA_AGUA', 'agua'], ['PACA_HIELO', 'hielo'], ['BOTELLON', 'botellón'],
+                ['BOLSA_AGUA', 'bolsa de agua'], ['BOLSA_HIELO', 'bolsa de hielo'],
+              ] as const
+              const detalle = cantidades.map(([producto, etiqueta]) => ({
+                cantidad: cantidadFisicaProductoPedido(pendiente, producto), etiqueta,
+              })).filter(linea => linea.cantidad > 0).map(linea => `${linea.cantidad} ${linea.etiqueta}`).join(' · ')
               return (
                 <label key={p.id} className={`flex items-center gap-3 p-3 border rounded-lg hover:bg-gray-50 cursor-pointer ${atrasado ? 'border-amber-300 bg-amber-50/50' : ''}`}>
                   <input
@@ -1103,7 +1102,8 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                   />
                   <div className="flex-1">
                     <p className="text-sm font-medium flex items-center gap-1.5">
-                      #{p.numero} — {p.cliente?.nombre || 'Sin cliente'}
+                      #{p.numero} — {nombre.nombrePrincipal}
+                      {p.prioridadRecuperacion && <span className="text-xs rounded bg-amber-100 px-1 text-amber-800">Recuperar primero</span>}
                       {atrasado && (
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-amber-100 text-amber-700">
                           Atrasado
@@ -1111,7 +1111,8 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                       )}
                     </p>
                     <p className="text-xs text-gray-500">
-                      {p.cPacaAguaPed || 0} PACA_AGUA · {p.cPacaHieloPed || 0} PACA_HIELO · {p.cBotellonFabPed || 0} BOTELLON
+                      {nombre.subtextoPersona && <>{nombre.subtextoPersona} · </>}
+                      {detalle || 'Sin unidades pendientes'}
                       {p.fecha && <> · {formatAntiguedad(p.fecha)}</>}
                     </p>
                   </div>
@@ -1122,7 +1123,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
         )}
         {selectedPedidoIds.length > 0 && (
           <div className={`mt-4 p-3 rounded-lg text-sm ${capacidadProyectada.color} bg-opacity-10`}>
-            <p className="font-medium">Proyección: {proyectadaTotal} u. · {proyectadaPeso.toFixed(1)}kg</p>
+            <p className="font-medium">Compromisos pendientes: {proyectadaTotal} u. · {proyectadaPeso.toFixed(1)}kg</p>
             <p className="text-xs">{capacidadProyectada.label} ({capacidadProyectada.porcentaje.toFixed(0)}%)</p>
             {excedeUnidades && <p className="text-xs text-red-600 font-medium">Excede límite operativo de {maxUnidades} unidades</p>}
           </div>

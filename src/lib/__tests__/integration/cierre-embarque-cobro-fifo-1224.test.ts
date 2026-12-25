@@ -131,6 +131,31 @@ describe('#1224 fase 2 — cobro al cerrar el embarque: del fiado más antiguo a
   afterEach(() => { delete process.env[FLAG_ENTREGA_VIVA]; delete process.env.COBRO_RUTA_FIFO })
   afterAll(async () => { await disconnect() })
 
+  it('#452: cierre rechaza titular cambiado tras obtener CARTERA, sin conciliar cobro ni entrega', async () => {
+    const emb = await embarqueEnRuta(10)
+    const hoy = await pedidoEnRuta(emb.id, 10)
+    const otro = await testPrisma.cliente.create({ data: {
+      nombre: 'Titular sintético alterno cierre', telefono: `3${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, direccion: 'QA', activo: true,
+    } })
+    const fifo = await import('@/lib/cobro-entrega-fifo')
+    const original = fifo.listarPedidosCobro
+    const spy = vi.spyOn(fifo, 'listarPedidosCobro').mockImplementationOnce(async (tx, clientes) => {
+      const ids = await original(tx, clientes)
+      await testPrisma.$transaction([
+        testPrisma.pedido.update({ where: { id: hoy.id }, data: { clienteId: otro.id } }),
+        testPrisma.factura.updateMany({ where: { pedidoId: hoy.id }, data: { clienteId: otro.id } }),
+      ])
+      return ids
+    })
+    try {
+      await expect(cerrar(emb.id, [{ pedidoId: hoy.id, cant: 10, pagos: [{ metodo: 'EFECTIVO', monto: 10_000 }] }])).rejects.toThrow(/^COBRO_CAMBIO_CONCURRENTE/)
+      expect(await saldo(hoy.id)).toBe(10_000)
+      expect(await cajaDelEmbarque(emb.id)).toBe(0)
+      expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })).cPacaAguaEnt).toBe(0)
+      expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: emb.id } })).estado).toBe('EN_RUTA')
+    } finally { spy.mockRestore() }
+  })
+
   it('el cobro del cierre paga primero el fiado más antiguo; el pedido de hoy queda entregado y fiado', async () => {
     const viejo1 = await fiadoAnterior(10)
     const viejo2 = await fiadoAnterior(6)

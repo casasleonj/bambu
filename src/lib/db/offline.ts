@@ -94,12 +94,30 @@ export interface FailedItem {
   failedAt: Date
 }
 
+/** Comando de ruta todavía sin resultado confirmado. Solo se reenvía cuando
+ * el mismo actor lo verifica deliberadamente; nunca como trabajo de otra sesión. */
+export interface ComandoRutaPendiente {
+  scope: string
+  ownerId: string
+  offlineId: string
+  url: string
+  body: string
+  localEndpoint: string
+  targetId?: string
+  embarqueId?: string
+  enRevisionAt?: Date
+  revisionMotivo?: string
+  etiqueta?: string
+  createdAt: Date
+}
+
 class BambuOfflineDB extends Dexie {
   pedidos!: Table<OfflinePedido, number>
   clientes!: Table<OfflineCliente, number>
   syncQueue!: Table<SyncQueueItem, number>
   requestQueue!: Table<OfflineRequest, number>
   failedItems!: Table<FailedItem, number>
+  comandosRuta!: Table<ComandoRutaPendiente, string>
 
   constructor() {
     super('BambuOfflineDB')
@@ -122,12 +140,15 @@ class BambuOfflineDB extends Dexie {
       requestQueue: '++id, offlineId, localEndpoint, createdAt, lastAttemptAt',
       failedItems: '++id, offlineId, localEndpoint, failedAt, attempts',
     })
+    this.version(6).stores({
+      comandosRuta: 'scope, ownerId, offlineId',
+    })
   }
 }
 
 export const offlineDb = new BambuOfflineDB()
 
-export async function queuePedidoOffline(data: Omit<OfflinePedido, 'id' | 'localId' | 'syncStatus' | 'createdAt' | 'updatedAt'>) {
+export async function queuePedidoOffline(data: Omit<OfflinePedido, 'id' | 'localId' | 'syncStatus' | 'createdAt' | 'updatedAt'>, ownerId?:string) {
   const localId = generateUUID()
   const now = new Date()
 
@@ -162,6 +183,7 @@ export async function queuePedidoOffline(data: Omit<OfflinePedido, 'id' | 'local
       body: JSON.stringify(body),
       offlineId: localId,
       localEndpoint: 'venta-libre',
+      ownerId,
       createdAt: now,
     })
   })

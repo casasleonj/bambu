@@ -1,8 +1,13 @@
 import { ajustesInventarioEntre } from './ajustes-inventario'
 import { prisma } from './prisma'
 import { getTodayString, inicioDiaSiguienteBogota, startOfDayBogota } from './dates'
-import { EstadoEmbarque } from '@prisma/client'
+import { EstadoEmbarque, type Prisma } from '@prisma/client'
+import { acquireAdvisoryLockTx } from './locks'
+
+/** Una bodega compartida: después de locks de pedido/misión, antes de validar y cargar. */
+export const bloquearStockBodegaTx = (tx: Prisma.TransactionClient) => acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', 'BODEGA:ALMACEN')
 import { netoPrevioDelDia } from './produccion-previas'
+import { movimientoFabrica } from './salidas-fabrica'
 
 export interface StockSnapshot {
   PACA_AGUA: number
@@ -29,8 +34,8 @@ export interface StockEstimado {
   fecha: string
 }
 
-export async function getStockEstimadoHoy(): Promise<StockEstimado | null> {
-  const config = await prisma.config.findUnique({
+export async function getStockEstimadoHoy(db: Prisma.TransactionClient = prisma): Promise<StockEstimado | null> {
+  const config = await db.config.findUnique({
     where: { clave: 'stock_estimado_hoy' },
   })
   if (!config) return null
@@ -79,7 +84,7 @@ export interface StockDisponibleResult {
   tieneEstimado: boolean
 }
 
-export async function getStockDisponible(): Promise<StockDisponibleResult> {
+export async function getStockDisponible(db: Prisma.TransactionClient = prisma): Promise<StockDisponibleResult> {
   // #746: día semiabierto; `lt 23:59:59.999` dejaba fuera el último milisegundo de hoy.
   const hoy = getTodayString()
   const startOfDay = startOfDayBogota(hoy)
@@ -95,15 +100,15 @@ export async function getStockDisponible(): Promise<StockDisponibleResult> {
     Promise.all([
       // #668: solo cierres ANTERIORES a hoy. El cierre de hoy ya incluye la producción y los embarques de hoy que se suman
       // abajo: tomarlo como base los contaría dos veces.
-      prisma.cierreDia.findFirst({
+      db.cierreDia.findFirst({
         where: { fecha: { lt: startOfDay } },
         orderBy: { fecha: 'desc' },
       }),
-      getStockEstimadoHoy(),
+      getStockEstimadoHoy(db),
     ]),
     Promise.all([
       // Producción del día: sumar producido por producto
-      prisma.produccionItem.findMany({
+      db.produccionItem.findMany({
         where: {
           produccion: { fecha: { gte: startOfDay, lt: inicioManana } },
         },
@@ -113,18 +118,19 @@ export async function getStockDisponible(): Promise<StockDisponibleResult> {
       // Embarques del día: abiertos, en ruta y cerrados en UNA sola query.
       // Antes eran dos queries separadas (abiertos + cerrados), ahora se filtran
       // en aplicación. Esto reduce de 2 round-trips a 1.
-      prisma.embarque.findMany({
+      db.embarque.findMany({
         where: {
           fecha: { gte: startOfDay, lt: inicioManana },
           estado: { in: [EstadoEmbarque.ABIERTO, EstadoEmbarque.EN_RUTA, EstadoEmbarque.CERRADO] },
         },
         include: { productos: true },
       }),
+      movimientoFabrica(db, { desde: startOfDay, hasta: inicioManana }),
     ]),
   ])
 
   const [ultimoCierre, stockEstimado] = loteConfig
-  const [produccionesHoy, embarquesHoy] = loteProduccion
+  const [produccionesHoy, embarquesHoy, movimiento] = loteProduccion
 
   const stockBase: StockSnapshot = {
     PACA_AGUA: Math.max(ultimoCierre?.stockFinAgua || 0, stockEstimado?.agua || 0),
@@ -139,33 +145,33 @@ export async function getStockDisponible(): Promise<StockDisponibleResult> {
   stockBase.PACA_AGUA += netoPrevioDelDia(produccionHoy, 'PACA_AGUA')
   stockBase.PACA_HIELO += netoPrevioDelDia(produccionHoy, 'PACA_HIELO')
 
-  // Un solo loop. #668: la carga sale del almacén en cualquier estado; en un embarque cerrado vuelve solo lo devuelto
-  // (500 iniciales − 100 cargadas + 20 devueltas = 420).
+  // #452/#630: movimientos reales de fábrica, incluidos pedidos directos y recargas de misiones anteriores.
+  // No restamos además las entregas del vehículo ni el espejo acumulado de su carga.
+  for (const p of PRODUCTOS_CON_STOCK) {
+    stockBase[p] += movimiento.entradas[p] - movimiento.salidas[p]
+  }
+  // Los productos sin seguimiento de stock conservan su estimación histórica.
   for (const emb of embarquesHoy) {
     const esCerrado = emb.estado === EstadoEmbarque.CERRADO
     for (const prod of emb.productos) {
       const key = prod.producto as keyof StockSnapshot
-      if (key in stockBase) {
+      if (key in stockBase && !(PRODUCTOS_CON_STOCK as readonly string[]).includes(key)) {
         stockBase[key] -= prod.cargadas
         if (esCerrado) stockBase[key] += prod.devueltas
       }
     }
-    // Fallback legacy (productos array vacío pero legacy pacasAgua/pacasHielo seteados)
-    if (emb.productos.length === 0) {
-      if (emb.pacasAgua > 0 || emb.devueltasAgua > 0) {
-        // #668: misma regla que arriba — la carga sale siempre; en un cerrado vuelve lo devuelto.
-        stockBase.PACA_AGUA -= emb.pacasAgua
-        stockBase.PACA_HIELO -= emb.pacasHielo
-        if (esCerrado) {
-          stockBase.PACA_AGUA += emb.devueltasAgua
-          stockBase.PACA_HIELO += emb.devueltasHielo
-        }
+    // #668: una misión legacy cerrada hoy sin hora de llegada conserva la devolución
+    // en la ESTIMACIÓN del día. No inventamos un evento ni una hora en el ledger.
+    if (esCerrado && !emb.horaLlegada) {
+      for (const p of PRODUCTOS_CON_STOCK) {
+        const fila = emb.productos.find(i => i.producto === p)
+        stockBase[p] += fila?.devueltas ?? (emb.productos.length === 0 ? (p === 'PACA_AGUA' ? emb.devueltasAgua : emb.devueltasHielo) : 0)
       }
     }
   }
 
   // #1029 HU-03-B: correcciones de inventario hechas hoy al revisar un caso (el conteo de un cierre estaba mal).
-  const ajustes = await ajustesInventarioEntre(prisma, { desde: startOfDay, hasta: inicioManana })
+  const ajustes = await ajustesInventarioEntre(db, { desde: startOfDay, hasta: inicioManana })
   stockBase.PACA_AGUA += ajustes.PACA_AGUA
   stockBase.PACA_HIELO += ajustes.PACA_HIELO
   stockBase.BOTELLON += ajustes.BOTELLON
@@ -204,9 +210,8 @@ export interface StockEvaluation {
   disponible: StockSnapshot
 }
 
-export async function evaluarStock(carga: StockSnapshot): Promise<StockEvaluation> {
-  const stockResult = await getStockDisponible()
-  const disponible = stockResult.stock
+export async function evaluarStock(carga: StockSnapshot, stockResult?: StockDisponibleResult): Promise<StockEvaluation> {
+  const disponible = (stockResult ?? await getStockDisponible()).stock
   const deficit: StockSnapshot = emptyStock()
   let totalDeficit = 0
 

@@ -159,7 +159,7 @@ describe('nexo Pago-auditoría FIFO persistido (#865)', () => {
     expect(await conteo()).toEqual(antes)
   })
   it('recupera el vínculo que realmente persiste el escritor FIFO de entrega', async () => {
-    const { aplicarCobroEntregaFifo } = await import('../../cobro-entrega-fifo')
+    const { aplicarCobroEntregaFifo, listarPedidosCobro } = await import('../../cobro-entrega-fifo')
     const { acquireAdvisoryLockTx } = await import('../../locks')
     const { registrarEntregaExigible } = await import('../../entregas-exigibles-db')
     const cliente = await db.cliente.create({ data: { nombre: 'QA escritor FIFO', telefono: randomUUID() } })
@@ -179,8 +179,10 @@ describe('nexo Pago-auditoría FIFO persistido (#865)', () => {
     const offlineId = randomUUID()
     const resultado = await db.$transaction(async tx => {
       await acquireAdvisoryLockTx(tx, 'CARTERA', cliente.id)
-      await acquireAdvisoryLockTx(tx, 'PEDIDO', b.id)
+      const pedidosBloqueados = new Set([b.id, ...await listarPedidosCobro(tx, [cliente.id])])
+      for (const id of [...pedidosBloqueados].sort()) await acquireAdvisoryLockTx(tx, 'PEDIDO', id)
       return aplicarCobroEntregaFifo(tx, {
+        pedidosBloqueados,
         clienteId: cliente.id, pedidoId: b.id, pedidoNumero: b.numero, saldoPedidoCentavos: 10000,
         pagos: [{ metodo: 'EFECTIVO', monto: 40 }], offlineId,
         extrasPago: { recibidoPorId: rep.id, ocurridoAt: null }, origen: 'ENTREGA_RUTA',

@@ -32,6 +32,8 @@ export interface Pedido {
   estadoEntrega?: string
   /** ISO string. Usado para marcar/ordenar pedidos atrasados sin asignar. */
   fecha?: string
+  prioridadRecuperacion?: boolean
+  embarqueId?: string | null
   origen?: string
   clienteId?: string
   negocioId?: string | null

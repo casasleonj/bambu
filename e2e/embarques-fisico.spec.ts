@@ -35,7 +35,7 @@ async function checkTouchTargetsIn(page: Page, containerTestId: string, minSize 
 async function setup(
   page: Page,
   actingRole: 'admin' | 'asistente' = 'admin',
-  opts: { sinCarga?: boolean } = {},
+  opts: { sinCarga?: boolean; botellones?: number } = {},
 ) {
   // POST /api/trabajadores es ADMIN-only — la creación de datos de setup
   // siempre corre como admin, independientemente del rol que interactúe
@@ -53,7 +53,7 @@ async function setup(
         horaSalida: '08:00',
         carga: [{ producto: 'PACA_AGUA', cargadas: 0 }],
       })).json()
-    : await createEmbarque(page, trabajadorId)
+    : await createEmbarque(page, trabajadorId, opts.botellones ? [{ producto: 'PACA_AGUA', cargadas: 1 }, { producto: 'BOTELLON', cargadas: opts.botellones }] : 1)
   const embarqueId = e.embarque?.id || e.data?.id
   if (actingRole !== 'admin') {
     await loginAs(page, actingRole)
@@ -149,7 +149,7 @@ test.describe('Embarques — Tab Físico — Happy path', () => {
   })
 
   test('Botellones (#353): la recogida va sobre el pedido del cliente y no hay entrega suelta', async ({ page }) => {
-    const { embarqueId } = await setup(page)
+    const { embarqueId } = await setup(page, 'admin', { botellones: 2 })
     const { pedidoId, clienteNombre } = await pedidoBotellonEnEmbarque(page, embarqueId, 2)
     await abrirTabFisico(page, embarqueId)
 
@@ -166,8 +166,12 @@ test.describe('Embarques — Tab Físico — Happy path', () => {
     // Un solo RETORNO atribuido al pedido; ninguna ENTREGA suelta.
     const body = await (await apiGet(page, `/api/embarques/${embarqueId}/movimientos`)).json()
     const botellones = body.movimientos.filter((m: { producto: string }) => m.producto === 'BOTELLON')
-    expect(botellones).toHaveLength(1)
-    expect(botellones[0]).toMatchObject({ tipo: 'RETORNO', cantidad: 2, metadata: { tipoEnvase: 'RECOGIDO', pedidoId } })
+    expect(botellones).toHaveLength(2)
+    expect(botellones).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tipo: 'CARGA', cantidad: 2 }),
+      expect.objectContaining({ tipo: 'RETORNO', cantidad: 2, metadata: expect.objectContaining({ tipoEnvase: 'RECOGIDO', pedidoId, clienteId: expect.any(String) }) }),
+    ]))
+    expect(botellones.some((m: { tipo: string }) => m.tipo === 'ENTREGA')).toBe(false)
 
     // La entrega suelta por API también se rechaza.
     const suelta = await apiPost(page, `/api/embarques/${embarqueId}/botellones`, { accion: 'ENTREGA', cantidad: 1 })
@@ -394,7 +398,7 @@ test.describe('Embarques — Tab Físico — Idempotencia (retry offline)', () =
   test('POST /botellones con el mismo offlineId dos veces no duplica', async ({ page }) => {
     await loginAs(page, 'admin')
     const t = await createTrabajador(page)
-    const e = await createEmbarque(page, t.trabajador?.id || t.data?.id)
+    const e = await createEmbarque(page, t.trabajador?.id || t.data?.id, [{ producto: 'PACA_AGUA', cargadas: 1 }, { producto: 'BOTELLON', cargadas: 2 }])
     const embarqueId = e.embarque?.id || e.data?.id
     const offlineId = `e2e-botellon-${Date.now()}`
     const { pedidoId } = await pedidoBotellonEnEmbarque(page, embarqueId, 2)

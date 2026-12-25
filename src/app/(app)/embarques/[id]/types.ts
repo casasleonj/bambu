@@ -1,4 +1,5 @@
 export interface PedidoResumen {
+  items?: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido?: number; cantRegaloEntrega?: number }>
   id: string
   /** #353: la oficina marcó la recogida del botellón donde el cliente. */
   recogerBotellon: boolean

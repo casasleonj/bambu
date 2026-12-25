@@ -36,6 +36,7 @@ import { CrearDescuentoDiscrepanciaService } from '../../domain/services/crear-d
 import { CrearDeudaFaltanteCajaService } from '../../domain/services/crear-deuda-faltante-caja.service'
 import { CerrarEmbarqueSideEffectsService } from '../../domain/services/cerrar-embarque-side-effects.service'
 import { CierreDedupService } from '../../domain/services/cierre-dedup.service'
+import { bloquearContextoCierre, revalidarCoberturaBloqueada, prepararDestinoCierre, verificarDestinoCierre } from './cerrar-embarque-locks.helper'
 import { validarCoberturaPedidos } from '../../domain/services/cobertura-pedidos.service'
 import { resolverCambiosDelCierre, type CambiosAgregados } from '../../domain/services/cambios-sustituciones.service'
 import { validarRetornosContraCarga } from '../../domain/services/retornos-carga.service'
@@ -129,7 +130,7 @@ export class CerrarEmbarqueUseCase {
       await acquireAdvisoryLockTx(client, 'SECUENCIA', 'pedido')
 
       // 1. Verify embarque exists and can be closed
-      const embarque = await this.embarqueRepo.findById(input.id, tx)
+      let embarque = await this.embarqueRepo.findById(input.id, tx)
       if (!embarque) throw new Error('EMBARQUE_NOT_FOUND')
 
       if (this.dedupService.esReplay(embarque.estado, embarque.offlineId, input.offlineId)) {
@@ -139,13 +140,15 @@ export class CerrarEmbarqueUseCase {
       if (!transitionResult.success) throw new Error(transitionResult.error)
 
       const cobroCierre = await prepararCobroCierre(client, input, embarque.trabajadorId) // #1224: CARTERA antes que PEDIDO
-      // PR-1C: modo "entrega viva" → se bloquean los pedidos de la misión ANTES de
-      // leerlos (una `/entrega` concurrente termina antes o espera: sin foto vencida).
+      const { actual, pedidosBloqueados } = await bloquearContextoCierre(
+        client, input, embarque, this.salidasMision, cobroCierre, () => this.embarqueRepo.findById(input.id, tx),
+      )
+      embarque = actual
       const modoVivo = await this.salidasMision.esModoVivo(client, input.id, embarque.createdAt)
-      if (modoVivo) await this.salidasMision.bloquearPedidos(client, input.id)
 
-      // 2. Fetch pedidos for this embarque
+      // 2. Fetch pedidos for this embarque bajo los candados.
       const pedidosRaw = await this.fetchPedidosForEmbarque(input.id, client)
+      revalidarCoberturaBloqueada(pedidosRaw, pedidosBloqueados, cobroCierre)
 
       // ADR-CIERRE-002 §1-2 (#444, #448, #449): el cierre cubre EXACTAMENTE los
       // pedidos vigentes del embarque. Va ANTES de procesar nada: un rechazo no
@@ -186,6 +189,7 @@ export class CerrarEmbarqueUseCase {
         const pedido = pedidosRaw.find((p) => p.id === cuadre.pedidoId)
         if (!pedido) continue
 
+        const destino = await prepararDestinoCierre(client, cuadre)
         const totalReal = await this.procesarPedidoService.execute(
           client,
           pedido as Parameters<typeof this.procesarPedidoService.execute>[1],
@@ -196,6 +200,7 @@ export class CerrarEmbarqueUseCase {
           pedidosActualizados,
           metodosConfirmacion, entregasDelCierre, cobroCierre,
         )
+        await verificarDestinoCierre(client, destino)
         totalVentas += totalReal
       }
 

@@ -9,7 +9,7 @@ import {loginAs,
   createCliente,
   createEmbarque,
   resetTestDatabase,
-  waitForToast} from './fixtures'
+  waitForToast, usarStockSintetico } from './fixtures'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -50,7 +50,7 @@ async function cerrarMisionDeRepartidor(page: Page, trabajadorId: string, opts: 
   const pedido = (await pedidoRes.json()).pedido
   const total = Number(pedido.total)
 
-  const embarqueId = (await createEmbarque(page, trabajadorId)).embarque.id
+  const embarqueId = (await createEmbarque(page, trabajadorId, opts.cantidad)).embarque.id
   expect((await apiPost(page, `/api/pedidos/${pedido.id}/enviar`, { embarqueId })).status()).toBe(201)
   expect((await apiPut(page, `/api/embarques/${embarqueId}`, { estado: 'EN_RUTA' })).status()).toBe(200)
 
@@ -570,6 +570,7 @@ test.describe('Deudas UI', () => {
 // ─── Nomina Integration ──────────────────────────────────────────────────────
 
 test.describe('Deudas + Nomina Integration', () => {
+  usarStockSintetico()
   test.describe.configure({ mode: 'serial' })
 
   test.beforeAll(() => {
@@ -762,6 +763,7 @@ test.describe('Deudas + Nomina Integration', () => {
 // ─── Embarque Cash Reconciliation ────────────────────────────────────────────
 
 test.describe('Embarque Cash Reconciliation', () => {
+  usarStockSintetico()
   test.beforeEach(async ({ page }) => {
     await loginAs(page, 'admin')
   })

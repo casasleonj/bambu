@@ -20,6 +20,8 @@
  * dentro de la transacción del lock `PEDIDO:{id}`.
  */
 
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { exigirCompromisoFisico, prepararAumentoCompromiso } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { Money, UnitPrice } from '@/shared/domain'
 import { logAudit } from '@/lib/audit'
 import { evidenciaDemanda, type LineaDemanda } from '@/lib/pedidos-cambios-demanda'
@@ -119,8 +121,15 @@ export class ActualizarPedidoUseCase {
 
     // F3 (INVENTARIO §F3): toda mutación bajo `PEDIDO:{id}` (ADR-CONCURRENCIA-001 §6).
     return this.txManager.executeWithLock('PEDIDO', input.pedidoId, async (tx) => {
-      const pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
+      let pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
       if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
+      if (pedido.embarqueId && input.items?.length) {
+        // El pedido ya está bajo su propio candado. Una cancelación de misión
+        // puede soltarlo mientras esperamos CARGA: releer antes de usar datos.
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', pedido.embarqueId)
+        pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
+        if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
+      }
 
       const estadoActual = pedido.estadoEntrega.get()
       const cerrado = ESTADOS_CERRADOS.includes(estadoActual)
@@ -445,7 +454,14 @@ export class ActualizarPedidoUseCase {
         // G5.1: proyección de pago desde el estado final y el total vigente.
         props.estadoPago = EstadoPagoVO.proyectar(props.total.toDecimal(), totalPagado, props.estadoEntrega.get())
       }
+      const aumentaCompromiso = props.items.some(i => {
+        const anterior = pedido.items.find(p => p.producto === i.producto)
+        return i.cantPedido + i.cantRegaloPedido > (anterior ? anterior.cantPedido + anterior.cantRegaloPedido : 0)
+      })
+      const embarqueId = pedido.embarqueId
+      const compromiso = embarqueId && aumentaCompromiso ? await prepararAumentoCompromiso(tx, embarqueId) : null
       const saved = await this.pedidoRepo.update(Pedido.create(props), tx)
+      if (embarqueId && compromiso) await exigirCompromisoFisico(tx, embarqueId, compromiso.estado, compromiso.antes)
 
       // Guardia final: nada se declara aplicado si no quedó persistido.
       const noPersistidos: string[] = []

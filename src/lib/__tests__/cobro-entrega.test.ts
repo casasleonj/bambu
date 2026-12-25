@@ -97,6 +97,23 @@ describe('calcularCobroEntrega con otras deudas (#1224)', () => {
     expect(r.ruta?.reparto.posteriores.map((a) => a.montoAplicado)).toEqual([2_000])
   })
 
+  it('#429: segunda visita cobra solo la nueva entrega sin incrementar deuda exigible', () => {
+    const r = calcularCobroEntrega({ ...base, saldo: 5_000, saldoContractual: 10_000, umbralNuevaDeuda: 2_000, monto: 2_000 })
+    expect(r).toMatchObject({ permitido: true, restante: 5_000, montoAplicado: 2_000 })
+    expect(r.ruta?.reparto.alPedido).toBe(0)
+    expect(r.ruta?.deudaDespues).toBe(19_000)
+  })
+
+  it('#429: anticipo de mercancía futura ocupa saldo contractual antes de un fiado posterior; no inventa saldo a favor', () => {
+    const r = calcularCobroEntrega({ ...base, saldo: 5_000, saldoContractual: 10_000, umbralNuevaDeuda: 5_000, monto: 17_000,
+      deudas: { anteriores: [deuda('a', 1001, '2026-12-08T15:00:00.000Z', 5_000)], posteriores: [deuda('n', 2200, '2026-12-14T15:00:00.000Z', 5_000)] } })
+    expect(r).toMatchObject({ permitido: true, estado: 'PAGADO', restante: 0, montoAplicado: 17_000 })
+    expect(r.ruta?.reparto.alPedido).toBe(10_000)
+    expect(r.ruta?.reparto.sobrante).toBe(0)
+    expect(r.ruta?.reparto.posteriores.map(a => a.montoAplicado)).toEqual([2_000])
+    expect(r.ruta?.deudaDespues).toBe(3_000)
+  })
+
   it('venta anónima: ignora las deudas y sigue la regla de siempre', () => {
     const r = calcularCobroEntrega({ ...base, monto: 5_000, esAnonimo: true })
     expect(r.ruta).toBeUndefined()

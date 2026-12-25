@@ -143,6 +143,13 @@ export interface EntregarPedidoInput {
   /** Actor que ejecuta la entrega — propagado a logAudit de la reconexión N2 (obligacion-guard). */
   actorId?: string
   itemsEntregados: Array<{ producto: ProductCode; cantidad: number; cantidadRegalo?: number }>
+  actorRepartidor?: boolean
+  /** Huella del comando validado antes de resolver/subir pruebas (solo servidor). */
+  huellaComandoRuta?: string
+  cantidadesEsperadas?: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido: number; cantRegaloEntrega: number; precio?: number }>
+  saldoEsperado?: number
+  clienteEsperado?: string
+  reduccionSolicitada?: { aceptadoPor: string; motivo: string }
   pagos?: PagoData[]
   // ADR-PAGO-EMBARQUE-CAPTURA-001: embarque de captura del cobro. Obligatorio
   // si `pagos` trae montos; nunca se deriva de `Pedido.embarqueId`.

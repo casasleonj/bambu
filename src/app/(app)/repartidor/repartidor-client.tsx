@@ -21,6 +21,9 @@ import { formatGPSError } from '@/lib/gps'
 import { compressImage } from '@/lib/image-compress'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
 import { DireccionIndicator } from '@/components/direccion-indicator'
+import { conservarComandoRuta, resolverComandoRuta, resultadoInciertoRuta, leerComandoRuta, marcarRevisionComandoRuta } from '@/lib/db/comando-ruta'
+import { useComandoRuta } from '@/hooks/use-comando-ruta'
+import { ComandoRutaPendientePanel, ComandosRutaAnteriores } from '@/components/comando-ruta-pendiente-panel'
 import { EntregaCobroSheet, type PedidoParaEntregar } from './entrega-cobro-sheet'
 import { RecogidaBotellon } from './recogida-botellon'
 import { botellonesDelPedido } from '@/modules/embarques/domain/services/botellones.service'
@@ -111,6 +114,7 @@ interface RepartidorClientProps {
     }>
   } | null
   userRole?: string
+  userId?: string
   /** La config oculta precios al repartidor: no cobra desde su pantalla. */
   preciosOcultos?: boolean
   /** #1299: productos activos y si aplican a domicilio, leídos en el servidor (sin precios). */
@@ -121,7 +125,9 @@ interface RepartidorClientProps {
 
 const METODOS_PAGO = ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'] as const
 
-export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRole, preciosOcultos = false, productosConfig = [], deudasRuta = {} }: RepartidorClientProps) {
+const numeroFinito = (valor: unknown): number | undefined => valor == null || !Number.isFinite(Number(valor)) ? undefined : Number(valor)
+
+export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRole, userId = '', preciosOcultos = false, productosConfig = [], deudasRuta = {} }: RepartidorClientProps) {
   const [showVentaLibre, setShowVentaLibre] = useState(false)
   // #836 F2b: reloj para ordenar por tiempo restante hasta la hora acordada (se refresca cada minuto).
   const ahora = useAhora()
@@ -134,6 +140,19 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
 
   // Venta libre form state
   const [clienteId, setClienteId] = useState('CONSUMIDOR_FINAL')
+  const [extraOrigen, setExtraOrigen] = useState<{ id: string; numero: number; nombre: string; negocioId: string | null } | null>(null)
+  const [extraCotizacion, setExtraCotizacion] = useState<{ huella: string; libre: boolean; total: number | null; faltantes: { producto: string; cantidad: number }[]; opcionesReasignacion: { id: string; numero: number; nombre: string }[]; sugerido: string | null } | null>(null)
+  const [extraPosterior, setExtraPosterior] = useState(false)
+  const [recargaNoViable, setRecargaNoViable] = useState(false)
+  const [otraFechaNoAceptada, setOtraFechaNoAceptada] = useState(false)
+  const [candidatoEscasez, setCandidatoEscasez] = useState('')
+  const [fechaExtra, setFechaExtra] = useState('')
+  const [horaExtra, setHoraExtra] = useState('')
+  const ventaOfflineId = useRef(generateUUID())
+  const ventaEnviando = useRef(false)
+  const ventaInciertaRef = useRef<unknown>(null)
+  const [ventaIncierta, setVentaIncierta] = useState(false)
+
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [pagos, setPagos] = useState<{ metodo: string; monto: number }[]>([])
   const [fotoBase64, setFotoBase64] = useState<string | null>(null)
@@ -156,8 +175,8 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
       offlineDb.failedItems.where('localEndpoint').equals('venta-libre').toArray(),
     ])
     setPendingCount(pedidoCount + failedCount)
-    setVentasFallidas(fallidasVenta)
-  }, [])
+    setVentasFallidas(fallidasVenta.filter(v=>!v.ownerId || v.ownerId===userId))
+  }, [userId])
 
   useEffect(() => {
     // Lectura de IndexedDB (Dexie) al montar — side effect real, no
@@ -172,6 +191,11 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
   // Avoids router.refresh() which in Next.js 16 eagerly refetches all visible
   // <Link> elements (vercel/next.js#93210 — ~5,184 extra serverless invocations/hr).
   const [embarque, setEmbarque] = useState(initialEmbarque)
+  const {lectura: lecturaVenta} = useComandoRuta(userId, embarque?.id ?? '', 'venta-libre', showVentaLibre,extraOrigen?.id)
+  const ventaGuardada = lecturaVenta.estado === 'propio' ? lecturaVenta.comando : null
+  const ventaPendiente = ventaIncierta || Boolean(ventaGuardada)
+  const ventaAjena = lecturaVenta.estado === 'ajeno'
+
   const embarqueIdRef = useRef(initialEmbarque?.id)
 
   const refrescarEmbarque = useCallback(async () => {
@@ -225,7 +249,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     }
     setSyncing(true)
     try {
-      const result = await syncWithServer()
+      const result = await syncWithServer(userId)
       toast.success(`Sincronizado: ${result.synced} ok, ${result.conflicts} conflictos, ${result.failed} fallos`)
       updatePendingCount()
     } catch (e) {
@@ -259,9 +283,33 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
   // #1075: esta pantalla no calcula dinero. El repartidor no lee la tabla de precios (C-SEC-6b) y antes el total
   // salía de precios de respaldo fijos que no son los cobrados. El total real lo calcula el servidor al confirmar.
   const hayProductos = Object.values(cantidades).some((cant) => cant > 0)
+  const huellaExtra = JSON.stringify(cantidades)
+  const cotizacionVigente = extraCotizacion?.huella === huellaExtra ? extraCotizacion : null
+  const puedeReasignar = Boolean(cotizacionVigente && recargaNoViable && otraFechaNoAceptada && candidatoEscasez &&
+    cotizacionVigente.opcionesReasignacion.some(c => c.id === candidatoEscasez))
+  const cotizarExtra = async () => {
+    if (!extraOrigen || !embarque || !hayProductos || !online) return
+    setExtraCotizacion(null)
+    setRecargaNoViable(false)
+    setOtraFechaNoAceptada(false)
+    setCandidatoEscasez('')
+    const huella = huellaExtra
+    try {
+      const r = await fetch(`/api/pedidos/${extraOrigen.id}/extra-ruta/preview`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ embarqueId: embarque.id, items: Object.entries(cantidades).filter(([, v]) => v > 0).map(([producto, cantidad]) => ({ producto, cantidad })) }),
+      })
+      const d = await r.json()
+      if (!r.ok || !d.success) { toast.error(d.error?.message || 'No se pudo consultar la disponibilidad'); return }
+      if (d.negocioId !== extraOrigen.negocioId) { toast.error('Cambió el destino de este pedido. Actualiza la ruta antes de continuar.'); return }
+      setExtraCotizacion({ ...d, huella })
+      setCandidatoEscasez(d.sugerido ?? '')
+    } catch { toast.error('No se pudo consultar la ruta. No prometas mercancía todavía.') }
+  }
 
   const handleVentaLibreSubmit = async () => {
-    if (!hayProductos) {
+    if (ventaGuardada?.enRevisionAt || ventaAjena || lecturaVenta.estado === 'cargando' || lecturaVenta.estado === 'error') { toast.error('Verifica la operación pendiente o vuelve a abrir la venta.'); return }
+    if (!ventaGuardada && !hayProductos) {
       toast.error('Agrega al menos un producto')
       return
     }
@@ -269,15 +317,22 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
       toast.error('No tienes un embarque abierto')
       return
     }
-    if (!fotoBase64) {
+    if (!ventaGuardada && extraOrigen && (!online || (!ventaInciertaRef.current && (!cotizacionVigente || (!extraPosterior && !cotizacionVigente.libre && !puedeReasignar))))) {
+      toast.error('Consulta el precio y la disponibilidad antes de ofrecer el adicional.')
+      return
+    }
+    if (!ventaGuardada && (!extraOrigen || !extraPosterior) && !fotoBase64) {
       toast.error('Toma una foto de la entrega')
       return
     }
-    if (!coordinates) {
+    if (!ventaGuardada && !coordinates) {
       toast.error('Captura el GPS')
       return
     }
 
+    if (ventaGuardada && !online) { toast.info('Sigue pendiente de verificar. Puedes salir y volver cuando haya señal.'); return }
+    if (ventaEnviando.current) return
+    ventaEnviando.current = true
     setSubmitting(true)
 
     // #630 B1a: hora capturada en el momento de confirmar la venta.
@@ -290,44 +345,60 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
       if (online) {
         // Online: usa fetchResilient para manejar fallos transitorios de red.
         // Si la red cae durante la request, encola automáticamente y retorna status='offline'.
-        const result = await fetchResilient<{ success: boolean; error?: { message?: string } }>(
-          '/api/pedidos/venta-libre',
-          {
-            method: 'POST',
-            body: {
+        const payload = ventaGuardada ? JSON.parse(ventaGuardada.body) : (ventaInciertaRef.current ?? {
               clienteId,
               items,
               pagos,
               embarqueId: embarque.id,
               obs,
-              fotoEntrega: fotoBase64,
-              gpsLat: coordinates.lat,
-              gpsLng: coordinates.lng,
-              offlineId: generateUUID(),
+              fotoEntrega: extraOrigen && extraPosterior ? undefined : fotoBase64 ?? undefined,
+              gpsLat: coordinates?.lat,
+              gpsLng: coordinates?.lng,
+              offlineId: ventaOfflineId.current,
+              ...(extraOrigen ? {
+                pedidoOrigenId: extraOrigen.id, negocioOrigenEsperado: extraOrigen.negocioId, totalEsperado: cotizacionVigente?.total ?? undefined,
+                ...(puedeReasignar && !extraPosterior && !cotizacionVigente?.libre ? { reasignacionEscasez: { candidatoId: candidatoEscasez, recargaNoViable: true, otraFechaNoAceptada: true } } : {}),
+                entregado: !extraPosterior, fechaExtra: extraPosterior && fechaExtra ? fechaExtra : undefined,
+                horaExtra: extraPosterior && fechaExtra && horaExtra ? horaExtra : undefined,
+              } : {}),
               occurredAt: instanteCaptura,
               capturedAt: instanteCaptura,
-            },
+        })
+        const registro = ventaGuardada ?? await conservarComandoRuta({ownerId:userId,embarqueId:embarque.id,accion:'venta-libre',url:'/api/pedidos/venta-libre',body:payload,offlineId:ventaOfflineId.current,targetId:extraOrigen?.id,etiqueta:(extraOrigen?'Venta adicional':'Venta libre')+' · Embarque #'+embarque.numero})
+        ventaInciertaRef.current = payload
+        const result = await fetchResilient<{ success: boolean; error?: { message?: string } }>(
+          '/api/pedidos/venta-libre',
+          { method: 'POST', body: payload, ownerId:userId,
             localEndpoint: 'venta-libre',
           }
         )
 
         if (result.status === 'ok') {
+          if (!result.data?.success) {setVentaIncierta(true);toast.error('No se pudo confirmar la venta.');return}
+          await resolverComandoRuta(registro)
           await liberarVentaCorregida()
-          toast.success('Venta libre registrada')
+          toast.success(ventaGuardada ? 'Venta verificada; no se volvió a registrar.' : extraOrigen && extraPosterior ? (fechaExtra ? 'Adicional programado' : 'Adicional pendiente de programación') : 'Venta registrada')
           setShowVentaLibre(false)
           resetForm()
           return
         }
 
         if (result.status === 'offline') {
+          // El flujo anónimo puede registrar otra venta independiente: la cola
+          // durable ya conserva actor, mismo ID y cuerpo exacto. El extra
+          // vinculado mantiene su comando por origen hasta confirmarse.
+          if(!registro.targetId) await resolverComandoRuta(registro)
           await liberarVentaCorregida()
-          toast.info('Sin conexión. Venta encolada, se enviará al recuperar la red.')
+          toast.info(extraOrigen ? 'Sin conexión. Solicitud encolada; no confirmes mercancía ni horario hasta que se valide.' : 'Sin conexión. Venta encolada, se enviará al recuperar la red.')
           setShowVentaLibre(false)
           resetForm()
           return
         }
 
-        // status === 'error'
+        // Error de transporte/5xx: preservar el comando, no se conoce el resultado.
+        if (ventaPendiente && !resultadoInciertoRuta(result.statusCode)) await marcarRevisionComandoRuta(registro,'Venta pendiente de revisión; no repitas el mismo cobro.')
+        else if (ventaPendiente || resultadoInciertoRuta(result.statusCode)) setVentaIncierta(true)
+        else { await resolverComandoRuta(registro); ventaInciertaRef.current = null; ventaOfflineId.current=generateUUID() }
         toast.error(result.error || 'Error registrando venta')
         return
       } else {
@@ -342,11 +413,11 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           // #1075: solo informativo en el dispositivo; el servidor calcula el total al sincronizar.
           total: 0,
           estado: 'ENTREGADO',
-          fotoEntrega: fotoBase64,
-          gpsLat: coordinates.lat,
-          gpsLng: coordinates.lng,
+          fotoEntrega: fotoBase64 ?? undefined,
+          gpsLat: coordinates?.lat,
+          gpsLng: coordinates?.lng,
           obs,
-        })
+        },userId)
         await liberarVentaCorregida()
         toast.success('Venta guardada offline. Se sincronizará al recuperar conexión.')
         setShowVentaLibre(false)
@@ -354,9 +425,11 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
         updatePendingCount()
       }
     } catch (e) {
+      if (ventaInciertaRef.current) setVentaIncierta(true)
       logger.error({ err: e }, 'Error venta libre')
       toast.error('Error registrando venta')
     } finally {
+      ventaEnviando.current = false
       setSubmitting(false)
     }
   }
@@ -369,7 +442,9 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     await offlineDb.failedItems.delete(id)
   }
 
-  const corregirVentaFallida = (venta: FailedItem) => {
+  const corregirVentaFallida = async (venta: FailedItem) => {
+    if (venta.ownerId) { toast.error('Esta venta está en revisión. No vuelvas a registrar el mismo cobro.'); return }
+    if (embarque && (await leerComandoRuta(userId,embarque.id,'venta-libre')).estado !== 'libre') { toast.error('Verifica primero la venta pendiente.'); return }
     const borrador = leerBorradorVentaLibre(venta.body)
     if (!borrador || venta.id === undefined) {
       toast.error('No se pudo abrir esta venta para corregirla.')
@@ -387,6 +462,8 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
   }
 
   const descartarVentaFallida = async (venta: FailedItem) => {
+    if (venta.ownerId) { toast.error('Esta venta está en revisión. No vuelvas a registrar el mismo cobro.'); return }
+    if (embarque && (await leerComandoRuta(userId,embarque.id,'venta-libre')).estado !== 'libre') { toast.error('La operación sigue sin verificación. No se descarta.'); return }
     if (venta.id === undefined) return
     if (!window.confirm('¿Descartar esta venta? No se guardará y no se puede recuperar.')) return
     await offlineDb.failedItems.delete(venta.id)
@@ -398,6 +475,17 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     // Cerrar el formulario sin guardar abandona la corrección: la venta rechazada se conserva.
     corrigiendoFallidoIdRef.current = null
     setClienteId('CONSUMIDOR_FINAL')
+    ventaOfflineId.current = generateUUID()
+    ventaInciertaRef.current = null
+    setVentaIncierta(false)
+    setExtraOrigen(null)
+    setExtraCotizacion(null)
+    setExtraPosterior(false)
+    setRecargaNoViable(false)
+    setOtraFechaNoAceptada(false)
+    setCandidatoEscasez('')
+    setFechaExtra('')
+    setHoraExtra('')
     setCantidades({})
     setPagos([])
     setFotoBase64(null)
@@ -547,6 +635,8 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
         </div>
       </div>
 
+      <ComandosRutaAnteriores ownerId={userId} embarqueActual={embarque?.id} onDone={()=>void refrescarEmbarque()}/>
+      {embarque && <><ComandoRutaPendientePanel ownerId={userId} embarqueId={embarque.id} accion="venta-libre" onDone={()=>void refrescarEmbarque()} /></>}
       {/* Embarque info */}
       {embarque ? (
         <div className="bg-white rounded-xl shadow p-4">
@@ -645,14 +735,14 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
       {/* Ventas sin conexión rechazadas por el servidor */}
       {ventasFallidas.length > 0 && (
         <section className="max-w-7xl mx-auto space-y-2" data-testid="ventas-no-guardadas">
-          <h2 className="font-semibold text-gray-800">Ventas que no se guardaron</h2>
+          <h2 className="font-semibold text-gray-800">Ventas pendientes de revisión</h2>
           {ventasFallidas.map((venta) => (
             <div key={venta.id} className="rounded-xl border border-red-200 bg-red-50 p-3" data-testid={`venta-no-guardada-${venta.id}`}>
               <p className="text-sm text-red-900">{mensajeFalloParaUsuario(venta.lastError)}</p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              {venta.ownerId ? <p className="mt-2 text-sm">Consulta a la oficina con esta referencia. No repitas el cobro. Ref. {venta.offlineId}</p> : <div className="mt-3 grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => corregirVentaFallida(venta)}
+                  onClick={() => void corregirVentaFallida(venta)}
                   data-testid={`corregir-venta-${venta.id}`}
                   className="px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
                 >
@@ -666,7 +756,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
                 >
                   Descartar
                 </button>
-              </div>
+              </div>}
             </div>
           ))}
         </section>
@@ -780,6 +870,14 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
                       else void refrescarRecogidas()
                     }}
                   />
+                  {embarque.estado === 'EN_RUTA' && pedido.estadoEntrega !== 'CANCELADO' && pedido.estadoEntrega !== 'ANULADO' && pedido.clienteId !== 'CONSUMIDOR_FINAL' && (
+                    <button type="button" className="mt-2 w-full rounded-lg border py-2 text-sm" data-testid={`btn-mas-${pedido.id}`} onClick={() => {
+                      resetForm()
+                      setClienteId(pedido.clienteId)
+                      setExtraOrigen({ id: pedido.id, numero: pedido.numero, negocioId: pedido.negocioId ?? null, nombre: pedido.nombreNegocioCli || [pedido.nombreCli, pedido.apellidoCli].filter(Boolean).join(' ') })
+                      setShowVentaLibre(true)
+                    }}>El cliente pide más</button>
+                  )}
                   {pedido.estadoEntrega !== 'ENTREGADO' && pedido.estadoEntrega !== 'CANCELADO' && !enviadosOffline.has(pedido.id)
                     && !recogidas.get(pedido.id)?.enEsteEmbarque && !recogidasOffline.has(pedido.id) && (
                     embarque.estado === 'EN_RUTA' ? (
@@ -792,10 +890,11 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
                           clienteId: pedido.clienteId,
                           nombre: pedido.nombreNegocioCli || [pedido.nombreCli, pedido.apellidoCli].filter(Boolean).join(' '),
                           saldo: Number(pedido.saldo),
+                          totalPagado: numeroFinito(pedido.totalPagado),
                           promesaPagoFecha: pedido.promesaPagoFecha ?? null,
                           deudas: deudasRuta[pedido.id] ?? null,
                           items: pedido.items.map(i => ({ producto: i.producto, cantPedido: i.cantPedido, cantEntrega: i.cantEntrega,
-                            cantRegaloPedido: i.cantRegaloPedido, cantRegaloEntrega: i.cantRegaloEntrega })),
+                            cantRegaloPedido: i.cantRegaloPedido, cantRegaloEntrega: i.cantRegaloEntrega, precio: numeroFinito(i.precio) })),
                         })}
                         className="mt-3 w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition"
                       >
@@ -814,6 +913,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
 
       {embarque && (
         <EntregaCobroSheet
+          userId={userId}
           pedido={entregando}
           embarque={{ id: embarque.id, estado: embarque.estado ?? '', numero: numeroVisibleEmbarque(embarque) }}
           recibidoPor={trabajador.nombre}
@@ -828,14 +928,20 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
       )}
 
       {/* Modal Venta Libre */}
-      <Modal open={showVentaLibre} onClose={() => { setShowVentaLibre(false); resetForm() }} className="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+      <Modal open={showVentaLibre} onClose={() => { if (!ventaPendiente && !submitting) { setShowVentaLibre(false); resetForm() } }} className="bg-white rounded-xl shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
         <div className="p-4 border-b flex justify-between items-center bg-rose-50">
-          <h2 className="text-lg font-bold text-rose-800">Venta Libre</h2>
-          <button onClick={() => { setShowVentaLibre(false); resetForm() }} className="text-gray-500 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100 transition">
+          <h2 className="text-lg font-bold text-rose-800">{extraOrigen ? 'Unidades adicionales' : 'Venta Libre'}</h2>
+          {extraOrigen && <p className="text-xs text-rose-800">{extraOrigen.nombre} · Pedido #{extraOrigen.numero}</p>}
+          <button disabled={ventaPendiente || submitting} onClick={() => { setShowVentaLibre(false); resetForm() }} className="text-gray-500 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100 transition">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
         </div>
         <div className="p-4 space-y-4">
+          {ventaGuardada?.enRevisionAt && <p role="alert" className="rounded-lg bg-amber-50 p-2 text-sm">Venta en revisión. Sal y revisa el registro pendiente con la oficina; no repitas el mismo cobro.</p>}
+          {ventaPendiente && !ventaGuardada?.enRevisionAt && <p role="status" className="rounded-lg bg-amber-50 p-2 text-sm">Resultado sin confirmar. Verifica la misma venta sin cambiar los datos; no registres otra.</p>}
+          {lecturaVenta.estado==='error' && <p role="alert" className="text-sm text-red-700">No se pudo comprobar el registro guardado en este dispositivo. Cierra y vuelve a abrir antes de registrar.</p>}
+          {ventaAjena && <p role="alert" className="text-sm text-amber-800">Otra sesión tiene una venta pendiente. Debe verificarla antes de registrar otra.</p>}
+          <fieldset disabled={ventaPendiente || ventaAjena || submitting} className="space-y-4 min-w-0">
           {/* Productos */}
           <div>
             <h3 className="text-sm font-semibold text-gray-700 mb-2">Productos</h3>
@@ -873,8 +979,37 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           {/* Total */}
           <div className="flex justify-between items-center bg-gray-100 rounded-lg px-4 py-3">
             <span className="text-sm font-medium text-gray-600">Total</span>
-            <span className="text-sm font-semibold text-gray-600" data-testid="venta-libre-total-pendiente">{hayProductos ? 'Se calcula al confirmar' : '—'}</span>
+            <span className="text-sm font-semibold text-gray-600" data-testid="venta-libre-total-pendiente">{cotizacionVigente?.total != null ? formatCurrency(cotizacionVigente.total) : hayProductos ? 'Se calcula al confirmar' : '—'}</span>
           </div>
+
+          {extraOrigen && <section className="space-y-2 text-sm">
+            <button type="button" className="w-full rounded-lg border px-3 py-2" onClick={cotizarExtra} disabled={!hayProductos || !online}>Consultar disponibilidad y precio</button>
+            {cotizacionVigente && <>
+              {cotizacionVigente.total !== null && <p>El precio se verifica al guardar.</p>}
+              <p className={cotizacionVigente.libre ? 'text-emerald-700' : 'text-amber-700'}>{cotizacionVigente.libre ? 'Hay mercancía libre en este viaje.' : 'No hay suficientes unidades libres. Consulta con la oficina una recarga o acuerda otra entrega.'}</p>
+              {!cotizacionVigente.libre && <ul>{cotizacionVigente.faltantes.map(i => <li key={i.producto}>{i.producto.replaceAll('_', ' ').toLowerCase()}: faltan {i.cantidad}</li>)}</ul>}
+              <label className="flex items-center gap-2"><input type="checkbox" checked={extraPosterior} onChange={e => setExtraPosterior(e.target.checked)} /> Entregar después</label>
+              {!cotizacionVigente.libre && !extraPosterior && <fieldset className="space-y-2 rounded-lg border p-3">
+                <legend>Última opción: usar mercancía de otro pedido</legend>
+                <label className="flex items-start gap-2"><input type="checkbox" checked={recargaNoViable} onChange={e => setRecargaNoViable(e.target.checked)} /> La oficina confirmó que no hay una recarga viable.</label>
+                <label className="flex items-start gap-2"><input type="checkbox" checked={otraFechaNoAceptada} onChange={e => setOtraFechaNoAceptada(e.target.checked)} /> El cliente no acepta otra entrega.</label>
+                {recargaNoViable && otraFechaNoAceptada && (cotizacionVigente.opcionesReasignacion.length > 0 ? <>
+                  <label className="block">Pedido a recuperar primero
+                    <select value={candidatoEscasez} onChange={e => setCandidatoEscasez(e.target.value)} className="w-full rounded-lg border p-2">
+                      <option value="">Selecciona un pedido elegible</option>
+                      {cotizacionVigente.opcionesReasignacion.map(c => <option key={c.id} value={c.id}>#{c.numero} · {c.nombre}{c.id === cotizacionVigente.sugerido ? ' (sugerido)' : ''}</option>)}
+                    </select>
+                  </label>
+                  <p>Ese pedido no se cancela ni cambia de valor. Queda con prioridad para la siguiente visita. Se permite afectar solo un cliente por embarque.</p>
+                </> : <p>No hay un pedido elegible que cubra exactamente lo que falta. No prometas la entrega; deja el adicional pendiente para la oficina.</p>)}
+              </fieldset>}
+              {extraPosterior && <div className="space-y-2">
+                <label className="block">Fecha acordada (opcional)<input type="date" value={fechaExtra} onChange={e => { setFechaExtra(e.target.value); if (!e.target.value) setHoraExtra('') }} className="w-full rounded-lg border p-2" /></label>
+                {fechaExtra && <label className="block">Hora acordada (opcional)<input type="time" value={horaExtra} onChange={e => setHoraExtra(e.target.value)} className="w-full rounded-lg border p-2" /></label>}
+                {!fechaExtra && <p>Se deja pendiente para que la oficina programe. No hay fecha prometida.</p>}
+              </div>}
+            </>}
+          </section>}
 
           {/* Pagos */}
           <div>
@@ -911,7 +1046,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           </div>
 
           {/* Foto */}
-          <div>
+          {(!extraOrigen || !extraPosterior) && <div>
             <h3 className="text-sm font-semibold text-gray-700 mb-2">Foto de entrega</h3>
             <input
               ref={fileInputRef}
@@ -934,6 +1069,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
             )}
           </div>
 
+          }
           {/* GPS */}
           <div>
             <h3 className="text-sm font-semibold text-gray-700 mb-2">Ubicación GPS</h3>
@@ -958,15 +1094,17 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
             />
           </div>
 
+          </fieldset>
           {/* Submit */}
           <button
             onClick={handleVentaLibreSubmit}
-            disabled={submitting}
+            disabled={submitting || Boolean(ventaGuardada?.enRevisionAt) || ventaAjena || lecturaVenta.estado === 'cargando' || lecturaVenta.estado === 'error' || (ventaPendiente && !online) || Boolean(!ventaPendiente && extraOrigen && (!online || !cotizacionVigente || (!extraPosterior && !cotizacionVigente.libre && !puedeReasignar)))}
             data-testid="btn-guardar-venta-libre"
             className="w-full py-3 bg-rose-600 text-white rounded-xl font-medium hover:bg-rose-700 transition disabled:opacity-50"
           >
-            {submitting ? 'Guardando...' : online ? 'Registrar Venta' : 'Guardar Offline'}
+            {submitting ? 'Guardando...' : ventaPendiente ? 'Verificar la misma venta' : online ? 'Registrar Venta' : 'Guardar Offline'}
           </button>
+          {ventaPendiente && <button type="button" disabled={submitting} className="w-full rounded-lg border p-2 text-sm" onClick={()=>{setShowVentaLibre(false);resetForm()}}>Salir y verificar después (se conserva la venta)</button>}
         </div>
       </Modal>
 

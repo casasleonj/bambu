@@ -20,6 +20,7 @@ import {
   createTrabajador,
   createEmbarque,
   apiPost,
+  usarStockSintetico,
 } from './fixtures'
 
 const MOBILE_USER_AGENT =
@@ -34,6 +35,7 @@ test.use({
 })
 
 test.describe('Mobile Offline Comprehensive', () => {
+  usarStockSintetico()
   // Serial: los tests modifican conteos globales (pedidos, clientes) y
   // comparten el estado de IndexedDB; correr en paralelo generaría
   // interferencia y falsos negativos.
@@ -82,6 +84,7 @@ test.describe('Mobile Offline Comprehensive', () => {
       `la cola no drenó en 30 s; último syncResult: ${JSON.stringify(ultimo)}`,
     ).toBe(0)
     expect(ultimo?.failed ?? 0, `último syncResult: ${JSON.stringify(ultimo)}`).toBe(0)
+    expect(ultimo?.failedPermanently ?? 0, `operaciones en revisión: ${JSON.stringify(ultimo)}`).toBe(0)
   }
 
   async function countPedidos(page: import('@playwright/test').Page) {
@@ -202,7 +205,7 @@ test.describe('Mobile Offline Comprehensive', () => {
     expect(clienteId).toBeTruthy()
 
     const repartidor = await createTrabajador(page, { usaMoto: true })
-    const embarque = await createEmbarque(page, repartidor.trabajador.id)
+    const embarque = await createEmbarque(page, repartidor.trabajador.id, 2)
 
     const before = await countPedidos(page)
     const offlineId = crypto.randomUUID()

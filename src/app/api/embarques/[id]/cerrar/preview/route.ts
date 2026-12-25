@@ -24,6 +24,7 @@ import { PrismaEmbarqueProductoRepository } from '@/modules/embarques/infrastruc
 import { PrismaTransactionManager } from '@/modules/embarques/infrastructure/transactions/PrismaTransactionManager'
 import { CerrarEmbarqueUseCase } from '@/modules/embarques/application/use-cases/CerrarEmbarqueUseCase'
 import { CierrePresenter } from '@/modules/embarques/presentation/CierrePresenter'
+import { CompromisoFisicoError } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { mapCierreError, toCerrarInput } from '@/modules/embarques/presentation/cierre-http'
 
 const embarqueRepo = new PrismaEmbarqueRepository()
@@ -67,6 +68,7 @@ export async function POST(
 
     return apiSuccess(CierrePresenter.toLegacyResponse(result))
   } catch (error) {
+    if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
     const message = error instanceof Error ? error.message : 'Unknown'
     logger.error({ err: message }, 'Error en preview de cierre de embarque:')
 

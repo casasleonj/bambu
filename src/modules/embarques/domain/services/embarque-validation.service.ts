@@ -91,12 +91,11 @@ export class EmbarqueValidationService {
   ): ValidationResult {
     const errors: string[] = []
 
-    // #353: el botellón es del cliente; su stock en planta no se revisa ni decide si hay stock estimado.
-    const revisados = stockDisponible
-      ? Object.entries(stockDisponible).filter(([p]) => !(PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(p))
-      : []
-    if (!stockDisponible || revisados.every(([, s]) => s === 0)) {
-      // No stock: hard cap
+    // #353: el botellón es del cliente; su stock en planta no se revisa.
+    // #452: null significa sin estimación; cero de una estimación es un dato,
+    // no una autorización nueva para 30 unidades después de agotar la bodega.
+    if (!stockDisponible) {
+      // Sin estimación: tope histórico.
       if (carga.totalUnidades() > STOCK_HARD_CAP) {
         errors.push(
           `Sin stock estimado: maximo ${STOCK_HARD_CAP} unidades permitidas (${carga.totalUnidades()} solicitadas)`,

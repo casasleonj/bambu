@@ -74,6 +74,9 @@ function centinelasPedido(ctx: { adminId: string; embarqueOrigenId: string; pedi
     recurrenteBatchId: 'CENTINELA_BATCH',
     envioOfflineId: `cen-envio-offline-${sx}`,
     entregaOfflineId: `cen-entrega-offline-${sx}`,
+    // #452: evidencia de escasez/idempotencia no se modifica en PUT de edición.
+    recuperacionEscasezAt: f,
+    huellaVentaRuta: 'a'.repeat(64),
     anulacionOfflineId: `cen-anulacion-offline-${sx}`,
     cancelacionOfflineId: `cen-cancelacion-offline-${sx}`,
     offlineId: 'cen-crear-offline',

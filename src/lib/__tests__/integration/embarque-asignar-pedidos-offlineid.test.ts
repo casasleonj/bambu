@@ -30,7 +30,7 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
   let seq = 0
 
   /** Un trabajador por embarque: no puede tener dos abiertos a la vez. */
-  async function crearEmbarque(offlineId: string) {
+  async function crearEmbarque(offlineId: string, unidades = 5) {
     seq += 1
     const trabajadorId = (await testPrisma.trabajador.create({
       data: { nombre: `Rep Asignar ${seq}`, rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 },
@@ -38,7 +38,7 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     const req = new NextRequest('http://localhost/api/embarques', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 5 }], offlineId }),
+      body: JSON.stringify({ trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: unidades }], offlineId }),
     })
     const res = await POST(req)
     const body = (await res.json()) as Json
@@ -53,14 +53,14 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     return { status: res.status, body: (await res.json()) as Json }
   }
 
-  async function pedidoNuevo() {
+  async function pedidoNuevo(cantidad = 5, producto = "PACA_AGUA", cantidadRegalo = 0) {
     seq += 1
     const clienteId = (await testPrisma.cliente.create({
       data: { nombre: `Cliente Asignar ${seq}`, telefono: `31${String(Date.now()).slice(-6)}${String(seq).padStart(2, '0')}`, direccion: 'Calle 1 # 2-3', barrio: 'Centro', activo: true },
     })).id
     const { pedido } = await crearPedidoUseCase.execute({
       clienteId, canal: 'DOMICILIO', origen: 'PEDIDO',
-      items: [{ producto: 'PACA_AGUA', cantidad: 5 }] as never,
+      items: [{ producto, cantidad, cantidadRegalo }] as never,
       pagos: [], createdById: adminId, createdByRole: 'ADMIN',
       offlineId: `asig-${Date.now()}-${seq}`,
     })
@@ -162,10 +162,83 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect((await leerCustodiaBodega(testPrisma)).agua.cargadasSinSalir).not.toBeNull()
   })
 
+  // #452: la capacidad del vehículo no es la disponibilidad física. RED contra dev d954daaa.
+  it.each(['ABIERTO', 'EN_RUTA'] as const)('no permite comprometer más agua que la carga registrada (%s)', async estado => {
+    const e = await crearEmbarque(`qa452-${estado}-${Date.now()}`)
+    expect(e.status).toBe(201)
+    const primero = await pedidoNuevo(5)
+    const adicional = await pedidoNuevo(2)
+    expect((await asignar(e.id, { pedidoIds: [primero] })).status).toBe(200)
+    if (estado === 'EN_RUTA') await testPrisma.embarque.update({ where: { id: e.id }, data: { estado } })
+    const carga = await testPrisma.embarqueProducto.findMany({ where: { embarqueId: e.id }, orderBy: { producto: 'asc' } })
+    const antes = await testPrisma.pedido.findUniqueOrThrow({ where: { id: adicional } })
+    const resultado = await asignar(e.id, { pedidoIds: [adicional] })
+    expect(resultado.status).toBe(409)
+    expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: adicional } })).toEqual(antes)
+    expect(await testPrisma.embarqueProducto.findMany({ where: { embarqueId: e.id }, orderBy: { producto: 'asc' } })).toEqual(carga)
+    expect(await embarqueDe(primero)).toBe(e.id)
+  })
+
+  it('#452: asignación individual no consume mercancía ya comprometida', async () => {
+    const e = await crearEmbarque(`qa452-individual-${Date.now()}`)
+    const primero = await pedidoNuevo(5)
+    const adicional = await pedidoNuevo(2)
+    expect((await asignar(e.id, { pedidoIds: [primero] })).status).toBe(200)
+    await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
+    const { POST: enviar } = await import('@/app/api/pedidos/[id]/enviar/route')
+    const res = await enviar(new NextRequest(`http://localhost/api/pedidos/${adicional}/enviar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ embarqueId: e.id }),
+    }), { params: Promise.resolve({ id: adicional }) })
+    expect(res.status).toBe(409)
+    expect(await embarqueDe(adicional)).toBeNull()
+    expect(await embarqueDe(primero)).toBe(e.id)
+  })
+
+  it.each([3, 7])('#452: carga editada conserva una autoridad coherente (%i)', async unidades => {
+    const e = await crearEmbarque(`qa452-editar-${unidades}-${Date.now()}`)
+    expect(e.status).toBe(201)
+    const r = await asignar(e.id, { carga: [{ producto: 'PACA_AGUA', cargadas: unidades }] })
+    expect(r.status).toBe(200)
+    const compat = await testPrisma.embarqueProducto.findUniqueOrThrow({ where: { embarqueId_producto: { embarqueId: e.id, producto: 'PACA_AGUA' } } })
+    const { calcularDisponibilidadFisicaPrisma } = await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+    const fisica = await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)
+    expect(compat.cargadas).toBe(unidades)
+    expect(fisica.custodia.PACA_AGUA).toBe(unidades)
+  })
+
+  it('#452: los regalos prometidos también ocupan mercancía física', async () => {
+    const e = await crearEmbarque(`qa452-regalo-${Date.now()}`)
+    const p = await pedidoNuevo(4, 'PACA_AGUA', 1)
+    expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+    const { calcularDisponibilidadFisicaPrisma } = await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+    const fisica = await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)
+    expect(fisica.comprometido.PACA_AGUA).toBe(5)
+    expect(fisica.disponible.PACA_AGUA).toBe(0)
+  })
+
+  it('#452: parcial soltado en misión anterior y reprogramado no crea mercancía libre ficticia', async () => {
+    const e = await crearEmbarque(`qa452-parcial-${Date.now()}`)
+    const p = await pedidoNuevo(5)
+    expect((await asignar(e.id, {pedidoIds:[p]})).status).toBe(200)
+    await testPrisma.embarque.update({where:{id:e.id},data:{estado:'EN_RUTA'}})
+    const {entregarPedidoUseCase}=await import('@/modules/pedidos')
+    await entregarPedidoUseCase.execute({pedidoId:p,itemsEntregados:[{producto:'PACA_AGUA',cantidad:3}],pagos:[],actorId:adminId})
+    const pedido=await testPrisma.pedido.findUniqueOrThrow({where:{id:p}})
+    expect(pedido).toMatchObject({embarqueId:null,estadoEntrega:'PENDIENTE',cPacaAguaEnt:3})
+    const {calcularDisponibilidadFisicaPrisma}=await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+    const anterior=await calcularDisponibilidadFisicaPrisma(testPrisma,e.id)
+    expect(anterior).toMatchObject({modo:'ANTERIOR',custodia:{PACA_AGUA:2},comprometido:{PACA_AGUA:0},disponible:{PACA_AGUA:2}})
+    const b=await crearEmbarque(`qa452-reprogramado-${Date.now()}`)
+    expect((await asignar(b.id,{pedidoIds:[p]})).status).toBe(200)
+    const nuevo=await calcularDisponibilidadFisicaPrisma(testPrisma,b.id)
+    expect(nuevo).toMatchObject({modo:'ANTERIOR',custodia:{PACA_AGUA:5},comprometido:{PACA_AGUA:2},disponible:{PACA_AGUA:3}})
+  })
+
   it('#630/#452: una entrega parcial soltada no vuelve a descontar de bodega lo ya cargado', async () => {
     const desde = new Date()
     const e = await crearEmbarque(`qa452-bodega-parcial-${Date.now()}`)
-    const p = await pedidoNuevo()
+    const p = await pedidoNuevo(5)
     expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
     await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
     const { entregarPedidoUseCase } = await import('@/modules/pedidos')
@@ -184,5 +257,525 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(despues.salidas.PACA_AGUA).toBe(12) // 5 + 5 cargadas + 2 retiro directo
   })
 
+  it('#452: disponibilidad por producto, no por total de pacas', async () => {
+    const e = await crearEmbarque(`qa452-producto-${Date.now()}`)
+    const hielo = await pedidoNuevo(1, 'PACA_HIELO')
+    expect((await asignar(e.id, { pedidoIds: [hielo] })).status).toBe(409)
+    expect(await embarqueDe(hielo)).toBeNull()
+  })
+
+  it('#452: una reducción de carga que rompe compromisos revierte toda la operación', async () => {
+    const e = await crearEmbarque(`qa452-reducir-${Date.now()}`)
+    const p = await pedidoNuevo(4)
+    expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+    const antes = await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: e.id } })
+    expect((await asignar(e.id, { carga: [{ producto: 'PACA_AGUA', cargadas: 3 }] })).status).toBe(409)
+    expect(await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: e.id } })).toEqual(antes)
+    expect((await testPrisma.embarqueProducto.findUniqueOrThrow({ where: { embarqueId_producto: { embarqueId: e.id, producto: 'PACA_AGUA' } } })).cargadas).toBe(5)
+    expect(await embarqueDe(p)).toBe(e.id)
+  })
+
+  it('#452: editar la carga dos veces conserva el original y un solo delta', async () => {
+    const e = await crearEmbarque(`qa452-reintento-carga-${Date.now()}`)
+    const carga = [{ producto: 'PACA_AGUA', cargadas: 7 }]
+    expect((await asignar(e.id, { carga })).status).toBe(200)
+    expect((await asignar(e.id, { carga })).status).toBe(200)
+    const original = await testPrisma.embarqueCargaProducto.findMany({ where: { carga: { embarqueId: e.id } } })
+    expect(original).toHaveLength(1)
+    expect(original[0].cantidad).toBe(5)
+    const movs = await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: e.id }, orderBy: { createdAt: 'asc' } })
+    expect(movs).toHaveLength(2)
+    expect(movs[1]).toMatchObject({ tipo: 'AJUSTE_AUTORIZADO', cantidad: 2, userId: adminId, metadata: { effect: 'INCREASE', motivo: 'EDICION_CARGA_ABIERTO', antes: 5, despues: 7 } })
+  })
+
+  it('#452: la planificación sin carga no autoriza despachar pedidos', async () => {
+    const trabajador = await testPrisma.trabajador.create({ data: { nombre: 'Rep sin carga', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })
+    const e = await testPrisma.embarque.create({ data: { trabajadorId: trabajador.id, fecha: new Date(), estado: 'ABIERTO' } })
+    const p = await pedidoNuevo(1)
+    expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+    const { POST: despachar } = await import('@/app/api/embarques/[id]/enviar/route')
+    const res = await despachar(new NextRequest(`http://localhost/api/embarques/${e.id}/enviar`, { method: 'POST' }), { params: Promise.resolve({ id: e.id }) })
+    expect(res.status).toBe(409)
+    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: e.id } })).estado).toBe('ABIERTO')
+    expect(await embarqueDe(p)).toBe(e.id)
+  })
+
+  it('#452: un movimiento genérico no puede fingir una edición de carga', async () => {
+    const e = await crearEmbarque(`qa452-motivo-reservado-${Date.now()}`)
+    const { POST: mover } = await import('@/app/api/embarques/[id]/movimientos/route')
+    const res = await mover(new NextRequest(`http://localhost/api/embarques/${e.id}/movimientos`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tipo: 'AJUSTE_AUTORIZADO', producto: 'PACA_AGUA', cantidad: 1, destino: 'VEHICULO', metadata: { effect: 'INCREASE', motivo: 'EDICION_CARGA_ABIERTO' }, authorization: 'EDICION_CARGA_ABIERTO' }),
+    }), { params: Promise.resolve({ id: e.id }) })
+    expect(res.status).toBe(400)
+    expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId: e.id } })).toBe(1)
+  })
+
+  it.each(['edicion', 'correccion'] as const)('#452: aumentar una obligación asignada no compromete mercancía inexistente (%s)', async modo => {
+    const e = await crearEmbarque(`qa452-aumentar-${modo}-${Date.now()}`)
+    const p = await pedidoNuevo(5)
+    expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+    const antes = await testPrisma.pedido.findUniqueOrThrow({ where: { id: p }, include: { items: true, factura: true } })
+    const { actualizarPedidoUseCase } = await import('@/modules/pedidos')
+    const { AjustarPedidoCantidadUseCase } = await import('@/modules/pedidos/application/use-cases/AjustarPedidoCantidadUseCase')
+    const actuar = modo === 'edicion'
+      ? actualizarPedidoUseCase.execute({ pedidoId: p, usuarioId: adminId, usuarioRol: 'ADMIN', items: [{ producto: 'PACA_AGUA', cantidad: 6 }] })
+      : new AjustarPedidoCantidadUseCase().execute({ pedidoId: p, producto: 'PACA_AGUA', cantidadNueva: 6, motivo: 'Corrección de captura', autorizadoPorId: adminId })
+    await expect(actuar).rejects.toMatchObject({ code: 'DISPONIBILIDAD_INSUFICIENTE' })
+    expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: p }, include: { items: true, factura: true } })).toEqual(antes)
+  })
+
+  it.each(['edicion', 'correccion'] as const)('#452: aumento y nueva asignación compiten por la misma unidad (%s)', async modo => {
+    const e = await crearEmbarque(`qa452-carrera-${modo}-${Date.now()}`)
+    const p = await pedidoNuevo(4)
+    const q = await pedidoNuevo(1)
+    expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+    const { actualizarPedidoUseCase } = await import('@/modules/pedidos')
+    const { AjustarPedidoCantidadUseCase } = await import('@/modules/pedidos/application/use-cases/AjustarPedidoCantidadUseCase')
+    const aumentar = modo === 'edicion'
+      ? actualizarPedidoUseCase.execute({ pedidoId: p, usuarioId: adminId, usuarioRol: 'ADMIN', items: [{ producto: 'PACA_AGUA', cantidad: 5 }] })
+      : new AjustarPedidoCantidadUseCase().execute({ pedidoId: p, producto: 'PACA_AGUA', cantidadNueva: 5, motivo: 'Corrección de captura', autorizadoPorId: adminId })
+    const [ed, as] = await Promise.allSettled([aumentar, asignar(e.id, { pedidoIds: [q] })])
+    expect(as.status).toBe('fulfilled')
+    if (as.status !== 'fulfilled') throw as.reason
+    if (ed.status === 'fulfilled') expect(as.value.status).toBe(409)
+    else { expect(ed.reason).toMatchObject({ code: 'DISPONIBILIDAD_INSUFICIENTE' }); expect(as.value.status).toBe(200) }
+    const { calcularDisponibilidadFisicaPrisma } = await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+    expect((await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)).disponible.PACA_AGUA).toBe(0)
+  })
+
+  it('#452: asignar y editar el mismo pedido libre no dejan una promesa inválida', async () => {
+    const e = await crearEmbarque(`qa452-carrera-mismo-${Date.now()}`)
+    const p = await pedidoNuevo(5)
+    const { actualizarPedidoUseCase } = await import('@/modules/pedidos')
+    const [ed, as] = await Promise.allSettled([
+      actualizarPedidoUseCase.execute({ pedidoId: p, usuarioId: adminId, usuarioRol: 'ADMIN', items: [{ producto: 'PACA_AGUA', cantidad: 6 }] }),
+      asignar(e.id, { pedidoIds: [p] }),
+    ])
+    expect(as.status).toBe('fulfilled')
+    if (as.status !== 'fulfilled') throw as.reason
+    if (ed.status === 'fulfilled') expect(as.value.status).toBe(409)
+    else { expect(ed.reason).toMatchObject({ code: 'DISPONIBILIDAD_INSUFICIENTE' }); expect(as.value.status).toBe(200) }
+    const { calcularDisponibilidadFisicaPrisma } = await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+    expect((await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)).disponible.PACA_AGUA).toBeGreaterThanOrEqual(0)
+  })
+
+  it('#452: reducir un compromiso real libera stock y permite la siguiente asignación', async () => {
+    const e = await crearEmbarque(`qa452-reduce-${Date.now()}`)
+    const p = await pedidoNuevo(5)
+    const q = await pedidoNuevo(1)
+    expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+    const { AjustarPedidoCantidadUseCase } = await import('@/modules/pedidos/application/use-cases/AjustarPedidoCantidadUseCase')
+    await new AjustarPedidoCantidadUseCase().execute({ pedidoId: p, producto: 'PACA_AGUA', cantidadNueva: 4, motivo: 'Corrección de captura', autorizadoPorId: adminId })
+    expect((await asignar(e.id, { pedidoIds: [q] })).status).toBe(200)
+    const { calcularDisponibilidadFisicaPrisma } = await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+    expect((await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)).disponible.PACA_AGUA).toBe(0)
+  })
+
+  it('#452: recarga dentro de la misma misión tras parcial, capacidad neta e idempotencia', async () => {
+    const config = await testPrisma.config.findUnique({ where: { clave: 'MAX_UNIDADES_EMBARQUE' } })
+    await testPrisma.config.upsert({ where: { clave: 'MAX_UNIDADES_EMBARQUE' }, update: { valor: '5' }, create: { clave: 'MAX_UNIDADES_EMBARQUE', valor: '5' } })
+    try {
+      const e = await crearEmbarque(`qa452-recarga-${Date.now()}`)
+      expect(e.status).toBe(201)
+      const p = await pedidoNuevo(5)
+      expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+      await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
+      const { entregarPedidoUseCase } = await import('@/modules/pedidos')
+      await entregarPedidoUseCase.execute({ pedidoId: p, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 3 }], pagos: [], actorId: adminId })
+      const { POST: recargar } = await import('@/app/api/embarques/[id]/recarga/route')
+      const recarga = async (cantidad: number, offlineId: string, ownerId=adminId) => recargar(new NextRequest(`http://localhost/api/embarques/${e.id}/recarga`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json','X-Bambu-Owner-Id':ownerId }, body: JSON.stringify({ offlineId, mercanciaCargada: true, carga: [{ producto: 'PACA_AGUA', cantidad }] }),
+      }), { params: Promise.resolve({ id: e.id }) })
+      const referencia = `recarga-${Date.now()}`
+      expect((await recarga(3,referencia,'sesion-distinta')).status).toBe(403)
+      const primera = await recarga(3, referencia)
+      expect(primera.status, JSON.stringify(await primera.clone().json())).toBe(201)
+      const original = await primera.json()
+      const repetida = await recarga(3, referencia)
+      expect(repetida.status).toBe(200)
+      expect(await repetida.json()).toMatchObject({ cargaId: original.cargaId, deduped: true })
+      expect((await recarga(2, referencia)).status).toBe(409)
+      expect((await recarga(1, `${referencia}-excede`)).status).toBe(409)
+      expect(await testPrisma.embarqueCarga.count({ where: { embarqueId: e.id } })).toBe(2)
+      expect((await testPrisma.embarqueProducto.findUniqueOrThrow({ where: { embarqueId_producto: { embarqueId: e.id, producto: 'PACA_AGUA' } } })).cargadas).toBe(8)
+      const mov = await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: e.id, tipo: 'RECARGA' } })
+      expect(mov).toHaveLength(1)
+      expect(mov[0]).toMatchObject({ cantidad: 3, origen: 'ALMACEN', destino: 'VEHICULO', userId: adminId, cargaId: original.cargaId })
+      const { calcularDisponibilidadFisicaPrisma } = await import('@/modules/embarques/domain/services/disponibilidad-fisica.service')
+      expect((await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)).custodia.PACA_AGUA).toBe(5)
+      mockAuth.mockResolvedValue({ user: { id: adminId, role: 'ASISTENTE' }, expires: '2099-01-01T00:00:00.000Z' })
+      expect((await recarga(1, `${referencia}-asistente`)).status).toBe(403)
+      mockAuth.mockResolvedValue({ user: { id: adminId, role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' })
+    } finally {
+      if (config) await testPrisma.config.update({ where: { clave: config.clave }, data: { valor: config.valor } })
+      else await testPrisma.config.delete({ where: { clave: 'MAX_UNIDADES_EMBARQUE' } })
+    }
+  })
+
+  it('#452: no recarga una misión cuyo espejo de carga no coincide con la evidencia', async () => {
+    const e = await crearEmbarque(`qa452-recarga-divergente-${Date.now()}`)
+    expect(e.status).toBe(201)
+    await testPrisma.embarqueProducto.update({ where: { embarqueId_producto: { embarqueId: e.id, producto: 'PACA_AGUA' } }, data: { cargadas: 4 } })
+    const { POST: recargar } = await import('@/app/api/embarques/[id]/recarga/route')
+    const res = await recargar(new NextRequest(`http://localhost/api/embarques/${e.id}/recarga`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ offlineId: `divergente-${Date.now()}`, mercanciaCargada: true, carga: [{ producto: 'PACA_AGUA', cantidad: 1 }] }),
+    }), { params: Promise.resolve({ id: e.id }) })
+    expect(res.status).toBe(409)
+    expect(await testPrisma.embarqueCarga.count({ where: { embarqueId: e.id } })).toBe(1)
+  })
+
+  it('#452: dos recargas simultáneas no superan capacidad; referencia no se comparte entre misiones', async () => {
+    const e = await crearEmbarque(`qa452-recarga-concurrente-${Date.now()}`)
+    const otra = await crearEmbarque(`qa452-recarga-otra-${Date.now()}`)
+    const { RegistrarRecargaEmbarqueUseCase } = await import('@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase')
+    const { emptyStock } = await import('@/lib/embarque-capacidad')
+    const ejecutar = (embarqueId: string, offlineId: string) => new RegistrarRecargaEmbarqueUseCase().execute({ embarqueId, offlineId, actorId: adminId, maxUnidades: 6, carga: { ...emptyStock(), PACA_AGUA: 1 } })
+    const referencias = [`recarga-a-${Date.now()}`, `recarga-b-${Date.now()}`]
+    const respuestas = await Promise.allSettled(referencias.map(ref => ejecutar(e.id, ref)))
+    expect(respuestas.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(respuestas.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'CAPACIDAD_INSUFICIENTE' } })
+    expect(await testPrisma.embarqueCarga.count({ where: { embarqueId: e.id } })).toBe(2)
+    const ref = referencias[respuestas.findIndex(r => r.status === 'fulfilled')]
+    await expect(ejecutar(otra.id, ref)).rejects.toMatchObject({ code: 'REFERENCIA_DISTINTA' })
+    await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'CERRADO' } })
+    await expect(ejecutar(e.id, ref + '-cerrado')).rejects.toMatchObject({ code: 'EMBARQUE_NO_ACTIVO' })
+    await expect(ejecutar(e.id, ref)).resolves.toMatchObject({ deduped: true })
+  })
+
+  it('#452 R-CLAUDE: dos recargas de 3 en distintas misiones solo una valida las 4 disponibles', async () => {
+    const a = await crearEmbarque(`qa452-stock-a-${Date.now()}`), b = await crearEmbarque(`qa452-stock-b-${Date.now()}`)
+    const { RegistrarRecargaEmbarqueUseCase } = await import('@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase')
+    const { StockValidator } = await import('@/modules/embarques/infrastructure/stock/StockValidator')
+    const { emptyStock } = await import('@/lib/embarque-capacidad')
+    const { getStockDisponible, setStockEstimadoHoy } = await import('@/lib/stock')
+    const original = await testPrisma.config.findUnique({ where:{clave:'stock_estimado_hoy'} })
+    const leer = StockValidator.prototype.getStockEstimado
+    let lecturas=0, liberar!:()=>void
+    const ambas = new Promise<void>(resolve=>{liberar=resolve})
+    const pausa=vi.spyOn(StockValidator.prototype,'getStockEstimado').mockImplementation(async function(this:InstanceType<typeof StockValidator>,...args:Parameters<typeof leer>){
+      const resultado=await leer.apply(this,args)
+      if(++lecturas===2) liberar()
+      await Promise.race([ambas,new Promise<void>(r=>setTimeout(r,800))])
+      return resultado
+    })
+    try{
+      await setStockEstimadoHoy(100000,10,0)
+      const stockAlto=(await getStockDisponible()).stock.PACA_AGUA
+      await setStockEstimadoHoy(100000-stockAlto+4,10,0)
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(4)
+      const ejecutar=(id:string)=>new RegistrarRecargaEmbarqueUseCase().execute({embarqueId:id,offlineId:`qa452-bodega-${id}`,actorId:adminId,maxUnidades:20,carga:{...emptyStock(),PACA_AGUA:3}})
+      const r=await Promise.allSettled([ejecutar(a.id),ejecutar(b.id)])
+      expect(r.filter(x=>x.status==='fulfilled')).toHaveLength(1)
+      expect(r.find(x=>x.status==='rejected')).toMatchObject({reason:{code:'STOCK_INSUFICIENTE'}})
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(1)
+      expect(await testPrisma.embarqueMovimiento.count({where:{embarqueId:{in:[a.id,b.id]},tipo:'RECARGA'}})).toBe(1)
+    }finally{
+      liberar();pausa.mockRestore()
+      if(original)await testPrisma.config.update({where:{clave:original.clave},data:{valor:original.valor}})
+      else await testPrisma.config.deleteMany({where:{clave:'stock_estimado_hoy'}})
+    }
+  })
+
+  it.each(['ALTA', 'EDICION'])('#452 R-CLAUDE: recarga y %s comparten la misma bodega, sin doble reserva', async operacion => {
+    const a = await crearEmbarque(`qa452-compartida-a-${Date.now()}`)
+    const b = await crearEmbarque(`qa452-compartida-b-${Date.now()}`)
+    const { RegistrarRecargaEmbarqueUseCase } = await import('@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase')
+    const { emptyStock } = await import('@/lib/embarque-capacidad')
+    const { getStockDisponible, setStockEstimadoHoy } = await import('@/lib/stock')
+    const original = await testPrisma.config.findUnique({ where:{clave:'stock_estimado_hoy'} })
+    try {
+      await setStockEstimadoHoy(100000,100000,0)
+      const alto=(await getStockDisponible()).stock
+      await setStockEstimadoHoy(100000-alto.PACA_AGUA+4,100000-alto.PACA_HIELO+4,0)
+      expect((await getStockDisponible()).stock).toMatchObject({PACA_AGUA:4,PACA_HIELO:4})
+      const ejecutar=()=>new RegistrarRecargaEmbarqueUseCase().execute({embarqueId:a.id,offlineId:`qa452-compartida-${a.id}`,actorId:adminId,maxUnidades:20,carga:{...emptyStock(),PACA_AGUA:3,PACA_HIELO:3}})
+      const r = await Promise.allSettled([ejecutar(),operacion==='ALTA' ? crearEmbarque(`qa452-alta-${Date.now()}`,3) : asignar(b.id,{carga:[{producto:'PACA_AGUA',cargadas:8},{producto:'PACA_HIELO',cargadas:3}]})])
+      const recargaOk=r[0].status==='fulfilled'
+      const operacionOk=r[1].status==='fulfilled' && [200,201].includes(r[1].value.status)
+      expect(Number(recargaOk)+Number(operacionOk)).toBe(1)
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(1)
+      if(recargaOk) {
+        await expect(ejecutar()).resolves.toMatchObject({deduped:true})
+        expect((await getStockDisponible()).stock).toMatchObject({PACA_AGUA:1,PACA_HIELO:1})
+      } else {
+        expect(await testPrisma.embarqueCarga.count({where:{offlineId:`qa452-compartida-${a.id}`}})).toBe(0)
+      }
+    } finally {
+      if(original)await testPrisma.config.update({where:{clave:original.clave},data:{valor:original.valor}})
+      else await testPrisma.config.deleteMany({where:{clave:'stock_estimado_hoy'}})
+    }
+  })
+
+  it('#452 stock canónico: venta directa y recarga hoy de misión de ayer se descuentan una sola vez', async () => {
+    const e=await crearEmbarque(`qa452-canonic-${Date.now()}`)
+    const ayer=new Date(Date.now()-86_400_000)
+    await testPrisma.embarque.update({where:{id:e.id},data:{fecha:ayer,estado:'EN_RUTA',horaSalida:ayer}})
+    await testPrisma.embarqueCarga.updateMany({where:{embarqueId:e.id},data:{createdAt:ayer}})
+    await testPrisma.embarqueMovimiento.updateMany({where:{embarqueId:e.id},data:{createdAt:ayer}})
+    const { getStockDisponible, setStockEstimadoHoy }=await import('@/lib/stock')
+    const { movimientoFabrica }=await import('@/lib/salidas-fabrica')
+    const { startOfDayBogota }=await import('@/lib/dates')
+    const { RegistrarRecargaEmbarqueUseCase }=await import('@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase')
+    const { emptyStock }=await import('@/lib/embarque-capacidad')
+    const original=await testPrisma.config.findUnique({where:{clave:'stock_estimado_hoy'}})
+    const rango={desde:startOfDayBogota(),hasta:new Date(Date.now()+60_000)}
+    try{
+      await setStockEstimadoHoy(100000,10,0)
+      const alto=(await getStockDisponible()).stock.PACA_AGUA
+      await setStockEstimadoHoy(100000-alto+8,10,0)
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(8)
+      const previo=await movimientoFabrica(testPrisma,rango)
+      const p=await pedidoNuevo(4)
+      await testPrisma.pedido.update({where:{id:p},data:{estado:'ENTREGADO',estadoEntrega:'ENTREGADO',entregadoAt:new Date(),cPacaAguaEnt:4}})
+      await testPrisma.pedidoItem.updateMany({where:{pedidoId:p},data:{cantEntrega:4}})
+      expect((await movimientoFabrica(testPrisma,rango)).salidas.PACA_AGUA-previo.salidas.PACA_AGUA).toBe(4)
+      const trasVenta=(await getStockDisponible()).stock.PACA_AGUA
+      const ejecutar=(offlineId:string)=>new RegistrarRecargaEmbarqueUseCase().execute({embarqueId:e.id,offlineId,actorId:adminId,maxUnidades:20,carga:{...emptyStock(),PACA_AGUA:3}})
+      await ejecutar(`qa452-ayer-1-${e.id}`)
+      expect((await movimientoFabrica(testPrisma,rango)).salidas.PACA_AGUA-previo.salidas.PACA_AGUA).toBe(7)
+      const trasRecarga=(await getStockDisponible()).stock.PACA_AGUA
+      const segunda=await ejecutar(`qa452-ayer-2-${e.id}`).then(()=>true,()=>false)
+      expect({trasVenta,trasRecarga,segunda}).toEqual({trasVenta:4,trasRecarga:1,segunda:false})
+    }finally{
+      if(original)await testPrisma.config.update({where:{clave:original.clave},data:{valor:original.valor}})
+      else await testPrisma.config.deleteMany({where:{clave:'stock_estimado_hoy'}})
+    }
+  })
+
+  it('#452: última recarga consume el estimado y un vector cero no reactiva el tope sin estimación', async () => {
+    const e=await crearEmbarque(`qa452-cero-stock-${Date.now()}`)
+    const { getStockDisponible,setStockEstimadoHoy }=await import('@/lib/stock')
+    const { RegistrarRecargaEmbarqueUseCase }=await import('@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase')
+    const { emptyStock }=await import('@/lib/embarque-capacidad')
+    const original=await testPrisma.config.findUnique({where:{clave:'stock_estimado_hoy'}})
+    try {
+      await setStockEstimadoHoy(100000,100000,0)
+      const alto=(await getStockDisponible()).stock
+      await setStockEstimadoHoy(100000-alto.PACA_AGUA+4,100000-alto.PACA_HIELO,0)
+      expect(await getStockDisponible()).toMatchObject({tieneEstimado:true,stock:{PACA_AGUA:4,PACA_HIELO:0}})
+      const ejecutar=(offlineId:string,n:number)=>new RegistrarRecargaEmbarqueUseCase().execute({embarqueId:e.id,offlineId,actorId:adminId,maxUnidades:20,carga:{...emptyStock(),PACA_AGUA:n}})
+      const key=`qa452-ultimo-${e.id}`
+      await ejecutar(key,4)
+      expect(await getStockDisponible()).toMatchObject({tieneEstimado:true,stock:{PACA_AGUA:0,PACA_HIELO:0}})
+      await expect(ejecutar(key,4)).resolves.toMatchObject({deduped:true})
+      await expect(ejecutar(key+'-nuevo',1)).rejects.toMatchObject({code:'STOCK_INSUFICIENTE'})
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(0)
+    }finally{
+      if(original)await testPrisma.config.update({where:{clave:original.clave},data:{valor:original.valor}})
+      else await testPrisma.config.deleteMany({where:{clave:'stock_estimado_hoy'}})
+    }
+  })
+
+  it('#452 R-CLAUDE: sin estimación, edición y recarga no reinician el tope histórico de 30', async () => {
+    const { getStockDisponible,clearStockEstimadoHoy,setStockEstimadoHoy }=await import('@/lib/stock')
+    const { RegistrarRecargaEmbarqueUseCase }=await import('@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase')
+    const { emptyStock }=await import('@/lib/embarque-capacidad')
+    const config=await testPrisma.config.findMany({where:{clave:{in:['stock_estimado_hoy','MAX_UNIDADES_EMBARQUE']}}})
+    try {
+      await clearStockEstimadoHoy()
+      await testPrisma.config.upsert({where:{clave:'MAX_UNIDADES_EMBARQUE'},create:{clave:'MAX_UNIDADES_EMBARQUE',valor:'100'},update:{valor:'100'}})
+      expect((await getStockDisponible()).tieneEstimado).toBe(false)
+      const e=await crearEmbarque(`qa452-sin-estimado-${Date.now()}`,30)
+      expect(e.status).toBe(201)
+      await testPrisma.trabajador.updateMany({where:{embarques:{some:{id:e.id}}},data:{capacidadKg:1200}})
+      const editar=(agua:number,hielo=0)=>asignar(e.id,{carga:[{producto:'PACA_AGUA',cargadas:agua},...(hielo?[{producto:'PACA_HIELO',cargadas:hielo}]:[])]})
+      const a60=await editar(60)
+      expect(a60.status,JSON.stringify(a60.body)).toBeGreaterThanOrEqual(400)
+      expect((await editar(90)).status).toBeGreaterThanOrEqual(400)
+      expect((await editar(20,11)).status).toBeGreaterThanOrEqual(400)
+      expect((await editar(20,10)).status).toBe(200)
+      expect((await editar(20)).status).toBe(200)
+      const recarga=(key:string,n:number)=>new RegistrarRecargaEmbarqueUseCase().execute({embarqueId:e.id,offlineId:key,actorId:adminId,maxUnidades:100,carga:{...emptyStock(),PACA_AGUA:n}})
+      const key=`qa452-sin-estimado-recarga-${e.id}`
+      await recarga(key,10)
+      await expect(recarga(key,10)).resolves.toMatchObject({deduped:true})
+      await expect(recarga(key+'-nueva',1)).rejects.toMatchObject({code:'STOCK_INSUFICIENTE'})
+      await setStockEstimadoHoy(100000,100000,0)
+      const alto=(await getStockDisponible()).stock
+      await setStockEstimadoHoy(100000-alto.PACA_AGUA+4,100000-alto.PACA_HIELO+4,0)
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(4)
+      await recarga(key+'-estimada',3)
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(1)
+      expect((await testPrisma.embarqueProducto.findUniqueOrThrow({where:{embarqueId_producto:{embarqueId:e.id,producto:'PACA_AGUA'}}})).cargadas).toBe(33)
+    }finally{
+      await testPrisma.config.deleteMany({where:{clave:{in:['stock_estimado_hoy','MAX_UNIDADES_EMBARQUE']}}})
+      for(const c of config)await testPrisma.config.create({data:c})
+    }
+  })
+
+  async function cerrarMisionVacia(id: string, pedidos: { pedidoId: string; entregado: "NO_ENTREGADO"; nuevoEmbarqueId: string; pagos: [] }[] = []) {
+    const { CerrarEmbarqueUseCase } = await import('@/modules/embarques/application/use-cases/CerrarEmbarqueUseCase')
+    const { PrismaEmbarqueRepository } = await import('@/modules/embarques/infrastructure/repositories/PrismaEmbarqueRepository')
+    const { PrismaGastoEmbarqueRepository } = await import('@/modules/embarques/infrastructure/repositories/PrismaGastoEmbarqueRepository')
+    const { PrismaEmbarqueProductoRepository } = await import('@/modules/embarques/infrastructure/repositories/PrismaEmbarqueProductoRepository')
+    const { PrismaTransactionManager } = await import('@/modules/embarques/infrastructure/transactions/PrismaTransactionManager')
+    return new CerrarEmbarqueUseCase(new PrismaEmbarqueRepository(), new PrismaGastoEmbarqueRepository(),
+      new PrismaEmbarqueProductoRepository(), new PrismaTransactionManager(), adminId, 'ADMIN')
+      .execute({ id, pedidos, productosRetorno: [{ producto: 'PACA_AGUA', devueltas: 5, cambios: 0, rotas: 0 }], dineroEntregado: 0 })
+  }
+
+  it('#452: un cierre no puede dejar un pedido asignado EN_RUTA tras conciliar la misión', async () => {
+    const e = await crearEmbarque(`qa452-cierre-asignacion-${Date.now()}`)
+    expect(e.status).toBe(201)
+    const p = await pedidoNuevo(1)
+    await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
+    const { SalidasMisionService } = await import('@/modules/embarques/domain/services/salidas-mision.service')
+    const original = SalidasMisionService.prototype.entregadasLegadas
+    let entrar!: () => void, continuar!: () => void
+    const paso = new Promise<void>(resolve => { entrar = resolve })
+    const seguir = new Promise<void>(resolve => { continuar = resolve })
+    // Se pausa únicamente el primer cálculo del cierre DESPUÉS de haber
+    // leído y validado su cobertura. Todas las lecturas y escrituras son reales.
+    const pausa = vi.spyOn(SalidasMisionService.prototype, 'entregadasLegadas').mockImplementationOnce(async function (this: InstanceType<typeof SalidasMisionService>, ...args: Parameters<typeof original>) {
+      entrar()
+      await seguir
+      return original.apply(this, args)
+    })
+    const cierre = cerrarMisionVacia(e.id)
+    try {
+      await Promise.race([paso, cierre.then(() => { throw new Error('El cierre no alcanzó el punto de concurrencia') })])
+      const asignacion = asignar(e.id, { pedidoIds: [p] })
+      // Permite que la asignación alcance el candado; con la corrección
+      // permanece en espera hasta que termine la transacción real.
+      await Promise.race([asignacion, new Promise<void>(resolve => setTimeout(resolve, 1000))])
+      continuar()
+      const [cerrado, respuesta] = await Promise.all([cierre, asignacion])
+      expect(cerrado.estado).toBe('CERRADO')
+      expect(respuesta.status).toBe(409)
+      expect(await embarqueDe(p)).toBeNull()
+    } finally {
+      continuar()
+      await cierre.catch(() => undefined)
+      pausa.mockRestore()
+    }
+  })
+
+  it('#452: una recarga en espera detrás de la conciliación no modifica inventario ni misión cerrada', async () => {
+    const e = await crearEmbarque(`qa452-cierre-recarga-${Date.now()}`)
+    expect(e.status).toBe(201)
+    await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
+    const { SalidasMisionService } = await import('@/modules/embarques/domain/services/salidas-mision.service')
+    const { RegistrarRecargaEmbarqueUseCase } = await import('@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase')
+    const { emptyStock } = await import('@/lib/embarque-capacidad')
+    const original = SalidasMisionService.prototype.entregadasLegadas
+    let entrar!: () => void, continuar!: () => void
+    const paso = new Promise<void>(resolve => { entrar = resolve })
+    const seguir = new Promise<void>(resolve => { continuar = resolve })
+    const pausa = vi.spyOn(SalidasMisionService.prototype, 'entregadasLegadas').mockImplementationOnce(async function (this: InstanceType<typeof SalidasMisionService>, ...args: Parameters<typeof original>) {
+      entrar()
+      await seguir
+      return original.apply(this, args)
+    })
+    const cierre = cerrarMisionVacia(e.id)
+    try {
+      await Promise.race([paso, cierre.then(() => { throw new Error('No alcanzó el punto de concurrencia') })])
+      const recarga = new RegistrarRecargaEmbarqueUseCase().execute({ embarqueId: e.id, offlineId: `cierre-recarga-${Date.now()}`, actorId: adminId, maxUnidades: 6, carga: { ...emptyStock(), PACA_AGUA: 1 } })
+      const resultado = recarga.then(() => ({ ok: true }), error => ({ ok: false, code: error.code }))
+      await Promise.race([resultado, new Promise<void>(resolve => setTimeout(resolve, 1000))])
+      continuar()
+      expect((await cierre).estado).toBe('CERRADO')
+      expect(await resultado).toEqual({ ok: false, code: 'EMBARQUE_NO_ACTIVO' })
+      expect(await testPrisma.embarqueCarga.count({ where: { embarqueId: e.id } })).toBe(1)
+      expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId: e.id, tipo: 'RECARGA' } })).toBe(0)
+    } finally {
+      continuar()
+      await cierre.catch(() => undefined)
+      pausa.mockRestore()
+    }
+  })
+
+  it('#452: si entra un nuevo pedido antes del candado físico, el cierre exige actualizar su cobertura', async () => {
+    const e = await crearEmbarque(`qa452-cierre-cobertura-${Date.now()}`)
+    const p = await pedidoNuevo(1)
+    await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
+    const { SalidasMisionService } = await import('@/modules/embarques/domain/services/salidas-mision.service')
+    const original = SalidasMisionService.prototype.bloquearPedidos
+    let entrar!: () => void, continuar!: () => void
+    const paso = new Promise<void>(resolve => { entrar = resolve })
+    const seguir = new Promise<void>(resolve => { continuar = resolve })
+    const pausa = vi.spyOn(SalidasMisionService.prototype, 'bloquearPedidos').mockImplementationOnce(async function (this: InstanceType<typeof SalidasMisionService>, ...args: Parameters<typeof original>) {
+      const ids = await original.apply(this, args)
+      entrar()
+      await seguir
+      return ids
+    })
+    const cierre = cerrarMisionVacia(e.id)
+    try {
+      await Promise.race([paso, cierre.then(() => { throw new Error('No alcanzó el punto de concurrencia') })])
+      expect((await asignar(e.id, { pedidoIds: [p] })).status).toBe(200)
+      continuar()
+      await expect(cierre).rejects.toThrow(/^EMBARQUE_CAMBIO_DURANTE_CIERRE/)
+      expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: e.id } })).estado).toBe('EN_RUTA')
+      expect(await embarqueDe(p)).toBe(e.id)
+    } finally {
+      continuar()
+      await cierre.catch(() => undefined)
+      pausa.mockRestore()
+    }
+  })
+
+  it.each([4, 5])('#452: reasignar desde cierre no promete más mercancía de la misión destino (%s comprometidas)', async ocupadas => {
+    const origen = await crearEmbarque(`qa452-traspaso-origen-${Date.now()}`)
+    const destino = await crearEmbarque(`qa452-traspaso-destino-${Date.now()}`)
+    const p = await pedidoNuevo(1), q = await pedidoNuevo(ocupadas)
+    expect((await asignar(origen.id, { pedidoIds: [p] })).status).toBe(200)
+    expect((await asignar(destino.id, { pedidoIds: [q] })).status).toBe(200)
+    await testPrisma.embarque.updateMany({ where: { id: { in: [origen.id, destino.id] } }, data: { estado: 'EN_RUTA' } })
+    const cerrar = cerrarMisionVacia(origen.id, [{ pedidoId: p, entregado: 'NO_ENTREGADO', nuevoEmbarqueId: destino.id, pagos: [] }])
+    if (ocupadas === 5) {
+      await expect(cerrar).rejects.toMatchObject({ code: 'DISPONIBILIDAD_INSUFICIENTE' })
+      expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: origen.id } })).estado).toBe('EN_RUTA')
+      expect(await embarqueDe(p)).toBe(origen.id)
+    } else {
+      expect((await cerrar).estado).toBe('CERRADO')
+      expect(await embarqueDe(p)).toBe(destino.id)
+    }
+  })
+
+  it('#452: no reasigna al mismo embarque que se está cerrando', async () => {
+    const origen = await crearEmbarque(`qa452-traspaso-mismo-${Date.now()}`)
+    const p = await pedidoNuevo(1)
+    expect((await asignar(origen.id, { pedidoIds: [p] })).status).toBe(200)
+    await testPrisma.embarque.update({ where: { id: origen.id }, data: { estado: 'EN_RUTA' } })
+    await expect(cerrarMisionVacia(origen.id, [{ pedidoId: p, entregado: 'NO_ENTREGADO', nuevoEmbarqueId: origen.id, pagos: [] }]))
+      .rejects.toThrow(/^EMBARQUE_DESTINO_NO_DISPONIBLE/)
+    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: origen.id } })).estado).toBe('EN_RUTA')
+  })
+
+  it('#452: dos asignaciones simultáneas de 1 no prometen dos pacas si queda solo una', async () => {
+    const e = await crearEmbarque(`qa452-concurrencia-${Date.now()}`)
+    const inicial = await pedidoNuevo(4)
+    const a = await pedidoNuevo(1)
+    const b = await pedidoNuevo(1)
+    expect((await asignar(e.id, { pedidoIds: [inicial] })).status).toBe(200)
+    const respuestas = await Promise.all([asignar(e.id, { pedidoIds: [a] }), asignar(e.id, { pedidoIds: [b] })])
+    expect(respuestas.map(r => r.status).sort()).toEqual([200, 409])
+    expect(await testPrisma.pedido.count({ where: { embarqueId: e.id } })).toBe(2)
+  })
+
+  it.each(['CANCELADO', 'ANULADO', 'ENTREGADO'] as const)('#452: la asignación vieja no reactiva un pedido %s', async estado => {
+    const e = await crearEmbarque(`qa452-estado-${estado}-${Date.now()}`)
+    const invalido = await pedidoNuevo(1)
+    const valido = await pedidoNuevo(1)
+    // Fixture terminal coherente con chk_pedido_estadopago_proyectado (no se deshabilita).
+    await testPrisma.pedido.update({ where: { id: invalido }, data: { estado, estadoEntrega: estado, ...(estado === 'ENTREGADO' ? {} : { estadoPago: 'ANULADO' as const }) } })
+    const antes = await testPrisma.pedido.findUniqueOrThrow({ where: { id: invalido } })
+    const res = await asignar(e.id, { pedidoIds: [invalido, valido] })
+    expect(res.status).toBe(409)
+    expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: invalido } })).toEqual(antes)
+    expect(await embarqueDe(valido)).toBeNull()
+  })
+
+  it('#452: NO_ENTREGADO libre vuelve a ruta pero reintentar uno ya asignado no cambia el pedido', async () => {
+    const e = await crearEmbarque(`qa452-reprogramar-no-entregado-${Date.now()}`)
+    const p = await pedidoNuevo(2)
+    await testPrisma.pedido.update({where:{id:p},data:{estado:'NO_ENTREGADO',estadoEntrega:'NO_ENTREGADO'}})
+    expect((await asignar(e.id,{pedidoIds:[p]})).status).toBe(200)
+    const antes = await testPrisma.pedido.findUniqueOrThrow({where:{id:p}})
+    expect(antes.estadoEntrega).toBe('EN_RUTA')
+    expect((await asignar(e.id,{pedidoIds:[p]})).status).toBe(200)
+    expect(await testPrisma.pedido.findUniqueOrThrow({where:{id:p}})).toEqual(antes)
+  })
 
 })

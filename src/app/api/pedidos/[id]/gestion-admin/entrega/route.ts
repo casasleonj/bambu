@@ -128,6 +128,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   } catch (error) {
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
+    if (error instanceof Error && error.message.startsWith('COBRO_CAMBIO_CONCURRENTE:'))
+      return apiError('Cambió la cartera del cliente. Actualiza el reparto antes de registrar.', 409, { code: 'COBRO_CAMBIO_CONCURRENTE' })
     if (error instanceof Error && error.message === 'ENTREGA_IDEMPOTENCIA_CONFLICTO') {
       return apiError('Este reintento contiene datos distintos. Actualiza la pantalla y revisa la entrega.', 409, { code: 'ENTREGA_IDEMPOTENCIA_CONFLICTO' })
     }

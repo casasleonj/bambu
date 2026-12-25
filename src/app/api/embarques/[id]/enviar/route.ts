@@ -1,3 +1,5 @@
+import { CompromisoFisicoError, exigirDespachoFisico } from '@/modules/embarques/domain/services/compromiso-fisico.service'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { logAudit } from '@/lib/audit'
@@ -60,6 +62,7 @@ export async function POST(
   try {
     const result = await executeSerializableWithRetry<EnviarResult>(
       async (tx) => {
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
         // 1. findUnique embarque (dentro de tx)
         const embarque = await tx.embarque.findUnique({
           where: { id },
@@ -112,6 +115,8 @@ export async function POST(
             nombre: embarque.trabajador.nombre,
           }
         }
+
+        await exigirDespachoFisico(tx, id)
 
         // 4. update embarque → EN_RUTA
         const updated = await tx.embarque.update({
@@ -192,6 +197,7 @@ export async function POST(
 
     return apiSuccess({ embarque })
   } catch (error) {
+    if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
     const msg = error instanceof Error ? error.message : 'Unknown'
     logger.error({ err: msg }, 'Error enviando embarque:')
     return apiError('Error enviando embarque en ruta', 500)

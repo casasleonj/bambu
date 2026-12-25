@@ -9,7 +9,7 @@ function cliente(o: {
   cargas?: Array<{ producto: string; cantidad: number }>
   movimientos?: Array<{ tipo: string; producto: string; cantidad: number; origen?: string | null; metadata?: unknown }>
   atribuidos?: number
-  pedidos?: Array<{ id: string; origen: string; estadoEntrega: string; items: Array<{ producto: string; cantPedido: number; cantEntrega: number }> }>
+  pedidos?: Array<{ id: string; origen: string; estadoEntrega: string; items: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido?: number; cantRegaloEntrega?: number }> }>
 }): ClienteDisponibilidad {
   return {
     embarque: { findUnique: async () => ({ id: 'e1', estado: o.estado ?? 'EN_RUTA', createdAt: new Date('2026-11-01T00:00:00Z') }) },
@@ -18,7 +18,7 @@ function cliente(o: {
       findMany: async () => (o.movimientos ?? []).map((m) => ({ origen: 'VEHICULO', metadata: null, ...m })),
       count: async () => o.atribuidos ?? 0,
     },
-    pedido: { findMany: async () => o.pedidos ?? [] },
+    pedido: { findMany: async () => (o.pedidos ?? []).map(p => ({ ...p, items: p.items.map(i => ({ cantRegaloPedido: 0, cantRegaloEntrega: 0, ...i })) })) },
   }
 }
 
@@ -56,7 +56,7 @@ describe('calcularDisponibilidadFisica (aritmética)', () => {
     expect(d.comprometido.PACA_AGUA).toBe(15)
   })
 
-  it('el regalo entregado sale una sola vez por PROMOCION sin cambiar compromiso comercial', async () => {
+  it('el regalo pendiente compromete mercancía, el entregado sale una sola vez por PROMOCION', async () => {
     const d = await calcularDisponibilidadFisica(cliente({
       cargas: [{ producto: 'PACA_AGUA', cantidad: 10 }],
       atribuidos: 1,
@@ -65,12 +65,12 @@ describe('calcularDisponibilidadFisica (aritmética)', () => {
         { tipo: 'PROMOCION', producto: 'PACA_AGUA', cantidad: 1, metadata: { captura: 'ENTREGA_PEDIDO', pedidoId: 'p1' } },
       ],
       pedidos: [{ id: 'p1', origen: 'PEDIDO', estadoEntrega: 'EN_RUTA', items: [
-        { producto: 'PACA_AGUA', cantPedido: 6, cantEntrega: 2 },
+        { producto: 'PACA_AGUA', cantPedido: 6, cantEntrega: 2, cantRegaloPedido: 2, cantRegaloEntrega: 1 },
       ] }],
     }), 'e1')
     expect(d.custodia.PACA_AGUA).toBe(7)
-    expect(d.comprometido.PACA_AGUA).toBe(4)
-    expect(d.disponible.PACA_AGUA).toBe(3)
+    expect(d.comprometido.PACA_AGUA).toBe(5)
+    expect(d.disponible.PACA_AGUA).toBe(2)
   })
 
   it('un embarque inexistente lanza el error claro', async () => {
