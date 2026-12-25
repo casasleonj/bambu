@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Prisma } from '@prisma/client'
 import { construirResumenCierre } from '@/lib/cierre-resumen'
 
-vi.mock('@/lib/comision-pagada', () => ({ comisionesDelCierre: vi.fn(async () => ({ sellador: 0, pagadoRepartidores: 0, total: 0, repartidores: [] })) }))
-vi.mock('@/lib/cobro-cartera', () => ({ resumirAbonosDelDia: vi.fn(async () => ({ total: 0, totalEfectivo: 0, abonosIndependientes: 0, ajustesDeCobros: 0 })) }))
+vi.mock('@/lib/comision-pagada', () => ({ comisionesDelCierre: vi.fn(async () => ({ sellador: 0, pagadoRepartidores: 0, total: 0, repartidores: [], pagosCaja: [] })) }))
+vi.mock('@/lib/cobro-cartera', () => ({ resumirAbonosDelDia: vi.fn(async () => ({ total: 0, totalEfectivo: 0, abonosIndependientes: 0, ajustesDeCobros: 0, detalle: { abonos: [], correcciones: [] } })) }))
 vi.mock('@/lib/sueldos-pendientes', () => ({ sueldosPendientesAl: vi.fn(async () => []) }))
 // #885: «Entregado hoy» sale de la lectura de entregas del día (misma que el Dashboard). Aquí se fija su resultado:
 // el pedido sintético salió entero hoy ($500) y `ped-1` (solo lo usa el clasificador de cobros) queda sin valorar,
@@ -42,7 +42,7 @@ const tx = {
   pedido: { findMany: vi.fn(async ({ where, select }: { where: { estadoEntrega?: unknown }; select?: { pagos?: unknown } }) => select?.pagos ? [pedidoClasificable] : typeof where.estadoEntrega === 'string' ? [] : ventas), groupBy: vi.fn(async () => []) },
   produccion: { findMany: vi.fn(async () => []) },
   cierreDia: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
-  config: { findMany: vi.fn(async () => []) },
+  config: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => ({ valor: '50000', updatedAt: registroPago })) },
   gasto: { aggregate: vi.fn(async () => ({ _sum: { monto: 0 } })), groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
   notaCredito: { findMany: vi.fn(async () => []) }, factura: { findMany: vi.fn(async () => []) },
   cliente: { count: vi.fn(async () => 0) }, descuentoRepartidor: { findMany: vi.fn(async () => []) },
@@ -58,6 +58,8 @@ beforeEach(() => {
 describe('cierre: ventas y caja mantienen sus fuentes', () => {
   it('suma cuatro medios de dinero nuevo y conserva BONO como crédito aplicado', async () => {
     const { cierre } = await construirResumenCierre(tx, '2026-03-10')
+    expect(cierre.baseArqueo).toEqual({ valor: 50000, actualizadaAt: registroPago.toISOString() })
+    expect(cierre.huellaEfectivo).toMatch(/^[a-f0-9]{64}$/)
     expect(cierre).toMatchObject({ efectivo: 123.1, transferencia: 234.2, nequi: 345.3, daviplata: 456.4, bono: 567, cobrado: 120, totalVentas: 500, fiado: 380 })
     // El BONO de 567 se conserva en el detalle, pero no entró dinero de nuevo.
     expect(cierre.cobroVentasHoy).toBeCloseTo(1159, 2)

@@ -425,8 +425,13 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       toast.error('No se puede cerrar: falta el dinero con que empezó la caja este día.')
       return
     }
-    if (fresca && fresca.valor !== baseDia) {
-      setCambioBase({ antes: baseDia, ahora: fresca.valor })
+    if (fecha !== fechaVigente.current) return
+    if (fresca && (fresca.valor !== baseDia || fresca.actualizadaAt !== base.actualizadaAt)) {
+      if (fresca.valor !== baseDia) setCambioBase({ antes: baseDia, ahora: fresca.valor })
+      else toast.error('Se actualizó la base de caja. Revisa y confirma el conteo de nuevo.')
+      // La consulta de Config detectó el cambio sin depender del SSE. Leer
+      // también el resumen inmediatamente para obtener su nueva huella.
+      actualizarEfectivoEnVivo()
       return
     }
     // #1183: sin los tres conteos no se cierra (el servidor valida lo mismo).
@@ -533,6 +538,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         const vigente = Number(json.error?.impacto?.baseVigente)
         setCambioBase({ antes: baseDia, ahora: Number.isFinite(vigente) ? vigente : baseDia })
         await base.refrescar()
+        actualizarEfectivoEnVivo()
       } else if (res.status === 409 && json.error?.code === 'STOCK_INICIAL_CAMBIO') {
         // #740: el inicial de la jornada cambió (cierres atrasados del día anterior). No se guardó nada:
         // se muestran antes/ahora por producto, se adopta el valor nuevo en los campos que se envían y
