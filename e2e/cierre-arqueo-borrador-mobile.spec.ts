@@ -76,6 +76,13 @@ test.describe('Arqueo #1029: borrador local y confirmación', () => {
     await prisma.config.update({ where: { clave: `BASE_DIA_${fechaA}` }, data: { valor: '15000' } })
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(page.getByTestId('efectivo-debe-haber')).toContainText('15.000')
+    await expect(page.getByText('Diferencia pendiente de confirmar')).toBeVisible()
+    await expect(page.getByText(/^Falta\s*\$\s*5\.000$/)).not.toBeVisible()
+    await page.getByRole('button', { name: 'Revisar conteo' }).click()
+    await expect(page.getByRole('spinbutton', { name: 'Cantidad de $10.000' })).toHaveValue('1')
+    await page.getByRole('button', { name: /Listo.*Terminar conteo/ }).click()
+    await expect(page.getByRole('alertdialog', { name: 'Confirmar conteo sin cambios' })).toBeVisible()
+    await page.getByRole('button', { name: 'Sí, confirmar' }).click()
     await expect(page.getByText(/^Falta\s*\$\s*5\.000$/)).toBeVisible()
   })
 

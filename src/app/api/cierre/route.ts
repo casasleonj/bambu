@@ -1,3 +1,4 @@
+import { publishRealtimeEvent } from '@/lib/realtime'
 import { mensajeProduccionSinVerificar } from '@/lib/foto-bodega'
 import { InventarioCambioError, InventarioSinEvidenciaError, JustificacionInventarioError, resolverInventarioAGuardar } from '@/lib/inventario-cierre-guardar'
 import { abrirCasosInventario } from '@/lib/casos-inventario'
@@ -377,7 +378,7 @@ export async function POST(request: NextRequest) {
         // dentro de esta transacción. No se guardan cifras aportadas por el navegador.
         // #885: el desglose por precio de lo entregado ya viene del resumen (misma lectura que «Entregado hoy»);
         // se guarda dentro de `datosReporteJefes` y no se duplica en el resto del snapshot.
-        const { cierre: { entregadoPorPrecio, ...resumen } } = await construirResumenCierre(tx, fechaStr)
+        const { cierre: { entregadoPorPrecio, huellaEfectivo: huellaVigente, baseArqueo: _baseArqueo, ...resumen } } = await construirResumenCierre(tx, fechaStr)
         const { totalVentas, cobrado, fiado, efectivo, transferencia, nequi, daviplata, bono, cobroVentasHoy, cobroCartera } = resumen
         const gastosTotal = resumen.totalGastos
         const comisiones = resumen.comisionesAuto
@@ -395,9 +396,19 @@ export async function POST(request: NextRequest) {
           baseDia: parsed.data.baseDia, efectivoPagos: efectivo, cobroCarteraEfectivo: resumen.cobroCarteraEfectivo, abonosDeudaEfectivo: resumen.abonosDeudaEfectivo,
           totalGastos: gastosTotal, gastosCajaCalculados: resumen.gastosCajaCalculados, comisiones: comisiones.total, salariosEfectivo,
         })
+        // El nuevo cliente acredita el corte exacto: protege incluso cambios
+        // de igual saldo neto. Los clientes anteriores con expectativa numérica
+        // deben refrescar antes de confirmar; no se inventa evidencia histórica.
+        if (parsed.data.huellaEfectivoConfirmada !== undefined &&
+            parsed.data.huellaEfectivoConfirmada !== huellaVigente) {
+          throw new Error('EFECTIVO_ESPERADO_CAMBIO')
+        }
         if (parsed.data.efectivoEsperadoConfirmado !== undefined &&
           Math.round(parsed.data.efectivoEsperadoConfirmado * 100) !== Math.round(efectivoEsperado * 100)) {
           throw new Error('EFECTIVO_ESPERADO_CAMBIO')
+        }
+        if (parsed.data.efectivoEsperadoConfirmado !== undefined && !parsed.data.huellaEfectivoConfirmada) {
+          throw new Error('EFECTIVO_HUELLA_FALTANTE')
         }
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
         // #1029 HU-03-B: el inventario final lo calcula el servidor (último conteo − lo que salió después + lo que volvió,
@@ -524,6 +535,7 @@ export async function POST(request: NextRequest) {
       })
 
       // #1264: la respuesta del POST no lleva la observación para nadie; la pantalla relee por GET según rol.
+      void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
       return apiSuccess({ cierre: { ...cierre, observacion: undefined } }, 201)
 
     } catch (error) {
@@ -589,8 +601,11 @@ export async function POST(request: NextRequest) {
       if (error instanceof ProduccionFaltanteError) {
         return apiError('Falta reportar la producción de este día. Regístrala o marca «Ese día no se produjo».', 422, { code: 'PRODUCCION_FALTANTE' })
       }
+      if (lastError.message === 'EFECTIVO_HUELLA_FALTANTE') {
+        return apiError('Actualiza la página y confirma de nuevo el conteo del efectivo.', 409, { code: 'EFECTIVO_HUELLA_FALTANTE' })
+      }
       if (lastError.message === 'EFECTIVO_ESPERADO_CAMBIO') {
-        return apiError('Cambió el efectivo esperado mientras revisabas. Revisa el nuevo importe y confirma de nuevo.', 409, { code: 'EFECTIVO_ESPERADO_CAMBIO' })
+        return apiError('Hubo movimientos de efectivo mientras revisabas. Revisa el conteo y confirma de nuevo.', 409, { code: 'EFECTIVO_ESPERADO_CAMBIO' })
       }
       if (lastError.message === 'CIERRE_YA_EXISTE') {
         return apiError('Ya existe un cierre para esta fecha', 409)

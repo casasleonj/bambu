@@ -16,13 +16,14 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
 vi.mock('@/components/arqueo-caja', () => ({
   DENOMINACIONES: [],
-  default: ({ efectivoEsperado, onChange, onConfirm }: { efectivoEsperado: number; onChange: (value: unknown) => void; onConfirm?: () => void }) => <>
-    <button onClick={() => { onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onConfirm?.() }}>Conteo de prueba</button>
+  default: ({ efectivoEsperado, onChange, onConfirm, onOpen }: { efectivoEsperado: number; onChange: (value: unknown) => void; onConfirm?: () => void; onOpen?: () => void }) => <>
+    <button onClick={() => { onOpen?.(); onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onConfirm?.() }}>Conteo de prueba</button>
   </>,
 }))
 
 const FECHA = '2026-03-14'
 const cierreBase = {
+  huellaEfectivo: 'a'.repeat(64), baseArqueo: { valor: 10000, actualizadaAt: '2026-03-14T12:00:00.000Z' },
   fecha: FECHA, numPedidos: 1, totalVentas: 90000, cobrado: 90000,
   cobroVentasHoy: 5000, cobroCartera: 0, cobroCarteraEfectivo: 0, cobroEfectivoHoy: 5000, cobroDigitalHoy: 0,
   fiado: 0, totalNotasCredito: 0,

@@ -888,6 +888,7 @@ export const CierreCreateSchema = z.object({
   baseDia: z.coerce.number().min(0),
   // #755: expectativa del arqueo confirmado; el servidor sigue calculando el valor real.
   efectivoEsperadoConfirmado: z.number().finite().optional(),
+  huellaEfectivoConfirmada: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   // #740: el inicial del día que la pantalla cree vigente. El servidor lo contrasta con el que
   // recalcula dentro de la transacción y, si difiere, pide revisión (409) en vez de guardarlo.
   // Opcional a propósito: un cliente anterior no lo envía y conserva el comportamiento previo.

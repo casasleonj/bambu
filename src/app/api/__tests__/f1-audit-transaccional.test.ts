@@ -16,10 +16,46 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import ts from 'typescript'
 
 function read(rel: string): string {
   return readFileSync(join(process.cwd(), rel), 'utf-8')
 }
+
+// Inspeccionar las llamadas reales, no abarcar otras promesas posteriores
+// con una regex: una notificación post-commit puede manejar su propio error.
+function auditoriasTransaccionales(source: string) {
+  const file = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true)
+  const llamadas: ts.CallExpression[] = []
+  function visitar(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'logAudit') {
+      llamadas.push(node)
+    }
+    ts.forEachChild(node, visitar)
+  }
+  visitar(file)
+  return llamadas.length > 0 && llamadas.every(call =>
+    ts.isAwaitExpression(call.parent) && call.parent.expression === call &&
+    call.arguments.length === 2 && ts.isIdentifier(call.arguments[1]) && call.arguments[1].text === 'tx'
+  )
+}
+
+describe('F1: detector de auditoría transaccional', () => {
+  it('no confunde la captura de una notificación posterior con la auditoría', () => {
+    expect(auditoriasTransaccionales('await logAudit({}, tx); void publishRealtimeEvent().catch(() => {})')).toBe(true)
+  })
+  it.each([
+    'await logAudit({}, tx).catch(() => {})',
+    'logAudit({}, tx)',
+    'await logAudit({})',
+    'await logAudit({}, otroTx)',
+    'await logAudit({}, tx); logAudit({}, tx).catch(() => {})',
+    'void publishRealtimeEvent().catch(() => {})',
+  ])('rechaza auditoría ausente, no esperada, sin tx o con catch: %s', (source) => {
+    expect(auditoriasTransaccionales(source)).toBe(false)
+  })
+})
+
 
 describe('F1: pagar-fiado audita dentro del lock CARTERA', () => {
   const source = read('src/app/api/pedidos/pagar-fiado/route.ts')
@@ -82,7 +118,7 @@ describe('F1: abonos audita dentro del lock CARTERA', () => {
 
   it('logAudit se llama con `tx` y sin `.catch(() => {})`', () => {
     expect(source).toMatch(/await logAudit\(\{[\s\S]*?\},\s*tx\)/)
-    expect(source).not.toMatch(/logAudit\([\s\S]*?\)\.catch\(/)
+    expect(auditoriasTransaccionales(source)).toBe(true)
   })
 
   it('logAudit corre DESPUÉS de crear el abono y ANTES de cerrar el callback', () => {
@@ -102,7 +138,7 @@ describe('F1: cierre audita dentro de $transaction', () => {
 
   it('logAudit se llama con `tx` y sin `.catch(console.error)`', () => {
     expect(source).toMatch(/await logAudit\(\{[\s\S]*?\},\s*tx\)/)
-    expect(source).not.toMatch(/logAudit\([\s\S]*?\)\.catch\(/)
+    expect(auditoriasTransaccionales(source)).toBe(true)
   })
 
   it('logAudit corre después de cierreDia.create y antes de cerrar la $transaction', () => {

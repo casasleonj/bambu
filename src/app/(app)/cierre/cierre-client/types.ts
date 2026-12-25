@@ -42,6 +42,8 @@ export interface ArqueoDenominacion {
 }
 
 export interface CierreData {
+  huellaEfectivo?: string
+  baseArqueo?: { valor: number; actualizadaAt: string } | null
   correccionesGastos?: { total: number; filas: Array<{
     id: string; gastoId: string; revision: number; tipo: string; montoAnterior: string | number; montoNuevo: string | number;
     metodoAnterior: string | null; metodoNuevo: string | null; motivo: string; createdAt: string;

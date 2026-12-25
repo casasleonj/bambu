@@ -3,6 +3,9 @@
 import { etiquetaMetodoGasto } from '@/lib/gastos-medios'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRealtimeListener } from '@/hooks/use-realtime-listener'
+import { useReconnectHandler } from '@/hooks/use-reconnect-handler'
+import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
@@ -50,6 +53,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const router = useRouter()
   const { confirm, modal } = useConfirmacionCierre()
   const [data, setData] = useState<CierreData | null>(null)
+  const [verificandoEfectivo, setVerificandoEfectivo] = useState(true)
+  const [enLinea, setEnLinea] = useState(true)
+  const secuenciaCierre = useRef(0)
   const [statusCierre, setStatusCierre] = useState<'COMPLETO' | 'INCOMPLETO' | null>(null)
   const [embarquesPendientes, setEmbarquesPendientes] = useState<{ id: string; numero: number; repartidor?: string }[]>([])
   const [loading, setLoading] = useState(true)
@@ -73,6 +79,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     const today = getTodayString()
     return initialFecha ?? today
   })
+  const fechaVigente = useRef(fecha)
   const [stockIniAgua, setStockIniAgua] = useState(0)
   const [stockIniHielo, setStockIniHielo] = useState(0)
   const [prodAgua, setProdAgua] = useState(0)
@@ -146,6 +153,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   // #688: el efectivo con el que empezó el día es la base de caja de la fecha. Aquí solo se LEE (se refresca al volver
   // a la pestaña, cada 60 s, al guardarla en «Caja base» y justo antes de cerrar); no hay valor por defecto ni campo.
   const base = useBaseCajaCierre(fecha, cerrando || diaCerrado)
+  const refrescarBase = base.refrescar
   // Un día ya cerrado muestra la base que quedó guardada en su cierre, no la configuración de hoy.
   const baseDia = diaCerrado ? Number(data?.baseDia ?? 0) : base.valor
   const baseLista = diaCerrado || base.estado === 'ingresada'
@@ -170,23 +178,31 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     } catch { /* ignore */ }
   }, [])
 
-  const fetchCierre = useCallback(async (dateStr: string, signal: AbortSignal) => {
+  const fetchCierre = useCallback(async (dateStr: string, signal: AbortSignal, silencioso = false) => {
+    if (dateStr !== fechaVigente.current || signal.aborted) return
+    const secuencia = ++secuenciaCierre.current
+    setVerificandoEfectivo(true)
     try {
-      const res = await fetch(`/api/cierre?fecha=${dateStr}`, { signal })
+      const res = await fetch(`/api/cierre?fecha=${dateStr}`, { signal, cache: 'no-store' })
       const json = await res.json()
-      if (signal.aborted) return
+      if (signal.aborted || dateStr !== fechaVigente.current || secuencia !== secuenciaCierre.current) return
       if (!res.ok || !json.cierre || json.cierre.fecha !== dateStr) {
         const message = json.error?.message || 'No se pudieron cargar los datos del cierre'
+        if (silencioso && (res.status >= 500 || res.status === 429)) return
         setData(null)
         setErrorConsulta({ message, code: json.error?.code, cobros: json.error?.cobrosPendientes })
         return
       }
       if (json.cierre) {
+        setVerificandoEfectivo(false)
         setErrorConsulta(null)
         setData(json.cierre)
         setStatusCierre(json.status || 'COMPLETO')
         setYaCerrado(json.status === 'CERRADO')
         setEmbarquesPendientes(json.embarquesPendientes || [])
+        // Un cobro concurrente no debe reemplazar los campos de inventario
+        // que el operador está revisando. El POST sigue validándolos.
+        if (silencioso && json.status !== 'CERRADO') return
         if (json.cierre.produccion) {
           setProdAgua(json.cierre.produccion.prodAgua || 0)
           setProdHielo(json.cierre.produccion.prodHielo || 0)
@@ -214,13 +230,14 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         }
       }
     } catch (error) {
-      if (signal.aborted) return
+      if (signal.aborted || dateStr !== fechaVigente.current || secuencia !== secuenciaCierre.current) return
+      if (silencioso) return // conservar la vista y el borrador, sin confirmar hasta verificar
       setData(null)
       const message = error instanceof Error ? error.message : 'No se pudieron cargar los datos del cierre'
       setErrorConsulta({ message })
       toast.error(message)
     } finally {
-      if (!signal.aborted) setLoading(false)
+      if (!signal.aborted && dateStr === fechaVigente.current && secuencia === secuenciaCierre.current) setLoading(false)
     }
   }, [])
 
@@ -228,6 +245,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
 
   function elegirDia(newFecha: string) {
     if (!newFecha || newFecha === fecha) return
+    fechaVigente.current = newFecha
+    abortControllerRef.current?.abort()
     setFecha(newFecha)
     setLoading(true)
     setYaCerrado(false)
@@ -261,8 +280,10 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   }), [data, baseDia, comisiones, salarios])
 
   const efectivoEsperado = calcularEfectivoEsperado()
+  const baseCoincide = data?.baseArqueo?.valor === baseDia && data?.baseArqueo?.actualizadaAt === base.actualizadaAt
+  const huellaArqueo = !verificandoEfectivo && enLinea && baseCoincide ? data?.huellaEfectivo ?? null : null
   const borradorArqueo = useArqueoBorrador({
-    usuarioId: usuarioArqueo, fecha, efectivoEsperado,
+    usuarioId: usuarioArqueo, fecha, efectivoEsperado, huella: huellaArqueo,
     consulta: loading || fetchError || data?.fecha !== fecha ? 'pendiente' : diaCerrado ? 'cerrado' : 'abierto',
   })
   const { actualizar: actualizarArqueo, obtenerConfirmado, descartarAlCerrar } = borradorArqueo
@@ -303,6 +324,51 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     })
     return () => ctrl.abort()
   }, [fecha, fetchCierre, checkLastCierre])
+
+  const actualizarEfectivoEnVivo = () => {
+    if (yaCerrado || data?.fecha !== fecha) return
+    const signal = abortControllerRef.current?.signal
+    if (signal && !signal.aborted) void fetchCierre(fecha, signal, true)
+  }
+  useRealtimeListener(['pedido.*', 'embarque.*', 'pago.*', 'gasto.*', 'caja.*', 'cliente.*', 'config.updated'], actualizarEfectivoEnVivo, { debounceMs: 150 })
+  // Suscripción aparte: un pago en la misma ráfaga no debe ocultar el cambio de base.
+  useRealtimeListener(['config.updated'], () => { if (!yaCerrado) void refrescarBase() }, { debounceMs: 150 })
+  useReconnectHandler(() => {
+    actualizarEfectivoEnVivo()
+    if (!yaCerrado) void refrescarBase()
+  })
+  usePollingRefetch(actualizarEfectivoEnVivo, 60_000)
+  useEffect(() => {
+    const desconectar = () => {
+      ++secuenciaCierre.current // descarta una lectura que empezó antes de perder la red
+      setVerificandoEfectivo(true)
+      setEnLinea(false)
+    }
+    const reconectar = () => {
+      // En la misma transición que recupera la red, la huella anterior sigue
+      // bloqueada hasta que llegue una lectura exitosa de esta fecha.
+      setVerificandoEfectivo(true)
+      setEnLinea(true)
+      if (yaCerrado) return
+      const signal = abortControllerRef.current?.signal
+      if (signal && !signal.aborted) void fetchCierre(fecha, signal, fecha === data?.fecha)
+      void refrescarBase()
+    }
+    const alVolver = () => {
+      if (!navigator.onLine || yaCerrado || data?.fecha !== fecha) return
+      const signal = abortControllerRef.current?.signal
+      if (signal && !signal.aborted) void fetchCierre(fecha, signal, true)
+    }
+    if (!navigator.onLine) desconectar()
+    window.addEventListener('online', reconectar)
+    window.addEventListener('offline', desconectar)
+    window.addEventListener('focus', alVolver)
+    return () => {
+      window.removeEventListener('online', reconectar)
+      window.removeEventListener('offline', desconectar)
+      window.removeEventListener('focus', alVolver)
+    }
+  }, [fecha, yaCerrado, data?.fecha, fetchCierre, refrescarBase])
 
   /** #796 fase 2: «Reintentar» del fiado al corte vuelve a pedir el Cierre de la fecha consultada. */
   const reintentarFiado = () => {
@@ -359,8 +425,13 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       toast.error('No se puede cerrar: falta el dinero con que empezó la caja este día.')
       return
     }
-    if (fresca && fresca.valor !== baseDia) {
-      setCambioBase({ antes: baseDia, ahora: fresca.valor })
+    if (fecha !== fechaVigente.current) return
+    if (fresca && (fresca.valor !== baseDia || fresca.actualizadaAt !== base.actualizadaAt)) {
+      if (fresca.valor !== baseDia) setCambioBase({ antes: baseDia, ahora: fresca.valor })
+      else toast.error('Se actualizó la base de caja. Revisa y confirma el conteo de nuevo.')
+      // La consulta de Config detectó el cambio sin depender del SSE. Leer
+      // también el resumen inmediatamente para obtener su nueva huella.
+      actualizarEfectivoEnVivo()
       return
     }
     // #1183: sin los tres conteos no se cierra (el servidor valida lo mismo).
@@ -400,6 +471,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         fecha,
         baseDia,
         efectivoEsperadoConfirmado: debeHaber,
+        huellaEfectivoConfirmada: currentArqueo.huella,
         salarios,
         stockIniAgua, prodAgua, stockFinAgua,
         stockIniHielo, prodHielo, stockFinHielo,
@@ -466,6 +538,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         const vigente = Number(json.error?.impacto?.baseVigente)
         setCambioBase({ antes: baseDia, ahora: Number.isFinite(vigente) ? vigente : baseDia })
         await base.refrescar()
+        actualizarEfectivoEnVivo()
       } else if (res.status === 409 && json.error?.code === 'STOCK_INICIAL_CAMBIO') {
         // #740: el inicial de la jornada cambió (cierres atrasados del día anterior). No se guardó nada:
         // se muestran antes/ahora por producto, se adopta el valor nuevo en los campos que se envían y
@@ -1066,8 +1139,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         description="Cuenta los billetes y monedas y compáralos con el efectivo que debe haber."
       >
         <div className={`mb-4 rounded-lg p-3 border text-sm ${arqueoConfirmado ? 'bg-green-50 border-green-200 text-green-800' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
-          <p className="font-semibold">{arqueoConfirmado ? 'Conteo confirmado' : 'Borrador · falta terminar el conteo'}</p>
-          <p className="mt-1 text-xs">{arqueoConfirmado ? 'Si editas el conteo, debes confirmarlo de nuevo.' : 'La X conserva lo digitado; «Listo — Terminar conteo» lo confirma.'}</p>
+          <p className="font-semibold">{!borradorArqueo.puedeConfirmar ? (!enLinea ? 'Sin conexión' : sinBase ? 'Falta la base de caja' : 'Verificando movimientos') : borradorArqueo.desactualizado ? 'Revisa el conteo después del movimiento' : arqueoConfirmado ? 'Conteo confirmado' : 'Borrador · falta terminar el conteo'}</p>
+          <p className="mt-1 text-xs">{!borradorArqueo.puedeConfirmar ? 'Puedes conservar o ajustar el borrador. Confirma cuando se verifique el efectivo.' : borradorArqueo.desactualizado ? 'Se registraron cambios en el efectivo después del conteo. Revisa los billetes y monedas; no restamos dinero por ti.' : arqueoConfirmado ? 'Si editas el conteo, debes confirmarlo de nuevo.' : 'La X conserva lo digitado; «Listo — Terminar conteo» lo confirma.'}</p>
           <p className="mt-1 text-xs">Se conserva en esta pestaña, por operador y fecha. No se comparte con otros dispositivos.</p>
         </div>
         {borradorArqueo.error && <p role="alert" className="mb-4 bg-red-50 border border-red-200 text-red-800 rounded-lg p-3 text-sm">
@@ -1075,12 +1148,20 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
             ? 'El borrador o las cantidades no son válidos. Revisa el conteo antes de confirmarlo.'
             : 'No se pudo conservar el borrador en esta pestaña. Tu conteo sigue aquí; si recargas, podrías perderlo.'}
         </p>}
+        {borradorArqueo.ultima && (borradorArqueo.desactualizado || !borradorArqueo.puedeConfirmar) && (
+          <div className="bg-white border rounded-xl p-4 mb-4 space-y-2" role="status">
+            <div className="flex justify-between gap-2 flex-wrap"><span>Debe haber ahora</span><strong className="tabular-nums">{borradorArqueo.puedeConfirmar ? formatCurrency(efectivoEsperado) : 'Por verificar'}</strong></div>
+            <div className="flex justify-between gap-2 flex-wrap"><span>Último conteo · {new Date(borradorArqueo.ultima.at).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' })}</span><strong className="tabular-nums">{formatCurrency(borradorArqueo.ultima.totalContado)}</strong></div>
+            <p className="rounded-lg bg-slate-50 text-slate-700 text-sm p-3 text-center font-medium">Diferencia pendiente de confirmar</p>
+            <details className="text-sm"><summary className="cursor-pointer font-medium">Ver conteo anterior</summary><p>Debía haber: {formatCurrency(borradorArqueo.ultima.esperado)}. Contado: {formatCurrency(borradorArqueo.ultima.totalContado)}. No es la diferencia actual.</p></details>
+          </div>
+        )}
         {!borradorArqueo.restaurado ? <p role="status" className="rounded-xl border bg-slate-50 p-4 text-slate-600">Recuperando el conteo de esta fecha…</p> :
-          <ArqueoCaja key={`${fecha}:${usuarioArqueo ?? 'anon'}`} initialArqueo={arqueoData.arqueo} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onEdit={borradorArqueo.editar} onConfirm={() => {
-            const latest = borradorArqueo.confirmar()
+          <ArqueoCaja key={`${fecha}:${usuarioArqueo ?? 'anon'}`} initialArqueo={arqueoData.arqueo} efectivoEsperado={efectivoEsperado} onChange={handleArqueoChange} onEdit={borradorArqueo.editar} onOpen={borradorArqueo.iniciarRevision} revisar={borradorArqueo.desactualizado} comparar={!borradorArqueo.desactualizado && borradorArqueo.puedeConfirmar} puedeConfirmar={borradorArqueo.puedeConfirmar} verificando={enLinea && baseLista && !borradorArqueo.puedeConfirmar} ultimoConteo={borradorArqueo.ultimoConteoParaRevisar} onConfirm={(reconfirmado) => {
+            const latest = borradorArqueo.confirmar(reconfirmado)
             if (!latest) {
-              toast.error('Revisa las cantidades del conteo antes de confirmarlo.')
-              return
+              toast.error('Verifica los movimientos y revisa las cantidades antes de confirmar el conteo.')
+              return false
             }
             toast.success(`Conteo confirmado: ${formatCurrency(latest.totalContado)}`, {
               description: latest.diferencia === 0 ? 'Cuadra' : latest.diferencia > 0
@@ -1095,7 +1176,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               <h4 className="text-base font-bold">Tu conteo del efectivo</h4>
             </div>
 
-            <div className="grid grid-cols-3 gap-4 text-center mb-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:text-center mb-5 [&>div]:flex [&>div]:justify-between [&>div]:gap-2 sm:[&>div]:block">
               <div>
                 <div className="text-xs text-muted-foreground mb-1">Debe haber</div>
                 <div className="text-lg font-bold tabular-nums">{formatCurrency(efectivoEsperado)}</div>

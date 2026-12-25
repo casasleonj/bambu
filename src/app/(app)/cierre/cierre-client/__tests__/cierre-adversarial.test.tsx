@@ -11,13 +11,14 @@ vi.mock('@/hooks/use-polling-refetch', () => ({ usePollingRefetch: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/arqueo-caja', () => ({
   DENOMINACIONES: [],
-  default: ({ efectivoEsperado, onChange, onConfirm }: { efectivoEsperado: number; onChange: (value: unknown) => void; onConfirm?: () => void }) => <>
+  default: ({ efectivoEsperado, onChange, onConfirm, onOpen }: { efectivoEsperado: number; onChange: (value: unknown) => void; onConfirm?: () => void; onOpen?: () => void }) => <>
     <output data-testid="neto-antes-del-cierre">{efectivoEsperado}</output>
-    <button onClick={() => { onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onConfirm?.() }}>Conteo de prueba</button>
+    <button onClick={() => { onOpen?.(); onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onConfirm?.() }}>Conteo de prueba</button>
   </>,
 }))
 
 const cierre = {
+  huellaEfectivo: 'a'.repeat(64), baseArqueo: { valor: 10000, actualizadaAt: '2026-03-14T12:42:00.000Z' },
   fecha: '2026-03-14', numPedidos: 1, totalVentas: 90000, cobrado: 90000,
   cobroVentasHoy: 5000, cobroCartera: 5000, cobroCarteraEfectivo: 5000, cobroEfectivoHoy: 10000, cobroDigitalHoy: 0,
   fiado: 0, totalNotasCredito: 0,
@@ -30,7 +31,7 @@ const fetchMock = vi.fn()
 beforeEach(() => {
   fetchMock.mockImplementation(async (url: string) => ({
     ok: true, status: 200,
-    json: async () => url.startsWith('/api/config') ? { config: { valor: '10000' } }
+    json: async () => url.startsWith('/api/config') ? { config: { valor: '10000', updatedAt: '2026-03-14T12:42:00.000Z' } }
       : url === '/api/cierre/last' ? { cierre: null }
       : url === '/api/cierre/pendientes' ? { hoy: '2026-11-08', dias: [] }
       : { cierre, status: 'COMPLETO', embarquesPendientes: [] },
@@ -66,7 +67,7 @@ describe('auditoría de la experiencia del cierre', () => {
     fetchMock.mockImplementation(async (url: string) => ({
       ok: !url.startsWith('/api/cierre?'), status: url.startsWith('/api/cierre?') ? 500 : 200,
       json: async () => url.startsWith('/api/cierre?') ? { error: { message: 'Error de prueba' } }
-        : url.startsWith('/api/config') ? { config: { valor: '10000' } } : { cierre: null },
+        : url.startsWith('/api/config') ? { config: { valor: '10000', updatedAt: '2026-03-14T12:42:00.000Z' } } : { cierre: null },
     }))
     render(<CierreClient initialFecha="2026-03-14" />)
     expect(await screen.findByRole('button', { name: 'Reintentar' })).toBeInTheDocument()
@@ -193,20 +194,20 @@ describe('maqueta aprobada: confirmación y recuperación', () => {
 
 // #688 — la base de caja la ingresa «Caja base»; el cierre solo la lee, la mantiene actualizada y no cierra con una vieja o inexistente.
 describe('#688 base de caja en el cierre', () => {
-  const configCon = (valor: string | null) => async (url: string, options?: RequestInit) => {
+  const configCon = (valor: string | null, updatedAt = '2026-03-14T12:42:00.000Z') => async (url: string, options?: RequestInit) => {
     const original = fetchMock.getMockImplementation()
     void original
     if (url.startsWith('/api/config?clave=BASE_DIA_')) {
       return valor === null
         ? { ok: false, status: 404, json: async () => ({ success: false }) }
-        : { ok: true, status: 200, json: async () => ({ config: { valor, updatedAt: '2026-03-14T12:42:00.000Z' } }) }
+        : { ok: true, status: 200, json: async () => ({ config: { valor, updatedAt } }) }
     }
     if (options?.method === 'POST') return { ok: true, status: 201, json: async () => ({ cierre: { netoCaja: 20000 } }) }
     return {
       ok: true, status: 200,
       json: async () => url === '/api/cierre/last' ? { cierre: null }
         : url === '/api/cierre/pendientes' ? { hoy: '2026-11-08', dias: [] }
-        : { cierre, status: 'COMPLETO', embarquesPendientes: [] },
+        : { cierre: { ...cierre, baseArqueo: valor === null ? null : { valor: Number(valor), actualizadaAt: updatedAt }, huellaEfectivo: valor === '10000' && updatedAt === '2026-03-14T12:42:00.000Z' ? 'a'.repeat(64) : 'b'.repeat(64) }, status: 'COMPLETO', embarquesPendientes: [] },
     }
   }
 
@@ -248,6 +249,27 @@ describe('#688 base de caja en el cierre', () => {
     expect(screen.getByTestId('cierre-efectivo-esperado')).toHaveTextContent(/Empezó con\s*\$\s*15\.000/)
     expect(screen.getByTestId('base-caja-aviso')).toHaveTextContent('Base de caja actualizada')
     expect(screen.getByTestId('efectivo-debe-haber')).toHaveTextContent(/\$\s*25\.000/) // 15.000 + 5.000 + 5.000
+    // No SSE, foco ni sondeo: la detección pre-cierre debe pedir otra huella.
+    await waitFor(() => expect(screen.getByText('Revisa el conteo después del movimiento')).toBeVisible())
+    expect(screen.getByRole('button', { name: 'Cerrar Día' })).toBeDisabled()
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/cierre?'))).toHaveLength(2)
+    expect(envios()).toHaveLength(0)
+  })
+
+  it('si la base se reescribió por el mismo valor antes de cerrar, invalida la huella y relee sin esperar eventos', async () => {
+    let updatedAt = '2026-03-14T12:42:00.000Z'
+    fetchMock.mockImplementation(async (url: string, options?: RequestInit) => configCon('10000', updatedAt)(url, options))
+    render(<CierreClient initialFecha="2026-03-14" />)
+    await screen.findByTestId('base-caja-fuente')
+    fireEvent.click(screen.getByRole('button', { name: 'Conteo de prueba' }))
+    await llenarConteosReporte()
+    updatedAt = '2026-03-14T12:43:00.000Z'
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar Día' }))
+    await waitFor(() => expect(screen.getByText('Revisa el conteo después del movimiento')).toBeVisible())
+    expect(screen.getByRole('button', { name: 'Cerrar Día' })).toBeDisabled()
+    expect(screen.queryByRole('dialog', { name: 'Confirmar cierre del día' })).toBeNull()
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/cierre?'))).toHaveLength(2)
+    expect(envios()).toHaveLength(0)
   })
 
   it('si el servidor rechaza con BASE_CAMBIO no se cierra y se pide revisar con el valor vigente', async () => {

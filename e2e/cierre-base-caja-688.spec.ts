@@ -61,6 +61,16 @@ test.describe('Cierre #688: la base de caja la ingresa «Caja base» y el cierre
 
     await page.getByTestId('base-caja-revisar').click()
     await expect(page.getByTestId('cierre-efectivo-esperado')).toContainText('Empezó con $ 15.000')
+    // #1029: el conteo físico se conserva, pero la confirmación caduca con la base.
+    await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeDisabled()
+    await expect(page.getByText('Diferencia pendiente de confirmar')).toBeVisible()
+    await page.getByRole('button', { name: 'Revisar conteo' }).click()
+    await expect(page.getByRole('spinbutton', { name: 'Cantidad de $10.000' })).toHaveValue('1')
+    await page.getByRole('button', { name: /Listo.*Terminar conteo/ }).click()
+    await expect(page.getByRole('alertdialog', { name: 'Confirmar conteo sin cambios' })).toBeVisible()
+    await page.getByRole('button', { name: 'Sí, confirmar' }).click()
+    await expect(page.getByText(/^Falta\s*\$\s*5\.000$/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Cerrar Día', exact: true })).toBeEnabled()
     await page.getByRole('button', { name: 'Cerrar Día', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Confirmar cierre del día' })
     await dialog.getByRole('checkbox').check()
@@ -69,6 +79,7 @@ test.describe('Cierre #688: la base de caja la ingresa «Caja base» y el cierre
     expect((await respuesta).status()).toBe(201)
     await expect(page.getByTestId('reporte-recien-cerrado')).toBeVisible() // #1183: tras cerrar, el Reporte Jefes
     const guardado = await prisma.cierreDia.findFirstOrThrow()
+    expect(guardado.reporte).toMatchObject({ totalContado: 10000, diferenciaArqueo: -5000 })
     expect(Number(guardado.baseDia)).toBe(15000) // el cierre quedó con la base vigente, no la vieja
   })
 

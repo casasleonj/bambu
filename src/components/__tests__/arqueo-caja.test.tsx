@@ -62,4 +62,50 @@ describe('conteo del efectivo: moneda de $1.000 (#624)', () => {
     expect(onChange.mock.calls.at(-1)![0].totalContado).toBe(0)
     expect(onConfirm).not.toHaveBeenCalled()
   })
+  it('#1029: no muestra un sobrante obsoleto y exige verificar explícitamente un conteo sin cambios', () => {
+    const onConfirm = vi.fn()
+    const onChange = vi.fn()
+    render(<ArqueoCaja efectivoEsperado={628700} initialArqueo={{100000:6,50000:1}}
+      onChange={onChange} onConfirm={onConfirm} revisar comparar={false} ultimoConteo={650000} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar conteo' }))
+    expect(screen.queryByText(/Sobra.*21[.,]300|Sobran.*21[.,]300/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Listo.*Terminar conteo/ }))
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog', { name: 'Confirmar conteo sin cambios' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a contar' }))
+    expect(onConfirm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Listo.*Terminar conteo/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, confirmar' }))
+    expect(onConfirm).toHaveBeenCalledOnce()
+    expect(onConfirm).toHaveBeenCalledWith(true)
+  })
+
+  it('#1029: sin conexión se editan las denominaciones como borrador, sin confirmar', () => {
+    const onConfirm = vi.fn(), onChange = vi.fn()
+    render(<ArqueoCaja efectivoEsperado={628700} initialArqueo={{100000:6,50000:1}}
+      onChange={onChange} onConfirm={onConfirm} comparar={false} puedeConfirmar={false} revisar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar conteo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restar 1 de $100.000' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar borrador' }))
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(onChange.mock.calls.at(-1)![0].totalContado).toBe(550000)
+  })
+
+  it('#1029: una consulta pendiente no cierra el formulario ni borra lo contado', () => {
+    const onConfirm = vi.fn(), onChange = vi.fn()
+    const props = { efectivoEsperado: 20000, onChange, onConfirm }
+    const vista = render(<ArqueoCaja {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Contar el efectivo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $10.000' }))
+    vista.rerender(<ArqueoCaja {...props} comparar={false} puedeConfirmar={false} verificando />)
+    const esperar = screen.getByRole('button', { name: 'Verificando efectivo…' })
+    expect(esperar).toBeDisabled()
+    fireEvent.click(esperar)
+    expect(screen.getByLabelText('Cantidad de $10.000')).toHaveValue(1)
+    expect(onConfirm).not.toHaveBeenCalled()
+    vista.rerender(<ArqueoCaja {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: /Listo.*Terminar conteo/ }))
+    expect(onConfirm).toHaveBeenCalledOnce()
+  })
+
 })

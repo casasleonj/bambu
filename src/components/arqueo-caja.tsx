@@ -81,15 +81,22 @@ interface Props {
   efectivoEsperado: number
   onChange: (data: { arqueo: ArqueoData; totalContado: number; diferencia: number }) => void
   onClose?: () => void
-  onConfirm?: () => void
+  onConfirm?: (reconfirmado?: boolean) => void | boolean
+  onOpen?: () => void
+  comparar?: boolean
+  puedeConfirmar?: boolean
+  verificando?: boolean
+  ultimoConteo?: number | null
+  revisar?: boolean
   onEdit?: () => void
   initialArqueo?: ArqueoData
 }
 
-export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onConfirm, onEdit, initialArqueo }: Props) {
+export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, onConfirm, onOpen, onEdit, initialArqueo, comparar = true, puedeConfirmar = true, verificando = false, ultimoConteo = null, revisar = false }: Props) {
   const [open, setOpen] = useState(false)
   const [cantidades, setCantidades] = useState<Record<number, number>>(initialArqueo ?? {})
   const [showResetConfirm, setShowResetConfirm] = useState(false)
+  const [confirmarIgual, setConfirmarIgual] = useState(false)
 
   const totalContado = DENOMINACIONES.reduce((sum, d) => {
     return sum + (cantidades[d.valor] || 0) * d.valor
@@ -148,13 +155,13 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
   if (!open) {
     return (
       <button
-        onClick={() => setOpen(true)}
+        onClick={() => { setConfirmarIgual(false); onOpen?.(); setOpen(true) }}
         className="w-full py-4 border-2 border-dashed border-gray-300 rounded-xl hover:border-blue-400 hover:bg-blue-50/50 transition flex items-center justify-center gap-3"
       >
         <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
         </svg>
-        <span className="text-lg font-medium text-gray-500">Contar el efectivo</span>
+        <span className="text-lg font-medium text-gray-500">{revisar ? 'Revisar conteo' : 'Contar el efectivo'}</span>
       </button>
     )
   }
@@ -195,13 +202,13 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
             <span className="font-medium">
               Contado <span className="text-blue-600">${totalContado.toLocaleString()}</span>
               {' '}<span className="text-muted-foreground">/ Debe haber</span>{' '}
-              <span className="font-semibold">${efectivoEsperado.toLocaleString()}</span>
+              <span className="font-semibold">{puedeConfirmar ? `$${efectivoEsperado.toLocaleString()}` : 'Por verificar'}</span>
             </span>
-            <span className={`font-semibold ${progresoLabelColor}`}>{progresoLabel}</span>
+            <span className={`font-semibold ${comparar ? progresoLabelColor : 'text-slate-600'}`}>{comparar ? progresoLabel : 'Por confirmar'}</span>
           </div>
           <div className="w-full bg-gray-200 rounded-full h-2">
             <div
-              className={`h-2 rounded-full transition-all duration-300 ${progresoColor}`}
+              className={`h-2 rounded-full transition-all duration-300 ${comparar ? progresoColor : 'bg-slate-300'}`}
               style={{ width: `${progreso}%` }}
             />
           </div>
@@ -345,10 +352,10 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
           </div>
 
           {/* Resumen */}
-          <div className={`border-t pt-4 space-y-2 rounded-xl p-4 ${diferencia === 0 ? 'bg-green-50 border-green-200' : diferencia > 0 ? 'bg-blue-50 border-blue-200' : 'bg-red-50 border-red-200'}`}>
+          <div className={`border-t pt-4 space-y-2 rounded-xl p-4 ${!comparar ? 'bg-slate-50 border-slate-200' : diferencia === 0 ? 'bg-green-50 border-green-200' : diferencia > 0 ? 'bg-blue-50 border-blue-200' : 'bg-red-50 border-red-200'}`}>
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Efectivo que debe haber</span>
-              <span className="font-medium">${efectivoEsperado.toLocaleString()}</span>
+              <span className="font-medium">{puedeConfirmar ? `$${efectivoEsperado.toLocaleString()}` : 'Por verificar'}</span>
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Total contado</span>
@@ -356,8 +363,8 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
             </div>
             <div className="flex justify-between text-lg font-bold border-t pt-2">
               <span>Diferencia</span>
-              <span className={diferencia === 0 ? 'text-green-600' : diferencia > 0 ? 'text-blue-600' : 'text-red-600'}>
-                {diferencia === 0 ? '✓ Cuadra' : diferencia > 0 ? `+ $${diferencia.toLocaleString()} (Sobra)` : `− $${Math.abs(diferencia).toLocaleString()} (Falta)`}
+              <span className={!comparar ? 'text-slate-600 text-sm' : diferencia === 0 ? 'text-green-600' : diferencia > 0 ? 'text-blue-600' : 'text-red-600'}>
+                {!comparar ? 'Pendiente de confirmar' : diferencia === 0 ? '✓ Cuadra' : diferencia > 0 ? `+ $${diferencia.toLocaleString()} (Sobra)` : `− $${Math.abs(diferencia).toLocaleString()} (Falta)`}
               </span>
             </div>
           </div>
@@ -366,22 +373,43 @@ export default function ArqueoCajaModal({ efectivoEsperado, onChange, onClose, o
         {/* Footer */}
         <div className="shrink-0 bg-white border-t px-6 py-4 flex justify-end">
           <button
+            disabled={verificando}
             onClick={() => {
+              if (verificando) return
               // Emit final data explicitly before closing to avoid race condition
               onChange({ arqueo: cantidades, totalContado, diferencia })
-              onConfirm?.()
-              setOpen(false)
+              if (!puedeConfirmar) { setOpen(false); return }
+              if (revisar && ultimoConteo !== null && totalContado === ultimoConteo) {
+                setConfirmarIgual(true)
+                return
+              }
+              if (onConfirm?.() !== false) setOpen(false)
             }}
-            className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-semibold text-base transition shadow-lg"
+            className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-semibold text-base transition shadow-lg disabled:opacity-60 disabled:cursor-wait"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
             </svg>
-            Listo — Terminar conteo
+            {verificando ? 'Verificando efectivo…' : puedeConfirmar ? 'Listo — Terminar conteo' : 'Guardar borrador'}
           </button>
         </div>
       </div>
 
+      {confirmarIgual && (
+        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-[60] p-4">
+          <div role="alertdialog" aria-label="Confirmar conteo sin cambios" className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6">
+            <h3 className="text-lg font-bold mb-2">¿Aún hay el mismo efectivo?</h3>
+            <p className="text-sm mb-4">El conteo no cambió. Confirma que verificaste que sigues teniendo ${totalContado.toLocaleString('es-CO')} en billetes y monedas.</p>
+            <div className="flex flex-col gap-2">
+              <button className="border rounded-lg p-2" onClick={() => setConfirmarIgual(false)}>Volver a contar</button>
+              <button disabled={!puedeConfirmar} className="bg-blue-600 text-white rounded-lg p-2 disabled:opacity-50" onClick={() => {
+                setConfirmarIgual(false)
+                if (onConfirm?.(true) !== false) setOpen(false)
+              }}>Sí, confirmar</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Reset confirmation modal */}
       {showResetConfirm && (
         <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-[60] p-4" onClick={() => setShowResetConfirm(false)}>
