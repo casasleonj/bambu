@@ -1,3 +1,4 @@
+import { publishRealtimeEvent } from '@/lib/realtime'
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
@@ -192,6 +193,7 @@ export async function POST(request: NextRequest) {
       return { pago, deduped: false as const, saldoRedondeoCentavos: saldoAnteriorCentavos - ajusteCentavos }
     }, 'nomina/dia/pagar')
 
+    if (!resultado.deduped && resultado.pago.metodo === 'EFECTIVO') void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
     return apiSuccess({
       pago: { id: resultado.pago.id, monto: Number(resultado.pago.monto), descuentoDeuda: Number(resultado.pago.descuentoDeuda), neto: Math.round((Number(resultado.pago.monto) - Number(resultado.pago.descuentoDeuda)) * 100) / 100,
         ajusteRedondeo: Number(resultado.pago.ajusteRedondeo), entregado: entregadoPagoCentavos(resultado.pago) / 100, metodo: resultado.pago.metodo, fecha,

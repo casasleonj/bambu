@@ -1,3 +1,4 @@
+import { publishRealtimeEvent } from '@/lib/realtime'
 import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
@@ -226,6 +227,7 @@ export async function POST(request: NextRequest) {
       return { abono, deduped: false as const }
     })
 
+    if (!result.deduped && result.abono.metodoPago === 'EFECTIVO') void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
     return apiSuccess(
       result.deduped ? { abono: result.abono, deduped: true } : { abono: result.abono },
       result.deduped ? 200 : 201,

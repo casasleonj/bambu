@@ -11,13 +11,14 @@ vi.mock('@/hooks/use-polling-refetch', () => ({ usePollingRefetch: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/arqueo-caja', () => ({
   DENOMINACIONES: [],
-  default: ({ efectivoEsperado, onChange, onConfirm }: { efectivoEsperado: number; onChange: (value: unknown) => void; onConfirm?: () => void }) => <>
+  default: ({ efectivoEsperado, onChange, onConfirm, onOpen }: { efectivoEsperado: number; onChange: (value: unknown) => void; onConfirm?: () => void; onOpen?: () => void }) => <>
     <output data-testid="neto-antes-del-cierre">{efectivoEsperado}</output>
-    <button onClick={() => { onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onConfirm?.() }}>Conteo de prueba</button>
+    <button onClick={() => { onOpen?.(); onChange({ arqueo: { 10000: 1 }, totalContado: 10000, diferencia: 10000 - efectivoEsperado }); onConfirm?.() }}>Conteo de prueba</button>
   </>,
 }))
 
 const cierre = {
+  huellaEfectivo: 'a'.repeat(64), baseArqueo: { valor: 10000, actualizadaAt: '2026-03-14T12:42:00.000Z' },
   fecha: '2026-03-14', numPedidos: 1, totalVentas: 90000, cobrado: 90000,
   cobroVentasHoy: 5000, cobroCartera: 5000, cobroCarteraEfectivo: 5000, cobroEfectivoHoy: 10000, cobroDigitalHoy: 0,
   fiado: 0, totalNotasCredito: 0,
@@ -30,7 +31,7 @@ const fetchMock = vi.fn()
 beforeEach(() => {
   fetchMock.mockImplementation(async (url: string) => ({
     ok: true, status: 200,
-    json: async () => url.startsWith('/api/config') ? { config: { valor: '10000' } }
+    json: async () => url.startsWith('/api/config') ? { config: { valor: '10000', updatedAt: '2026-03-14T12:42:00.000Z' } }
       : url === '/api/cierre/last' ? { cierre: null }
       : url === '/api/cierre/pendientes' ? { hoy: '2026-11-08', dias: [] }
       : { cierre, status: 'COMPLETO', embarquesPendientes: [] },
@@ -66,7 +67,7 @@ describe('auditoría de la experiencia del cierre', () => {
     fetchMock.mockImplementation(async (url: string) => ({
       ok: !url.startsWith('/api/cierre?'), status: url.startsWith('/api/cierre?') ? 500 : 200,
       json: async () => url.startsWith('/api/cierre?') ? { error: { message: 'Error de prueba' } }
-        : url.startsWith('/api/config') ? { config: { valor: '10000' } } : { cierre: null },
+        : url.startsWith('/api/config') ? { config: { valor: '10000', updatedAt: '2026-03-14T12:42:00.000Z' } } : { cierre: null },
     }))
     render(<CierreClient initialFecha="2026-03-14" />)
     expect(await screen.findByRole('button', { name: 'Reintentar' })).toBeInTheDocument()

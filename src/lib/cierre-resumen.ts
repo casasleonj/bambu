@@ -1,3 +1,5 @@
+import { cambiosMonetariosGastos, huellaEfectivoCierre } from './cierre-huella-efectivo'
+import { leerBaseDelDia } from './base-caja-dia'
 import { calcularInventarioCierre } from './inventario-cierre'
 import { ajustesInventarioEntre } from './ajustes-inventario'
 import { proyectarGasto, ultimasCorreccionesGastos } from './gastos-correcciones'
@@ -177,7 +179,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       // #646: cada gasto del día (descripción, categoría, hora, quién lo registró e importe) para el desplegable del cierre.
       prisma.gasto.findMany({
         where: { fecha: dateRange },
-        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, nominaId: true, createdBy: { select: { nombre: true, username: true } } },
+        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, version: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, nominaId: true, createdBy: { select: { nombre: true, username: true } } },
         orderBy: [{ fecha: 'asc' }, { id: 'asc' }],
       }),
     ])
@@ -329,7 +331,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       { entregadoHoyPorPedidoCentavos: valorEntregado.porPedidoCentavos, pedidosSinPrecio: valorEntregado.pedidosSinPrecio, detalleReporte: true },
     )
     const ajustesGastos = await ultimasCorreccionesGastos(prisma, { id: { in: gastosLista.map(g => g.id) } })
-    const gastosDelDia = listarGastosDelDia(gastosLista.map(g => proyectarGasto(g, ajustesGastos)))
+    const gastosProyectados = gastosLista.map(g => proyectarGasto(g, ajustesGastos))
+    const gastosDelDia = listarGastosDelDia(gastosProyectados)
     const gastosPorMedio = resumirGastosPorMedio(gastosDelDia)
     const categoriasGastos = new Map<string, { centavos: number; cantidad: number }>()
     for (const gasto of gastosDelDia) {
@@ -419,6 +422,18 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       botellonesLlenados: itemDe(p, 'BOTELLON')?.producido ?? 0,
     }))
 
+    // El corte de efectivo incluye la base del mismo snapshot de lectura.
+    const baseArqueo = await leerBaseDelDia(prisma, fechaStr)
+    const gastosEditados = gastosLista.filter(g => g.version > 0).map(g => g.id)
+    const cambiosGastos = gastosEditados.length ? cambiosMonetariosGastos(await prisma.historial.findMany({
+      where: { entidad: 'Gasto', registroId: { in: gastosEditados }, accion: { in: ['UPDATE', 'DELETE'] } },
+      select: { id: true, datos: true },
+    })) : []
+    const huellaEfectivo = huellaEfectivoCierre({
+      fecha: fechaStr, base: baseArqueo, pagos: pagosCapturadosHoy,
+      abonos: abonos.detalle.abonos, correcciones: abonos.detalle.correcciones,
+      abonosDeuda: abonosDeuda.abonos, gastos: gastosProyectados, cambiosGastos, comisiones: comisionesAuto.pagosCaja,
+    })
     return {
       status,
       embarquesPendientes: embarquesAbiertos.map(e => ({
@@ -427,6 +442,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         repartidor: e.trabajador?.nombre,
       })),
       cierre: {
+        huellaEfectivo,
+        baseArqueo: baseArqueo ? { valor: baseArqueo.valor, actualizadaAt: baseArqueo.actualizadaAt.toISOString() } : null,
         // Financiero
         numPedidos: pedidos.length,
         totalVentas,

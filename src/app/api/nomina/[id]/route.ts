@@ -1,3 +1,4 @@
+import { publishRealtimeEvent } from '@/lib/realtime'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -155,6 +156,7 @@ export async function PUT(
       }).catch(() => {})
 
       // `saldoRedondeo`: saldo que le queda al trabajador (positivo: a favor). `null` si el cliente no pidió redondeo.
+      void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
       return apiSuccess({ nomina: result.nomina, entregado, saldoRedondeo })
     }
 
@@ -242,6 +244,7 @@ export async function PUT(
         usuarioId: userId,
       }).catch(() => {})
 
+      void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
       return apiSuccess({ nomina: result })
     }
 

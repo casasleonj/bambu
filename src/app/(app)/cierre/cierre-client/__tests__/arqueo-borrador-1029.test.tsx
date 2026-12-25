@@ -5,26 +5,27 @@ import CierreClient from '../index'
 import { useArqueoBorrador } from '../use-arqueo-borrador'
 import { llenarConteosReporte } from './llenar-conteos-reporte'
 
-const contexto = vi.hoisted(() => ({ usuario: 'operador-a', base: 10000, cerrado: false }))
+const contexto = vi.hoisted(() => ({ usuario: 'operador-a', base: 10000, cerrado: false, huella: 'a'.repeat(64) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { id: contexto.usuario, role: 'ADMIN' } } }) }))
 vi.mock('@/hooks/use-polling-refetch', () => ({ usePollingRefetch: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('../use-base-caja-cierre', () => ({ useBaseCajaCierre: () => ({
-  estado: 'ingresada', valor: contexto.base, actualizadaAt: null,
-  refrescar: async () => ({ estado: 'ingresada', valor: contexto.base, actualizadaAt: null }),
+  estado: 'ingresada', valor: contexto.base, actualizadaAt: '2026-11-28T14:00:00.000Z',
+  refrescar: async () => ({ estado: 'ingresada', valor: contexto.base, actualizadaAt: '2026-11-28T14:00:00.000Z' }),
 }) }))
 
 const FECHA_A = '2026-11-28'
 const FECHA_B = '2026-11-27'
 const clave = (usuario = contexto.usuario, fecha = FECHA_A) => `bambu:arqueo-borrador:v1:${usuario}:${fecha}`
 const guardar = (usuario: string, fecha: string, cantidad: number, confirmado = true) => {
-  sessionStorage.setItem(clave(usuario, fecha), JSON.stringify({ arqueo: { 10000: cantidad }, confirmado }))
+  sessionStorage.setItem(clave(usuario, fecha), JSON.stringify({ arqueo: { 10000: cantidad }, confirmado,
+    ...(confirmado ? { confirmacion: { huella: contexto.huella, esperado: 20000, totalContado: cantidad * 10000, at: '2026-11-28T15:00:00.000Z' } } : {}) }))
 }
 const leer = (usuario: string, fecha: string) => JSON.parse(sessionStorage.getItem(clave(usuario, fecha)) ?? 'null') as unknown
 
 beforeEach(() => {
-  contexto.usuario = 'operador-a'; contexto.base = 10000; contexto.cerrado = false
+  contexto.usuario = 'operador-a'; contexto.base = 10000; contexto.cerrado = false; contexto.huella = 'a'.repeat(64)
   sessionStorage.clear()
   vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
     ok: true, status: 200,
@@ -32,6 +33,7 @@ beforeEach(() => {
       : url === '/api/cierre/pendientes' ? { hoy: '2026-12-02', dias: [] }
       : { status: contexto.cerrado ? 'CERRADO' : 'COMPLETO', cierre: {
         fecha: new URL(url, 'http://localhost').searchParams.get('fecha'),
+        huellaEfectivo: contexto.huella, baseArqueo: { valor: contexto.base, actualizadaAt: '2026-11-28T14:00:00.000Z' },
         numPedidos: 1, totalVentas: 10000, cobrado: 10000,
         cobroVentasHoy: 10000, cobroCartera: 0, cobroCarteraEfectivo: 0,
         cobroEfectivoHoy: 10000, cobroDigitalHoy: 0, fiado: 0, totalNotasCredito: 0,
@@ -62,15 +64,46 @@ const cantidadDiezMil = () => {
 describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
   it('un callback pendiente deja de autorizar el conteo cuando se abandona la pantalla', async () => {
     const vista = renderHook(() => useArqueoBorrador({
-      usuarioId: 'operador-a', fecha: FECHA_A, efectivoEsperado: 20000, consulta: 'abierto',
+      usuarioId: 'operador-a', fecha: FECHA_A, efectivoEsperado: 20000, huella: contexto.huella, consulta: 'abierto',
     }))
     await waitFor(() => expect(vista.result.current.restaurado).toBe(true))
-    act(() => { vista.result.current.confirmar() })
+    act(() => { vista.result.current.iniciarRevision(); vista.result.current.confirmar() })
     const obtener = vista.result.current.obtenerConfirmado
     expect(obtener()?.totalContado).toBe(0)
     vista.unmount()
     expect(obtener()).toBeNull()
   })
+
+  it('reconexión retiene el bloqueo hasta la lectura exitosa; un formulario abierto no confirma la huella previa', async () => {
+    render(<CierreClient initialFecha={FECHA_A} />)
+    await abrir()
+    fireEvent.click(screen.getByRole('button', { name: /Listo.*Terminar conteo/ }))
+    await waitFor(() => expect(cerrarDia()).toBeEnabled())
+    await abrir()
+    const fetchOriginal = vi.mocked(fetch).getMockImplementation()!
+    let liberar!: () => void
+    const espera = new Promise<void>(resolve => { liberar = resolve })
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).startsWith('/api/cierre?fecha=')) await espera
+      return fetchOriginal(url, init)
+    })
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+    act(() => { window.dispatchEvent(new Event('offline')) })
+    expect(screen.getByRole('button', { name: 'Guardar borrador' })).toBeEnabled()
+    contexto.huella = 'b'.repeat(64)
+    online.mockReturnValue(true)
+    act(() => { window.dispatchEvent(new Event('online')) })
+    // La lectura nueva se encuentra deliberadamente pendiente; el valor anterior
+    // NO autoriza ni el cierre ni el botón de confirmación.
+    expect(screen.getByRole('button', { name: 'Verificando efectivo…' })).toBeDisabled()
+    expect(cerrarDia()).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /Listo.*Terminar conteo/ })).not.toBeInTheDocument()
+    await act(async () => { liberar(); await espera })
+    await screen.findByRole('button', { name: /Listo.*Terminar conteo/ })
+    expect(cerrarDia()).toBeDisabled()
+    expect(screen.getByText('Revisa el conteo después del movimiento')).toBeInTheDocument()
+    online.mockRestore()
+  }, 15000)
 
   it('permite cero únicamente después de terminar el conteo explícitamente', async () => {
     render(<CierreClient initialFecha={FECHA_A} />)
@@ -133,10 +166,10 @@ describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
     await act(async () => { await Promise.resolve() })
     await abrir()
     expect(cantidadDiezMil()).toHaveValue(5)
-    expect(leer('operador-a', FECHA_A)).toEqual({ arqueo: { 10000: 2 }, confirmado: true })
+    expect(leer('operador-a', FECHA_A)).toMatchObject({ arqueo: { 10000: 2 }, confirmado: true })
   })
 
-  it('restaurar un conteo confirmado compara contra el esperado actual, sin abrir el modal', async () => {
+  it('restaurar un conteo confirmado con huella vigente, sin abrir el modal', async () => {
     guardar('operador-a', FECHA_A, 2)
     render(<CierreClient initialFecha={FECHA_A} />)
     const titulo = await screen.findByText('Tu conteo del efectivo')
@@ -154,7 +187,7 @@ describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
     expect(screen.queryByText('Tu conteo del efectivo')).not.toBeInTheDocument()
   })
 
-  it('actualiza la comparación si cambia la base después de confirmar, sin alterar lo contado', async () => {
+  it('si cambia la base no fabrica un faltante ni altera lo contado', async () => {
     const vista = render(<CierreClient initialFecha={FECHA_A} />)
     await abrir()
     fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $10.000' }))
@@ -163,7 +196,48 @@ describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
     await waitFor(() => expect(cerrarDia()).toBeEnabled())
     contexto.base = 15000
     vista.rerender(<CierreClient initialFecha={FECHA_A} />)
-    expect(screen.getByText(/Falta.*5\.000/, { selector: 'div.font-semibold' })).toBeInTheDocument()
+    expect(cerrarDia()).toBeDisabled()
+    expect(screen.getByText('Diferencia pendiente de confirmar')).toBeInTheDocument()
+    expect(screen.queryByText(/Falta.*5\.000/, { selector: 'div.font-semibold' })).not.toBeInTheDocument()
+  })
+
+  it('un conteo confirmado antiguo sin huella conserva cantidades pero no autoriza cierre', async () => {
+    sessionStorage.setItem(clave(), JSON.stringify({ arqueo: { 10000: 2 }, confirmado: true }))
+    render(<CierreClient initialFecha={FECHA_A} />)
+    await screen.findByRole('button', { name: 'Revisar conteo' })
+    expect(cerrarDia()).toBeDisabled()
+    expect(screen.queryByText('Cuadra — Todo coincide')).not.toBeInTheDocument()
+  })
+
+  it('cambiar hechos con igual saldo invalida la confirmación; confirmar igual requiere revisión explícita', async () => {
+    const vista = renderHook(({ huella }) => useArqueoBorrador({
+      usuarioId: 'operador-a', fecha: FECHA_A, efectivoEsperado: 20000, huella, consulta: 'abierto',
+    }), { initialProps: { huella: 'a'.repeat(64) } })
+    await waitFor(() => expect(vista.result.current.restaurado).toBe(true))
+    act(() => { vista.result.current.actualizar({10000: 2}); vista.result.current.iniciarRevision(); vista.result.current.confirmar() })
+    expect(vista.result.current.confirmado).toBe(true)
+    vista.rerender({ huella: 'b'.repeat(64) })
+    expect(vista.result.current.confirmado).toBe(false)
+    expect(vista.result.current.obtenerConfirmado()).toBeNull()
+    expect(vista.result.current.totalContado).toBe(20000)
+    act(() => { vista.result.current.iniciarRevision(); expect(vista.result.current.confirmar()).toBeNull() })
+    act(() => { expect(vista.result.current.confirmar(true)?.totalContado).toBe(20000) })
+    expect(vista.result.current.confirmado).toBe(true)
+    vista.rerender({ huella: 'c'.repeat(64) })
+    expect(vista.result.current.obtenerConfirmado()).toBeNull()
+  })
+
+  it('la huella cambia durante revisión y no autoriza el callback anterior', async () => {
+    const vista = renderHook(({ huella }) => useArqueoBorrador({
+      usuarioId: 'operador-a', fecha: FECHA_A, efectivoEsperado: 20000, huella, consulta: 'abierto',
+    }), { initialProps: { huella: 'a'.repeat(64) } })
+    await waitFor(() => expect(vista.result.current.restaurado).toBe(true))
+    act(() => { vista.result.current.iniciarRevision(); vista.result.current.actualizar({10000: 1}) })
+    const confirmarAnterior = vista.result.current.confirmar
+    vista.rerender({ huella: 'c'.repeat(64) })
+    act(() => { expect(confirmarAnterior()).toBeNull() })
+    expect(vista.result.current.confirmado).toBe(false)
+    expect(vista.result.current.totalContado).toBe(10000)
   })
 
   it('un cierre ya registrado en otra sesión invalida el borrador local', async () => {
@@ -181,7 +255,7 @@ describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $10.000' }))
     fireEvent.click(screen.getByRole('button', { name: /Listo.*Terminar conteo/ }))
     await waitFor(() => expect(cerrarDia()).toBeEnabled())
-    expect(leer('operador-a', FECHA_A)).toEqual({ arqueo: { 10000: 1 }, confirmado: true })
+    expect(leer('operador-a', FECHA_A)).toMatchObject({ arqueo: { 10000: 1 }, confirmado: true, confirmacion: { huella: contexto.huella, esperado: 20000, totalContado: 10000 } })
   })
 
   it.each([
@@ -199,12 +273,15 @@ describe('#1029 HU-02: arqueo real, no mock del componente de conteo', () => {
   })
 
   it('un fallo de almacenamiento avisa y conserva el conteo válido en memoria', async () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Sin espacio', 'QuotaExceededError') })
+    // Inyectar el fallo en el almacén que usa el hook, no en un prototipo
+    // que puede pertenecer a otra ventana en jsdom.
+    const fallo = vi.spyOn(Object.getPrototypeOf(sessionStorage), 'setItem').mockImplementation(() => { throw new DOMException('Sin espacio', 'QuotaExceededError') })
     render(<CierreClient initialFecha={FECHA_A} />)
     await abrir()
     fireEvent.click(screen.getByRole('button', { name: 'Sumar 1 a $10.000' }))
     fireEvent.click(screen.getByRole('button', { name: /Listo.*Terminar conteo/ }))
     await waitFor(() => expect(cerrarDia()).toBeEnabled())
+    expect(fallo).toHaveBeenCalled()
     expect(await screen.findByText(/No se pudo conservar el borrador/)).toBeInTheDocument()
     expect(screen.getByText(/Falta.*10\.000/, { selector: 'div.font-semibold' })).toBeInTheDocument()
   })
