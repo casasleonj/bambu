@@ -117,7 +117,7 @@ test.describe('Ciclo Repartidor', () => {
     const repartidorContext = await page.context().browser()!.newContext()
     const repartidorPage = await repartidorContext.newPage()
 
-    await login(repartidorPage, username, 'rep123')
+    await login(repartidorPage, 'repartidor', 'rep123')
     await repartidorPage.waitForTimeout(500)
     const baseCajaBtn = repartidorPage.locator('button:has-text("Continuar")')
     if (await baseCajaBtn.count() > 0) {
