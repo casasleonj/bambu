@@ -230,6 +230,8 @@ export interface EntregaDelCierre {
 export interface CobroCierreContexto {
   embarqueId: string
   recibidoPorId: string | null
+  pedidosBloqueados: ReadonlySet<string>
+  titularesPorPedido: ReadonlyMap<string, string>
 }
 
 type PagoCuadre = CerrarEmbarqueInput['pedidos'][number]['pagos'][number]
@@ -743,6 +745,7 @@ export class ProcesarPedidoService {
     if (!cobroCierre || !lineas.length || isConsumidorFinalCanonical(pedido.clienteId)) return pagos
     const reparto = await aplicarCobroEntregaFifo(client as unknown as Prisma.TransactionClient, {
       clienteId: pedido.clienteId,
+      pedidosBloqueados: cobroCierre.pedidosBloqueados,
       pedidoId: pedido.id,
       pedidoNumero: pedido.numero,
       saldoPedidoCentavos: Math.round(Math.max(0, saldoPendientePrevio) * 100),

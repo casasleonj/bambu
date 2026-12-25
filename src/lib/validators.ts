@@ -275,6 +275,21 @@ export const EntregaSchema = z.object({
     cantidad: z.number().int().min(0),
     cantidadRegalo: z.number().int().min(0).max(2147483647).optional(),
   })).optional(),
+  // #429: la hoja nueva exige la misma versión de cantidades que vio el repartidor.
+  cantidadesEsperadas: z.array(z.object({
+    producto: z.string(), cantPedido: z.number().int().nonnegative(),
+    cantEntrega: z.number().int().nonnegative(),
+    cantRegaloPedido: z.number().int().nonnegative(),
+    cantRegaloEntrega: z.number().int().nonnegative(),
+    precio: z.number().nonnegative().optional(),
+  })).optional(),
+  saldoEsperado: z.number().nonnegative().optional(),
+  clienteEsperado: z.string().min(1).optional(),
+  // #429/#451: consentimiento observado en la calle. No autoriza la reducción.
+  reduccionSolicitada: z.object({
+    aceptadoPor: z.string().trim().min(2).max(120),
+    motivo: z.string().trim().min(3).max(500),
+  }).optional(),
   pagos: z.array(z.object({
     metodo: z.string(),
     monto: z.number().min(0),
@@ -341,6 +356,13 @@ export const EntregaSchema = z.object({
 
 export const VentaLibreSchema = z.object({
   clienteId: z.string().min(1),
+  // #452: extra venta vinculada; el servidor deriva la cuenta del pedido original.
+  pedidoOrigenId: z.string().min(1).optional(),
+  negocioOrigenEsperado: z.string().min(1).nullable().optional(),
+  totalEsperado: z.number().nonnegative().optional(),
+  fechaExtra: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  horaExtra: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),
+  reasignacionEscasez: z.object({ candidatoId: z.string().min(1), recargaNoViable: z.literal(true), otraFechaNoAceptada: z.literal(true) }).optional(),
   items: z.array(PedidoItemSchema.refine(i => !i.cantidadRegalo, {
     message: 'Registra los regalos autorizados desde Pedidos; este flujo no concede regalos.', path: ['cantidadRegalo'],
   })).min(1),

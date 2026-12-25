@@ -1,5 +1,6 @@
 import { offlineDb } from './offline'
 import { logger } from '@/lib/logger'
+import { resolverComandoRuta,marcarRevisionComandoRuta } from './comando-ruta'
 
 export const SYNC_ITEM_DONE_EVENT = 'bambu:sync-item-done'
 
@@ -241,9 +242,20 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
   for (const req of requestQueue) {
     // Un dispositivo compartido no puede enviar altas de otro usuario.
     // Los comandos legados sin autor quedan conservados para revisión.
-    if (req.localEndpoint === 'crear-cliente' && (!req.ownerId || req.ownerId !== actorId)) {
+    if ((req.localEndpoint === 'crear-cliente' && !req.ownerId) || (req.ownerId && req.ownerId !== actorId)) {
       failed++
       continue
+    }
+    const esComandoRuta = !!req.ownerId && ['venta-libre','entregar-pedido','recarga'].includes(req.localEndpoint)
+    if (esComandoRuta) {
+      const c=await offlineDb.comandosRuta.where('offlineId').equals(req.offlineId).first()
+      if(c?.enRevisionAt && c.ownerId===req.ownerId && c.url===req.url && c.body===req.body){
+        const reason=c.revisionMotivo||'Operación de ruta en revisión; no reenviar automáticamente.'
+        await moveToDLQ(req,reason)
+        dispatchSyncItemDone(req.offlineId,req.localEndpoint,'dlq',reason)
+        failedPermanently++
+        continue
+      }
     }
     const newAttempts = (req.attempts ?? 0) + 1
     await offlineDb.requestQueue.update(req.id!, {
@@ -297,7 +309,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
       const res = await fetch(req.url, {
         method: req.method,
         // #1057: le dice al servidor que es un reenvío de la cola sin conexión (la venta ya ocurrió).
-        headers: { 'Content-Type': 'application/json', 'X-Bambu-Replay': 'offline' },
+        headers: { 'Content-Type': 'application/json', 'X-Bambu-Replay': 'offline', ...(req.ownerId ? {'X-Bambu-Owner-Id':req.ownerId}: {}) },
         credentials: 'include',
         body: req.body,
         signal: controller.signal,
@@ -317,8 +329,25 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
         return { synced, failed, conflicts, remaining: 0, drained: true, failedPermanently, sessionExpired }
       }
 
+      const revisarRuta=async(motivo:string)=>{
+        if(!esComandoRuta)return
+        const c=await offlineDb.comandosRuta.where('offlineId').equals(req.offlineId).first()
+        if(c && c.ownerId===req.ownerId && c.url===req.url && c.body===req.body)await marcarRevisionComandoRuta(c,motivo)
+      }
       if (res.ok) {
         const data = await res.json().catch(() => ({}))
+        if (esComandoRuta && (data.success !== true || data.pagosNoAplicados)) {
+          const reason = 'La operación de ruta requiere revisar el resultado y el cobro antes de continuar.'
+          await revisarRuta(reason)
+          await moveToDLQ({ ...req, attempts:newAttempts, lastAttemptAt:new Date() },reason)
+          dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
+          failedPermanently++
+          continue
+        }
+        if (esComandoRuta) {
+          const c=await offlineDb.comandosRuta.where('offlineId').equals(req.offlineId).first()
+          if(c && c.ownerId===req.ownerId && c.url===req.url && c.body===req.body) await resolverComandoRuta(c)
+        }
         await finalizeRequestQueueItem(req, data, 'synced')
         dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'synced', undefined, extraCrearPedido(req.localEndpoint, data))
         synced++
@@ -326,6 +355,15 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
           { localId: req.offlineId, endpoint: req.localEndpoint, attempts: newAttempts },
           'Sync: request completada',
         )
+      } else if (res.status === 403 && esComandoRuta) {
+        // La cookie pudo cambiar después de comprobar actorId. No consumir
+        // intentos ni mandar a revisión un comando del dueño original.
+        await offlineDb.requestQueue.update(req.id!, {
+          attempts: req.attempts ?? 0,
+          lastError: 'Verifica la sesión y los permisos antes de reenviar esta operación.',
+        })
+        failed++
+        break
       } else if (res.status === 409) {
         const data = await res.json().catch(() => ({}))
         // #515: una revisión de deuda caducada no es un pago aplicado. Conservar
@@ -334,9 +372,10 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
         // 409 sin esa evidencia (incluidos los nuevos BODEGA_*) no guardó
         // el turno: preservar el cuerpo íntegro, no darlo por sincronizado.
         const esProduccion = req.url.split('?')[0].endsWith('/api/produccion')
-        if ((req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
+        if ((esComandoRuta || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
           const reason = data.error?.message || (esProduccion ? 'La producción requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
+          await revisarRuta(reason)
           await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++
@@ -365,6 +404,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
           (data as { error?: { message?: string; formErrors?: string[] } })?.error?.message
           ?? (data as { error?: { formErrors?: string[] } })?.error?.formErrors?.[0]
         const reason = serverMessage || `HTTP ${res.status}: error de cliente`
+        await revisarRuta(reason)
         await moveToDLQ(
           { ...req, attempts: newAttempts, lastAttemptAt: new Date() },
           reason,

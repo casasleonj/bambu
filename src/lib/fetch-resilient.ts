@@ -105,7 +105,7 @@ async function encolarResilient(req: ResilientRequest): Promise<{ enqueued: bool
     url: req.url, method: req.method, body: JSON.stringify(req.body),
     offlineId: req.offlineId, localEndpoint: req.localEndpoint, createdAt: new Date(),
   }
-  if (req.localEndpoint === 'crear-cliente') {
+  if (req.localEndpoint === 'crear-cliente' || (req.ownerId && ['venta-libre','entregar-pedido','recarga'].includes(req.localEndpoint))) {
     await offlineDb.transaction('rw', offlineDb.requestQueue, async () => {
       const anterior = await offlineDb.requestQueue.where('offlineId').equals(req.offlineId).first()
       if (anterior) {
@@ -179,7 +179,7 @@ export async function fetchResilient<T = unknown>(
   try {
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(init.ownerId ? {'X-Bambu-Owner-Id':init.ownerId}: {}) },
       credentials: 'include',
       body: init.body ? JSON.stringify(init.body) : undefined,
       signal: controller.signal,
@@ -256,12 +256,12 @@ export async function fetchResilient<T = unknown>(
 
 async function fetchDirect<T>(
   url: string,
-  init: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown }
+  init: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; ownerId?:string }
 ): Promise<ResilientResult<T>> {
   try {
     const res = await fetch(url, {
       method: init.method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(init.ownerId ? {'X-Bambu-Owner-Id':init.ownerId}: {}) },
       credentials: 'include',
       body: init.body ? JSON.stringify(init.body) : undefined,
     })

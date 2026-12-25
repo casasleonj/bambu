@@ -14,7 +14,7 @@ describe('validarStock y el botellón del cliente (#353)', () => {
   })
 
   it('el stock del botellón no cuenta para decidir si hay stock estimado', () => {
-    // Sin pacas en stock y solo el botellón distinto de 0: rige el tope sin stock, no la revisión por producto.
+    // El botellón está exento de revisión de stock; no altera la disponibilidad de las pacas.
     const r = service.validarStock(carga({ BOTELLON: 3 }), { PACA_AGUA: 0, PACA_HIELO: 0, BOTELLON: -2, BOLSA_AGUA: 0, BOLSA_HIELO: 0 })
     expect(r.valid).toBe(true)
   })
@@ -24,5 +24,17 @@ describe('validarStock y el botellón del cliente (#353)', () => {
     expect(r.valid).toBe(false)
     expect(r.errors.join(' ')).toContain('PACA_AGUA')
     expect(r.errors.join(' ')).not.toContain('BOTELLON')
+  })
+})
+
+describe('estimado presente vs ausente (#452)', () => {
+  const cero = { PACA_AGUA: 0, PACA_HIELO: 0, BOTELLON: 0, BOLSA_AGUA: 0, BOLSA_HIELO: 0 }
+  it('null conserva tope histórico; estimación cierta cero no autoriza carga de agua', () => {
+    expect(service.validarStock(carga({ PACA_AGUA:30 }),null).valid).toBe(true)
+    expect(service.validarStock(carga({ PACA_AGUA:31 }),null).valid).toBe(false)
+    expect(service.validarStock(carga({ PACA_AGUA:1 }),cero).valid).toBe(false)
+    expect(service.validarStock(carga({ PACA_AGUA:1 }),{...cero,PACA_HIELO:5}).valid).toBe(false)
+    expect(service.validarStock(carga({ PACA_AGUA:6 }),{...cero,PACA_AGUA:4}).valid).toBe(true)
+    expect(service.validarStock(carga({ PACA_AGUA:7 }),{...cero,PACA_AGUA:4}).valid).toBe(false)
   })
 })

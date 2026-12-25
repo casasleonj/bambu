@@ -2,6 +2,7 @@ import { leerHistorialFactura } from '@/lib/factura-historial-pagos-db'
 import { leerReaplicacionesFactura865 } from '@/lib/factura-reaplicaciones-865-db'
 import { proyectarVistaConciliada865 } from '@/lib/factura-reaplicaciones-vista-865'
 import { esConciliacion865Protegida, MENSAJE_CONCILIACION_865_PROTEGIDA, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
+import { CompromisoFisicoError } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { respuestaRecogidaBotellon } from '@/lib/recogida-botellon-http'
 import { formatZodError } from '@/lib/utils'
 import { AnulacionProtegidaError } from '@/lib/anulacion-comision'
@@ -446,6 +447,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (error instanceof Error && error.message === 'CANTIDAD_YA_ENTREGADA_USE_AJUSTAR_CANTIDAD') {
       return apiError('Ya se entregó cantidad de este pedido — use el flujo de corrección de cantidad', 409, { code: 'CANTIDAD_YA_ENTREGADA_USE_AJUSTAR_CANTIDAD' })
     }
+    if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof PrecioBajoMinimoError) {
       return apiError('Hay precios por debajo del mínimo de venta. Corrige el precio para guardar el cambio.', 422, { code: 'PRECIO_BAJO_MINIMO', violaciones: error.violaciones })
     }

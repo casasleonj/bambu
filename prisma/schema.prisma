@@ -519,6 +519,8 @@ model Cliente {
   verificadoEn        DateTime?  @db.Timestamptz()
   creadoPorRol        RolUsuario @default(ASISTENTE)
   bloqueado           Boolean    @default(false)
+  /// #452: protección de todos sus destinos contra reasignación por escasez.
+  protegerEntregaRuta Boolean    @default(false)
   reclamaciones       Int        @default(0)
   limitePedidosFiados Int?
 
@@ -625,6 +627,8 @@ model Negocio {
   ruta   Ruta?   @relation("RutaNegocio", fields: [rutaId], references: [id])
 
   preciosEspeciales String? // si null, fallback a cliente.preciosEspeciales
+  /// #452: protección exclusiva de este negocio, no altera cartera.
+  protegerEntregaRuta Boolean @default(false)
 
   habAgua       Boolean @default(true)
   habHielo      Boolean @default(true)
@@ -1099,6 +1103,8 @@ model Pedido {
   responsibilityCases     ResponsibilityCase[]
   negocioId               String?
   negocio                 Negocio?             @relation(fields: [negocioId], references: [id])
+  /// #452: evidencia de prioridad de recuperación al perder compromiso por escasez.
+  recuperacionEscasezAt    DateTime? @db.Timestamptz()
   embarqueId              String?
   embarque                Embarque?            @relation("PedidoEmbarqueActual", fields: [embarqueId], references: [id])
 
@@ -1120,6 +1126,8 @@ model Pedido {
   /// herencia de cantidad/pago — es un Pedido completo con su propio ciclo
   /// de vida). `onDelete: Restrict` preserva la trazabilidad: nunca se puede
   /// borrar el Pedido original mientras exista un relacionado apuntándolo.
+  // #452: prueba de igualdad del comando adicional; nunca reconstruir desde el saldo actual.
+  huellaVentaRuta      String?
   pedidoOrigenId      String?
   pedidoOrigen        Pedido?  @relation("PedidoRelacionado", fields: [pedidoOrigenId], references: [id], onDelete: Restrict)
   pedidosRelacionados Pedido[] @relation("PedidoRelacionado")
@@ -1500,6 +1508,10 @@ model Embarque {
   horaSalida              DateTime?      @db.Timestamptz()
   horaLlegada             DateTime?      @db.Timestamptz()
   estado                  EstadoEmbarque @default(ABIERTO)
+  /// #452: snapshot del único destino que puede resultar afectado por escasez
+  /// en este embarque. No reutilizar por cambio de titular ni eliminación.
+  escasezClienteId        String?
+  escasezNegocioId        String?
 
   // Legacy — se mantiene para compatibilidad
   pacasAgua      Int @default(0)

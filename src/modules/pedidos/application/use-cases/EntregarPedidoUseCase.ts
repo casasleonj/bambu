@@ -1,3 +1,4 @@
+import { registrarSolicitudReduccion } from './ReduccionComercialUseCases'
 import { exigiblesActivos } from '@/lib/exigibles-flag'
 import { createHash } from 'node:crypto'
 /**
@@ -32,7 +33,7 @@ import { diaBogota, validarFechaHechoOficina } from '@/lib/gestion-admin-fecha'
 import { RegaloPedidoError } from '../services/regalo-pedido.service'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { cobroEntregaFifoActivo, cobroRutaFifoActivo } from '@/lib/cobro-entrega-fifo-flag'
-import { aplicarCobroEntregaFifo, type CobroEntregaFifoResultado } from '@/lib/cobro-entrega-fifo'
+import { aplicarCobroEntregaFifo, listarPedidosCobro, type CobroEntregaFifoResultado } from '@/lib/cobro-entrega-fifo'
 import type { RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
@@ -83,28 +84,41 @@ export class EntregarPedidoUseCase {
     // propio pedido.
     // #1203: si el cobro de la oficina puede pagar otras deudas, el orden de candados es el de «Cobrar fiado»:
     // CARTERA del cliente primero y luego PEDIDO; así ambos caminos nunca se esperan en sentidos opuestos. El
-    // cliente se lee antes; dentro se comprueba que no cambió (si cambió, el cobro sigue el camino anterior).
+    // cliente se lee antes; si cambió antes de obtener PEDIDO, se rechaza el cobro obsoleto para revisar el reparto.
     const clienteFifo = cobroRepartible(input)
       ? await this.txManager.execute(async (tx) => (await tx.pedido.findUnique({ where: { id: input.pedidoId }, select: { clienteId: true } }))?.clienteId ?? null)
       : null
     if (clienteFifo && clienteFifo !== CANONICAL_CONSUMIDOR_FINAL_ID) {
       return this.txManager.executeWithLock('CARTERA', clienteFifo, async (tx) => {
-        await acquireAdvisoryLockTx(tx, 'PEDIDO', input.pedidoId)
-        return this.entregarBajoCandado(tx, input, clienteFifo)
+        const pedidosBloqueados = new Set([input.pedidoId, ...await listarPedidosCobro(tx, [clienteFifo])])
+        for (const id of [...pedidosBloqueados].sort()) await acquireAdvisoryLockTx(tx, 'PEDIDO', id)
+        return this.entregarBajoCandado(tx, input, clienteFifo, pedidosBloqueados)
       })
     }
-    return this.txManager.executeWithLock('PEDIDO', input.pedidoId, (tx) => this.entregarBajoCandado(tx, input, null))
+    return this.txManager.executeWithLock('PEDIDO', input.pedidoId, (tx) => this.entregarBajoCandado(tx, input, clienteFifo))
   }
 
-  private async entregarBajoCandado(tx: TransactionClient, input: EntregarPedidoInput, clienteFifo: string | null): Promise<EntregarPedidoResult> {
+  private async entregarBajoCandado(tx: TransactionClient, input: EntregarPedidoInput, clienteFifo: string | null, pedidosBloqueados: ReadonlySet<string> = new Set([input.pedidoId])): Promise<EntregarPedidoResult> {
     {
-      const pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
+      let pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
       if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
+      // #452: la salida física y la disponibilidad de la carga deben verse
+      // atómicamente. PEDIDO ya está adquirido; CARGA(s) en orden estable.
+      const misiones = [...new Set([pedido.embarqueId, input.embarqueEntregaId].filter((id): id is string => !!id))].sort()
+      for (const id of misiones) await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
+      if (misiones.length) {
+        pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
+        if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
+      }
+      const actorTieneMision = !input.actorRepartidor || Boolean(input.actorId && pedido.embarqueId &&
+        (!input.embarqueEntregaId || input.embarqueEntregaId === pedido.embarqueId) &&
+        await tx.embarque.findFirst({ where: { id: pedido.embarqueId, trabajador: { userId: input.actorId }, estado: { not: 'CANCELADO' } }, select: { id: true } }))
       const tieneRegalos = pedido.items.some(i => i.cantRegaloPedido > 0)
       if (tieneRegalos && !input.offlineId) throw new RegaloPedidoError('REGALO_CLAVE_REQUERIDA')
 
-      const huellaEntrega = createHash('sha256').update(JSON.stringify({
+      const huellaEntrega = input.huellaComandoRuta ?? createHash('sha256').update(JSON.stringify({
         items: [...input.itemsEntregados].sort((a, b) => a.producto.localeCompare(b.producto)),
+        ...(input.reduccionSolicitada ? { reduccionSolicitada: input.reduccionSolicitada } : {}),
         pagos: input.pagos ?? [], oficina: input.oficina ? {
           ...input.oficina,
           fechaEntrega: input.oficina.fechaEntregaGenerada ? null : input.oficina.fechaEntrega,
@@ -112,22 +126,40 @@ export class EntregarPedidoUseCase {
         fecha: input.entregadoAt ?? null, embarqueId: input.embarqueId ?? null,
         embarqueEntregaId: input.embarqueEntregaId ?? null, clienteRetiro: input.clienteRetiro ?? false,
       })).digest('hex')
-      if (input.offlineId && (exigiblesActivos() || tieneRegalos)) {
+      if (input.offlineId && (exigiblesActivos() || tieneRegalos || input.cantidadesEsperadas || input.actorRepartidor)) {
         const anterior = await tx.entregaExigible.findUnique({
           where: { pedidoId_eventoId: { pedidoId: input.pedidoId, eventoId: input.offlineId } },
           select: { huella: true },
         })
         if (anterior) {
+          if (!actorTieneMision && !(input.actorId && input.embarqueEntregaId &&
+              await tx.embarqueMovimiento.findFirst({ where: {
+                embarqueId: input.embarqueEntregaId, embarque: { trabajador: { userId: input.actorId } },
+                tipo: { in: ['ENTREGA','PROMOCION'] },
+                AND: [
+                  { metadata: { path: ['captura'], equals: CAPTURA_ENTREGA_PEDIDO } },
+                  { metadata: { path: ['pedidoId'], equals: input.pedidoId } },
+                  { metadata: { path: ['eventoEntregaId'], equals: input.offlineId } },
+                ],
+              }, select: { id: true } }))) throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
           if (anterior.huella !== huellaEntrega) throw new Error('ENTREGA_IDEMPOTENCIA_CONFLICTO')
           return { pedido: PedidoDTOMapper.toResumen(pedido), deduped: true }
         }
       }
+
+      // El handler puede aceptar el replay del repartidor que perdió la
+      // asignación tras una parcial. La única salida permitida es la huella
+      // exacta de arriba: no depender del flag ni del snapshot del cliente.
+      // También revalidamos el dueño actual bajo PEDIDO y CARGA para el
+      // cliente legacy que no envía cantidadesEsperadas.
+      if (!actorTieneMision) throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
 
       // FASE 1 (ADR-IDEMPOTENCIA-001): dedup por clave idempotente persistida.
       // Un replay con el mismo offlineId retorna deduped:true aunque el estado
       // ya no sea ENTREGADO (más robusto que el dedup por estado, que depende
       // de que el estado no se haya revertido por un camino intermedio).
       if (input.offlineId && pedido.entregaOfflineId === input.offlineId) {
+        if (input.actorRepartidor) throw new Error('ENTREGA_IDEMPOTENCIA_SIN_EVIDENCIA')
         return {
           pedido: PedidoDTOMapper.toResumen(pedido),
           deduped: true,
@@ -151,6 +183,7 @@ export class EntregarPedidoUseCase {
           select: { id: true },
         })
         if (previo) {
+          if (input.actorRepartidor) throw new Error('ENTREGA_IDEMPOTENCIA_SIN_EVIDENCIA')
           return {
             pedido: PedidoDTOMapper.toResumen(pedido),
             deduped: true,
@@ -170,6 +203,12 @@ export class EntregarPedidoUseCase {
         }
       }
 
+      // Si durante la espera cambió el titular, no hay CARTERA válida para el
+      // nuevo cliente. No degradar silenciosamente el FIFO ni tocar Caja.
+      // Un replay exacto ya deduplicado arriba sigue devolviendo su resultado.
+      if (clienteFifo && pedido.clienteId !== clienteFifo)
+        throw new Error('COBRO_CAMBIO_CONCURRENTE: Cambió el titular del pedido. Revisa el cobro antes de registrar.')
+
       // TEMPORAL-SIN-EMBARQUE(#472): la entrega de oficina es la única vía que
       // admite PENDIENTE|NO_ENTREGADO → ENTREGADO (la tabla global no cambia).
       const oficina = input.oficina
@@ -188,6 +227,23 @@ export class EntregarPedidoUseCase {
       // la línea — así un replay offline con un delta calculado sobre un
       // `cantEntrega` viejo (p.ej. una entrega encolada antes de un cierre
       // parcial) nunca sobrepasa `cantPedido` ni queda atascado en la cola.
+      if (input.cantidadesEsperadas) {
+        if ((input.clienteEsperado !== undefined && input.clienteEsperado !== pedido.clienteId) ||
+            (input.saldoEsperado !== undefined && Math.round(input.saldoEsperado * 100) !== pedido.saldo.cents))
+          throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
+        const esperadas = input.cantidadesEsperadas
+        const productos = new Set(input.itemsEntregados.map(i => i.producto))
+        if (esperadas.length !== pedido.items.length || new Set(esperadas.map(i => i.producto)).size !== esperadas.length ||
+            pedido.items.some(i => !esperadas.some(e => e.producto === i.producto && e.cantPedido === i.cantPedido &&
+              e.cantEntrega === i.cantEntrega && e.cantRegaloPedido === i.cantRegaloPedido && e.cantRegaloEntrega === i.cantRegaloEntrega &&
+              (e.precio === undefined || e.precio === i.precio.toDecimal()))) ||
+            productos.size !== input.itemsEntregados.length ||
+            !input.itemsEntregados.some(e => e.cantidad + (e.cantidadRegalo ?? 0) > 0) ||
+            input.itemsEntregados.some(e => {
+              const i = pedido.items.find(x => x.producto === e.producto)
+              return !i || e.cantidad < 0 || e.cantidad > i.faltante || (e.cantidadRegalo ?? 0) > i.faltanteRegalo
+            })) throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
+      }
       const entregasClampeadas = input.itemsEntregados.map(ie => {
         const item = pedido.items.find(i => i.producto === ie.producto)
         if (item?.cantRegaloPedido && ie.cantidadRegalo === undefined) {
@@ -219,6 +275,8 @@ export class EntregarPedidoUseCase {
 
       // #447 (QA ronda 4): una entrega parcial en la calle suelta el pedido del embarque; el cierre lo necesita.
       const embarqueAntesDeEntregar = pedido.embarqueId
+      const valorEntregadoAntes = pedido.items.reduce((t, i) => t + i.subtotalEntregado.cents, 0)
+      const pagadoAntes = pedido.totalPagado.cents
       pedido.entregar(
         entregasClampeadas.map(e => ({ producto: e.producto, cantidad: e.cantidadAEntregar, cantidadRegalo: e.cantidadRegaloAEntregar })),
         {
@@ -266,9 +324,10 @@ export class EntregarPedidoUseCase {
       // total del cliente no crece aunque el dinero pague primero fiados más antiguos (#1224, regla antifraude #318).
       const saldoAntesDelCobroCentavos = pedido.saldo.cents
       let cobroFifo: CobroEntregaFifoResultado | null = null
-      if (clienteFifo && pedido.clienteId === clienteFifo && pagosPedido.length > 0) {
+      if (clienteFifo && clienteFifo !== CANONICAL_CONSUMIDOR_FINAL_ID && pagosPedido.length > 0) {
         cobroFifo = await aplicarCobroEntregaFifo(tx, {
           clienteId: clienteFifo,
+          pedidosBloqueados,
           pedidoId: input.pedidoId,
           pedidoNumero: pedido.numero,
           saldoPedidoCentavos: saldoAntesDelCobroCentavos,
@@ -316,9 +375,16 @@ export class EntregarPedidoUseCase {
       // el saldo ya resultante y ANTES de persistir: si falla, el rollback deja el
       // pedido sin entregar y sin cobro. Aplica a toda porción entregada sin pagar y a
       // deudores reales (la venta anónima no puede dejar saldo en absoluto).
-      // #1224: con reparto en ruta, si lo recibido cubre el saldo de este pedido la deuda total no crece (el dinero pagó
-      // fiados más antiguos) y la entrega se acepta aunque este pedido quede con el saldo heredado.
-      const deudaTotalNoCrece = cobroFifo !== null && cobroFifo.montoRecibidoCentavos >= saldoAntesDelCobroCentavos
+      // #429/#1224: saldo contractual incluye mercancía aún no entregada.
+      // Bajo exigibles, el nuevo crédito creado por ESTA entrega es la
+      // diferencia de deuda entregada antes/después, descontando el anticipo.
+      // El dinero puede pagar fiado anterior sin aumentar la deuda exigible.
+      // El cupo de aplicación FIFO sigue siendo el saldo contractual; esta
+      // cifra solo decide si la entrega necesita autorización adicional.
+      const valorEntregadoDespues = pedido.items.reduce((t, i) => t + i.subtotalEntregado.cents, 0)
+      const nuevoExigible = Math.max(0, Math.max(0, valorEntregadoDespues - pagadoAntes) - Math.max(0, valorEntregadoAntes - pagadoAntes))
+      const umbralSinNuevaDeuda = exigiblesActivos() ? nuevoExigible : saldoAntesDelCobroCentavos
+      const deudaTotalNoCrece = cobroFifo !== null && cobroFifo.montoRecibidoCentavos >= umbralSinNuevaDeuda
       if (
         input.exigirDeudaAceptada &&
         !deudaTotalNoCrece &&
@@ -350,6 +416,27 @@ export class EntregarPedidoUseCase {
 
       // Persist pedido
       const updated = await this.pedidoRepo.update(pedido, tx)
+      // #429/#451: observar no es autorizar. La solicitud queda PENDIENTE, en la
+      // misma transacción que la entrega, sin reducción, NC ni saldo favor hasta autorización.
+      if (input.reduccionSolicitada) {
+        const actor = input.actorId && await tx.user.findUnique({ where: { id: input.actorId }, select: { rol: true, activo: true } })
+        if (!actor || actor.rol !== 'REPARTIDOR' || !actor.activo || !input.embarqueEntregaId || !input.offlineId ||
+            embarqueAntesDeEntregar !== input.embarqueEntregaId || !input.cantidadesEsperadas || !input.actorId)
+          throw new Error('REDUCCION_RUTA:FORBIDDEN: la solicitud requiere la entrega de su embarque.')
+        const pendientes = updated.items.filter(i => i.faltante > 0)
+        if (!pendientes.length) throw new Error('REDUCCION_RUTA:CANTIDAD_INVALIDA: no quedan cantidades por reducir.')
+        for (const i of pendientes) {
+          try {
+            await registrarSolicitudReduccion(tx, {
+              pedidoId: input.pedidoId, producto: i.producto, cantidadReducida: i.faltante,
+              motivo: input.reduccionSolicitada.motivo, aceptadoPor: input.reduccionSolicitada.aceptadoPor,
+              medio: 'PRESENCIAL', actorId: input.actorId, offlineId: `${input.offlineId}:reduccion:${i.producto}`,
+            })
+          } catch (error) {
+            throw new Error('REDUCCION_RUTA:' + (error instanceof Error ? error.message : 'ERROR'))
+          }
+        }
+      }
       // #447 (QA ronda 4, R4.2): salió del vehículo y del embarque a la vez. Queda lo que llevaba al soltarse, para que
       // el cierre de ese embarque cuente estas unidades y la próxima misión no las cuente como suyas.
       if (embarqueAntesDeEntregar && !pedido.embarqueId && !oficina && !input.clienteRetiro) {
@@ -360,7 +447,7 @@ export class EntregarPedidoUseCase {
       // #656: cada entrega registra su valor exigible en la MISMA transacción. Precio tomado del item del pedido.
       await registrarEntregaExigible(tx, {
         pedidoId: input.pedidoId,
-        conservarEvento: tieneRegalos,
+        conservarEvento: tieneRegalos || Boolean(input.cantidadesEsperadas) || Boolean(input.actorRepartidor),
         eventoId: input.offlineId, huella: huellaEntrega,
         entregadoAt: oficina ? oficina.fechaEntrega : (input.entregadoAt ? new Date(input.entregadoAt) : new Date()),
         lineas: entregasClampeadas.map(e => ({

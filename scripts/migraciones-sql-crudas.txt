@@ -112,3 +112,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #865 B4: soportes reales privados de la revisión de administración, sin alterar movimientos.
 20261223_fiado_conciliacion_865_soportes
+
+# #452: protección por destino y huella del comando adicional; trigger de límite inmutable por embarque.
+20261224_proteccion_entrega_452_additive

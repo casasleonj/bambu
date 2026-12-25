@@ -13,6 +13,7 @@ import { Carga, type ProductCode } from '../../domain/value-objects/Carga'
 import type { CrearEmbarqueInput, EmbarqueDetalleDTO } from '../dto'
 import { EmbarqueDTOMapper } from '../dto/EmbarqueDTOMapper'
 import type { ITransactionManager } from '../../infrastructure/transactions/PrismaTransactionManager'
+import { bloquearStockBodegaTx } from '@/lib/stock'
 import { startOfDayBogota } from '@/lib/dates'
 
 export class CrearEmbarqueUseCase {
@@ -70,7 +71,9 @@ export class CrearEmbarqueUseCase {
         throw new Error(weightValidation.errors.join(', '))
       }
 
-      // 5. Validate stock (if requested)
+      // 5. Serializa la bodega compartida; no serializa entregas dentro de vehículos.
+      await bloquearStockBodegaTx(tx)
+      // Validate stock (if requested)
       if (input.verificarStock !== false) {
         const stock = await this.stockRepo.getStockEstimado(new Date(), tx)
         const stockValidation = this.validation.validarStock(carga, stock)

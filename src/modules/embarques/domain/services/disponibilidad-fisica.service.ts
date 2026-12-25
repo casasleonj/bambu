@@ -5,7 +5,7 @@
  * comprometido con pedidos aún sin entregar y cuánto queda libre para vender en la calle?
  *
  *   custodia (A) = cargado − salidas en vivo
- *   comprometido (B) = Σ (cantPedido − cantEntrega) de los pedidos activos del embarque
+ *   comprometido (B) = Σ (pendiente con precio + pendiente de regalo) de los pedidos activos
  *   libre (C) = A − B        (negativo = hay más prometido que mercancía a bordo)
  *
  * Decisión del PO (2026-11-02, #311): las salidas reales de una Sustitución (CAMBIO) SÍ descuentan lo disponible:
@@ -83,7 +83,7 @@ export interface ClienteDisponibilidad {
       id: string
       origen: string
       estadoEntrega: string
-      items: Array<{ producto: string; cantPedido: number; cantEntrega: number }>
+      items: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido: number; cantRegaloEntrega: number }>
     }>>
   }
 }
@@ -113,7 +113,7 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
     }),
     client.pedido.findMany({
       where: { embarqueId },
-      select: { id: true, origen: true, estadoEntrega: true, items: { select: { producto: true, cantPedido: true, cantEntrega: true } } },
+      select: { id: true, origen: true, estadoEntrega: true, items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } } },
     }),
   ])
 
@@ -169,9 +169,13 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
         salidasPedidos[it.producto] += it.cantEntrega
       }
       const seDevuelveEnOtroEmbarque = it.producto === 'BOTELLON' && pedidosBotellonRecogido.has(p.id)
-      // #630 solo corrige custodia física. El compromiso comercial por
-      // regalos pendientes se mantiene en el frente #452/#429.
-      if (activo && !seDevuelveEnOtroEmbarque) comprometido[it.producto] += Math.max(0, it.cantPedido - it.cantEntrega)
+      if (activo && !seDevuelveEnOtroEmbarque) {
+        // #452/#795: se promete producto físico, incluido el regalo pendiente.
+        // Se limita cada componente por separado: un excedente de una parte
+        // no libera indebidamente mercancía comprometida de la otra.
+        comprometido[it.producto] += Math.max(0, it.cantPedido - it.cantEntrega)
+          + Math.max(0, it.cantRegaloPedido - it.cantRegaloEntrega)
+      }
     }
   }
 

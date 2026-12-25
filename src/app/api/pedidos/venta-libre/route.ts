@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { aplicarEscasezExacta, deficitExtra } from '@/modules/embarques/domain/services/escasez-ruta.service'
+import { todayStringBogota, startOfDayBogota } from '@/lib/dates'
+import { CompromisoFisicoError, prepararAumentoCompromiso, exigirCompromisoFisico } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { importeLinea } from '@/shared/domain/unit-price'
 import { generateUUID } from '@/lib/uuid'
@@ -54,6 +58,9 @@ export async function POST(request: NextRequest) {
   if (authResult instanceof Response) return authResult
   const roleCheck = await requireRole([ROLES.ADMIN, ROLES.ASISTENTE, ROLES.REPARTIDOR], authResult)
   if (roleCheck instanceof Response) return roleCheck
+  // Protección de cola/reanudación ante cambio de sesión a mitad de envío.
+  const ownerId = request.headers?.get('X-Bambu-Owner-Id')
+  if (ownerId && ownerId !== authResult.user?.id) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
 
   try {
     const body = await request.json()
@@ -62,12 +69,18 @@ export async function POST(request: NextRequest) {
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    const { clienteId, items, pagos, embarqueId, obs, fotoEntrega, gpsLat, gpsLng, offlineId, excepcionId } = parsed.data
+    const { clienteId, items, pagos, embarqueId, obs, fotoEntrega, gpsLat, gpsLng, offlineId, excepcionId, pedidoOrigenId, negocioOrigenEsperado, totalEsperado, fechaExtra, horaExtra, reasignacionEscasez } = parsed.data
 
     // ADR-VENTA-RUTA-ENTREGA-POSTERIOR-001: "entregar ahora" vs "después". Gate
     // por flag durante el rollout: con el flag OFF, `entregado` se ignora.
     const ventaRutaPosteriorOn = process.env.NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR === 'true'
-    const entregarAhora = !ventaRutaPosteriorOn || parsed.data.entregado !== false
+    const entregarAhora = (!ventaRutaPosteriorOn && !pedidoOrigenId) || parsed.data.entregado !== false
+    const huellaVentaRuta = pedidoOrigenId ? createHash('sha256').update(JSON.stringify({ actorId: authResult.user?.id, comando: parsed.data })).digest('hex') : null
+    if (pedidoOrigenId && !offlineId.trim()) return apiError('La referencia de la venta adicional es obligatoria.', 400)
+    if (reasignacionEscasez && (!pedidoOrigenId || !entregarAhora || reasignacionEscasez.candidatoId === pedidoOrigenId)) return apiError('La reasignación requiere un pedido adicional en ruta.', 400)
+    if ((fechaExtra || horaExtra) && (!pedidoOrigenId || entregarAhora || !fechaExtra ||
+        Number.isNaN(startOfDayBogota(fechaExtra).getTime()) || startOfDayBogota(fechaExtra).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }) !== fechaExtra))
+      return apiError('La fecha acordada de la entrega adicional no es válida.', 400)
     // Guard autoritativo de foto: el schema la salta si `entregado === false`,
     // pero con el flag OFF ese `false` se ignora → la foto vuelve a ser obligatoria.
     if (entregarAhora && (!fotoEntrega || fotoEntrega.length === 0)) {
@@ -155,12 +168,22 @@ export async function POST(request: NextRequest) {
     // Se guarda en la factura para que quede inmutable al momento de emisión.
     const empresaSnapshot = await getFacturaEmpresaSnapshot()
 
-    // Upload base64 foto to Supabase Storage if present
+    // La referencia offline viene del cliente y NO es un nombre de archivo.
+    // Un reenvío no puede sobrescribir el comprobante de una venta anterior.
+    // I/O fuera del candado; la autorización/estado se revalidan en la tx.
     let fotoUrl = fotoEntrega
-    if (fotoEntrega && isBase64Image(fotoEntrega)) {
-      const fileName = `venta-libre/${offlineId || generateUUID()}.jpg`
-      const uploadedUrl = await uploadBase64Foto(fotoEntrega, fileName)
-      if (uploadedUrl) fotoUrl = uploadedUrl
+    if (entregarAhora && fotoEntrega && isBase64Image(fotoEntrega)) {
+      const [mision, yaGuardada] = await Promise.all([
+        prisma.embarque.findUnique({ where: { id: embarqueId }, select: { estado: true, trabajador: { select: { userId: true } } } }),
+        offlineId ? prisma.pedido.findUnique({ where: { offlineId }, select: { id: true } }) : null,
+      ])
+      if (!mision) return apiError('Embarque no válido o cerrado', 400)
+      if (authResult.user?.role === 'REPARTIDOR' && (!authResult.user?.id || mision.trabajador.userId !== authResult.user.id))
+        return apiError('No tienes acceso a este embarque', 403)
+      if (!yaGuardada && (mision.estado === 'ABIERTO' || mision.estado === 'EN_RUTA')) {
+        const uploadedUrl = await uploadBase64Foto(fotoEntrega, `venta-libre/${generateUUID()}.jpg`)
+        if (uploadedUrl) fotoUrl = uploadedUrl
+      }
     }
 
     // FASE 0 (ADR-CONCURRENCIA-001): lock `SECUENCIA:pedido` (paridad con el
@@ -168,16 +191,21 @@ export async function POST(request: NextRequest) {
     // secuencia que CrearPedido (`getNextNumero`, ver más abajo).
     // #1246: true cuando el `offlineId` ya estaba guardado y se devuelve esa venta sin crear otra.
     let reenvioDeGuardada = false
+    let pedidoAfectado: string | null = null
     const result = await withAdvisoryLock('SECUENCIA', 'pedido', async (tx) => {
       reenvioDeGuardada = false
+      pedidoAfectado = null
       // #1222 fase 2: los pagos de esta venta quedan registrados por el usuario de la sesión (lo pone la base).
       await fijarUsuarioDeCambio(tx, authResult.user?.id)
-      // 1. Verificar embarque existe y está abierto
+      // #452: misma autoridad física que asignación/cierre, después de SECUENCIA.
+      for (const pedidoId of [...new Set([pedidoOrigenId, reasignacionEscasez?.candidatoId].filter((v): v is string => Boolean(v)))].sort()) await acquireAdvisoryLockTx(tx, 'PEDIDO', pedidoId)
+      await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', embarqueId)
+      // 1. Verificar embarque y autorización antes de revelar un reenvío.
       const embarque = await tx.embarque.findUnique({
         where: { id: embarqueId },
         include: { trabajador: { include: { user: true } } },
       })
-      if (!embarque || embarque.estado !== 'ABIERTO') {
+      if (!embarque) {
         throw new Error('EMBARQUE_INVALIDO')
       }
 
@@ -191,6 +219,72 @@ export async function POST(request: NextRequest) {
         })
         if (!trabajador || embarque.trabajadorId !== trabajador.id) {
           throw new Error('EMBARQUE_NO_PERTENECE')
+        }
+      }
+
+      // Reenvío después de autorización, antes del estado y precios actuales.
+      if (offlineId) {
+        const existente = await tx.pedido.findUnique({ where: { offlineId } })
+        if (existente) {
+          // Una clave reutilizada no identifica cualquier pedido ni permite
+          // leer datos de otro cliente/embarque. El origen conserva la venta
+          // aunque una entrega posterior cambie la asignación actual.
+          if (existente.origen !== 'VENTA_LIBRE' || existente.clienteId !== clienteId || (existente.pedidoOrigenId ?? null) !== (pedidoOrigenId ?? null) ||
+              (negocioOrigenEsperado !== undefined && existente.negocioId !== negocioOrigenEsperado) ||
+              (existente.embarqueOrigenId ?? existente.embarqueId) !== embarqueId)
+            throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
+
+          if (pedidoOrigenId && (!existente.huellaVentaRuta || existente.huellaVentaRuta !== huellaVentaRuta))
+            throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
+
+          // Ya existe, devolver el existente (upsert). #1246 (H-PREC-144): si el reenvío trae otro contenido,
+          // la venta guardada no cambia, pero la diferencia queda registrada y alertada.
+          reenvioDeGuardada = true
+          const guardados = await tx.pedidoItem.findMany({
+            where: { pedidoId: existente.id },
+            select: { producto: true, cantPedido: true, precio: true, precioOrigen: true },
+          })
+          const diferencias = diferenciasReenvioVentaLibre(items, guardados)
+          if (diferencias.length > 0) {
+            incrementMetric('venta_libre_reenvio_distinto_count')
+            logger.warn({ userId: authResult.user?.id, pedidoId: existente.id, diferencias }, 'Venta libre: reenvío distinto de la venta guardada; se conserva la guardada (#1246)')
+          }
+          return existente
+        }
+      }
+
+      if (fechaExtra && fechaExtra < todayStringBogota()) throw new Error('VENTA_LIBRE_FECHA_PASADA')
+
+      if (embarque.estado !== 'ABIERTO' && embarque.estado !== 'EN_RUTA')
+        throw new Error('EMBARQUE_INVALIDO')
+
+      const origen = pedidoOrigenId ? await tx.pedido.findUnique({
+        where: { id: pedidoOrigenId },
+        select: { id: true, clienteId: true, negocioId: true, embarqueId: true, estadoEntrega: true, negocio: true,
+          direccionEntrega: true, barrioEntrega: true },
+      }) : null
+      if (pedidoOrigenId && (!origen || origen.clienteId !== clienteId || origen.embarqueId !== embarqueId ||
+          origen.estadoEntrega === 'CANCELADO' || origen.estadoEntrega === 'ANULADO' || isConsumidorFinalCanonical(clienteId) ||
+          (negocioOrigenEsperado !== undefined && origen.negocioId !== negocioOrigenEsperado) ||
+          (origen.negocio && origen.negocio.clienteId !== origen.clienteId) ||
+          items.some(i => i.precioManual !== undefined) || embarque.estado !== 'EN_RUTA'))
+        throw new Error('EXTRA_ORIGEN_INVALIDO')
+      // Se comprueba mercancía libre antes de crear el extra. El original no
+      // cambia: el nuevo pedido consume solo la carga no comprometida.
+      const compromiso = entregarAhora ? await prepararAumentoCompromiso(tx, embarqueId) : null
+      // En ruta toda venta consume mercancía real, también la anónima sin
+      // pedido origen. ABIERTO sin carga conserva compatibilidad histórica.
+      if (compromiso && !compromiso.antes && (origen || compromiso.estado === 'EN_RUTA'))
+        throw new CompromisoFisicoError('CARGA_NO_VERIFICADA', 'Verifica la carga antes de ofrecer unidades adicionales.')
+      // Si la recarga ya liberó mercancía, no quitar ningún pedido.
+      if (compromiso?.antes && origen && reasignacionEscasez) {
+        const libre = compromiso.antes.disponible
+        if (Object.values(libre).some(n => n < 0)) throw new CompromisoFisicoError('CARGA_NO_VERIFICADA', 'Ya hay cantidades comprometidas sin mercancía. Revisa la ruta.')
+        const deficit = deficitExtra(libre, items)
+        if (Object.values(deficit).some(n => n > 0)) {
+          await aplicarEscasezExacta(tx, { embarqueId, pedidoOrigenId: origen.id, clienteOrigenId: origen.clienteId, deficit,
+            candidatoId: reasignacionEscasez.candidatoId, actorId: authResult.user?.id ?? '' })
+          pedidoAfectado = reasignacionEscasez.candidatoId
         }
       }
 
@@ -222,7 +316,7 @@ export async function POST(request: NextRequest) {
           precioManual: i.precioManual,
         }))
 
-      const preciosResueltos = await resolverPreciosPedido(itemsParaPrecios, canal, clienteId, null, tx)
+      const preciosResueltos = await resolverPreciosPedido(itemsParaPrecios, canal, clienteId, origen?.negocioId ?? null, tx)
       // La excepción no corresponde a repartidores ni a reenvíos sin permiso.
       const violaciones = await validarPreciosMinimos(
         preciosResueltos, canal, tx, authResult.user?.role === 'ADMIN' && permisoPrecio?.excepcionMinimo === true,
@@ -239,6 +333,8 @@ export async function POST(request: NextRequest) {
 
       const total = preciosResueltos.reduce((sum, pr) => sum + Math.round(pr.subtotal * 100), 0) / 100
 
+      if (origen && ((!bloquearPrecios && totalEsperado === undefined) || (totalEsperado !== undefined && Math.round(totalEsperado * 100) !== Math.round(total * 100))))
+        throw new Error('EXTRA_PRECIO_CAMBIO')
       // FIX venta-libre-sobrepago: `totalPagado` (arriba) es la suma cruda de
       // los pagos capturados y puede superar `total` (el cliente paga con un
       // billete grande). Sin normalizar, `Pedido.saldo`/`totalPagado` violaban
@@ -283,26 +379,6 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // 7. Verificar offlineId no duplicado
-      if (offlineId) {
-        const existente = await tx.pedido.findUnique({ where: { offlineId } })
-        if (existente) {
-          // Ya existe, devolver el existente (upsert). #1246 (H-PREC-144): si el reenvío trae otro contenido,
-          // la venta guardada no cambia, pero la diferencia queda registrada y alertada.
-          reenvioDeGuardada = true
-          const guardados = await tx.pedidoItem.findMany({
-            where: { pedidoId: existente.id },
-            select: { producto: true, cantPedido: true, precio: true, precioOrigen: true },
-          })
-          const diferencias = diferenciasReenvioVentaLibre(items, guardados)
-          if (diferencias.length > 0) {
-            incrementMetric('venta_libre_reenvio_distinto_count')
-            logger.warn({ userId: authResult.user?.id, pedidoId: existente.id, diferencias }, 'Venta libre: reenvío distinto de la venta guardada; se conserva la guardada (#1246)')
-          }
-          return existente
-        }
-      }
-
       // #1245: una unidad cobrada nunca se guarda a $0 porque su producto no tiene precio. Va
       // DESPUÉS del dedup: el reenvío de una venta ya guardada devuelve la guardada.
       exigirPreciosResueltos(preciosResueltos.map(pr => ({ codigo: pr.codigo, cantidad: pr.cantidad, precio: pr.precio })))
@@ -317,20 +393,22 @@ export async function POST(request: NextRequest) {
         const entrega = resolverEntrega({
           canal: 'DOMICILIO',
           pedidoCoords: ubicacionEntrega,
-          overrideDireccion: direccionEntrega,
-          overrideBarrio: barrioEntrega,
+          overrideDireccion: direccionEntrega ?? origen?.direccionEntrega ?? undefined,
+          overrideBarrio: barrioEntrega ?? origen?.barrioEntrega ?? undefined,
           cliente: cliente
             ? { direccion: cliente.direccion, barrio: cliente.barrio, referencia: cliente.referencia, linkUbicacion: cliente.linkUbicacion, lat: cliente.lat, lng: cliente.lng, geocodeOrigen: cliente.geocodeOrigen }
             : null,
-          negocio: null,
+          negocio: origen?.negocio ?? null,
           coordsDeLink,
         })
         if (entrega.estado === 'INSUFICIENTE') throw new Error('ENTREGA_INSUFICIENTE')
         // Snapshot de texto solo si difiere de lo que ya resuelve el cliente.
-        const resuelta = pickDireccionTexto({ cliente: cliente ? { direccion: cliente.direccion, barrio: cliente.barrio } : null, negocio: null })
-        if ((direccionEntrega || '') !== resuelta.direccion || (barrioEntrega || '') !== resuelta.barrio) {
-          snapshotDireccion = direccionEntrega || undefined
-          snapshotBarrio = barrioEntrega || undefined
+        const resuelta = pickDireccionTexto({ cliente: cliente ? { direccion: cliente.direccion, barrio: cliente.barrio } : null, negocio: origen?.negocio ?? null })
+        const dirAcordada = direccionEntrega ?? origen?.direccionEntrega ?? undefined
+        const barrioAcordado = barrioEntrega ?? origen?.barrioEntrega ?? undefined
+        if ((dirAcordada || '') !== resuelta.direccion || (barrioAcordado || '') !== resuelta.barrio) {
+          snapshotDireccion = dirAcordada || undefined
+          snapshotBarrio = barrioAcordado || undefined
         }
       }
 
@@ -358,6 +436,9 @@ export async function POST(request: NextRequest) {
         data: {
           numero,
           clienteId: clienteFinalId,
+          negocioId: origen?.negocioId ?? null,
+          pedidoOrigenId: origen?.id ?? null,
+          huellaVentaRuta,
           createdById: authResult.user?.id,
           canal,
           origen: OrigenPedido.VENTA_LIBRE,
@@ -368,6 +449,7 @@ export async function POST(request: NextRequest) {
           // transacción. Es la hora del registro en el servidor; no se asigna `entregadoPorId`
           // (el embarque no prueba quién entregó ni debe mover la comisión).
           entregadoAt: entregarAhora ? serverReceivedAt : null,
+          ...(origen && !entregarAhora && fechaExtra ? { fechaEntrega: startOfDayBogota(fechaExtra), entregaNoAntesDe: horaExtra ?? null } : {}),
           fecha: serverReceivedAt, // mismo instante que `entregadoAt`
           // ADR-VENTA-RUTA-ENTREGA-POSTERIOR-001: si se entrega después, el pedido
           // NO queda asignado a un embarque (queda planificable); pero el embarque
@@ -407,6 +489,8 @@ export async function POST(request: NextRequest) {
         },
         include: { items: true },
       })
+
+      if (compromiso) await exigirCompromisoFisico(tx, embarqueId, compromiso.estado, compromiso.antes)
 
       // 8b. F2 (Excepciones de Crédito): consumo atómico, una sola vez —
       // mismo mecanismo que CrearPedidoUseCase (WHERE pedidoId: null).
@@ -479,6 +563,7 @@ export async function POST(request: NextRequest) {
         data: {
           numero: `FAC-${facturaNum.toString().padStart(5, '0')}`,
           clienteId: facturaClienteId,
+          negocioId: origen?.negocioId ?? null,
           pedidoId: pedido.id,
           subtotal: total,
           total,
@@ -489,24 +574,26 @@ export async function POST(request: NextRequest) {
         },
       })
 
+      await logAudit({
+        entidad: 'Pedido',
+        registroId: pedido.id,
+        accion: 'CREATE',
+        datos: { numero: pedido.numero, origen: 'VENTA_LIBRE', total: Number(pedido.total), embarqueId, entregado: entregarAhora },
+        usuarioId: authResult.user?.id,
+      }, tx)
       return pedido
     })
 
-    logAudit({
-      entidad: 'Pedido',
-      registroId: result.id,
-      accion: 'CREATE',
-      datos: { numero: result.numero, origen: 'VENTA_LIBRE', total: Number(result.total), embarqueId, entregado: entregarAhora },
-      usuarioId: authResult.user?.id,
-    })
+    if (reenvioDeGuardada) return apiSuccess({ pedido: result }, 201)
 
     // #1060 F5: el precio a mano que puso quien tiene el permiso queda marcado como autorizado (autor y fecha),
     // igual que al crear un pedido; el de una venta de la cola sin permiso queda sin marca para que lo revise un titular.
     // #1246: un reenvío de una venta ya guardada no autoriza a posteriori lo que se guardó sin autorización.
-    if (actorPuedePrecios && authResult.user?.id && !reenvioDeGuardada) {
+    if (actorPuedePrecios && authResult.user?.id ) {
       await marcarPreciosManualesAutorizados(result.id, authResult.user.id, items.filter(i => i.precioManual !== undefined).map(i => i.producto))
     }
 
+    if (pedidoAfectado) publishRealtimeEvent('pedido.updated', pedidoAfectado).catch(() => {})
     publishRealtimeEvent('pedido.created', result.id).catch(() => {})
     publishRealtimeEvent('embarque.updated', embarqueId).catch(() => {})
 
@@ -515,6 +602,11 @@ export async function POST(request: NextRequest) {
     const rechazoCliente = respuestaErrorCliente(error)
     if (rechazoCliente) return rechazoCliente
     if (error instanceof Error) {
+      if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
+      if (error.message === 'EXTRA_ORIGEN_INVALIDO') return apiError('El pedido de origen no pertenece a esta cuenta y ruta activa, o no admite adicionales.', 409)
+      if (error.message === 'EXTRA_PRECIO_CAMBIO') return apiError('Cambió el precio de las unidades adicionales. Actualiza antes de cobrar.', 409)
+      if (error.message === 'VENTA_LIBRE_FECHA_PASADA') return apiError('La fecha acordada ya pasó. Revisa la programación.', 400)
+      if (error.message === 'VENTA_LIBRE_REFERENCIA_DISTINTA') return apiError('Esta referencia corresponde a otra operación. Verifica antes de reenviar.', 409)
       if (error.message === 'EMBARQUE_INVALIDO') return apiError('Embarque no válido o cerrado', 400)
       if (error.message === 'EMBARQUE_NO_PERTENECE') return apiError('No tienes acceso a este embarque', 403)
       if (error.message === 'CLIENTE_NOT_FOUND') return apiError('Cliente no encontrado', 404)

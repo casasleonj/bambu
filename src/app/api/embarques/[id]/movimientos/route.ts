@@ -1,4 +1,5 @@
 import { EDICION_CARGA } from '@/lib/edicion-carga'
+import { withAdvisoryLock } from '@/lib/locks'
 import { z } from 'zod'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -122,6 +123,7 @@ export async function POST(
       return apiError(formatZodError(parsed.error), 400)
     }
 
+    // Esta referencia solo la genera la edición atómica de carga abierta.
     if (parsed.data.metadata?.motivo === EDICION_CARGA || parsed.data.authorization === EDICION_CARGA)
       return apiError('La edición de carga se registra desde el formulario de embarque.', 400)
 
@@ -157,7 +159,7 @@ export async function POST(
     }
 
     try {
-      const creado = await prisma.embarqueMovimiento.create({
+      const creado = await withAdvisoryLock('EMBARQUE_CARGA', id, tx => tx.embarqueMovimiento.create({
         data: {
           embarqueId: id,
           tipo: parsed.data.tipo,
@@ -170,7 +172,7 @@ export async function POST(
           userId: esperado.userId,
           offlineId: parsed.data.offlineId ?? null,
         },
-      })
+      }))
       return apiSuccess({ movimiento: creado }, 201)
     } catch (error) {
       // Dos dispositivos pueden superar el findUnique inicial simultáneamente.

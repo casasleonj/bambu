@@ -1,3 +1,4 @@
+import { CompromisoFisicoError, exigirCompromisoFisico, leerCapacidadComprometida } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
@@ -70,6 +71,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const result: EnviarResult = await prisma.$transaction(async (tx) => {
       // Mismo lock que la asignación en bloque: dos pedidos no consumen el
       // mismo espacio disponible al validar en paralelo (#795).
+      await acquireAdvisoryLockTx(tx, 'PEDIDO', id)
       await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', embarqueId)
       const current = await tx.pedido.findUnique({
         where: { id },
@@ -154,6 +156,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       // `embarqueId: null` — si otra transacción ya asignó el pedido entre
       // el check y este punto, `count` es 0 y se lanza el mismo error
       // 'PEDIDO_YA_ASIGNADO' que ya maneja el catch de abajo.
+      const capacidadAntes=await leerCapacidadComprometida(tx,embarqueId)
       const assignResult = await tx.pedido.updateMany({
         where: { id, embarqueId: null },
         data: {
@@ -168,6 +171,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (assignResult.count === 0) {
         throw new Error('PEDIDO_YA_ASIGNADO')
       }
+      await exigirCompromisoFisico(tx,embarqueId,embarque.estado,capacidadAntes)
 
       // FIX BAMBU-LOG-009: invalidar el orden de visita optimizado del
       // embarque — agregar un pedido después de optimizar dejaba
@@ -227,6 +231,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       201,
     )
   } catch (error) {
+    if (error instanceof CompromisoFisicoError) return apiError(error.message,409,{code:error.code})
     const enPunto = respuestaBotellonEnPunto(error)
     if (enPunto) return enPunto
     if (error instanceof Error) {

@@ -243,6 +243,10 @@ export async function GET(request: NextRequest) {
     const exigibles = deuda
       ? new Map([...deuda.porPedido].map(([id, d]) => [id, d.exigible]))
       : await leerExigibles(prisma, whereDeuda)
+    const recuperacion = new Set((await prisma.pedido.findMany({
+      where: { id: { in: result.pedidos.map(p => p.id) }, recuperacionEscasezAt: { not: null }, estadoEntrega: { in: ['PENDIENTE', 'NO_ENTREGADO'] } },
+      select: { id: true },
+    })).map(p => p.id))
     const enriched = result.pedidos.map(p => {
       const cliente = clienteById.get(p.clienteId)
       const negocio = p.negocioId ? negocioById.get(p.negocioId) : undefined
@@ -264,6 +268,7 @@ export async function GET(request: NextRequest) {
       return {
         ...p,
         exigible: exigibles.get(p.id) ?? 0,
+        prioridadRecuperacion: recuperacion.has(p.id),
         ...(versiones ? { versionTraslado: versiones.get(p.id) ?? null, trasladoDisponible, promesaPagoFecha: promesas?.get(p.id) ?? undefined } : {}),
         ...(deuda ? { corteOperativo: deuda.porPedido.get(p.id) ?? null } : {}),
         ...(scoped ? { factura: facturaByPedido.get(p.id) ?? null } : {}),

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { evaluarStock, emptyStock, getStockDisponible, getStockEstimadoHoy, setStockEstimadoHoy } from '@/lib/stock'
 import { getTodayString } from '@/lib/dates'
 import { prisma } from '@/lib/prisma'
+import { movimientoFabrica } from '@/lib/salidas-fabrica'
+vi.mock('@/lib/salidas-fabrica', () => ({ movimientoFabrica: vi.fn() }))
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -30,6 +32,7 @@ const mockPrisma = prisma as unknown as {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(movimientoFabrica).mockResolvedValue({ entradas: { PACA_AGUA:0, PACA_HIELO:0, BOTELLON:0 }, salidas: { PACA_AGUA:0, PACA_HIELO:0, BOTELLON:0 } })
   mockPrisma.cierreDia.findFirst.mockResolvedValue(null)
   mockPrisma.produccion.findMany.mockResolvedValue([])
   mockPrisma.produccionItem.findMany.mockResolvedValue([])
@@ -97,20 +100,7 @@ describe('evaluarStock', () => {
       stockFinAgua: 30,
       stockFinHielo: 20,
     })
-    mockPrisma.embarque.findMany
-      .mockResolvedValueOnce([
-        {
-          id: 'e1',
-          estado: 'ABIERTO',
-          pacasAgua: 0,
-          pacasHielo: 0,
-          productos: [
-            { producto: 'PACA_AGUA', cargadas: 10 },
-            { producto: 'PACA_HIELO', cargadas: 5 },
-          ],
-        },
-      ])
-      .mockResolvedValueOnce([])
+    vi.mocked(movimientoFabrica).mockResolvedValueOnce({ entradas: { PACA_AGUA:0, PACA_HIELO:0, BOTELLON:0 }, salidas: { PACA_AGUA:10, PACA_HIELO:5, BOTELLON:0 } })
 
     const carga = emptyStock()
     carga.PACA_AGUA = 25

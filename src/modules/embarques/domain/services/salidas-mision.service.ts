@@ -117,9 +117,11 @@ export class SalidasMisionService {
     return entregadas
   }
 
-  async bloquearPedidos(client: TxOrPrisma, embarqueId: string): Promise<void> {
+  async bloquearPedidos(client: TxOrPrisma, embarqueId: string, adicionales: Iterable<string> = []): Promise<Set<string>> {
     const ids = await client.pedido.findMany({ where: { embarqueId }, select: { id: true }, orderBy: { id: 'asc' } })
-    for (const { id } of ids) await acquireAdvisoryLockTx(client, 'PEDIDO', id)
+    const conjunto = new Set([...ids.map(p => p.id), ...adicionales])
+    for (const id of [...conjunto].sort()) await acquireAdvisoryLockTx(client, 'PEDIDO', id)
+    return conjunto
   }
 
   /**

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 class FakeTable {
+  get = vi.fn()
   add = vi.fn()
   put = vi.fn()
   update = vi.fn()
@@ -37,6 +38,7 @@ class FakeDexie {
   get syncQueue() { return this.tables.syncQueue }
   get requestQueue() { return this.tables.requestQueue }
   get failedItems() { return this.tables.failedItems }
+  get comandosRuta() { return this.tables.comandosRuta }
 }
 
 vi.mock('dexie', () => ({
@@ -61,6 +63,7 @@ const mockDb = offlineDb as unknown as {
   syncQueue: FakeTable
   requestQueue: FakeTable
   failedItems: FakeTable
+  comandosRuta: FakeTable
 }
 
 const mockFetch = vi.fn()
@@ -349,6 +352,62 @@ describe('syncWithServer', () => {
     expect(mockFetch).not.toHaveBeenCalled()
     expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
     expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined,'otro-actor'])('#452: una sesión ajena no envía la venta de otro dueño (%s)',async(actor)=>{
+    const req={id:452,url:'/api/pedidos/venta-libre',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'venta-libre',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req]);await syncWithServer(actor)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+  })
+
+  it.each(['entregar-pedido','venta-libre','recarga'])('#452: 403 de sesión conserva el comando exacto sin consumir intento (%s)',async(localEndpoint)=>{
+    const req={id:433,url:'/api/ruta/sintetica',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint,createdAt:new Date(),attempts:2}
+    const otro={...req,id:434,offlineId:'otro'}
+    mockOrderByToArray(mockDb.requestQueue,[req,otro])
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({success:false,error:{message:'Sesión distinta'}})})
+    const r=await syncWithServer('autor')
+    expect(r.synced).toBe(0);expect(r.failed).toBe(1);expect(r.failedPermanently).toBe(0)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockFetch.mock.calls[0][1]).toMatchObject({body:req.body,headers:{'X-Bambu-Owner-Id':'autor'}})
+    expect(mockDb.requestQueue.update).toHaveBeenCalledWith(req.id,expect.objectContaining({attempts:2}))
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+    expect(mockDb.comandosRuta.delete).not.toHaveBeenCalled()
+  })
+
+  it.each([409,200])('#429: conflicto o pagosNoAplicados se conservan para revisar (%s)',async(status)=>{
+    const req={id:429,url:'/api/pedidos/p/entrega',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'entregar-pedido',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:status===200,status,json:async()=>status===200?{success:true,pagosNoAplicados:true}:{success:false,error:{message:'Revisa el registro'}}})
+    const r=await syncWithServer('autor')
+    expect(r.synced).toBe(0);expect(r.failedPermanently).toBe(1)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:'autor',body:req.body,offlineId:'k'}))
+    expect(mockDb.comandosRuta.delete).not.toHaveBeenCalled()
+  })
+
+  it('#429: un comando ya marcado en revisión no se vuelve a enviar por worker',async()=>{
+    const req={id:431,url:'/api/pedidos/p/entrega',method:'POST',ownerId:'autor',body:'{"offlineId":"revision"}',offlineId:'revision',localEndpoint:'entregar-pedido',createdAt:new Date(),attempts:0}
+    const c={...req,scope:'e:entregar-pedido:p',enRevisionAt:new Date(),revisionMotivo:'Revisión de pago'}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    vi.mocked(mockDb.comandosRuta.where).mockReturnValue({equals:()=>({first:async()=>c})} as never)
+    const r=await syncWithServer('autor')
+    expect(mockFetch).not.toHaveBeenCalled();expect(r.failedPermanently).toBe(1)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({body:req.body,offlineId:req.offlineId}))
+    expect(mockDb.comandosRuta.delete).not.toHaveBeenCalled()
+  })
+
+  it('#429: confirmación del worker resuelve solo el comando idéntico del mismo actor',async()=>{
+    const req={id:430,url:'/api/pedidos/p/entrega',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'entregar-pedido',createdAt:new Date(),attempts:0}
+    const c={...req,scope:'e:entregar-pedido'}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    vi.mocked(mockDb.comandosRuta.where).mockReturnValue({equals:()=>({first:async()=>c})} as never)
+    mockDb.comandosRuta.get.mockResolvedValue(c)
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const r=await syncWithServer('autor')
+    expect(r.synced).toBe(1)
+    expect(mockDb.comandosRuta.delete).toHaveBeenCalledWith(c.scope)
+    expect(mockFetch.mock.calls[0][1].headers).toMatchObject({'X-Bambu-Owner-Id':'autor'})
   })
 
   it('#515: DEUDA_CAMBIO409 conserva el cobro para revisión y no anuncia pago aplicado', async () => {
