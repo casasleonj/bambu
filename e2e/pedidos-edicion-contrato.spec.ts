@@ -8,7 +8,7 @@
 //   Hub ON : NEXT_PUBLIC_PEDIDOS_V2=true PW_WORKERS=1 npx playwright test e2e/pedidos-edicion-contrato.spec.ts --project=chromium
 //   (con webServer fresco: el flag se inlinea en el build del cliente)
 
-import { test, expect, apiPost, apiPut, apiGet, createCliente, createTrabajador, createEmbarque, BASE, sharedLoginAs } from './fixtures'
+import { test, expect, apiPost, apiPut, apiGet, createCliente, createTrabajador, createEmbarque, BASE, sharedLoginAs, usarStockSintetico } from './fixtures'
 import { PrismaClient } from '@prisma/client'
 
 const prisma = new PrismaClient()
@@ -187,7 +187,7 @@ async function crearPedidoParcial(page: Parameters<typeof apiPost>[0], tag: stri
   const cuerpo = await creado.json()
   const pedidoId = (cuerpo.data?.pedido ?? cuerpo.pedido).id as string
   const trabajador = await createTrabajador(page)
-  const embarque = await createEmbarque(page, trabajador.trabajador.id)
+  const embarque = await createEmbarque(page, trabajador.trabajador.id, 2)
   expect((await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId: embarque.embarque.id })).status()).toBeLessThan(300)
   const entrega = await apiPost(page, `/api/pedidos/${pedidoId}/entrega`, {
     itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 1 }], fotoEntrega: FOTO, entregadoConGps: false, gpsJustificacion: 'e2e',
@@ -200,6 +200,7 @@ async function crearPedidoParcial(page: Parameters<typeof apiPost>[0], tag: stri
 }
 
 test.describe('Entrega parcial: editar información no depende de los ítems (Hub OFF)', () => {
+  usarStockSintetico()
   test.skip(HUB_ON, 'formulario legacy (flag Hub OFF)')
 
   test('cambiar la observación de un pedido con entrega parcial se guarda (antes: 409 por reenviar ítems)', async ({ browser }) => {
@@ -243,6 +244,7 @@ test.describe('Entrega parcial: editar información no depende de los ítems (Hu
 })
 
 test.describe('Entrega parcial: editar cantidades se rechaza con claridad (Hub ON)', () => {
+  usarStockSintetico()
   test.skip(!HUB_ON, 'requiere NEXT_PUBLIC_PEDIDOS_V2=true + webServer fresco')
 
   test('el workspace no deja "guardar" un cambio de cantidades sobre un pedido con entrega y lo explica', async ({ browser }) => {
@@ -286,6 +288,7 @@ test.describe('Entrega parcial: editar cantidades se rechaza con claridad (Hub O
 })
 
 test.describe('Transiciones críticas: ni el PUT ni la UI las ejecutan por atajo', () => {
+  usarStockSintetico()
   test('API: PUT con cualquier estado distinto del actual se rechaza (409 OPERACION_ESPECIALIZADA) y el pedido no cambia', async ({ browser }) => {
     const page = await sharedLoginAs(browser, 'admin')
     const { pedidoId } = await crearPedidoPunto(page, 'atajo')
@@ -327,7 +330,7 @@ test.describe('Transiciones críticas: ni el PUT ni la UI las ejecutan por atajo
     const cuerpo = await creado.json()
     const pedidoId = (cuerpo.data?.pedido ?? cuerpo.pedido).id as string
     const trabajador = await createTrabajador(page)
-    const embarque = await createEmbarque(page, trabajador.trabajador.id)
+    const embarque = await createEmbarque(page, trabajador.trabajador.id, 2)
     expect((await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId: embarque.embarque.id })).status()).toBeLessThan(300)
 
     await page.goto(`${BASE}/pedidos?all=true&openPedido=${pedidoId}`)

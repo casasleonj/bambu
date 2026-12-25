@@ -4,7 +4,7 @@
 // real por pasos, el "Siguiente" deshabilitado, el gate del preview y su
 // degradación best-effort cuando la red falla.
 import type { Page } from '@playwright/test'
-import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE } from './fixtures'
+import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico } from './fixtures'
 
 async function cierreLogin(page: Page) {
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
@@ -45,12 +45,15 @@ async function seedEmbarqueEnRuta(page: Page, cargadas = 3) {
   const pedidoId = pData.pedido?.id || pData.data?.id
   expect(pedidoId, 'pedido creado').toBeTruthy()
 
-  await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
-  await apiPost(page, `/api/embarques/${embarqueId}/enviar`, {})
+  const asignacion = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+  expect(asignacion.status(), await asignacion.text()).toBe(201)
+  const despacho = await apiPost(page, `/api/embarques/${embarqueId}/enviar`, {})
+  expect(despacho.ok(), await despacho.text()).toBe(true)
   return { embarqueId, pedidoId }
 }
 
 test.describe('Cierre — wizard forzado (Fase 7)', () => {
+  usarStockSintetico()
   test('no se puede saltar a un paso futuro; "Siguiente" avanza de a uno', async ({ page }) => {
     await cierreLogin(page)
     const { embarqueId } = await seedEmbarqueEnRuta(page)

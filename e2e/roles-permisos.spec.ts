@@ -1,5 +1,5 @@
 // @tests api/abono, api/caso, api/cierre-dia, api/cliente, api/config, api/embarque, api/factura, api/nomina, api/pedido, api/ruta
-import {test, expect, BASE, loginAs, goto, apiPost, apiGet, apiDelete, createCliente, createTrabajador, createPedido, createEmbarque, getFirstTrabajador, getFirstFacturaConSaldo,  resetDatabase} from './fixtures'
+import {test, expect, BASE, loginAs, goto, apiPost, apiGet, apiDelete, createCliente, createTrabajador, createPedido, createEmbarque, getFirstTrabajador, getFirstFacturaConSaldo,  resetDatabase, usarStockSintetico } from './fixtures'
 
 const PROTECTED_PAGES = [
   '/dashboard', '/pedidos', '/clientes', '/embarques', '/produccion',
@@ -569,6 +569,7 @@ test.describe('7. Flujo completo: CONTADOR', () => {
 })
 
 test.describe('7. Flujo completo: ADMIN', () => {
+  usarStockSintetico()
   test('Crear trabajador → embarque → pedido → asignar → cerrar embarque', async ({ page }) => {
     test.setTimeout(60000)
     await loginAs(page, 'admin')
@@ -579,7 +580,7 @@ test.describe('7. Flujo completo: ADMIN', () => {
     })
     expect(trabajador.trabajador).toBeDefined()
 
-    const embarque = await createEmbarque(page, trabajador.trabajador.id)
+    const embarque = await createEmbarque(page, trabajador.trabajador.id, 2)
     expect(embarque.embarque).toBeDefined()
 
     const cliente = await createCliente(page, { nombre: `Cliente Admin Flow ${Date.now()}` })

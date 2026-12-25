@@ -24,7 +24,11 @@ const mockPrismaPedido = {
 }
 const mockPrismaEmbarque = {
   findUnique: vi.fn(),
+  findUniqueOrThrow: (args: unknown) => mockPrismaEmbarque.findUnique(args),
 }
+// Estas pruebas de precio usan la planificación ABIERTO legada sin carga
+// acreditada. Las pruebas PG #452 ejercen la carga física canónica.
+const mockCargaFindFirst = vi.fn().mockResolvedValue(null)
 const mockPrismaCliente = {
   findUnique: vi.fn(),
   update: vi.fn(),
@@ -121,6 +125,7 @@ vi.mock('@/lib/locks', () => ({
     // The route uses tx.embarque, tx.cliente, tx.pedido, tx.pago, tx.factura, tx.config, tx.trabajador.
     const tx = {
       embarque: mockPrismaEmbarque,
+      embarqueCarga: { findFirst: mockCargaFindFirst },
       cliente: mockPrismaCliente,
       clienteUnificacion: { findUnique: vi.fn().mockResolvedValue(null) },
       pedido: {
@@ -205,6 +210,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     mockUploadBase64Foto.mockReset()
     mockIsBase64Image.mockReset()
     mockPrismaEmbarque.findUnique.mockReset()
+    mockCargaFindFirst.mockReset().mockResolvedValue(null)
     mockPrismaCliente.findUnique.mockReset()
     mockPrismaCliente.update.mockReset()
     mockPrismaPedido.findUnique.mockReset()
@@ -264,7 +270,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     it('allows REPARTIDOR without precioManual', async () => {
       mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
       const res = await POST(makeRequest(validBody))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
     })
 
     it('allows ADMIN with precioManual when it has the price permission (BLOQUEAR rule is repartidor-only)', async () => {
@@ -276,7 +282,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
         trabajador: { user: null },
       })
       const res = await POST(makeRequest(bodyWithPrecioManual))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       // #1060 F5: quien tiene el permiso deja el precio a mano marcado como autorizado por él.
       expect(mockMarcarAutorizados).toHaveBeenCalledWith(expect.any(String), 'u-admin', ['PACA_AGUA'])
     })
@@ -290,7 +296,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
         trabajador: { user: null },
       })
       const res = await POST(makeRequest(bodyWithPrecioManual))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
     })
   })
 
@@ -300,7 +306,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     it('allows REPARTIDOR with precioManual when it has the price permission', async () => {
       mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
       const res = await POST(makeRequest(bodyWithPrecioManual))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
     })
   })
 
@@ -333,7 +339,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       mockAuth.mockResolvedValue({ user: { id: 'u-asis', role: 'ASISTENTE' } })
       const res = await POST(makeRequest(validBody))
       expect(mockPuedePrecios).not.toHaveBeenCalled()
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
     })
   })
 
@@ -369,7 +375,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
 
     it('crea factura PAGADA con montoPagado=total y datos de empresa', async () => {
       const res = await POST(makeRequest(validBody))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       expect(mockPrismaFactura.create).toHaveBeenCalledTimes(1)
       const facturaData = mockPrismaFactura.create.mock.calls[0][0].data
       expect(facturaData.montoPagado).toBe(13000)
@@ -395,7 +401,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
 
     it('persiste embarqueOrigenId = embarqueId al crear la venta libre', async () => {
       const res = await POST(makeRequest(validBody))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       const pedidoData = mockPrismaPedido.create.mock.calls[0][0].data
       expect(pedidoData.embarqueId).toBe('emb1')
       expect(pedidoData.embarqueOrigenId).toBe('emb1')
@@ -415,7 +421,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
 
     it('EFECTIVO nace CONFIRMADO', async () => {
       const res = await POST(makeRequest(validBody))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       expect(mockPrismaPago.create.mock.calls[0][0].data.confirmacion).toBe('CONFIRMADO')
     })
 
@@ -427,7 +433,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
         ...validBody,
         pagos: [{ metodo: 'NEQUI', monto: 13000 }],
       }))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       expect(mockPrismaPago.create.mock.calls[0][0].data.confirmacion).toBe('REPORTADO')
     })
   })
@@ -459,7 +465,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
         direccionEntrega: 'Cra 7 # 10-20',
         barrioEntrega: 'Centro',
       }))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       const data = mockPrismaPedido.create.mock.calls[0][0].data
       expect(data.estadoEntrega).toBe('PENDIENTE')
       expect(data.estado).toBe('PENDIENTE')
@@ -483,7 +489,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
         pagos: [],
         direccionEntrega: 'Cra 7 # 10-20',
       }))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       const data = mockPrismaPedido.create.mock.calls[0][0].data
       expect(data.estadoEntrega).toBe('PENDIENTE')
       expect(data.estadoPago).toBe('PENDIENTE')
@@ -517,7 +523,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
           entregaLat: 4.711,
           entregaLng: -74.0721,
         }))
-        expect(res.status).toBe(201)
+        expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
         const data = mockPrismaPedido.create.mock.calls[0][0].data
         expect(data.entregaLat).toBe(4.711)
         expect(data.entregaLng).toBe(-74.0721)
@@ -543,7 +549,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       it('venta ya ENTREGADA físicamente (entregado ausente) NO exige un destino futuro ni lo persiste', async () => {
         process.env.NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR = 'true'
         const res = await POST(makeRequest({ ...validBody, clienteId: 'CONSUMIDOR_FINAL' }))
-        expect(res.status).toBe(201)
+        expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
         const data = mockPrismaPedido.create.mock.calls[0][0].data
         expect(data.estadoEntrega).toBe('ENTREGADO')
         expect(data.entregaLat).toBeNull()
@@ -553,7 +559,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       it('flag OFF: entregado:false se ignora → entregada, sin exigir destino', async () => {
         delete process.env.NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR
         const res = await POST(makeRequest({ ...validBody, clienteId: 'CONSUMIDOR_FINAL', entregado: false }))
-        expect(res.status).toBe(201)
+        expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
         expect(mockPrismaPedido.create.mock.calls[0][0].data.estadoEntrega).toBe('ENTREGADO')
       })
     })
@@ -571,7 +577,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     it('flag ON + entregado ausente → ENTREGADO (comportamiento histórico)', async () => {
       process.env.NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR = 'true'
       const res = await POST(makeRequest(validBody))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       const data = mockPrismaPedido.create.mock.calls[0][0].data
       expect(data.estadoEntrega).toBe('ENTREGADO')
       expect(data.embarqueId).toBe('emb1')
@@ -594,7 +600,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
         ...validBody,
         pagos: [{ metodo: 'EFECTIVO', monto: 20000 }], // total resuelto = 13000
       }))
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
 
       const pedidoData = mockPrismaPedido.create.mock.calls[0][0].data
       expect(pedidoData.totalPagado).toBe(13000)
@@ -618,7 +624,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
 
     it('pago exacto: no se llama a cliente.update (sin excedente)', async () => {
       const res = await POST(makeRequest(validBody)) // pagos = 13000, total = 13000
-      expect(res.status).toBe(201)
+      expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
       expect(mockPrismaCliente.update).not.toHaveBeenCalled()
     })
   })

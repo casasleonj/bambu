@@ -791,12 +791,16 @@ export async function createPedido(page: Page, data?: Partial<{
   return res.json()
 }
 
-export async function createEmbarque(page: Page, trabajadorId: string) {
+export async function createEmbarque(
+  page: Page, trabajadorId: string,
+  carga: number | Array<{ producto: string; cargadas: number }> = 1,
+) {
   const res = await apiPost(page, '/api/embarques', {
     trabajadorId,
     horaSalida: '08:00',
-    carga: [{ producto: 'PACA_AGUA', cargadas: 1 }],
+    carga: typeof carga === 'number' ? [{ producto: 'PACA_AGUA', cargadas: carga }] : carga,
   })
+  expect(res.status(), 'crear embarque: ' + await res.text()).toBe(201)
   return res.json()
 }
 

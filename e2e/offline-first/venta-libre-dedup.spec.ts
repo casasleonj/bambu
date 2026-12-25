@@ -1,8 +1,9 @@
 // @tests C-13: Venta libre con dedup via offlineId
 // El endpoint debe devolver el mismo pedido si se llama 2 veces con el mismo offlineId
-import { test, expect, fullLogin, apiPost, createCliente, resetTestDatabase, createTrabajador, createEmbarque } from '../fixtures'
+import { test, expect, fullLogin, apiPost, createCliente, resetTestDatabase, createTrabajador, createEmbarque, usarStockSintetico } from '../fixtures'
 
 test.describe('Offline-First: Venta Libre Dedup por offlineId', () => {
+  usarStockSintetico()
   test.describe.configure({ mode: 'serial' })
   test.beforeAll(() => {
     resetTestDatabase()
@@ -15,7 +16,7 @@ test.describe('Offline-First: Venta Libre Dedup por offlineId', () => {
     // Setup: cliente + trabajador + embarque ABIERTO
     const cliente = await createCliente(page)
     const repartidor = await createTrabajador(page, { usaMoto: true })
-    const embarque = await createEmbarque(page, repartidor.trabajador.id)
+    const embarque = await createEmbarque(page, repartidor.trabajador.id, 2)
 
     const offlineId = `offline-venta-libre-${Date.now()}`
 
