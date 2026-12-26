@@ -1,3 +1,4 @@
+import { validarAdicionalesCierre, huellaAdicionalCierre, verificarReplayAdicional } from '../../domain/services/adicionales-cierre.service'
 /**
  * CerrarEmbarqueUseCase.
  *
@@ -135,6 +136,7 @@ export class CerrarEmbarqueUseCase {
       if (!embarque) throw new Error('EMBARQUE_NOT_FOUND')
 
       if (this.dedupService.esReplay(embarque.estado, embarque.offlineId, input.offlineId)) {
+        await verificarReplayAdicional(client,input,this.userId)
         return this.dedupService.buildResult(client, input.id)
       }
       const transitionResult = this.transitions.cerrar(embarque.estado)
@@ -158,6 +160,7 @@ export class CerrarEmbarqueUseCase {
         pedidosRaw.map((p) => ({ id: p.id, numero: p.numero, estadoEntrega: p.estadoEntrega, estado: p.estado })),
         input.pedidos.map((p) => p.pedidoId),
       )
+      await validarAdicionalesCierre(client, input, pedidosRaw, this.userRole)
       const entregasDelCierre: EntregaDelCierre[] = []
 
       // #446: «cambios» = Σ sustituciones registradas. Un número tecleado que no
@@ -309,6 +312,7 @@ export class CerrarEmbarqueUseCase {
         accion: 'UPDATE',
         datos: {
           accion: 'CERRAR',
+          huellaAdicionalCierre: huellaAdicionalCierre(input,this.userId),
           pedidosProcesados: pedidosActualizados.length,
           hijosCreados: pedidosHijosCreados.length,
           ventasLibres: ventasLibresCount,

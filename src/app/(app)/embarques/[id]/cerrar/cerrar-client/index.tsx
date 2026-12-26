@@ -26,6 +26,8 @@ import { calcularMontoPagado } from './types'
 import { agruparPedidosCierre } from './tarjeta-pedido'
 import { PedidoCuadre } from './pedido-cuadre'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
+import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, preciosAdicionales, motivosAdicionales } from './adicional-cierre'
+import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
@@ -187,6 +189,7 @@ export default function CerrarEmbarqueClient() {
   const [preciosVL, setPreciosVL] = useState<Record<string, PreciosVentaLibre>>({})
   const [fallidosVL, setFallidosVL] = useState<Record<string, true>>({})
   const clavesVL = useMemo(() => [...new Set(ventasLibres
+    .filter(v=>!esAdicional(v))
     .map((v) => pedidoPrecioVentaLibre(v))
     .filter((r): r is NonNullable<typeof r> => r !== null)
     .map((r) => JSON.stringify(r)))], [ventasLibres])
@@ -214,6 +217,7 @@ export default function CerrarEmbarqueClient() {
   // QA ronda 4: mientras llega el precio real no se muestra ni se cobra el estimado (antes «Cobrar el total» fijaba
   // $13.000 en una venta al paso de $5.600).
   const precioPendienteDe = useCallback((v: VentaLibre): boolean => {
+    if (esAdicional(v)) return !v.preciosAdicionalEsperados?.length
     if (!v2) return false
     const req = pedidoPrecioVentaLibre(v)
     if (!req) return false
@@ -221,6 +225,7 @@ export default function CerrarEmbarqueClient() {
     return !(k in preciosVL) && !(k in fallidosVL)
   }, [v2, preciosVL, fallidosVL])
   const preciosDe = useCallback((v: VentaLibre): PreciosVentaLibre => {
+    if (esAdicional(v)) return preciosAdicionales(v)
     const req = pedidoPrecioVentaLibre(v)
     const resueltos = req ? preciosVL[JSON.stringify(req)] : undefined
     return resueltos ? { ...precios, ...resueltos } : precios
@@ -346,6 +351,22 @@ export default function CerrarEmbarqueClient() {
     })
   }
 
+  function agregarAdicional(pedido: Embarque['pedidos'][number]) {
+    setVentasLibres(prev=>prev.some(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)?prev:[...prev,{
+      clienteId:pedido.clienteId, negocioId:pedido.negocioId??undefined,pedidoOrigenId:pedido.id,
+      clienteNombre:pedido.nombreNegocioCli||pedido.nombreCli,cPacaAgua:0,cPacaHielo:0,cBotellonFab:0,cBotellonDom:0,cBolsaAgua:0,cBolsaHielo:0,
+      pagos:[],obs:'',preciosAdicionalEsperados:[],
+    }])
+  }
+  function cambiarAdicional(id:string,c:Partial<VentaLibre>) {
+    setVentasLibres(prev=>prev.map(v=>esAdicional(v)&&v.pedidoOrigenId===id?{...v,...c}:v))
+  }
+  const cotizarAdicional=useCallback((id:string,clave:string,c:Partial<VentaLibre>)=>{
+    setVentasLibres(prev=>prev.map(v=>esAdicional(v)&&v.pedidoOrigenId===id&&claveAdicional(v)===clave?{...v,...c}:v))
+  },[])
+  function quitarAdicional(id:string) {
+    setVentasLibres(prev=>prev.filter(v=>!(esAdicional(v)&&v.pedidoOrigenId===id)))
+  }
   function agregarVentaLibre() {
     setVentasLibres((prev) => [
       ...prev,
@@ -415,6 +436,7 @@ export default function CerrarEmbarqueClient() {
   }
 
   const ventasLibreTotal = useCallback((v: VentaLibre): number => {
+    if(esAdicional(v))return totalVentaLibre(v,preciosAdicionales(v))
     if (!embarque || embarque.pedidos.length === 0) return 0
     const avgPrices = {
       pacaAgua: embarque.pedidos.reduce((sum, p) => sum + Number(p.precioPacaAgua || 0), 0) / embarque.pedidos.length,
@@ -592,6 +614,7 @@ export default function CerrarEmbarqueClient() {
         .filter((v) => v.clienteId)
         .map((v) => ({
           clienteId: v.clienteId,
+          ...(esAdicional(v)?{pedidoOrigenId:v.pedidoOrigenId,negocioId:v.negocioId,preciosAdicionalEsperados:v.preciosAdicionalEsperados}:{}),
           cPacaAgua: v.cPacaAgua,
           cPacaHielo: v.cPacaHielo,
           cBotellonFab: v.cBotellonFab,
@@ -898,16 +921,19 @@ export default function CerrarEmbarqueClient() {
     const error = errorDeclaracionFechaVentaLibre(v.fechaDeclaradaVenta)
     return error ? [`Venta ${i + 1}: ${error}`] : []
   })
+  const erroresAdicional=motivosAdicionales(ventasLibres)
+  const bloqueoAdicional={valido:false,motivos:erroresAdicional}
   const pasoValidez: PasoValidez[] = [
-    precioBloqueaCierre ? {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']} :
+    erroresAdicional.length ? bloqueoAdicional : precioBloqueaCierre ? {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']} :
       v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
-    v2
+    erroresAdicional.length ? bloqueoAdicional : v2
       ? (ventasLibres.some(precioPendienteDe)
         ? { valido: false, motivos: ['Calculando el precio de la venta libre…'] }
         : pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, preciosDe(vl)))))
       : { valido: erroresFechaLegacy.length === 0, motivos: erroresFechaLegacy },
     { valido: true, motivos: [] },
     (() => {
+      if(erroresAdicional.length)return bloqueoAdicional
       const fisico = pasoFisicoValido(authoritative.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok')
       if(soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return {valido:false,motivos:['Con esta corrección pendiente, el cierre necesita una nueva revisión del servidor y no se guarda sin conexión.']}
       if (precioBloqueaCierre) return {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']}
@@ -1005,7 +1031,7 @@ export default function CerrarEmbarqueClient() {
                 irPaso(0);setPreviewEpoch(n=>n+1)
               }}>Recuperar lo anotado y revisar</button>
               : <p className="mt-1">Se necesita revisión manual; no se puede recuperar automáticamente. La anotación se conserva; revísala antes de registrar un cierre nuevo.</p>}
-            {d && !cuadresRestaurables(d,cuadres,embarque.pedidos,item.errorCode) && <details className="mt-2"><summary className="cursor-pointer font-medium">Ver cobros y cantidades anotados</summary><ul className="mt-2 space-y-1">{Object.entries(d.cuadres).map(([id,c])=><li key={id}>Pedido #{d.pedidoNumeros[id]}: {c.productosEntregados.cPacaAguaEnt} pacas de agua, {c.productosEntregados.cPacaHieloEnt} pacas de hielo, {c.productosEntregados.cBotellonFabEnt+c.productosEntregados.cBotellonDomEnt} botellones, {c.productosEntregados.cBolsaAguaEnt} bolsas de agua, {c.productosEntregados.cBolsaHieloEnt} bolsas de hielo; cobro {formatMontoConciliacion(calcularMontoPagado(c.pagos))}</li>)}</ul></details>}
+            {d && !cuadresRestaurables(d,cuadres,embarque.pedidos,item.errorCode) && <details className="mt-2"><summary className="cursor-pointer font-medium">Ver cobros y cantidades anotados</summary><ul className="mt-2 space-y-1">{Object.entries(d.cuadres).map(([id,c])=><li key={id}>Pedido #{d.pedidoNumeros[id]}: {c.productosEntregados.cPacaAguaEnt} pacas de agua, {c.productosEntregados.cPacaHieloEnt} pacas de hielo, {c.productosEntregados.cBotellonFabEnt+c.productosEntregados.cBotellonDomEnt} botellones, {c.productosEntregados.cBolsaAguaEnt} bolsas de agua, {c.productosEntregados.cBolsaHieloEnt} bolsas de hielo; cobro {formatMontoConciliacion(calcularMontoPagado(c.pagos))}</li>)}{d.ventasLibres.filter(esAdicional).map((v,i)=><li key={i}>Adicional del pedido #{d.pedidoNumeros[v.pedidoOrigenId??'']}: {itemsAdicionales(v).map(x=>`${x.cantidad} ${productosDomicilio.find(p=>p.codigo===x.producto)?.nombre??x.producto}`).join(', ')}; cobro {formatMontoConciliacion(calcularMontoPagado(v.pagos))}</li>)}</ul></details>}
           </div>
         })}
         {borradorRestaurado!==null && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">Anotaciones recuperadas. Comprueba cantidades y cobros; el cuadre se verificará de nuevo antes de cerrar.</div>}
@@ -1040,6 +1066,9 @@ export default function CerrarEmbarqueClient() {
               const propsPrecio={
                 onEditarPrecio:puedeCorregirPrecio && !editorPrecio ? (producto:string)=>setEditorPrecio({pedidoId:pedido.id,producto}) : undefined,
                 editorPrecio:edicion,
+                editorAdicional:actorId && !isConsumidorFinalCanonical(pedido.clienteId) ? <AdicionalCierre key={pedido.id} pedido={pedido} embarqueId={embarqueId}
+                  venta={ventasLibres.find(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)} productos={productosDomicilio}
+                  onAgregar={()=>agregarAdicional(pedido)} onCambiar={c=>cambiarAdicional(pedido.id,c)} onCotizar={cotizarAdicional} onQuitar={()=>quitarAdicional(pedido.id)}/> : null,
               }
               if (v2) {
                 return (
@@ -1105,7 +1134,12 @@ export default function CerrarEmbarqueClient() {
             {ventasLibres.length === 0 && (
               <p className="text-gray-400 text-sm py-4 text-center">No hay ventas libres registradas</p>
             )}
-            {ventasLibres.map((venta, i) => v2 ? (
+            {ventasLibres.map((venta, i) => esAdicional(venta) ? <div key={venta.pedidoOrigenId} className="mb-3 rounded-lg border p-3 text-sm" data-testid="resumen-adicional-cierre">
+              <p className="font-semibold">Adicional · Pedido #{embarque.pedidos.find(p=>p.id===venta.pedidoOrigenId)?.numero??'—'} · {venta.clienteNombre}</p>
+              <p>{itemsAdicionales(venta).map(i=>`${i.cantidad} ${productosDomicilio.find(p=>p.codigo===i.producto)?.nombre??i.producto}`).join(', ')} · {formatCurrency(totalVentaLibre(venta,preciosAdicionales(venta)))}</p>
+              <p>Cobro nuevo {formatCurrency(calcularMontoPagado(venta.pagos))}</p>
+              <button type="button" onClick={()=>irPaso(0)} className="min-h-11 text-blue-700 underline">Editar en Pedidos</button>
+            </div> : v2 ? (
               <VentaLibreRowV2
                 key={i}
                 venta={venta}

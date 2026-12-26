@@ -431,6 +431,10 @@ export function preciosDesdeResolver(precios: Record<string, { precio: number | 
 /** Total con los precios que resolverá el servidor (o el estimado mientras llegan). */
 export function totalVentaLibre(v: VentaLibre, precios: PreciosVentaLibre): number {
   const p = (c: keyof PreciosVentaLibre) => precios[c] ?? 0
+  if(v.preciosAdicionalEsperados!==undefined) return [
+    [p('PACA_AGUA'),v.cPacaAgua],[p('PACA_HIELO'),v.cPacaHielo], [p('BOTELLON'),v.cBotellonFab+v.cBotellonDom],
+    [p('BOLSA_AGUA'),v.cBolsaAgua],[p('BOLSA_HIELO'),v.cBolsaHielo],
+  ].reduce((s,[precio,cantidad])=>s+importeLineaCentavos(precio,cantidad),0)/100
   return (
     v.cPacaAgua * p('PACA_AGUA') +
     v.cPacaHielo * p('PACA_HIELO') +

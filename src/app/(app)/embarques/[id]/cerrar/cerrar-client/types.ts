@@ -150,6 +150,11 @@ export interface CuadrePedido {
 }
 
 export interface VentaLibre {
+  /** Solo adicional desde una fila: vínculo exacto e immutable en el borrador. */
+  pedidoOrigenId?: string
+  negocioId?: string
+  preciosAdicionalEsperados?: Array<{ producto: string; precio: number }>
+  disponibleAdicional?: Record<string, number>
   clienteId: string
   clienteNombre: string
   cPacaAgua: number
