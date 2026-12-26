@@ -9,14 +9,12 @@
  * `ResolverResponsibilityCaseUseCase` cuando la resolución es RESUELTA_CON_CARGO.
  *
  * Reglas de negocio (preservadas):
- * - Solo se crea el caso si el faltante supera UMBRAL_MINIMO_FALTANTE_CAJA.
+ * - Se crea desde $1 exacto de faltante injustificado (#1332).
  * - Si hay justificacionFaltante, no se crea el caso (se asume explicado).
  * - El caso queda ligado al embarque para trazabilidad.
  */
 
-import {
-  UMBRAL_MINIMO_FALTANTE_CAJA,
-} from '@/lib/constants'
+import { montoCasoFaltanteCaja } from '@/lib/embarque-caja-diferencia'
 import { validarContextoResponsibilityCase } from './responsibility.service'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,16 +35,8 @@ export class CrearDeudaFaltanteCajaService {
     justificacionFaltante: string | undefined,
     _createdById?: string,
   ): Promise<{ id: string; monto: number } | undefined> {
-    // Solo faltantes (negativos), no sobrantes.
-    if (faltante >= 0) return undefined
-
-    const montoFaltante = Math.abs(faltante)
-
-    // No crear casos por diferencias menores al umbral operativo.
-    if (montoFaltante < UMBRAL_MINIMO_FALTANTE_CAJA) return undefined
-
-    // Si el administrador documentó una razón, no se abre el caso.
-    if (justificacionFaltante && justificacionFaltante.trim().length > 0) return undefined
+    const montoFaltante = montoCasoFaltanteCaja(faltante, justificacionFaltante)
+    if (montoFaltante === 0) return undefined
 
     const embarque = await client.embarque.findUnique({
       where: { id: embarqueId },

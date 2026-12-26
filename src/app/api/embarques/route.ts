@@ -1,3 +1,4 @@
+import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 /**
  * Embarques API Route — Thin Controller.
  *
@@ -150,6 +151,7 @@ export async function GET(request: NextRequest) {
     // pedidos de todos los embarques y se enriquecen en una sola llamada
     // (2 queries totales); el orden se preserva así que se puede volver a
     // repartir por embarque usando la longitud de cada `e.pedidos` original.
+    const casosPendientes = await cargarResumenCasosPendientesEmbarques(prisma, embarquesRaw.map(e => e.id), session.user?.role)
     const allPedidos = embarquesRaw.flatMap((e) => e.pedidos)
     const allPedidosEnriquecidos = await enrichPedidosWithNegocio(allPedidos)
 
@@ -172,6 +174,7 @@ export async function GET(request: NextRequest) {
       cursor += e.pedidos.length
       return {
         ...e,
+        casosPendientes: casosPendientes.get(e.id),
         pedidos: pedidosEnriquecidos.map((p) => ({
           ...p,
           total: Number(p.total),

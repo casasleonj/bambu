@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Modal } from '@/components/modal'
-import { formatCurrency } from '@/lib/utils'
+import { formatMontoConciliacion as formatCurrency } from '@/lib/embarque-caja-diferencia'
 import { ETIQUETA_CASO_LABEL, textoCaso, type EtiquetaCaso } from '@/lib/casos-revision'
 
 interface Caso {
@@ -44,7 +44,8 @@ const BADGE: Record<EtiquetaCaso, string> = {
 const fecha = (iso: string) =>
   new Date(iso).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
-export function CasosPorRevisarClient() {
+export function CasosPorRevisarClient({ embarqueId }: { embarqueId?: string } = {}) {
+  const urlCasos = embarqueId ? `/api/responsabilidades?embarqueId=${encodeURIComponent(embarqueId)}` : '/api/responsabilidades'
   const [datos, setDatos] = useState<Datos | null>(null)
   const [error, setError] = useState(false)
   const [repartidor, setRepartidor] = useState('')
@@ -61,22 +62,22 @@ export function CasosPorRevisarClient() {
 
   const cargar = useCallback(async () => {
     try {
-      const r = await fetch('/api/responsabilidades', { credentials: 'include' })
+      const r = await fetch(urlCasos, { credentials: 'include' })
       if (!r.ok) throw new Error(String(r.status))
       setDatos(await r.json())
       setError(false)
     } catch {
       setError(true)
     }
-  }, [])
+  }, [urlCasos])
   useEffect(() => {
     let cancelado = false
-    fetch('/api/responsabilidades', { credentials: 'include' })
+    fetch(urlCasos, { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d: Datos) => { if (!cancelado) setDatos(d) })
       .catch(() => { if (!cancelado) setError(true) })
     return () => { cancelado = true }
-  }, [])
+  }, [urlCasos])
 
   const visibles = useMemo(
     () => (datos?.casos ?? []).filter((c) => (!repartidor || c.trabajador.id === repartidor) && (!etiqueta || c.etiqueta === etiqueta)),
@@ -167,6 +168,7 @@ export function CasosPorRevisarClient() {
         <div className="flex flex-col gap-1">
           <Link href="/embarques" className="text-sm text-blue-700 hover:text-blue-900">← Embarques</Link>
           <h1 className="text-2xl font-bold text-gray-800">Casos por revisar</h1>
+          {embarqueId && <p className="text-sm text-gray-600">Solo este embarque · <a className="text-blue-700 underline" href="/embarques/revisar">Ver todos</a></p>}
           <p className="text-sm text-gray-600">Lo que los cierres dejaron marcado. Cada caso sigue aquí hasta que alguien lo revise.</p>
         </div>
         <div className="flex flex-wrap gap-2">

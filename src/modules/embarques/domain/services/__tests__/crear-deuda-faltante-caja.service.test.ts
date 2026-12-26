@@ -24,8 +24,8 @@ describe('FASE 6: CrearDeudaFaltanteCajaService estructura', () => {
     expect(source).toMatch(/return\s+undefined/)
   })
 
-  it('FIX: no crea el caso si el faltante está bajo el umbral', () => {
-    expect(source).toMatch(/UMBRAL_MINIMO_FALTANTE_CAJA/)
+  it('FIX: delega al criterio de faltante exacto del cierre', () => {
+    expect(source).toMatch(/montoCasoFaltanteCaja\(faltante, justificacionFaltante\)/)
   })
 })
 

@@ -67,14 +67,14 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     // Paso 0 activo; los pasos futuros están deshabilitados (no se saltan).
     await expect(page.getByTestId('wizard-step-0')).toBeVisible()
     await expect(page.getByTestId('wizard-step-3')).toBeDisabled()
-    await expect(page.getByTestId('wizard-step-4')).toBeDisabled()
+    await expect(page.getByTestId('wizard-step-4')).toHaveCount(0)
 
-    // Avanzar con "Siguiente" hasta el paso 4.
-    for (let i = 0; i < 4; i++) {
+    // Avanzar con "Siguiente" hasta el paso 3.
+    for (let i = 0; i < 3; i++) {
       await page.getByTestId('siguiente-paso').click()
     }
-    // Paso 4 ahora es el actual (habilitado) y "Confirmar Cierre" reemplaza a "Siguiente".
-    await expect(page.getByTestId('wizard-step-4')).toBeEnabled()
+    // Paso 3 ahora es el actual (habilitado) y "Confirmar Cierre" reemplaza a "Siguiente".
+    await expect(page.getByTestId('wizard-step-3')).toBeEnabled()
     await expect(page.getByTestId('confirmar-cierre')).toBeVisible()
     // Ahora sí se puede volver a un paso ya visitado.
     await expect(page.getByTestId('wizard-step-1')).toBeEnabled()
@@ -91,17 +91,18 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     await expect(entrega).toHaveValue('0')
     await entrega.fill('3') // entrega observada, nunca presumida al abrir
 
-    // Paso 0 → 1 → 2 (Conciliación).
+    // Paso 0 → 1 → 2 (Gastos) → 3 (Conciliación).
     await page.getByTestId('siguiente-paso').click()
     await page.getByTestId('siguiente-paso').click()
 
-    // Con discrepancia y sin justificación, "Siguiente" está deshabilitado.
+    await page.getByTestId('siguiente-paso').click()
+    // Con discrepancia sin justificar, el cierre no está habilitado.
     await expect(page.getByTestId('justificacion-discrepancia')).toBeVisible()
-    await expect(page.getByTestId('siguiente-paso')).toBeDisabled()
+    await expect(page.getByTestId('confirmar-cierre')).toBeDisabled()
 
     // Al justificar, se habilita.
     await page.getByTestId('justificacion-discrepancia').fill('2 pacas quedaron en bodega, no salieron a ruta')
-    await expect(page.getByTestId('siguiente-paso')).toBeEnabled()
+    await expect(page.getByTestId('confirmar-cierre')).toBeEnabled({ timeout: 15000 })
   })
 
   test('happy path: preview OK → Confirmar Cierre habilitado → embarque CERRADO', async ({ page }) => {
@@ -113,7 +114,7 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     const entrega = page.getByLabel('Entrega ahora Paca de agua')
     await expect(entrega).toHaveValue('0')
     await entrega.fill('3') // entrega observada, nunca presumida al abrir
-    for (let i = 0; i < 4; i++) await page.getByTestId('siguiente-paso').click()
+    for (let i = 0; i < 3; i++) await page.getByTestId('siguiente-paso').click()
 
     // El preview autoritativo habilita "Confirmar Cierre".
     const confirmar = page.getByTestId('confirmar-cierre')
@@ -141,7 +142,7 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     const entrega = page.getByLabel('Entrega ahora Paca de agua')
     await expect(entrega).toHaveValue('0')
     await entrega.fill('3') // entrega observada, nunca presumida al abrir
-    for (let i = 0; i < 4; i++) await page.getByTestId('siguiente-paso').click()
+    for (let i = 0; i < 3; i++) await page.getByTestId('siguiente-paso').click()
 
     // Advertencia ámbar visible, pero "Confirmar Cierre" NO queda bloqueado.
     await expect(page.getByTestId('wizard-advertencia')).toBeVisible({ timeout: 15000 })

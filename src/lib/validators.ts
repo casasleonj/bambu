@@ -1131,6 +1131,7 @@ export const CerrarEmbarqueSchema = z.object({
   obs: z.string().max(2000).optional(),
   // BAMBU-LOG-006: offline-first dedup para el cierre de embarque.
   offlineId: z.string().optional(),
+  revisionConciliacion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 })
 
 // ====================

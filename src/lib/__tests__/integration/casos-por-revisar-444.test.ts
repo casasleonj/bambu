@@ -12,6 +12,7 @@ vi.mock('@/lib/auth-check', () => ({
   requireAuth: vi.fn(async () => ({ user: actor })),
   requireRole: vi.fn(async (roles: string | string[]) => (Array.isArray(roles) ? roles : [roles]).includes(actor.role) ? { user: actor } : new Response(null, { status: 403 })),
 }))
+import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 import { GET } from '@/app/api/responsabilidades/route'
 import { POST as RESOLVER } from '@/app/api/responsabilidades/[id]/resolver/route'
 
@@ -37,6 +38,24 @@ describe('#444 — casos por revisar', () => {
   beforeEach(() => { actor.id = admin; actor.role = 'ADMIN' })
   afterAll(disconnect)
 
+  it('#1332 B filtra embarque y sólo casos pendientes con monto exacto',async()=>{
+    const {t,e}=await embarque('QA revisado')
+    const otro=await embarque('QA otro')
+    const faltante=await caso(e.id,t.id,{tipo:'FALTANTE_CAJA',descripcion:'Faltante QA',montoEstimado:100.01})
+    await caso(e.id,t.id,{tipo:'FALTANTE_CAJA',descripcion:'Resuelto QA',montoEstimado:20000,estado:'RESUELTA_SIN_CARGO'})
+    await caso(otro.e.id,otro.t.id,{tipo:'FALTANTE_CAJA',descripcion:'Otro QA',montoEstimado:1})
+    actor.id=asistente;actor.role='ASISTENTE'
+    const listado=await GET(new NextRequest('http://localhost/api/responsabilidades?embarqueId='+e.id))
+    expect(listado.status).toBe(200)
+    expect((await listado.json()).casos.map((c:{id:string})=>c.id)).toEqual([faltante.id])
+    const mapa=await cargarResumenCasosPendientesEmbarques(db,[e.id,otro.e.id],'ASISTENTE')
+    expect(mapa.get(e.id)?.faltanteCaja).toEqual({cantidad:1,monto:100.01})
+    expect(mapa.get(otro.e.id)?.faltanteCaja).toEqual({cantidad:1,monto:1})
+    expect((await cargarResumenCasosPendientesEmbarques(db,[e.id],'REPARTIDOR')).size).toBe(0)
+    actor.id=admin;actor.role='ADMIN'
+    expect((await resolver(faltante.id,{resolucion:'SIN_CARGO',motivo:'Revisado QA'})).status).toBe(200)
+    expect((await cargarResumenCasosPendientesEmbarques(db,[e.id],'ADMIN')).has(e.id)).toBe(false)
+  })
   it('lista solo los abiertos de inventario y caja, con embarque, repartidor, etiqueta y quién puede autorizar', async () => {
     const { t, e } = await embarque('Luis')
     const sob = await caso(e.id, t.id, { tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Sobrante sin explicar: 1 Paca Agua', montoEstimado: 0 })

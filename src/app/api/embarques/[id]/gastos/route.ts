@@ -6,7 +6,7 @@ import { ROLES } from '@/lib/constants'
 import { EstadoEmbarque } from '@prisma/client'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
-import { executeSerializableWithRetry } from '@/lib/serializable'
+import { withAdvisoryLock, acquireAdvisoryLockTx } from '@/lib/locks'
 import { GastoEmbarqueSchema } from '@/lib/validators'
 // GastoEmbarqueSchema vive en @/lib/validators (fuente única). Antes había una
 // copia local idéntica — deuda de Zod fragmentado señalada por la auditoría
@@ -27,9 +27,9 @@ type CrearGastoResult =
  * create (línea 48) el embarque pasaba a CERRADO/CANCELADO, se podía
  * agregar un gasto a un embarque cerrado.
  *
- * Ahora: el check de estado y el create corren dentro de una
- * transacción Serializable. PostgreSQL SSI detecta el write-write
- * conflict si otro proceso modifica el embarque concurrentemente.
+ * #1332: Serializable sólo en este writer no protege el cierre ReadCommitted.
+ * CIERRE → EMBARQUE_CARGA comparte candados con cierre/cancelación;
+ * releer la misión bajo ambos antes de insertar el gasto.
  */
 export async function POST(
   request: NextRequest,
@@ -59,8 +59,9 @@ export async function POST(
   }
 
   try {
-    const result = await executeSerializableWithRetry<CrearGastoResult>(
-      async (tx) => {
+    const result = await withAdvisoryLock<CrearGastoResult>(
+      'CIERRE', id, async (tx) => {
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
         // 1. findUnique embarque (dentro de tx)
         const embarque = await tx.embarque.findUnique({
           where: { id },
@@ -86,7 +87,6 @@ export async function POST(
 
         return { kind: 'created', gasto }
       },
-      `embarques/gastos:create:${id}`,
     )
 
     if (result.kind === 'not_found') {

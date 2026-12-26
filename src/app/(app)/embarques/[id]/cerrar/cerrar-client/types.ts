@@ -56,6 +56,7 @@ export interface Embarque {
   trabajador: { nombre: string; comPacaAgua?: number; comPacaHielo?: number; comBotellon?: number; comRepartAgua?: number; comRepartHielo?: number; comRepartBotellon?: number }
   ruta?: { nombre: string } | null
   pedidos: Pedido[]
+  gastos?: Array<{ id: string; categoria: string; descripcion: string; monto: number | string; metodoPago: string | null }>
   productos?: Array<{ producto: string; cargadas: number; devueltas: number; cambios: number; rotas: number }>
   totalPacas?: number
   pesoKg?: number

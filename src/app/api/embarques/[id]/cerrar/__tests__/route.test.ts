@@ -29,7 +29,9 @@ describe('PR3: presenter legacy incluye caja y deudaCreada', () => {
 
   it('FIX: CierreLegacyResponse incluye caja', () => {
     expect(presenterSource).toMatch(/caja:/)
-    expect(presenterSource).toMatch(/sobranteFaltante:/)
+    expect(presenterSource).toMatch(/caja: CierreResultadoDTO\['caja'\]/)
+    const dto = readFileSync(join(process.cwd(), 'src/modules/embarques/application/dto/index.ts'), 'utf-8')
+    expect(dto).toMatch(/sobranteFaltante:/)
   })
 
   it('FIX: CierreLegacyResponse incluye deudaCreada (null, sin cargo automático)', () => {

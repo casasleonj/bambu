@@ -1,6 +1,32 @@
+import { Prisma } from '@prisma/client'
+import { resumirGastosPorMedio } from '@/lib/gastos-medios'
+import { Money } from '@/shared/domain/value-objects'
+import { diferenciaCaja } from '@/lib/embarque-caja-diferencia'
 import type { CierreEmbarqueService } from '../../domain/services/cierre-embarque.service'
 
-type PagoRow = { metodo: string; monto: number | { toNumber: () => number } }
+type PagoRow = { metodo: string; monto: number | { toNumber: () => number }; confirmacion?: string }
+export type PagoMision = { metodo: string; monto: number; confirmacion?: string }
+export interface PagoMetodoCierre {
+  metodo: string; total: number; confirmado: number; reportado: number; discrepante: number; sinEstado: number
+}
+
+/** Misma escala Decimal(10,2) de la persistencia, por movimiento, no por suma de floats. */
+export function sumarMontosCierre(montos: number[]): number {
+  return montos.reduce((s, monto) => s.plus(new Prisma.Decimal(monto).toDecimalPlaces(2)), new Prisma.Decimal(0)).toNumber()
+}
+
+export function desglosarPagosMision(pagos: PagoMision[]): PagoMetodoCierre[] {
+  const porMetodo = new Map<string, PagoMetodoCierre>()
+  for (const pago of pagos) {
+    const fila = porMetodo.get(pago.metodo) ?? { metodo:pago.metodo, total:0, confirmado:0, reportado:0, discrepante:0, sinEstado:0 }
+    const monto = Money.fromDecimal(pago.monto).cents
+    fila.total += monto
+    const estado = pago.confirmacion === 'CONFIRMADO' ? 'confirmado' : pago.confirmacion === 'REPORTADO' ? 'reportado' : pago.confirmacion === 'DISCREPANTE' ? 'discrepante' : 'sinEstado'
+    fila[estado] += monto
+    porMetodo.set(pago.metodo, fila)
+  }
+  return [...porMetodo.values()].map(fila => ({ metodo:fila.metodo, total:fila.total/100, confirmado:fila.confirmado/100, reportado:fila.reportado/100, discrepante:fila.discrepante/100, sinEstado:fila.sinEstado/100 }))
+}
 
 type FindMany = {
   findMany: (args: {
@@ -32,13 +58,13 @@ type TxOrPrisma = {
 export async function coleccionarPagosDeMision(
   client: TxOrPrisma,
   embarqueId: string,
-): Promise<Array<{ metodo: string; monto: number }>> {
+): Promise<PagoMision[]> {
   const rows = await client.pago.findMany({
     where: {
       embarqueId,
       pedido: { estadoEntrega: { notIn: ['ANULADO', 'CANCELADO'] } },
     },
-    select: { metodo: true, monto: true },
+    select: { metodo: true, monto: true, confirmacion: true },
   })
   // #1224: lo que sobró de un cobro en ruta quedó como saldo a favor del cliente, pero el repartidor sí recibió ese
   // dinero en esta misión: entra en su caja igual que un Pago (sin esto el cuadre mostraría un faltante falso).
@@ -48,6 +74,7 @@ export async function coleccionarPagosDeMision(
   })
   return ([...rows, ...sobrantes] as PagoRow[]).map((pg) => ({
     metodo: pg.metodo,
+    confirmacion: pg.confirmacion,
     monto: typeof pg.monto === 'number' ? pg.monto : pg.monto.toNumber(),
   }))
 }
@@ -58,7 +85,7 @@ export async function coleccionarPagosDeMision(
 export function calcularCajaFinal(
   cierreService: CierreEmbarqueService,
   baseDinero: number,
-  pagos: Array<{ metodo: string; monto: number }>,
+  pagos: PagoMision[],
   gastosTotal: number,
   dineroEntregado: number,
 ) {
@@ -68,10 +95,27 @@ export function calcularCajaFinal(
     efectivoReal: cajaCalc.efectivoReal,
     diferencia: cajaCalc.diferencia,
     otrosPagos: cajaCalc.otrosPagos,
-    dineroEntregadoReportado: dineroEntregado,
-    sobranteFaltante: dineroEntregado - cajaCalc.efectivoReal,
+    dineroEntregadoReportado: sumarMontosCierre([dineroEntregado]),
+    sobranteFaltante: diferenciaCaja(sumarMontosCierre([dineroEntregado]), cajaCalc.efectivoReal),
+    base: baseDinero,
+    gastos: gastosTotal,
+    pagosPorMetodo: desglosarPagosMision(pagos),
   }
 }
 
 /** #1224: ver `cerrar-embarque-cobro.helper`. */
 export { prepararCobroCierre } from './cerrar-embarque-cobro.helper'
+
+/** #1332: leer gastos persistidos de la misión (anteriores + nuevos de la TX)
+ * una sola vez. No se reinsertan los previos; #755 conserva medios pendientes. */
+export async function reunirCajaCierre(client: Prisma.TransactionClient, embarqueId: string, servicio: CierreEmbarqueService, base: number, entregado: number) {
+  const pagosColeccionados = await coleccionarPagosDeMision(client, embarqueId)
+  const gastosPersistidos = await client.gasto.findMany({
+    where: { embarqueId, anuladoAt: null }, select: { categoria: true, monto: true, metodoPago: true },
+  })
+  const gastosResumen = resumirGastosPorMedio(gastosPersistidos)
+  return {
+    pagosColeccionados, gastosPersistidos,
+    caja: { ...calcularCajaFinal(servicio, base, pagosColeccionados, gastosResumen.gastosCajaCalculados, entregado), gastosResumen },
+  }
+}

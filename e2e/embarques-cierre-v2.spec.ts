@@ -71,10 +71,9 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     await expect(page.getByTestId('siguiente-paso')).toBeEnabled()
 
     await page.getByTestId('siguiente-paso').click() // ventas libres (vacío)
+    await page.getByTestId('siguiente-paso').click() // gastos
     await page.getByTestId('siguiente-paso').click() // conciliación
     await page.getByTestId('justificacion-discrepancia').fill('2 pacas no se entregaron, vuelven a bodega')
-    await page.getByTestId('siguiente-paso').click() // gastos
-    await page.getByTestId('siguiente-paso').click() // confirmar
 
     const confirmar = page.getByTestId('confirmar-cierre')
     await expect(confirmar).toBeEnabled({ timeout: 15000 })
@@ -131,9 +130,9 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     await sinDesborde('venta al paso con fila de pago')
     await page.getByTestId('vl-cobrar-total').click() // tocable: antes lo tapaba el contenido desbordado
     await expect(page.getByTestId('siguiente-paso')).toBeEnabled()
-    for (const paso of ['ventas libres', 'conciliación', 'gastos', 'confirmar']) {
+    for (const paso of ['ventas libres', 'gastos', 'conciliación']) {
       await sinDesborde(paso)
-      if (paso !== 'confirmar') await page.getByTestId('siguiente-paso').click()
+      if (paso !== 'conciliación') await page.getByTestId('siguiente-paso').click()
     }
   })
 
@@ -145,7 +144,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     )
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
     await page.getByLabel('Entrega ahora Paca de agua').fill('3')
-    for (let i = 0; i < 4; i++) await page.getByTestId('siguiente-paso').click()
+    for (let i = 0; i < 3; i++) await page.getByTestId('siguiente-paso').click()
 
     await expect(page.getByTestId('preview-rechazo')).toContainText('cancelado', { timeout: 15000 })
     await expect(page.getByTestId('confirmar-cierre')).toBeDisabled()

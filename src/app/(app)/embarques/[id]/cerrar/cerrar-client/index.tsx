@@ -2,13 +2,15 @@
 
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 import { ComisionRepartidorDetalle } from '@/components/comision-repartidor-detalle'
-import type { ComisionRepartidor } from '@/lib/comision-repartidor-calculo'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
 import { formatCurrency } from '@/lib/utils'
+import { resumirGastosPorMedio, etiquetaMetodoGasto } from '@/lib/gastos-medios'
+import { diferenciaCaja, montoCasoFaltanteCaja, formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
+import { previewVigente, type ResultadoPreview, type PreviewCierre } from './preview-cierre'
 import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
 import { getCapacidadInfo, calcularPesoDesdeCarga, type CargaSnapshot, emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
@@ -24,7 +26,7 @@ import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 import { CambiosRegistrados } from './cambios-registrados'
-import { pasoPedidosValido, pasoPedidosValidoV2, pasoVentasLibresValido, pasoFisicoValido, pasoConfirmarValido, type PasoValidez } from './wizard-gating'
+import { pasoPedidosValido, pasoPedidosValidoV2, pasoVentasLibresValido, pasoFisicoValido, pasoConfirmarValido, pasoConteoEfectivoValido, type PasoValidez } from './wizard-gating'
 
 const GASTO_CATEGORIAS = ['Gasolina', 'Alimentación', 'Peajes', 'Parqueadero', 'Mantenimiento', 'Otros']
 
@@ -114,25 +116,19 @@ export default function CerrarEmbarqueClient() {
   }, [v2, retornosEditables, cambiosSust])
   const [gastos, setGastos] = useState<GastoItem[]>([])
   const [dineroEntregado, setDineroEntregado] = useState(0)
+  const [efectivoAnotado, setEfectivoAnotado] = useState(false)
   const [justificacion, setJustificacion] = useState('')
   const [justificacionFaltante, setJustificacionFaltante] = useState('')
   const [obsGeneral, setObsGeneral] = useState('')
-  const [showConfirmModal, setShowConfirmModal] = useState(false)
+  const [confirmKey, setConfirmKey] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState(0)
-  // A.3.4: preview autoritativo del cierre (dry-run del backend).
-  const [preview, setPreview] = useState<{
-    comisionDetalle?: ComisionRepartidor
-    caja: { efectivoEsperado: number; efectivoReal: number; diferencia: number; otrosPagos: number; sobranteFaltante: number }
-    conciliacion: { totalDiscrepancy: number }
-    responsibilityCases: Array<{ id: string; tipo: string; montoEstimado: number }>
-    /** ADR-CIERRE-002 §5: avisos para revisar; nunca bloquean el cierre. */
-    senales: Array<{ codigo: string; mensaje: string }>
-  } | null>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const [previewError, setPreviewError] = useState(false)
-  // 4xx del preview = el servidor rechazó el cierre por una regla de negocio.
-  // No es «sin red»: el cierre real fallaría igual, así que se muestra y bloquea.
-  const [previewRechazo, setPreviewRechazo] = useState<string | null>(null)
+  const [previewEpoch, setPreviewEpoch] = useState(0)
+  const [previewResult, setPreviewResult] = useState<ResultadoPreview | null>(null)
+  function irPaso(paso: number) {
+    setActiveSection(paso)
+    setConfirmKey(null)
+    if (paso === 3) setPreviewEpoch(n => n + 1)
+  }
   const [precios, setPrecios] = useState<PreciosVentaLibre>({})
 
   // V2: precios vigentes (+ sobrecosto de domicilio) para estimar el total de una venta libre.
@@ -525,15 +521,16 @@ export default function CerrarEmbarqueClient() {
     const discrepancias: Record<string, number> = { ...conc.porProducto }
     const totalDiscrepancia = conc.total
 
-    const totalGastos = gastos.reduce((s, g) => s + g.monto, 0)
+    const gastosResumen = resumirGastosPorMedio([...(embarque.gastos ?? []), ...gastos])
+    const totalGastos = gastosResumen.gastosCajaCalculados
     const totalEfectivoRecibido = calcularEfectivoRecibido()
     // El efectivo esperado es solo lo cobrado en efectivo; fiado y pagos
     // electrónicos no son dinero físico que el repartidor debe entregar.
     const efectivoEsperado = totalEfectivoRecibido
     const debeEntregar = debeEntregarEnEfectivo(efectivoEsperado, totalGastos, embarque.baseDinero)
-    const faltanteSobrante = dineroEntregado - debeEntregar
+    const faltanteSobrante = diferenciaCaja(dineroEntregado, debeEntregar)
     const faltanteEfectivo = faltanteSobrante < 0 ? Math.abs(faltanteSobrante) : 0
-    const generaraDeuda = faltanteEfectivo >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim()
+    const generaraDeuda = montoCasoFaltanteCaja(faltanteSobrante, justificacionFaltante) > 0
 
     const totalEntregadoUnidades = Object.values(entregado).reduce((s, v) => s + v, 0)
 
@@ -554,7 +551,7 @@ export default function CerrarEmbarqueClient() {
       entregado, devueltas, cambios, rotas,
       totalDevueltas, totalCambios, totalRotas,
       discrepancias, totalDiscrepancia,
-      totalCobrado, totalFiado, totalVendido, totalGastos,
+      totalCobrado, totalFiado, totalVendido, totalGastos, gastosResumen,
       totalRecibido: totalRecibidoConRuta(totalCobrado, ruta?.recibido.porMetodo),
       totalEfectivoRecibido, efectivoEsperado, debeEntregar, faltanteSobrante, faltanteEfectivo, generaraDeuda,
       totalEntregadoUnidades,
@@ -609,71 +606,53 @@ export default function CerrarEmbarqueClient() {
     }
   }
 
-  // A.3.4: preview autoritativo del cuadre de caja — pide el mismo cálculo
-  // que hará el backend al cerrar (dry-run, sin persistir nada) en vez de
-  // confiar solo en `calculos` (recalculado en el cliente, puede divergir).
-  // Best-effort: si falla (offline, error), la UI sigue funcionando con
-  // `calculos` como estimado local — el cierre real sigue siendo la
-  // fuente de verdad final vía POST /cerrar.
+  // La clave cambia en el render que cambia el borrador, ANTES del debounce.
+  // Al volver a Conciliación o reintentar se exige una lectura nueva aunque
+  // el cuerpo sea idéntico. Solo el error de la petición vigente admite el
+  // fallback offline-first existente.
+  const payloadPreview = JSON.stringify(buildCierrePayload())
+  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, payloadPreview])
+  const { preview, previewLoading, previewError, previewRechazo } = previewVigente(previewResult, clavePreview)
+  const puedePedirPreview = activeSection === 3 && !!embarque
   useEffect(() => {
-    if (activeSection !== 4 || !embarque) return
-    let cancelled = false
+    if (!puedePedirPreview) return
+    const controller = new AbortController()
     const timer = setTimeout(async () => {
-      setPreviewLoading(true)
       try {
         const res = await fetch(`/api/embarques/${embarqueId}/cerrar/preview`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildCierrePayload()),
+          method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+          body: payloadPreview, signal: controller.signal,
         })
-        if (cancelled) return
         if (res.ok) {
-          const json = await res.json()
-          setPreview({ comisionDetalle: json.comisionDetalle, caja: json.caja, conciliacion: json.conciliacion, responsibilityCases: json.responsibilityCases || [], senales: json.senales || [] })
-          setPreviewError(false)
-          setPreviewRechazo(null)
+          const datos: PreviewCierre = await res.json()
+          if (!controller.signal.aborted) setPreviewResult(typeof datos.revisionConciliacion === 'string' && /^[a-f0-9]{64}$/.test(datos.revisionConciliacion)
+            ? { clave: clavePreview, estado: 'ok', datos }
+            : { clave: clavePreview, estado: 'rechazo', mensaje: 'No se pudo verificar esta versión del cuadre. Vuelve a intentar.' })
         } else {
-          setPreview(null)
           let mensaje: string | undefined
           try {
             const body = (await res.json()) as { error?: string | { message?: string } }
             mensaje = typeof body.error === 'string' ? body.error : body.error?.message
-          } catch {
-            mensaje = undefined
-          }
+          } catch { mensaje = undefined }
           const clase = clasificarErrorPreview(res.status, mensaje)
-          if (clase.tipo === 'rechazo') {
-            setPreviewRechazo(clase.mensaje ?? null)
-            setPreviewError(false)
-          } else {
-            setPreviewRechazo(null)
-            setPreviewError(true)
-          }
+          if (!controller.signal.aborted) setPreviewResult(clase.tipo !== 'red'
+            ? { clave: clavePreview, estado: 'rechazo', mensaje: clase.mensaje ?? (clase.tipo === 'sesion' ? 'Verifica tu sesión y permisos antes de cerrar.' : 'El servidor rechazó el cierre.') }
+            : { clave: clavePreview, estado: 'error' })
         }
       } catch {
-        if (!cancelled) {
-          setPreview(null)
-          setPreviewRechazo(null)
-          setPreviewError(true)
-        }
-      } finally {
-        if (!cancelled) setPreviewLoading(false)
+        if (!controller.signal.aborted) setPreviewResult({ clave: clavePreview, estado: 'error' })
       }
     }, 500)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSection, embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, justificacion, obsGeneral])
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [puedePedirPreview, embarqueId, payloadPreview, clavePreview])
 
   async function handleCerrar() {
-    if (!embarque || !calculos) return
+    if (!embarque || !calculos || confirmKey !== clavePreview || activeSection !== 3 || !pasoValidez[3].valido || submitting) return
     setSubmitting(true)
     try {
       const payload = {
         ...buildCierrePayload(),
+        ...(preview?.revisionConciliacion ? { revisionConciliacion: preview.revisionConciliacion } : {}),
         // BAMBU-LOG-006: offline-first dedup — mismo offlineId en la cola
         // y en el body para que el server deduplique un replay.
         offlineId: generateUUID(),
@@ -703,12 +682,23 @@ export default function CerrarEmbarqueClient() {
         router.push('/embarques')
       } else {
         toast.error(result.error || 'Error al cerrar')
+        if (result.code === 'PREVIEW_CIERRE_OBSOLETO') {
+          // Nuevo cálculo, sin perder cantidades, cobros o notas anotadas.
+          setPreviewEpoch(n => n + 1)
+          reintentarRuta()
+          if (v2) reintentarSustituciones()
+          void fetch(`/api/embarques/${embarqueId}?full=true`, { credentials: 'include' })
+            .then(r => r.ok ? r.json() : null)
+            .then((d: { embarque?: Embarque } | null) => {
+              if (Array.isArray(d?.embarque?.gastos)) setEmbarque(e => e ? { ...e, gastos: d.embarque!.gastos } : e)
+            }).catch(() => {})
+        }
       }
     } catch {
       toast.error('Error de conexión')
     } finally {
       setSubmitting(false)
-      setShowConfirmModal(false)
+      setConfirmKey(null)
     }
   }
 
@@ -741,14 +731,22 @@ export default function CerrarEmbarqueClient() {
     debeEntregar: preview ? preview.caja.efectivoReal : calculos.debeEntregar,
     faltanteSobrante,
     faltanteEfectivo,
-    generaraDeuda: faltanteEfectivo >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim(),
+    generaraDeuda: montoCasoFaltanteCaja(faltanteSobrante, justificacionFaltante) > 0,
     totalDiscrepancia: preview ? preview.conciliacion.totalDiscrepancy : calculos.totalDiscrepancia,
   }
 
+  const conteoEfectivo = pasoConteoEfectivoValido(authoritative.debeEntregar, efectivoAnotado)
+  const mostrarResultadoCaja = conteoEfectivo.valido && !previewLoading && !previewRechazo
+  const casosVisibles = preview?.responsibilityCases.filter(c => c.tipo !== 'FALTANTE_CAJA' || conteoEfectivo.valido) ?? []
+  const filasFisicas = preview?.conciliacion.productos
+  const totalCargadoVerificado = filasFisicas?.reduce((n,p)=>n+p.cargadas,0) ?? calculos.totalCargado
+  const totalEntregadoVerificado = filasFisicas?.reduce((n,p)=>n+p.entregadas,0) ?? calculos.totalEntregadoUnidades
+  const totalPromociones = filasFisicas?.reduce((n,p)=>n+p.promociones,0) ?? 0
+
   // Fase 7 (D7): wizard forzado. `pasoValidez[i].valido` controla si se puede
   // avanzar desde el paso i; la UI deshabilita "Siguiente" y muestra el motivo.
-  // Ventas Libres (1) y Gastos (3) son opcionales y siempre válidos.
-  // Cómputo inline (5 llamadas puras baratas), no useMemo: vive después de los
+  // Ventas libres y gastos preceden al cuadre único.
+  // Cómputo inline (4 llamadas puras baratas), no useMemo: vive después de los
   // early-returns de `loading`/`!embarque`, donde un hook violaría rules-of-hooks.
   // Cierre legacy V1 no aplica precios V2, pero sí debe bloquear una fecha inválida.
   // Para V2 esta misma validación ya vive en validarVentaLibre().
@@ -763,13 +761,15 @@ export default function CerrarEmbarqueClient() {
         ? { valido: false, motivos: ['Calculando el precio de la venta libre…'] }
         : pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, preciosDe(vl)))))
       : { valido: erroresFechaLegacy.length === 0, motivos: erroresFechaLegacy },
-    pasoFisicoValido(calculos.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok'),
     { valido: true, motivos: [] },
     (() => {
+      const fisico = pasoFisicoValido(authoritative.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok')
       const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
+      if (!fisico.valido || !conteoEfectivo.valido) return { valido: false, motivos: [...fisico.motivos, ...conteoEfectivo.motivos, ...base.motivos], advertencias: base.advertencias }
+
       // V2 (ADR-CIERRE-002 §5): un sobrante de caja sobre el umbral exige nota, igual que el faltante.
       if (v2 && base.valido && authoritative.faltanteSobrante >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim()) {
-        return { valido: false, motivos: [`Sobran ${formatCurrency(authoritative.faltanteSobrante)} en caja. Agrega una nota que lo explique (por ejemplo, un cobro sin registrar).`] }
+        return { valido: false, motivos: [`Sobran ${formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))} en caja. Agrega una nota que lo explique (por ejemplo, un cobro sin registrar).`] }
       }
       return base
     })(),
@@ -778,9 +778,8 @@ export default function CerrarEmbarqueClient() {
   const sections = [
     { label: 'Pedidos', count: embarque.pedidos.length },
     { label: 'Ventas Libres', count: ventasLibres.length },
+    { label: 'Gastos', count: gastos.length + (embarque.gastos?.length ?? 0) },
     { label: 'Conciliación', count: null },
-    { label: 'Gastos', count: gastos.length },
-    { label: 'Preview', count: null },
   ]
 
   return (
@@ -814,7 +813,7 @@ export default function CerrarEmbarqueClient() {
                 <button
                   key={i}
                   data-testid={`wizard-step-${i}`}
-                  onClick={() => { if (isPast) setActiveSection(i) }}
+                  onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
                   className={`px-4 py-2 rounded-t-lg text-sm font-medium whitespace-nowrap transition ${
                     isCurrent
@@ -943,112 +942,11 @@ export default function CerrarEmbarqueClient() {
           </div>
         )}
 
-        {/* Section 2: Conciliación de Productos */}
+        {/* Section 2: Gastos */}
         {activeSection === 2 && (
           <div className="bg-white rounded-lg shadow-sm border p-4">
-            <h2 className="text-lg font-semibold mb-4">Conciliación de Productos</h2>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Producto</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Cargado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Entregado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-green-600">Devueltas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-amber-600">Cambios</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-red-600">Filtradas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Diferencia</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {PRODUCTOS.map(({ key, label, emoji }) => {
-                    const cargado = calculos.carga[key as keyof StockSnapshot] || 0
-                    const entregado = calculos.entregado[key as keyof StockSnapshot] || 0
-                    const ret = retornos[key] || { devueltas: 0, cambios: 0, rotas: 0 }
-                    const disc = calculos.discrepancias[key] || 0
-                    return (
-                      <tr key={key} className="hover:bg-gray-50">
-                        <td className="px-3 py-2 font-medium">{emoji} {label}</td>
-                        <td className="px-3 py-2 text-center font-bold">{cargado}</td>
-                        <td className="px-3 py-2 text-center">{entregado}</td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.devueltas}
-                            onChange={(e) => updateRetorno(key, 'devueltas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className="px-3 py-2">
-                          {v2 ? (
-                            <span className="block w-16 text-center text-sm font-semibold" data-testid={`cambios-${key}`}>{ret.cambios}</span>
-                          ) : (
-                            <input type="number" min={0} value={ret.cambios}
-                              onChange={(e) => updateRetorno(key, 'cambios', parseInt(e.target.value) || 0)}
-                              className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.rotas}
-                            onChange={(e) => updateRetorno(key, 'rotas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className={`px-3 py-2 text-center font-bold ${disc > 0 ? 'text-red-600' : disc < 0 ? 'text-green-600' : 'text-gray-400'}`}>
-                          {disc > 0 ? `-${disc}` : disc < 0 ? `+${Math.abs(disc)}` : '0'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-                <tfoot className="bg-gray-50 font-bold">
-                  <tr>
-                    <td className="px-3 py-2">Total</td>
-                    <td className="px-3 py-2 text-center">{calculos.totalCargado}</td>
-                    <td className="px-3 py-2 text-center">{calculos.totalEntregadoUnidades}</td>
-                    <td className="px-3 py-2 text-center text-green-600">{calculos.totalDevueltas}</td>
-                    <td className="px-3 py-2 text-center text-amber-600">{calculos.totalCambios}</td>
-                    <td className="px-3 py-2 text-center text-red-600">{calculos.totalRotas}</td>
-                    <td className={`px-3 py-2 text-center ${calculos.totalDiscrepancia > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                      {calculos.totalDiscrepancia > 0 ? `-${calculos.totalDiscrepancia}` : '0 ✅'}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-
-            {v2 && (
-              <CambiosRegistrados
-                embarqueId={embarqueId}
-                sustituciones={sustituciones}
-                cargando={sustEstado === 'cargando'}
-                error={sustEstado === 'error'}
-                onReintentar={reintentarSustituciones}
-              />
-            )}
-
-            {calculos.totalDiscrepancia > 0 && (
-              <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-                <p className="text-sm text-red-700 font-medium">⚠️ Hay {calculos.totalDiscrepancia} unidades sin conciliar</p>
-                <p className="text-xs text-red-600 mt-1">Escribe qué pasó. El cierre sigue, y la diferencia queda en Casos por revisar con tu justificación y tu nombre.</p>
-                <textarea
-                  data-testid="justificacion-discrepancia"
-                  value={justificacion}
-                  onChange={(e) => setJustificacion(e.target.value)}
-                  placeholder="Justificar discrepancia..."
-                  className="w-full mt-2 px-3 py-2 border rounded-lg text-sm"
-                  rows={2}
-                />
-              </div>
-            )}
-            {calculos.totalDiscrepancia === 0 && (
-              <p className="mt-3 text-sm text-green-600 font-medium">✅ Conciliación correcta — sin discrepancias</p>
-            )}
-          </div>
-        )}
-
-        {/* Section 3: Gastos */}
-        {activeSection === 3 && (
-          <div className="bg-white rounded-lg shadow-sm border p-4">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Gastos del Embarque ({gastos.length})</h2>
+              <h2 className="text-lg font-semibold">Gastos del Embarque ({gastos.length + (embarque.gastos?.length ?? 0)})</h2>
               <button
                 onClick={agregarGasto}
                 className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition"
@@ -1056,7 +954,11 @@ export default function CerrarEmbarqueClient() {
                 + Agregar gasto
               </button>
             </div>
-            {gastos.length === 0 && (
+            {!!embarque.gastos?.length && <div className="mb-3 rounded-lg border bg-gray-50 p-3" data-testid="gastos-previos">
+              <h3 className="text-sm font-semibold mb-2">Gastos ya registrados (no los vuelvas a agregar)</h3>
+              <ul className="divide-y text-sm">{embarque.gastos.map(g => <li key={g.id} className="flex justify-between gap-2 py-2"><span>{g.descripcion || g.categoria}<small className="block text-gray-500">{etiquetaMetodoGasto(g.metodoPago)}</small></span><strong>{formatMontoConciliacion(Number(g.monto))}</strong></li>)}</ul>
+            </div>}
+            {gastos.length === 0 && !embarque.gastos?.length && (
               <p className="text-gray-400 text-sm py-4 text-center">No hay gastos registrados</p>
             )}
             {gastos.map((gasto, i) => (
@@ -1090,37 +992,138 @@ export default function CerrarEmbarqueClient() {
                 </button>
               </div>
             ))}
-            {gastos.length > 0 && (
+            {(gastos.length > 0 || !!embarque.gastos?.length) && (
               <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                <p className="text-sm font-medium text-amber-800">Total gastos: {formatCurrency(calculos.totalGastos)}</p>
+                <p className="text-sm font-medium text-amber-800">Total gastos: {formatMontoConciliacion(calculos.gastosResumen.totalGastos)}</p>
+                {calculos.gastosResumen.gastosDigitales > 0 && <p className="text-xs text-amber-800">Digitales: {formatMontoConciliacion(calculos.gastosResumen.gastosDigitales)} (no se restan del efectivo).</p>}
               </div>
             )}
           </div>
         )}
 
-        {/* Section 4: Preview */}
-        {activeSection === 4 && calculos && (
+        {/* Section 3: Conciliación física y financiera */}
+        {activeSection === 3 && calculos && (
           <div className="space-y-6">
             {previewRechazo && (
               <div className="rounded-lg border-2 border-red-400 bg-red-50 p-4" role="alert" data-testid="preview-rechazo">
                 <p className="text-sm font-bold text-red-900">El servidor no puede cerrar así</p>
                 <p className="mt-1 text-sm text-red-800">{previewRechazo}</p>
-                <button type="button" onClick={() => setActiveSection(0)} className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">
+                <button type="button" onClick={() => irPaso(0)} className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">
                   Revisar los pedidos
                 </button>
+                <button type="button" onClick={() => setPreviewEpoch(e => e + 1)} className="mt-2 ml-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">Volver a verificar</button>
               </div>
             )}
+          <div className="bg-white rounded-lg shadow-sm border p-4">
+            <h2 className="text-lg font-semibold mb-1">Conciliación de Productos</h2>
+            <p className="text-xs text-gray-500 mb-3">{preview ? 'Cantidades verificadas con el servidor.' : 'Cantidades locales, pendientes de verificación.'}</p>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Producto</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Cargado</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Entregado</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-green-600">Devueltas</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-amber-600">Cambios</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-red-600">Filtradas</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Diferencia</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {PRODUCTOS.map(({ key, label, emoji }) => {
+                    const fila = preview?.conciliacion.productos?.find(p => p.producto === key)
+                    const cargado = fila?.cargadas ?? (calculos.carga[key as keyof StockSnapshot] || 0)
+                    const entregado = fila?.entregadas ?? (calculos.entregado[key as keyof StockSnapshot] || 0)
+                    const ret = retornos[key] || { devueltas: 0, cambios: 0, rotas: 0 }
+                    const disc = fila?.discrepancia ?? (calculos.discrepancias[key] || 0)
+                    return (
+                      <tr key={key} className="hover:bg-gray-50">
+                        <td className="px-3 py-2 font-medium">{emoji} {label}</td>
+                        <td className="px-3 py-2 text-center font-bold">{cargado}</td>
+                        <td className="px-3 py-2 text-center">{entregado}{!!fila?.promociones && <span className="block text-xs text-gray-600">+ {fila.promociones} promoción</span>}</td>
+                        <td className="px-3 py-2">
+                          <input type="number" min={0} value={ret.devueltas}
+                            onChange={(e) => updateRetorno(key, 'devueltas', parseInt(e.target.value) || 0)}
+                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
+                        </td>
+                        <td className="px-3 py-2">
+                          {v2 ? (
+                            <span className="block w-16 text-center text-sm font-semibold" data-testid={`cambios-${key}`}>{ret.cambios}</span>
+                          ) : (
+                            <input type="number" min={0} value={ret.cambios}
+                              onChange={(e) => updateRetorno(key, 'cambios', parseInt(e.target.value) || 0)}
+                              className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <input type="number" min={0} value={ret.rotas}
+                            onChange={(e) => updateRetorno(key, 'rotas', parseInt(e.target.value) || 0)}
+                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
+                        </td>
+                        <td className={`px-3 py-2 text-center font-bold ${disc > 0 ? 'text-red-600' : disc < 0 ? 'text-green-600' : 'text-gray-400'}`}>
+                          {disc > 0 ? `-${disc}` : disc < 0 ? `+${Math.abs(disc)}` : '0'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+                <tfoot className="bg-gray-50 font-bold">
+                  <tr>
+                    <td className="px-3 py-2">Total</td>
+                    <td className="px-3 py-2 text-center">{totalCargadoVerificado}</td>
+                    <td className="px-3 py-2 text-center">{totalEntregadoVerificado}{totalPromociones > 0 && <span className="block text-xs">+ {totalPromociones} promociones</span>}</td>
+                    <td className="px-3 py-2 text-center text-green-600">{calculos.totalDevueltas}</td>
+                    <td className="px-3 py-2 text-center text-amber-600">{calculos.totalCambios}</td>
+                    <td className="px-3 py-2 text-center text-red-600">{calculos.totalRotas}</td>
+                    <td className={`px-3 py-2 text-center ${authoritative.totalDiscrepancia > 0 ? 'text-red-600' : 'text-green-600'}`}>
+                      {authoritative.totalDiscrepancia > 0 ? `${authoritative.totalDiscrepancia} sin cuadrar` : '0 ✅'}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {v2 && (
+              <CambiosRegistrados
+                embarqueId={embarqueId}
+                sustituciones={sustituciones}
+                cargando={sustEstado === 'cargando'}
+                error={sustEstado === 'error'}
+                onReintentar={reintentarSustituciones}
+              />
+            )}
+
+            {authoritative.totalDiscrepancia > 0 && (
+              <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+                <p className="text-sm text-red-700 font-medium">⚠️ Hay {authoritative.totalDiscrepancia} unidades sin conciliar</p>
+                <p className="text-xs text-red-600 mt-1">Escribe qué pasó. El cierre sigue, y la diferencia queda en Casos por revisar con tu justificación y tu nombre.</p>
+                <textarea
+                  data-testid="justificacion-discrepancia"
+                  value={justificacion}
+                  onChange={(e) => setJustificacion(e.target.value)}
+                  placeholder="Justificar discrepancia..."
+                  className="w-full mt-2 px-3 py-2 border rounded-lg text-sm"
+                  rows={2}
+                />
+              </div>
+            )}
+            {authoritative.totalDiscrepancia === 0 && (
+              <p className="mt-3 text-sm text-green-600 font-medium">{preview ? "✅ Conciliación correcta — sin discrepancias" : "Sin diferencias en la estimación local"}</p>
+            )}
+          </div>
             {/* Ingresos */}
             <div className="bg-white rounded-lg shadow-sm border p-4">
-              <h2 className="text-lg font-semibold mb-3">💰 Ingresos</h2>
+              <h2 className="text-lg font-semibold mb-3">Conciliación de dinero</h2>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
                 <div className="p-3 bg-green-50 rounded-lg">
                   <p className="text-xs text-green-600">Total vendido</p>
                   <p className="text-xl font-bold text-green-700">{formatCurrency(calculos.totalVendido)}</p>
                 </div>
                 <div className="p-3 bg-blue-50 rounded-lg">
-                  <p className="text-xs text-blue-600">Recibido</p>
-                  <p className="text-xl font-bold text-blue-700" data-testid="ingresos-recibido">{formatCurrency(calculos.totalRecibido)}</p>
+                  <p className="text-xs text-blue-600">Cobros registrados</p>
+                  <p className="text-xl font-bold text-blue-700" data-testid="ingresos-recibido">{formatMontoConciliacion(preview?.caja.pagosPorMetodo?.reduce((t,p)=>t+p.total,0) ?? calculos.totalRecibido)}</p>
                 </div>
                 <div className="p-3 bg-amber-50 rounded-lg">
                   <p className="text-xs text-amber-600">Fiado pendiente</p>
@@ -1128,36 +1131,48 @@ export default function CerrarEmbarqueClient() {
                 </div>
               </div>
 
-              {Object.keys(calculos.pagosPorMetodo).length > 0 && (
-                <div className="mt-3 grid grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-                  {Object.entries(calculos.pagosPorMetodo).map(([metodo, monto]) => (
-                    <div key={metodo} className="flex justify-between p-2 bg-gray-50 rounded">
-                      <span className="text-gray-600">{metodo}</span>
-                      <span className="font-medium">{formatCurrency(monto)}</span>
+              {preview?.caja.pagosPorMetodo ? (
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs" data-testid="pagos-por-metodo-verificado">
+                  {preview.caja.pagosPorMetodo.map(p => (
+                    <div key={p.metodo} className="p-2 bg-gray-50 rounded">
+                      <div className="flex justify-between gap-2 font-medium"><span>{p.metodo === 'BONO' ? 'Saldo a favor aplicado' : p.metodo}</span><span>{formatMontoConciliacion(p.total)}</span></div>
+                      {p.metodo !== 'EFECTIVO' && p.metodo !== 'BONO' && <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-gray-600">
+                        {p.confirmado > 0 && <span>Confirmado {formatMontoConciliacion(p.confirmado)}</span>}
+                        {p.reportado > 0 && <span className="text-amber-800">Por verificar {formatMontoConciliacion(p.reportado)}</span>}
+                        {p.discrepante > 0 && <span className="text-red-700">Discrepante {formatMontoConciliacion(p.discrepante)}</span>}
+                        {p.sinEstado > 0 && <span>Sin estado de confirmación {formatMontoConciliacion(p.sinEstado)}</span>}
+                      </div>}
                     </div>
                   ))}
                 </div>
+              ) : Object.keys(calculos.pagosPorMetodo).length > 0 && (
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs" data-testid="pagos-por-metodo-estimado">
+                  {Object.entries(calculos.pagosPorMetodo).map(([metodo, monto]) => (
+                    <div key={metodo} className="flex justify-between gap-1 p-2 bg-gray-50 rounded"><span>{metodo}</span><span>{formatMontoConciliacion(monto)}</span></div>
+                  ))}
+                  <p className="col-span-2 text-gray-500">Montos locales sin estado de confirmación verificado.</p>
+                </div>
               )}
-            </div>
 
-            {/* Cuadre de Caja */}
-            <div className="bg-white rounded-lg shadow-sm border p-4">
+              {/* Cuadre de Caja */}
+              <div className="mt-4 border-t pt-4">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-lg font-semibold">📊 Cuadre de Caja</h2>
                 {previewLoading ? (
-                  <span className="text-xs text-gray-400">Verificando con backend…</span>
+                  <span className="text-xs text-gray-400">Verificando cuadre…</span>
                 ) : preview ? (
-                  <span className="text-xs text-green-600">✓ Verificado con backend</span>
+                  <span className="text-xs text-green-600">✓ Cuadre verificado</span>
                 ) : previewError ? (
-                  <span className="text-xs text-amber-600" title="No se pudo confirmar con el backend (sin conexión o error). Mostrando estimado local.">
+                  <span className="text-xs text-amber-600" title="No se pudo verificar el cuadre (sin conexión o error). Mostrando estimado local.">
                     ⚠️ Estimado local (sin verificar)
+                    <button type="button" onClick={() => setPreviewEpoch(n => n + 1)} className="ml-2 min-h-11 underline">Reintentar</button>
                   </span>
                 ) : null}
               </div>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between py-1">
                   <span className="text-gray-600">Efectivo cobrado</span>
-                  <span className="font-medium">{formatCurrency(calculos.totalEfectivoRecibido)}</span>
+                  <span className="font-medium">{formatMontoConciliacion(preview?.caja.efectivoEsperado ?? calculos.totalEfectivoRecibido)}</span>
                 </div>
                 {efectivoEnRuta > 0 && (
                   <p className="text-xs text-gray-500" data-testid="cuadre-efectivo-en-ruta">
@@ -1171,34 +1186,37 @@ export default function CerrarEmbarqueClient() {
                   </div>
                 )}
                 <div className="flex justify-between py-1 text-red-600">
-                  <span>(-) Gastos del embarque</span>
-                  <span className="font-medium">- {formatCurrency(calculos.totalGastos)}</span>
+                  <span>(-) Gastos que se restan del efectivo</span>
+                  <span className="font-medium">- {formatMontoConciliacion(preview?.caja.gastos ?? calculos.totalGastos)}</span>
                 </div>
+                {!!(preview?.caja.gastosResumen?.gastosSinMedio ?? calculos.gastosResumen.gastosSinMedio) && <p className="text-xs text-gray-500">Incluye gastos sin medio registrado, según la regla vigente.</p>}
+                {!!(preview?.caja.gastosResumen?.gastosDigitales ?? calculos.gastosResumen.gastosDigitales) && <p className="text-xs text-gray-500">Gastos digitales {formatMontoConciliacion(preview?.caja.gastosResumen?.gastosDigitales ?? calculos.gastosResumen.gastosDigitales)}: no reducen el efectivo.</p>}
+                <div className="flex justify-between py-1 font-medium"><span>Cobros netos de gastos</span><span>{formatMontoConciliacion(diferenciaCaja(authoritative.debeEntregar, preview?.caja.base ?? (embarque.baseDinero || 0)))}</span></div>
                 <div className="flex justify-between py-1 text-blue-600">
                   <span>(+) Base para cambio</span>
-                  <span className="font-medium">+ {formatCurrency(embarque.baseDinero || 0)}</span>
+                  <span className="font-medium">+ {formatMontoConciliacion(preview?.caja.base ?? (embarque.baseDinero || 0))}</span>
                 </div>
                 <div className="border-t pt-2 flex justify-between font-bold text-base">
-                  <span>Debió entregar en efectivo</span>
-                  <span>{formatCurrency(authoritative.debeEntregar)}</span>
+                  <span>Total esperado (incluye base)</span>
+                  <span>{formatMontoConciliacion(authoritative.debeEntregar)}</span>
                 </div>
                 <p className="text-xs text-gray-500" data-testid="cuadre-fuera-efectivo">
-                  Fuera del efectivo: fiado nuevo {formatCurrency(calculos.totalFiado)} (no es dinero físico) y cobros digitales por verificar.
+                  Fuera del efectivo: fiado nuevo {formatCurrency(calculos.totalFiado)} (no es dinero físico). Revisa arriba los pagos digitales.
                 </p>
               </div>
 
               <div className="mt-4 p-3 bg-gray-50 rounded-lg">
-                <label className="text-sm font-medium text-gray-700 block mb-2">💵 Dinero que ENTREGÓ el repartidor</label>
+                <label htmlFor="dinero-entregado" className="text-sm font-medium text-gray-700 block mb-2">💵 Dinero que ENTREGÓ el repartidor</label>
                 <input
-                  type="number" min={0}
-                  value={dineroEntregado || ''}
-                  onChange={(e) => setDineroEntregado(parseFloat(e.target.value) || 0)}
+                  id="dinero-entregado" type="number" min={0} step="0.01"
+                  value={efectivoAnotado ? dineroEntregado : ''}
+                  onChange={(e) => { setEfectivoAnotado(e.target.value !== ''); setDineroEntregado(parseFloat(e.target.value) || 0) }}
                   className="w-full px-4 py-3 border-2 border-blue-300 rounded-lg text-lg font-bold text-center"
                   placeholder="$0"
                 />
               </div>
 
-              {dineroEntregado > 0 && (
+              {mostrarResultadoCaja && (efectivoAnotado || authoritative.faltanteSobrante === 0) && (
                 <div className={`mt-3 p-4 rounded-lg border-2 ${
                   authoritative.faltanteSobrante < 0
                     ? 'bg-red-50 border-red-300'
@@ -1208,16 +1226,16 @@ export default function CerrarEmbarqueClient() {
                 }`}>
                   <p className="text-lg font-bold text-center">
                     {authoritative.faltanteSobrante < 0
-                      ? `⚠️ FALTANTE: ${formatCurrency(authoritative.faltanteSobrante)}`
+                      ? `${preview ? '⚠️ FALTANTE' : 'Faltante estimado'}: ${formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))}`
                       : authoritative.faltanteSobrante > 0
-                      ? `✅ SOBRANTE: ${formatCurrency(authoritative.faltanteSobrante)}`
-                      : `✅ CUADRE PERFECTO`}
+                      ? `${preview ? '✅ SOBRANTE' : 'Sobrante estimado'}: ${formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))}`
+                      : (preview ? "✅ CUADRE PERFECTO" : "Sin diferencia en la estimación local")}
                   </p>
                   {authoritative.faltanteSobrante < 0 && (
                     <p className="text-xs text-red-600 text-center mt-1">
                       {authoritative.generaraDeuda
                         ? 'Se detectará una responsabilidad por faltante si no se justifica'
-                        : 'No genera responsabilidad (por debajo del umbral o justificado)'}
+                        : justificacionFaltante.trim() ? 'Faltante justificado; no abre un caso de caja.' : 'Diferencia inferior a $1; no abre caso automático.'}
                     </p>
                   )}
                 </div>
@@ -1226,7 +1244,7 @@ export default function CerrarEmbarqueClient() {
               {v2 && authoritative.faltanteSobrante >= UMBRAL_MINIMO_FALTANTE_CAJA && (
                 <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4" data-testid="nota-sobrante">
                   <label className="block text-sm font-semibold text-amber-900" htmlFor="nota-sobrante-input">
-                    Sobran {formatCurrency(authoritative.faltanteSobrante)} en caja: explica por qué
+                    Sobran {formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))} en caja: explica por qué
                   </label>
                   <textarea
                     id="nota-sobrante-input"
@@ -1252,16 +1270,16 @@ export default function CerrarEmbarqueClient() {
                 </div>
               )}
 
-              {authoritative.generaraDeuda && (
+              {conteoEfectivo.valido && authoritative.faltanteEfectivo >= 1 && (
                 <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-lg">
                   <div className="flex items-start gap-3">
                     <span className="text-xl shrink-0">⚠️</span>
                     <div className="flex-1">
                       <p className="text-sm font-semibold text-amber-900">
-                        Faltante de {formatCurrency(authoritative.faltanteEfectivo)} — se detectará una responsabilidad, pendiente de resolución autorizada (nunca un cargo automático).
+                        Faltante de {formatMontoConciliacion(authoritative.faltanteEfectivo)} — {authoritative.generaraDeuda ? "si el faltante se confirma sin justificar, queda un caso por revisar; no es una deuda automática." : "justificación anotada."}
                       </p>
                       <p className="text-xs text-amber-700 mt-1">
-                        ADR-RESPONSABILIDAD-001: el cargo económico al trabajador solo se materializa tras una resolución autorizada.
+                        El cargo solo puede decidirse al resolver el caso con autorización.
                       </p>
                       <label className="block text-xs font-medium text-amber-800 mt-3 mb-1">
                         Justificación del faltante (opcional)
@@ -1281,24 +1299,25 @@ export default function CerrarEmbarqueClient() {
                 </div>
               )}
 
-              {preview && preview.responsibilityCases.length > 0 && (
+              {casosVisibles.length > 0 && (
                 <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-lg" data-testid="responsibility-cases-preview">
                   <p className="text-sm font-semibold text-amber-900 mb-2">
-                    Responsabilidades detectadas (quedarán pendientes de resolución autorizada):
+                    Casos que quedarán por revisar al cerrar:
                   </p>
                   <ul className="space-y-1 text-sm text-amber-800">
-                    {preview.responsibilityCases.map((c) => (
+                    {casosVisibles.map((c) => (
                       <li key={c.id} className="flex justify-between">
-                        <span>{c.tipo}</span>
-                        <span className="font-semibold">{formatCurrency(c.montoEstimado)}</span>
+                        <span>{c.tipo === 'FALTANTE_CAJA' ? 'Faltante de caja' : c.tipo}</span>
+                        <span className="font-semibold">{formatMontoConciliacion(c.montoEstimado)}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
+              </div>
             </div>
 
-            {/* Resumen Final */}
+            {/* Resumen de ruta (no otro paso) */}
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
               <h2 className="text-lg font-semibold text-blue-900 mb-3">📋 Resumen Final</h2>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
@@ -1373,16 +1392,16 @@ export default function CerrarEmbarqueClient() {
             </button>
             {activeSection > 0 && (
               <button
-                onClick={() => setActiveSection(activeSection - 1)}
+                onClick={() => irPaso(activeSection - 1)}
                 className="flex-1 px-4 py-3 border rounded-lg hover:bg-gray-50 transition font-medium"
               >
                 ← Volver
               </button>
             )}
-            {activeSection < 4 ? (
+            {activeSection < 3 ? (
               <button
                 data-testid="siguiente-paso"
-                onClick={() => setActiveSection(activeSection + 1)}
+                onClick={() => irPaso(activeSection + 1)}
                 disabled={!pasoValidez[activeSection].valido}
                 className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -1391,8 +1410,8 @@ export default function CerrarEmbarqueClient() {
             ) : (
               <button
                 data-testid="confirmar-cierre"
-                onClick={() => setShowConfirmModal(true)}
-                disabled={submitting || !pasoValidez[4].valido}
+                onClick={() => setConfirmKey(clavePreview)}
+                disabled={submitting || !pasoValidez[3].valido}
                 className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {submitting ? 'Cerrando...' : 'Confirmar Cierre'}
@@ -1402,16 +1421,16 @@ export default function CerrarEmbarqueClient() {
         </div>
       </div>
 
-      {showConfirmModal && (
+      {confirmKey === clavePreview && activeSection === 3 && pasoValidez[3].valido && (
         <ConfirmModal
           cuadres={cuadres}
           submitting={submitting}
-          onClose={() => setShowConfirmModal(false)}
+          onClose={() => setConfirmKey(null)}
           onConfirm={handleCerrar}
           resumen={{
-            totalCobrado: calculos?.totalRecibido || 0,
+            totalCobrado: preview?.caja.pagosPorMetodo?.reduce((t,p)=>t+p.total,0) ?? calculos.totalRecibido,
             totalFiado: calculos?.totalFiado || 0,
-            totalGastos: calculos?.totalGastos || 0,
+            totalGastos: preview?.caja.gastos ?? calculos.totalGastos,
             noEntregados: calculos?.noEntregados || 0,
             parciales: calculos?.parciales || 0,
             faltante: authoritative.faltanteSobrante || 0,

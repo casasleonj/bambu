@@ -19,7 +19,7 @@ export function toCerrarInput(
   data: CerrarEmbarqueBody,
   extra: { offlineId?: string; dryRun?: boolean } = {},
 ): CerrarEmbarqueInput {
-  const { pedidos, ventasLibres, productos, cambiosDesdeSustituciones, gastos, dineroEntregado, justificacionDiscrepancia, justificacionFaltante, obs } = data
+  const { pedidos, ventasLibres, productos, cambiosDesdeSustituciones, gastos, dineroEntregado, justificacionDiscrepancia, justificacionFaltante, obs, revisionConciliacion } = data
   return {
     id,
     pedidos: pedidos.map((p) => ({
@@ -66,6 +66,7 @@ export function toCerrarInput(
     justificacionDiscrepancia,
     justificacionFaltante,
     obs,
+    ...(revisionConciliacion && !extra.dryRun ? { revisionConciliacion } : {}),
     ...(extra.offlineId ? { offlineId: extra.offlineId } : {}),
     ...(extra.dryRun ? { dryRun: true } : {}),
   }
@@ -77,7 +78,7 @@ export interface ErrorHttpCierre {
   code?: string
 }
 
-const CODIGOS_409 = ['PEDIDOS_SIN_RESOLVER', 'PEDIDO_FUERA_DEL_EMBARQUE', 'PEDIDO_NO_ENTREGABLE', 'PEDIDO_DUPLICADO', 'CAMBIOS_NO_COINCIDEN', 'EMBARQUE_CAMBIO_DURANTE_CIERRE', 'COBRO_CAMBIO_CONCURRENTE']
+const CODIGOS_409 = ['PEDIDOS_SIN_RESOLVER', 'PEDIDO_FUERA_DEL_EMBARQUE', 'PEDIDO_NO_ENTREGABLE', 'PEDIDO_DUPLICADO', 'CAMBIOS_NO_COINCIDEN', 'EMBARQUE_CAMBIO_DURANTE_CIERRE', 'COBRO_CAMBIO_CONCURRENTE', 'PREVIEW_CIERRE_OBSOLETO']
 const CODIGOS_400 = [
   'VENTA_LIBRE_PAGO_SIN_PRODUCTOS', 'PAGO_EXCEDE_TOTAL', 'NEGOCIO_INVALIDO', 'PEDIDO_ORIGEN_INVALIDO',
   'VENTA_LIBRE_CLIENTE_NO_ENCONTRADO', 'PAGO_COMPLETO_OBLIGATORIO', 'EXCEPCION_CREDITO_YA_CONSUMIDA',
