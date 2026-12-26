@@ -1,5 +1,5 @@
 import { calcularMontoPagado, calcularTotalEntregado, type CuadrePedido, type Pedido, type VentaLibre } from './types'
-import { derivarEntrega, lineasEntrega, resumenDineroPedido, validarVentaLibre } from './cierre-logic'
+import { comandoEntregaCierre, lineasEntrega, resumenDineroPedido, validarVentaLibre } from './cierre-logic'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 
 /**
@@ -54,13 +54,14 @@ export function pasoPedidosValidoV2(
     const c = cuadres[pedido.id]
     if (!c) continue
     const lineas = lineasEntrega(pedido, c.productosEntregados)
-    const r = derivarEntrega(lineas)
+    const r = comandoEntregaCierre(pedido,lineas)
     if (r.hayExceso) {
       motivos.push(`Pedido #${pedido.numero}: entregas ${r.totalExceso} unidad(es) más de lo pendiente. Si el cliente pidió más, registra una venta libre.`)
     }
     if (r.requiereDecision && !c.decisionPendiente) {
       motivos.push(`Pedido #${pedido.numero}: quedan ${r.totalFalta} unidad(es) sin entregar. Elige qué pasa con lo que falta.`)
     }
+    if (r.estado === 'NO_ENTREGADO' && c.pagos.some(p=>p.monto>0)) motivos.push(`Pedido #${pedido.numero}: retira el cobro anotado; no hay entrega nueva para registrar este cobro en el cierre.`)
     if (r.estado !== 'NO_ENTREGADO') {
       const d = resumenDineroPedido(pedido, c.pagos, { deudas: deudas?.[pedido.id] })
       if (d.excede) {

@@ -60,6 +60,9 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
 
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
     await page.waitForLoadState('domcontentloaded')
+    const entrega = page.getByLabel('Entrega ahora Paca de agua')
+    await expect(entrega).toHaveValue('0')
+    await entrega.fill('3') // entrega observada, nunca presumida al abrir
 
     // Paso 0 activo; los pasos futuros están deshabilitados (no se saltan).
     await expect(page.getByTestId('wizard-step-0')).toBeVisible()
@@ -84,6 +87,9 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
 
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
     await page.waitForLoadState('domcontentloaded')
+    const entrega = page.getByLabel('Entrega ahora Paca de agua')
+    await expect(entrega).toHaveValue('0')
+    await entrega.fill('3') // entrega observada, nunca presumida al abrir
 
     // Paso 0 → 1 → 2 (Conciliación).
     await page.getByTestId('siguiente-paso').click()
@@ -104,6 +110,9 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
 
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
     await page.waitForLoadState('domcontentloaded')
+    const entrega = page.getByLabel('Entrega ahora Paca de agua')
+    await expect(entrega).toHaveValue('0')
+    await entrega.fill('3') // entrega observada, nunca presumida al abrir
     for (let i = 0; i < 4; i++) await page.getByTestId('siguiente-paso').click()
 
     // El preview autoritativo habilita "Confirmar Cierre".
@@ -129,6 +138,9 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
 
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
     await page.waitForLoadState('domcontentloaded')
+    const entrega = page.getByLabel('Entrega ahora Paca de agua')
+    await expect(entrega).toHaveValue('0')
+    await entrega.fill('3') // entrega observada, nunca presumida al abrir
     for (let i = 0; i < 4; i++) await page.getByTestId('siguiente-paso').click()
 
     // Advertencia ámbar visible, pero "Confirmar Cierre" NO queda bloqueado.

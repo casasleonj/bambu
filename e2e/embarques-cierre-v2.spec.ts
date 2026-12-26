@@ -61,7 +61,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
 
     const entrega = page.getByLabel('Entrega ahora Paca de agua')
-    await expect(entrega).toHaveValue('3')
+    await expect(entrega).toHaveValue('0')
     await entrega.fill('1')
     await expect(page.getByTestId('estado-derivado')).toContainText('Parcial')
     await expect(page.getByTestId('decision-pendiente')).toBeVisible()
@@ -98,6 +98,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     await cierreLogin(page)
     const { embarqueId } = await seedEmbarqueEnRuta(page, 5)
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
+    await page.getByLabel('Entrega ahora Paca de agua').fill('3')
     await page.getByTestId('siguiente-paso').click()
 
     await page.getByRole('button', { name: '+ Agregar venta' }).click()
@@ -122,6 +123,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     }
     await expect(page.getByTestId('siguiente-paso')).toBeVisible()
     await sinDesborde('pedidos')
+    await page.getByLabel('Entrega ahora Paca de agua').fill('3')
     await page.getByTestId('siguiente-paso').click()
     await page.getByRole('button', { name: '+ Agregar venta' }).click()
     await page.getByTestId('vl-venta-al-paso').click()
@@ -142,6 +144,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
       route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ success: false, error: { message: 'El pedido #1 está cancelado y no se puede entregar.' } }) }),
     )
     await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
+    await page.getByLabel('Entrega ahora Paca de agua').fill('3')
     for (let i = 0; i < 4; i++) await page.getByTestId('siguiente-paso').click()
 
     await expect(page.getByTestId('preview-rechazo')).toContainText('cancelado', { timeout: 15000 })
