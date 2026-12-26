@@ -45,11 +45,12 @@ export function correccionHistoricaExacta(registro:{ownerId:string;offlineId:str
   let cmd: {producto?:unknown;precioNuevo?:unknown;motivo?:unknown;offlineId?:unknown}
   try { cmd=JSON.parse(registro.body) } catch {return false}
   if(!cmd || cmd.offlineId!==registro.offlineId || typeof cmd.producto!=='string' || typeof cmd.precioNuevo!=='number'||typeof cmd.motivo!=='string')return false
+  const motivo=cmd.motivo.trim()
   return filas.some((f:unknown)=>{
     if(!f || typeof f!=='object')return false
     const c=f as Record<string,unknown>
     return c.estado==='APLICADA' && c.pedidoId===pedidoId && c.offlineId===registro.offlineId && c.solicitadoPorId===registro.ownerId &&
-      c.producto===cmd.producto && Number(c.precioNuevo)===cmd.precioNuevo && c.motivo===cmd.motivo.trim()
+      c.producto===cmd.producto && Number(c.precioNuevo)===cmd.precioNuevo && c.motivo===motivo
   })
 }
 
