@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Pedido, PagoItem, CuadrePedido, EmbarqueAbierto, DecisionPendiente } from './types'
 import { importeLinea } from '@/shared/domain/unit-price'
 import { CobroPedidoEditor } from './cobro-pedido-editor'
@@ -26,6 +27,8 @@ interface PedidoCuadreV2Props {
   embarqueNumero?: number
   legacy?: boolean
   isAdmin?: boolean
+  onEditarPrecio?: (producto: string) => void
+  editorPrecio?: ReactNode
 }
 
 function FilaReparto({ a, etiqueta }: { a: AplicacionFiado; etiqueta?: string }) {
@@ -60,11 +63,12 @@ function cantidadTexto(codigo: string, cantidad: number) {
   const singular = codigo === 'BOTELLON' ? 'botellón' : (plural[codigo] ?? codigo).replace(/^pacas/, 'paca').replace(/^bolsas/, 'bolsa')
   return `${cantidad} ${cantidad === 1 ? singular : plural[codigo] ?? codigo}`
 }
-function LineaFila({ linea, onCambiar, precio, regalo }: {
+function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio }: {
   linea: LineaEntrega
   onCambiar: (valor: number) => void
   precio: number
   regalo: boolean
+  onEditarPrecio?: () => void
 }) {
   const Icon = getProductoIconConfig(CODIGO_ICONO[linea.codigo]).Icon
   const set = (v: number) => onCambiar(Math.min(linea.pendiente, Math.max(0, Number.isFinite(v) ? Math.trunc(v) : 0)))
@@ -82,7 +86,7 @@ function LineaFila({ linea, onCambiar, precio, regalo }: {
         </label>
         {linea.falta > 0 && <span className="text-amber-700" data-testid="linea-falta">Faltan {linea.falta}</span>}
       </div>
-      <span className="text-right">{formatCurrency(precio)}</span>
+      {onEditarPrecio ? <button type="button" className="text-right min-h-11 text-blue-700 underline" aria-label={`Corregir precio de ${linea.label}`} data-testid={`cuadre-precio-${linea.codigo}`} onClick={onEditarPrecio}>{formatCurrency(precio)}</button> : <span className="text-right">{formatCurrency(precio)}</span>}
       <strong className="text-right">{formatCurrency(importeLinea(precio,linea.yaEntregado + linea.ahora))}</strong>
     </div>
   )
@@ -100,6 +104,8 @@ export function PedidoCuadreV2({
   embarqueNumero,
   legacy = false,
   isAdmin = false,
+  onEditarPrecio,
+  editorPrecio,
 }: PedidoCuadreV2Props) {
   const lineas = lineasEntrega(pedido, cuadre.productosEntregados)
   const r = comandoEntregaCierre(pedido, lineas)
@@ -151,15 +157,6 @@ export function PedidoCuadreV2({
             />
           </div>
           <div className="mt-1 text-sm text-gray-500">Valor del pedido {formatCurrency(dinero.valorPedido)}</div>
-          <a
-            href={`/pedidos?openPedido=${pedido.id}`}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-1 inline-flex min-h-11 items-center text-xs font-medium text-blue-700 underline"
-            data-testid="cuadre-corregir-precio"
-          >
-            ¿Precio equivocado? Corregirlo en el pedido
-          </a>
         </div>
         <span className={`rounded-full px-3 py-1 text-xs font-bold ${ui.clase}`} data-testid="estado-derivado">
           {ui.texto}
@@ -173,6 +170,7 @@ export function PedidoCuadreV2({
         </div>
         {lineas.map(l => <LineaFila key={l.key} linea={l} precio={cuadre.preciosReales[PRECIO_KEY[l.key]]}
           regalo={regalos.some(g => g.producto === l.codigo)}
+          onEditarPrecio={onEditarPrecio && pedido.items?.some(i=>i.producto===l.codigo && (i.cantPedido??0)>0 && Number.isFinite(Number(i.precio))) ? ()=>onEditarPrecio(l.codigo) : undefined}
           onCambiar={v => cambiarLinea(l,v)} />)}
         {regalos.map(g => <div key={g.producto} className="flex justify-between gap-2 py-2 text-xs" data-testid="regalo-registrado">
           <span>Regalo · {cantidadTexto(g.producto,g.pedido)}</span><span>{cantidadTexto(g.producto,g.entregado)} entregadas de {g.pedido}</span><strong>$0</strong>
@@ -182,6 +180,7 @@ export function PedidoCuadreV2({
           <strong>Valor de productos: {formatCurrency(valorEntregado)}</strong>
         </div>
       </div>
+      {editorPrecio}
       {(regalosPendientes || regalos.some(g => lineas.some(l=>l.codigo===g.producto && l.pendiente>0))) && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">Este pedido tiene regalos. Para registrar nuevas unidades de ese producto, usa el desglose de Pedidos. <a className="underline" href={`/pedidos?openPedido=${pedido.id}`} target="_blank" rel="noreferrer">Abrir pedido</a>.</p>}
       {precioComparado.porcentaje > 5 && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">
         El total ({formatCurrency(precioComparado.totalActual)}) difiere {precioComparado.porcentaje.toFixed(0)}% del original ({formatCurrency(precioComparado.totalOriginal)}) para las mismas unidades entregadas. Revisa el precio unitario.

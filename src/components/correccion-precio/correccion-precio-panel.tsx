@@ -31,12 +31,24 @@ interface Correccion {
   totalDespues: number | null
 }
 
+export interface ComandoCorreccionPrecio {
+  producto: string
+  precioNuevo: number
+  motivo: string
+  offlineId: string
+}
 interface Props {
   pedidoId: string
   lineas: LineaCorregible[]
   userRole?: string | null
   /** Pedido cancelado/anulado: solo se muestra el historial. */
   corregible: boolean
+  /** Al editar una línea en cierre, reutilizar el formulario y la confirmación de Pedidos. */
+  inline?: {
+    producto: string
+    onCancelar: () => void
+    onEnviar: (comando: ComandoCorreccionPrecio) => Promise<void>
+  }
 }
 
 const BADGE: Record<Correccion['estado'], string> = {
@@ -51,7 +63,7 @@ const TEXTO: Record<Correccion['estado'], string> = { PENDIENTE: 'Pendiente', AP
  * Solo el ADMIN corrige (#616), con motivo obligatorio, una confirmación y rastro; el ASISTENTE ve el historial y un aviso.
  * Las solicitudes PENDIENTE anteriores las resuelve un ADMIN. Detrás de `NEXT_PUBLIC_CIERRE_V2`: quien la monta decide si la muestra.
  */
-export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }: Props) {
+export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, inline }: Props) {
   const esAdmin = userRole === 'ADMIN'
   const puedePedir = corregible && esAdmin
   const esAsistente = userRole === 'ASISTENTE'
@@ -59,10 +71,10 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState(false)
   const [version, setVersion] = useState(0)
-  const [abierto, setAbierto] = useState(false)
+  const [abierto, setAbierto] = useState(!!inline)
   // Paso de confirmación antes de aplicar: el cambio queda en el historial y no se puede borrar.
   const [confirmando, setConfirmando] = useState(false)
-  const [producto, setProducto] = useState(lineas[0]?.producto ?? '')
+  const [producto, setProducto] = useState(inline?.producto ?? lineas[0]?.producto ?? '')
   const [precio, setPrecio] = useState('')
   const [motivo, setMotivo] = useState('')
   const [enviando, setEnviando] = useState(false)
@@ -106,6 +118,10 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
     if (!valido || enviando) return
     setEnviando(true)
     try {
+      if (inline) {
+        await inline.onEnviar({ producto, precioNuevo: precioNum, motivo: motivo.trim(), offlineId })
+        return
+      }
       const res = await fetch(`/api/pedidos/${pedidoId}/corregir-precio`, {
         method: 'POST',
         credentials: 'include',
@@ -152,6 +168,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
     }
   }
 
+  if (inline && !puedePedir) return null
   if (!puedePedir && !esAsistente && !cargando && filas.length === 0) return null
 
   return (
@@ -183,6 +200,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
               Producto
               <select
                 value={producto}
+                disabled={!!inline || enviando || confirmando}
                 onChange={(e) => setProducto(e.target.value)}
                 className="mt-1 h-11 w-full rounded-lg border px-2 text-sm"
                 data-testid="correccion-producto"
@@ -203,6 +221,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
                 step="0.000001"
                 max={MAX_UNIT_PRICE}
                 value={precio}
+                disabled={enviando || confirmando}
                 onChange={(e) => setPrecio(e.target.value)}
                 className="mt-1 h-11 w-full rounded-lg border px-2 text-sm"
                 data-testid="correccion-precio"
@@ -223,6 +242,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
             Motivo (obligatorio)
             <textarea
               value={motivo}
+              disabled={enviando || confirmando}
               onChange={(e) => setMotivo(e.target.value)}
               rows={2}
               maxLength={500}
@@ -235,7 +255,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
               <p className="text-sm font-semibold text-amber-900">¿Aplicar la corrección?</p>
               <p className="text-sm text-amber-900">
                 {getProductoIconConfig(producto).label}: {formatPrecioUnitario(linea.precio)} → {formatPrecioUnitario(precioNum)}. {nuevoTotalDelta === 0 ? 'El total se mantiene' : `El total ${nuevoTotalDelta < 0 ? 'baja' : 'sube'} ${formatCurrency(Math.abs(nuevoTotalDelta))}`}.
-                {' '}Esto queda en el historial con tu nombre y no se puede borrar.
+                {' '}Esto queda en el historial con tu nombre y no se puede borrar. {inline && 'Se guarda ahora, aunque no cierres el embarque.'}
               </p>
               <div className="flex gap-2">
                 <button type="button" onClick={() => setConfirmando(false)} disabled={enviando} className="min-h-11 flex-1 rounded-lg border bg-white text-sm disabled:opacity-50" data-testid="correccion-volver">
@@ -254,7 +274,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
             </div>
           ) : (
             <div className="flex gap-2">
-              <button type="button" onClick={() => { setAbierto(false); setConfirmando(false) }} className="min-h-11 flex-1 rounded-lg border text-sm">
+              <button type="button" onClick={() => { if (inline) inline.onCancelar(); else { setAbierto(false); setConfirmando(false) } }} className="min-h-11 flex-1 rounded-lg border text-sm">
                 Cancelar
               </button>
               <button
@@ -296,7 +316,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible }
               {c.estado === 'APLICADA' && c.totalAntes !== null && c.totalDespues !== null && (
                 <p className="text-xs text-gray-600">Total: {formatCurrency(c.totalAntes)} → {formatCurrency(c.totalDespues)}</p>
               )}
-              {c.estado === 'PENDIENTE' && esAdmin && (
+              {c.estado === 'PENDIENTE' && esAdmin && !inline && (
                 <div className="mt-2 flex gap-2">
                   <button type="button" onClick={() => void resolver(c.id, 'AUTORIZAR')} className="min-h-11 flex-1 rounded-lg bg-green-600 text-sm font-medium text-white" data-testid="correccion-autorizar">
                     Autorizar

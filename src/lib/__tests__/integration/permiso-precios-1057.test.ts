@@ -13,6 +13,8 @@ vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefin
 
 import { POST as crear } from '@/app/api/pedidos/route'
 import { PUT as editar } from '@/app/api/pedidos/[id]/route'
+import { GET as historialCorrecciones } from '@/app/api/pedidos/[id]/correcciones-precio/route'
+import { correccionHistoricaExacta } from '@/app/(app)/embarques/[id]/cerrar/cerrar-client/precio-inline'
 import { POST as corregirPrecio } from '@/app/api/pedidos/[id]/corregir-precio/route'
 import { PUT as editarUsuario } from '@/app/api/users/[id]/route'
 
@@ -150,6 +152,33 @@ describe('#1057 · permiso para modificar precios (rutas reales)', () => {
       expect(JSON.stringify(await sinPermiso.json())).toContain('PRECIO_SIN_PERMISO')
       await db.user.update({ where: { id: admin.id }, data: { puedeModificarPrecios: true } })
     })
+  })
+
+  it('#1332: permiso revocado antes/después de guardar; solo acredita el historial exacto, no aplica otro cambio',async()=>{
+    const trabajador=await db.trabajador.findFirstOrThrow({where:{rol:'REPARTIDOR'}})
+    const viaje=await db.embarque.create({data:{trabajadorId:trabajador.id,estado:'EN_RUTA'}})
+    const p=await db.pedido.create({data:{clienteId,embarqueId:viaje.id,canal:'DOMICILIO',origen:'PEDIDO',estado:'EN_RUTA',estadoEntrega:'EN_RUTA',estadoPago:'PENDIENTE',cPacaAguaPed:5,precioPacaAgua:2500,total:12500,totalPagado:0,saldo:12500,items:{create:[{producto:'PACA_AGUA',cantPedido:5,cantEntrega:0,precio:2500,subtotal:12500}]}}})
+    const cmd={producto:'PACA_AGUA',precioNuevo:2300,motivo:'acuerdo de precio',offlineId:randomUUID(),esperado:{embarqueId:viaje.id,precio:2500,cantidad:5,total:12500,totalPagado:0}}
+    const registro={ownerId:admin.id,offlineId:cmd.offlineId,body:JSON.stringify(cmd)}
+    const enviar=()=>corregirPrecio(new NextRequest('http://localhost/api/pedidos/'+p.id+'/corregir-precio',{method:'POST',headers:{'X-Bambu-Owner-Id':admin.id},body:JSON.stringify(cmd)}),ctx(p.id))
+    const historia=async()=> (await (await historialCorrecciones(new NextRequest('http://localhost/api/pedidos/'+p.id+'/correcciones-precio'),ctx(p.id))).json()).correcciones
+    como(admin)
+    try {
+      await db.user.update({where:{id:admin.id},data:{puedeModificarPrecios:false}})
+      expect((await enviar()).status).toBe(403)
+      expect(correccionHistoricaExacta(registro,p.id,await historia())).toBe(false)
+      expect(await db.pedidoCorreccionPrecio.count({where:{pedidoId:p.id}})).toBe(0)
+      await db.user.update({where:{id:admin.id},data:{puedeModificarPrecios:true}})
+      expect((await enviar()).status).toBe(201) // respuesta perdida por el operador
+      await db.user.update({where:{id:admin.id},data:{puedeModificarPrecios:false}})
+      expect((await enviar()).status).toBe(403)
+      expect(correccionHistoricaExacta(registro,p.id,await historia())).toBe(true)
+      como(asistente)
+      expect((await enviar()).status).toBe(403)
+      expect(correccionHistoricaExacta({...registro,ownerId:asistente.id},p.id,await historia())).toBe(false)
+      expect(await db.pedidoCorreccionPrecio.count({where:{pedidoId:p.id}})).toBe(1)
+      expect(Number((await db.pedido.findUniqueOrThrow({where:{id:p.id}})).total)).toBe(11500)
+    }finally{await db.user.update({where:{id:admin.id},data:{puedeModificarPrecios:true}});como(admin)}
   })
 
   describe('quién puede dar o quitar el permiso', () => {
