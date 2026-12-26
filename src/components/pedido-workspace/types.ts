@@ -77,6 +77,11 @@ export interface DraftPedido {
    * crear (que la consume una sola vez).
    */
   excepcionId?: string
+  /**
+   * #353: la oficina marca que el repartidor recoge el botellón donde el cliente (precio «Domicilio con
+   * recogida»). Solo cuenta a domicilio y con botellón; ver `recogerBotellonEfectivo`.
+   */
+  recogerBotellon?: boolean
 }
 
 /**
@@ -157,6 +162,7 @@ export type WorkspaceAction =
   /** cobra el total completo con un método (sigue al total del preview). */
   | { type: 'PAGAR_COMPLETO'; metodo: DraftPago['metodo']; total?: number }
   | { type: 'SET_ENTREGADO'; entregado: boolean }
+  | { type: 'SET_RECOGER_BOTELLON'; recoger: boolean }
   | { type: 'SET_OBS'; obs: string }
   | { type: 'SET_PROGRAMACION'; fecha: string; hora: string }
   | { type: 'SET_DIRECCION'; direccion: string; barrio: string }

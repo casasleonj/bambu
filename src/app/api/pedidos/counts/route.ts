@@ -10,6 +10,10 @@ import { leerFiadosVigentes } from '@/lib/fiados-vigentes-db'
 import { subDaysBogota } from '@/lib/dates'
 import { countPedidosAtrasadosSinAsignar, countPedidosHoyEnRiesgo } from '@/lib/pedidos-sin-asignar'
 
+// #1325: tope de 60 s. Una petición normal tarda menos de 15 s; si algo la
+// deja esperando, falla al minuto en vez de dejar Pedidos cargando 5 minutos.
+export const maxDuration = 60
+
 export async function GET(_request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult

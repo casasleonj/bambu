@@ -1,6 +1,6 @@
 // @tests embarques module - comprehensive E2E coverage
 import type { Page } from '@playwright/test'
-import {test, expect, loginAs, apiPost, apiGet, apiPut, apiDelete, createTrabajador, createCliente, BASE,  resetDatabase} from './fixtures'
+import {test, expect, loginAs, apiPost, apiGet, apiPut, apiDelete, createTrabajador, createCliente, BASE,  resetDatabase, usarStockSintetico} from './fixtures'
 
 /** Login that skips base caja modal to avoid redirect to /cierre */
 async function embarquesLogin(page: Page) {
@@ -277,6 +277,7 @@ test.describe('Embarques — Gestión de Pedidos', () => {
 })
 
 test.describe('Embarques — Cierre Completo', () => {
+  usarStockSintetico()
 
   test('cerrar embarque sin pedidos returns success', async ({ page }) => {
     await loginAs(page, 'admin')
@@ -326,11 +327,13 @@ test.describe('Embarques — Cierre Completo', () => {
     const pedidoId = pData.pedido?.id || pData.data?.id
     if (!pedidoId) { test.skip(); return }
     // Create embarque and assign
-    const eRes = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
+    const eRes = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 2 }] })
     const eData = await eRes.json()
     const embarqueId = eData.data?.id || eData.embarque?.id
-    if (!embarqueId) { test.skip(); return }
-    await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+    expect(eRes.status(), await eRes.text()).toBe(201)
+    expect(embarqueId).toBeTruthy()
+    const asignacion = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+    expect(asignacion.status(), await asignacion.text()).toBe(201)
     // Close with complete delivery
     const closeRes = await cerrarEmbarqueTest(page, embarqueId, cierrePayload({
       pedidos: [{
@@ -339,7 +342,7 @@ test.describe('Embarques — Cierre Completo', () => {
         productosEntregados: { cPacaAguaEnt: 2, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 },
         preciosReales: { pacaAgua: 2600, pacaHielo: 0, botellonFab: 0, botellonDom: 0, bolsaAgua: 0, bolsaHielo: 0 },
         pagado: 'COMPLETO',
-        pagos: [{ metodo: 'EFECTIVO', monto: 5200 }],
+        pagos: [{ metodo: 'EFECTIVO', monto: Number(pData.pedido.precioPacaAgua) * 2 }],
       }],
     }))
     expect(closeRes.status()).toBeLessThan(500)
@@ -367,19 +370,22 @@ test.describe('Embarques — Cierre Completo', () => {
     const pData = await pRes.json()
     const pedidoId = pData.pedido?.id || pData.data?.id
     if (!pedidoId) { test.skip(); return }
-    const eRes = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
+    const eRes = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 4 }] })
     const eData = await eRes.json()
     const embarqueId = eData.data?.id || eData.embarque?.id
-    if (!embarqueId) { test.skip(); return }
-    await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+    expect(eRes.status(), await eRes.text()).toBe(201)
+    expect(embarqueId).toBeTruthy()
+    const asignacion = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+    expect(asignacion.status(), await asignacion.text()).toBe(201)
     const closeRes = await cerrarEmbarqueTest(page, embarqueId, cierrePayload({
+      productos: [{ producto: 'PACA_AGUA', devueltas: 2, cambios: 0, rotas: 0 }],
       pedidos: [{
         pedidoId,
         entregado: 'PARCIAL',
         productosEntregados: { cPacaAguaEnt: 2, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 },
         preciosReales: { pacaAgua: 2600, pacaHielo: 0, botellonFab: 0, botellonDom: 0, bolsaAgua: 0, bolsaHielo: 0 },
         pagado: 'PARCIAL',
-        pagos: [{ metodo: 'EFECTIVO', monto: 5200 }],
+        pagos: [{ metodo: 'EFECTIVO', monto: Number(pData.pedido.precioPacaAgua) * 2 }],
       }],
     }))
     expect(closeRes.status()).toBeLessThan(500)
@@ -403,10 +409,15 @@ test.describe('Embarques — Cierre Completo', () => {
     const e1Res = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
     const e1Data = await e1Res.json()
     const embarque1Id = e1Data.data?.id || e1Data.embarque?.id
-    const e2Res = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
+    const destino = await createTrabajador(page)
+    const destinoId = destino.trabajador?.id || destino.data?.id
+    expect(destinoId).toBeTruthy()
+    const e2Res = await apiPost(page, '/api/embarques', { trabajadorId: destinoId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
     const e2Data = await e2Res.json()
     const embarque2Id = e2Data.data?.id || e2Data.embarque?.id
-    if (!embarque1Id || !embarque2Id) { test.skip(); return }
+    expect(e1Res.status(), await e1Res.text()).toBe(201)
+    expect(e2Res.status(), await e2Res.text()).toBe(201)
+    expect(embarque1Id && embarque2Id).toBeTruthy()
     // Create and assign pedido to embarque 1
     const pRes = await apiPost(page, '/api/pedidos', {
       clienteId, canal: 'DOMICILIO', ventaRapida: false,
@@ -415,9 +426,11 @@ test.describe('Embarques — Cierre Completo', () => {
     const pData = await pRes.json()
     const pedidoId = pData.pedido?.id || pData.data?.id
     if (!pedidoId) { test.skip(); return }
-    await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId: embarque1Id })
+    const asignacion = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId: embarque1Id })
+    expect(asignacion.status(), await asignacion.text()).toBe(201)
     // Close embarque 1 with NO_ENTREGADO + reassign to embarque 2
     const closeRes = await cerrarEmbarqueTest(page, embarque1Id, cierrePayload({
+      productos: [{ producto: 'PACA_AGUA', devueltas: 1, cambios: 0, rotas: 0 }],
       pedidos: [{
         pedidoId,
         entregado: 'NO_ENTREGADO',
@@ -479,13 +492,16 @@ test.describe('Embarques — Cierre Completo', () => {
     const pData = await pRes.json()
     const pedidoId = pData.pedido?.id || pData.data?.id
     if (!pedidoId) { test.skip(); return }
-    const eRes = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
+    const eRes = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 5 }] })
     const eData = await eRes.json()
     const embarqueId = eData.data?.id || eData.embarque?.id
-    if (!embarqueId) { test.skip(); return }
-    await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+    expect(eRes.status(), await eRes.text()).toBe(201)
+    expect(embarqueId).toBeTruthy()
+    const asignacion = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+    expect(asignacion.status(), await asignacion.text()).toBe(201)
     // Close with discrepancy: loaded 5, delivered 3, returned 1, broken 0 = discrepancy of 1
     const closeRes = await cerrarEmbarqueTest(page, embarqueId, cierrePayload({
+      productos: [{ producto: 'PACA_AGUA', devueltas: 1, cambios: 0, rotas: 0 }],
       pedidos: [{
         pedidoId,
         // B-12 (AB-ALS-EMB-2026-10-13): `COMPLETO` exige entregar TODO lo pedido (5). Este
@@ -494,7 +510,7 @@ test.describe('Embarques — Cierre Completo', () => {
         productosEntregados: { cPacaAguaEnt: 3, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 },
         preciosReales: { pacaAgua: 2600, pacaHielo: 0, botellonFab: 0, botellonDom: 0, bolsaAgua: 0, bolsaHielo: 0 },
         pagado: 'COMPLETO',
-        pagos: [{ metodo: 'EFECTIVO', monto: 7800 }],
+        pagos: [{ metodo: 'EFECTIVO', monto: Number(pData.pedido.precioPacaAgua) * 3 }],
       }],
       // No justificacionDiscrepancia → should create discount
     }))

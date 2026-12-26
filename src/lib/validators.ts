@@ -100,7 +100,7 @@ export const PedidoCreateSchema = z.object({
   preciosEsperados: z.array(z.object({
     producto: z.enum(['PACA_AGUA', 'PACA_HIELO', 'BOTELLON', 'BOLSA_AGUA', 'BOLSA_HIELO']),
     precio: PrecioUnitarioSchema,
-    origen: z.enum(['manual', 'cliente', 'volumen', 'base']),
+    origen: z.enum(['manual', 'cliente', 'volumen', 'base', 'recogida']),
   })).min(1).optional(),
   pagos: z.array(
     z.object({
@@ -112,6 +112,8 @@ export const PedidoCreateSchema = z.object({
   fechaEntrega: z.string().optional(),
   /** #836 F2b: hora acordada HH:MM (Bogotá). Solo ordena/agrupa; requiere `fechaEntrega`. */
   entregaNoAntesDe: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'La hora debe tener formato HH:MM').optional(),
+  /** #353: recoger el botellón donde el cliente; solo domicilio con botellón (lo valida el caso de uso). */
+  recogerBotellon: z.boolean().optional(),
   // Snapshot de dirección puntual del pedido (no toca Cliente/Negocio) —
   // ver CrearPedidoUseCase.
   direccionEntrega: z.string().max(200).optional(),
@@ -193,6 +195,8 @@ export const PreviewPedidoSchema = z.object({
   negocioId: z.string().trim().min(1).optional(),
   canal: z.enum(['PUNTO', 'DOMICILIO']).optional().default('DOMICILIO'),
   origen: z.enum(['PEDIDO', 'VENTA_RAPIDA']).optional().default('PEDIDO'),
+  /** #353: mismo significado que en la creación. */
+  recogerBotellon: z.boolean().optional(),
   items: z.array(PedidoItemSchema).min(1, 'Agrega al menos un producto').superRefine(itemsSinProductosDuplicados),
   pagos: z.array(
     z.object({
@@ -271,6 +275,21 @@ export const EntregaSchema = z.object({
     cantidad: z.number().int().min(0),
     cantidadRegalo: z.number().int().min(0).max(2147483647).optional(),
   })).optional(),
+  // #429: la hoja nueva exige la misma versión de cantidades que vio el repartidor.
+  cantidadesEsperadas: z.array(z.object({
+    producto: z.string(), cantPedido: z.number().int().nonnegative(),
+    cantEntrega: z.number().int().nonnegative(),
+    cantRegaloPedido: z.number().int().nonnegative(),
+    cantRegaloEntrega: z.number().int().nonnegative(),
+    precio: z.number().nonnegative().optional(),
+  })).optional(),
+  saldoEsperado: z.number().nonnegative().optional(),
+  clienteEsperado: z.string().min(1).optional(),
+  // #429/#451: consentimiento observado en la calle. No autoriza la reducción.
+  reduccionSolicitada: z.object({
+    aceptadoPor: z.string().trim().min(2).max(120),
+    motivo: z.string().trim().min(3).max(500),
+  }).optional(),
   pagos: z.array(z.object({
     metodo: z.string(),
     monto: z.number().min(0),
@@ -337,6 +356,13 @@ export const EntregaSchema = z.object({
 
 export const VentaLibreSchema = z.object({
   clienteId: z.string().min(1),
+  // #452: extra venta vinculada; el servidor deriva la cuenta del pedido original.
+  pedidoOrigenId: z.string().min(1).optional(),
+  negocioOrigenEsperado: z.string().min(1).nullable().optional(),
+  totalEsperado: z.number().nonnegative().optional(),
+  fechaExtra: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  horaExtra: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/).optional(),
+  reasignacionEscasez: z.object({ candidatoId: z.string().min(1), recargaNoViable: z.literal(true), otraFechaNoAceptada: z.literal(true) }).optional(),
   items: z.array(PedidoItemSchema.refine(i => !i.cantidadRegalo, {
     message: 'Registra los regalos autorizados desde Pedidos; este flujo no concede regalos.', path: ['cantidadRegalo'],
   })).min(1),
@@ -410,6 +436,9 @@ export const AnularSchema = z.object({
   devolverStock: z.boolean().default(false),
   // Offline-first: dedup si la request se encola y se reintenta
   offlineId: z.string().optional(),
+  // #1029 HU-05: decisión del ADMIN sobre la comisión y huella del impacto que revisó.
+  decisionComision: z.enum(['CONSERVA', 'NO_CORRESPONDE']).optional(),
+  impactoToken: z.string().max(64).optional(),
 })
 
 // ====================
@@ -487,6 +516,8 @@ export const PedidoUpdateSchema = z.object({
   entregaLat: z.number().min(-90).max(90).optional().nullable(),
   entregaLng: z.number().min(-180).max(180).optional().nullable(),
   items: z.array(PedidoItemSchema).superRefine(itemsSinProductosDuplicados).optional(),
+  /** #353: marcar o quitar la recogida del botellón (solo oficina; el servidor revisa que no se haya recogido). */
+  recogerBotellon: z.boolean().optional(),
   // Offline-first: dedup si la request se encola y se reintenta
   offlineId: z.string().optional(),
 })
@@ -773,6 +804,8 @@ export const ProduccionCreateSchema = z.object({
   // Offline-first: si la request se encola offline y se reintenta, el server
   // detecta el duplicado via offlineId y devuelve la Produccion existente.
   offlineId: z.string().min(1).max(64).optional(),
+  // #630: precondición por producto (opcional para clientes anteriores).
+  huellaBodegaEsperada: z.object({ agua: z.string().max(128), hielo: z.string().max(128), botellon: z.string().max(128) }).strict().optional(),
   // #630 F4B-2: equipo del turno. Omitido = como antes (el sellador solo, cobra todo).
   equipo: EquipoTurnoSchema.optional(),
 }).strict().refine(
@@ -813,6 +846,7 @@ export const ProduccionUpdateSchema = z.object({
   items: z.array(ProduccionItemUpdateSchema).length(2).optional(),
   // #740: inicial del día que la pantalla cree vigente. El servidor lo contrasta y pide revisión si cambió.
   // Opcional: un cliente anterior no lo envía y se mantiene el comportamiento previo.
+  huellaBodegaEsperada: z.object({ agua: z.string().max(128), hielo: z.string().max(128), botellon: z.string().max(128) }).strict().optional(),
   stockInicialEsperado: z.object({
     stockIniAgua: z.coerce.number().int().min(0).optional(),
     stockIniHielo: z.coerce.number().int().min(0).optional(),
@@ -876,6 +910,7 @@ export const CierreCreateSchema = z.object({
   baseDia: z.coerce.number().min(0),
   // #755: expectativa del arqueo confirmado; el servidor sigue calculando el valor real.
   efectivoEsperadoConfirmado: z.number().finite().optional(),
+  huellaEfectivoConfirmada: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   // #740: el inicial del día que la pantalla cree vigente. El servidor lo contrasta con el que
   // recalcula dentro de la transacción y, si difiere, pide revisión (409) en vez de guardarlo.
   // Opcional a propósito: un cliente anterior no lo envía y conserva el comportamiento previo.
@@ -909,6 +944,8 @@ export const CierreCreateSchema = z.object({
   // anteriores). Lo pagado por otro medio no resta de la caja del cierre.
   salariosEfectivo: z.coerce.number().min(0).optional(),
   reporte: z.string().optional(),
+  // #1029 HU-03-B: por qué no cuadra el inventario («cerrar y marcar»). Se exige solo si no cuadra o dio negativo.
+  justificacionInventario: z.string().max(500).optional(),
   // #1264: observación general opcional del cierre del día. Texto plano <=500; `trim`, vacío/espacios = sin nota.
   // Opcional a propósito: un cliente anterior no lo envía y cierra igual (null). `.strict()` se mantiene.
   observacion: z.string().optional().transform(v => {
@@ -1020,6 +1057,8 @@ export const GpsTrackCreateSchema = z.object({
  */
 const MAX_MONTO_CIERRE = 99_999_999
 const MAX_CANTIDAD_CIERRE = 100_000
+/** #444: un medio que no existe en `MetodoPago` se rechaza con 400 (antes llegaba a Prisma y respondía 500). */
+const MetodoPagoCierreSchema = z.enum(['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'])
 
 export const CerrarEmbarqueSchema = z.object({
   pedidos: z.array(z.object({
@@ -1043,7 +1082,7 @@ export const CerrarEmbarqueSchema = z.object({
     }).nullish(),
     pagado: z.enum(['COMPLETO', 'PARCIAL', 'NO_PAGADO']),
     pagos: z.array(z.object({
-      metodo: z.string(),
+      metodo: MetodoPagoCierreSchema,
       monto: z.number().min(0).max(MAX_MONTO_CIERRE).nullish().default(0),
     })).max(10, 'Demasiados pagos en un pedido').default([]),
     nuevoEmbarqueId: z.string().nullish(),
@@ -1057,7 +1096,7 @@ export const CerrarEmbarqueSchema = z.object({
     cBolsaAgua: z.number().int().min(0).max(MAX_CANTIDAD_CIERRE).nullish().default(0),
     cBolsaHielo: z.number().int().min(0).max(MAX_CANTIDAD_CIERRE).nullish().default(0),
     pagos: z.array(z.object({
-      metodo: z.string(),
+      metodo: MetodoPagoCierreSchema,
       monto: z.number().min(0).max(MAX_MONTO_CIERRE).nullish().default(0),
     })).max(10, 'Demasiados pagos en una venta libre').default([]),
     obs: z.string().max(500).optional(),
@@ -1092,6 +1131,7 @@ export const CerrarEmbarqueSchema = z.object({
   obs: z.string().max(2000).optional(),
   // BAMBU-LOG-006: offline-first dedup para el cierre de embarque.
   offlineId: z.string().optional(),
+  revisionConciliacion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 })
 
 // ====================

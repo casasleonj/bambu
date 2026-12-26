@@ -1,5 +1,9 @@
 'use client'
 
+import Link from 'next/link'
+import { useSession } from 'next-auth/react'
+import { useCierresPorRevisar, leerBorradorCierre } from '../[id]/cerrar/cerrar-client/borrador-cierre'
+
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -13,6 +17,7 @@ import type { Embarque, Trabajador, Ruta } from './types'
 import { CommandCenter } from './command-center'
 import { NuevoEmbarqueWizard } from './nuevo-embarque'
 import { StatsTab } from './stats-tab'
+import { BotellonesEnPlantaCard } from './botellones-en-planta-card'
 import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { useRepartidoresYRutas } from '@/hooks/use-repartidores-y-rutas'
 import { useRealtimeListener } from '@/hooks/use-realtime-listener'
@@ -30,9 +35,15 @@ interface InitialData {
 interface EmbarquesClientProps {
   initialData?: InitialData
   isAdmin?: boolean
+  /** #353: la oficina (ADMIN y ASISTENTE) ve los botellones de clientes que siguen en la planta. */
+  verBotellonesEnPlanta?: boolean
+  /** #444: ADMIN o ASISTENTE ven el acceso a «Casos por revisar». */
+  puedeRevisarCasos?: boolean
 }
 
-export default function EmbarquesClient({ initialData, isAdmin = false }: EmbarquesClientProps) {
+export default function EmbarquesClient({ initialData, isAdmin = false, verBotellonesEnPlanta = false, puedeRevisarCasos = false }: EmbarquesClientProps) {
+  const actorId = useSession().data?.user?.id ?? undefined
+  const cierresRevisables = useCierresPorRevisar(puedeRevisarCasos ? actorId : undefined)
   const [embarques, setEmbarques] = useState<Embarque[]>(initialData?.embarques || [])
   const router = useRouter()
   const shallowParams = useShallowSearchParams()
@@ -233,6 +244,11 @@ export default function EmbarquesClient({ initialData, isAdmin = false }: Embarq
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
         <h1 className="text-2xl font-bold text-gray-800">Embarques del Día</h1>
         <div className="flex flex-wrap gap-2">
+          {puedeRevisarCasos && (
+            <Link href="/embarques/revisar" className="px-3 py-2 min-h-[40px] md:min-h-0 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 text-sm font-medium flex items-center">
+              Casos por revisar
+            </Link>
+          )}
           {isAdmin && (
             <Tooltip content="Ajustar stock temporal para embarques de hoy" title="Stock Estimado" position="bottom">
               <button
@@ -434,6 +450,12 @@ export default function EmbarquesClient({ initialData, isAdmin = false }: Embarq
         </div>
       </InfoBanner>
 
+      {verBotellonesEnPlanta && <BotellonesEnPlantaCard />}
+
+      {cierresRevisables.length>0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 mb-3 text-sm" data-testid="cierres-por-revisar">
+        <p className="font-semibold">Cierres por revisar en este dispositivo</p>
+        {cierresRevisables.map(item=><Link key={item.id} className="block min-h-11 py-2 underline" href={item.url.replace(/^\/api/,'')}>Revisar cierre{leerBorradorCierre(item)?.numero ? ` del embarque #${leerBorradorCierre(item)?.numero}` : ''}</Link>)}
+      </div>}
       <CommandCenter
         embarques={embarques}
         onNuevo={() => setShowWizard(true)}

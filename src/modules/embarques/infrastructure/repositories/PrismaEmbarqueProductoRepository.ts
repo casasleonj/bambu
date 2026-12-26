@@ -86,23 +86,23 @@ export class PrismaEmbarqueProductoRepository implements IEmbarqueProductoReposi
     })
   }
 
-  async upsert(
+  async registrarRetorno(
     embarqueId: string,
     producto: ProductCode,
-    data: { cargadas: number; devueltas: number; cambios: number; rotas: number },
+    retorno: { devueltas: number; cambios: number; rotas: number },
     tx?: unknown,
   ): Promise<EmbarqueProducto> {
     const client = getTx(tx)
+    const { devueltas, cambios, rotas } = retorno
     const raw = await client.embarqueProducto.upsert({
       where: {
         embarqueId_producto: { embarqueId, producto },
       },
-      create: {
-        embarqueId,
-        producto,
-        ...data,
-      },
-      update: data,
+      // Producto que no se cargó (p. ej. llegó por sustitución): la fila nace con carga 0.
+      create: { embarqueId, producto, cargadas: 0, devueltas, cambios, rotas },
+      // #1298: `cargadas` NO va aquí. Antes el cierre la ponía en 0 y el stock
+      // devolvía la carga entera al almacén (100 − 0 + 3 = 103 en vez de 98).
+      update: { devueltas, cambios, rotas },
     })
 
     return new EmbarqueProducto({

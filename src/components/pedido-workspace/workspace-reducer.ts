@@ -192,6 +192,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     }
     case 'SET_ENTREGADO':
       return afterDraftChange(state, { ...state.draft, entregado: action.entregado, ...(action.entregado ? { programacionFecha: undefined, programacionHora: undefined } : {}) })
+    case 'SET_RECOGER_BOTELLON':
+      return afterDraftChange(state, { ...state.draft, recogerBotellon: action.recoger })
     case 'SET_PROGRAMACION':
       // El compromiso no cambia la cotización ni invalida el preview financiero.
       return { ...state, draft: { ...state.draft, programacionFecha: action.fecha || undefined, programacionHora: action.hora || undefined } }

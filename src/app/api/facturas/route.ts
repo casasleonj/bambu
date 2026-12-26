@@ -20,6 +20,8 @@ import type { Factura } from '@prisma/client'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { getFacturaEmpresaSnapshot } from '@/lib/factura-empresa'
+import { whereFacturaNegocio } from '@/lib/factura-cuentas-where'
+import { negocioIdentidadSelect, negocioIdParaFactura, resolverIdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
 
 export async function GET(request: NextRequest) {
   // FIX CRITICAL (C-SEC-1): Only ADMIN/CONTADOR can read facturas
@@ -35,16 +37,27 @@ export async function GET(request: NextRequest) {
     if (clienteSolicitado) searchParams.set('clienteId', await clienteIdDeLectura(prisma, clienteSolicitado))
     const filtros = parseFacturasFiltros(searchParams)
     const { sort, dir } = parseFacturasOrden(searchParams)
-    const baseWhere = buildFacturasBaseWhere(filtros)
-    const listWhere = buildFacturasListWhere(filtros)
+    const negocioIdFiltro = searchParams.get('negocioId')
+    let cuenta = {}
+    if (negocioIdFiltro) {
+      const negocio = await prisma.negocio.findUnique({ where: { id: negocioIdFiltro }, select: { id: true, clienteId: true } })
+      if (!negocio || (filtros.clienteId && filtros.clienteId !== negocio.clienteId)) {
+        return apiError('Negocio no encontrado para el cliente', 404)
+      }
+      cuenta = whereFacturaNegocio(negocio.clienteId, negocio.id)
+    }
+    const baseWhere = { ...buildFacturasBaseWhere(filtros), ...cuenta }
+    const listWhere = { ...buildFacturasListWhere(filtros), ...cuenta }
     const prismaPagination = getPrismaPagination(pagination)
 
-    const [facturas, grupos, pendienteMasAntigua] = await Promise.all([
+    const [filas, grupos, pendienteMasAntigua] = await Promise.all([
       prisma.factura.findMany({
         where: listWhere,
         orderBy: buildFacturasOrderBy(sort, dir),
         select: {
           id: true,
+          clienteId: true,
+          negocioId: true,
           numero: true,
           fecha: true,
           subtotal: true,
@@ -68,7 +81,7 @@ export async function GET(request: NextRequest) {
             },
           },
           pedido: {
-            select: { id: true, numero: true, estadoEntrega: true },
+            select: { id: true, numero: true, estadoEntrega: true, clienteId: true, negocioId: true, negocio: { select: negocioIdentidadSelect } },
           },
         },
         ...prismaPagination,
@@ -86,6 +99,12 @@ export async function GET(request: NextRequest) {
       }),
     ])
 
+    // Do not expose the raw joined business of an inconsistent historical order.
+    const facturas = filas.map(({ clienteId, negocioId, pedido, ...factura }) => ({
+      ...factura,
+      pedido: { id: pedido.id, numero: pedido.numero, estadoEntrega: pedido.estadoEntrega },
+      identidadComercial: resolverIdentidadComercialFactura({ clienteId, negocioId, pedido }),
+    }))
     const resumen = resumirGrupos(
       grupos.map((g) => ({
         estado: g.estado,
@@ -134,7 +153,7 @@ export async function POST(request: NextRequest) {
     const factura = await withAdvisoryLock<Factura>('SECUENCIA', 'factura', async (tx) => {
       const pedido = await tx.pedido.findUnique({
         where: { id: pedidoId },
-        include: { cliente: true, factura: true },
+        include: { cliente: true, factura: true, negocio: { select: negocioIdentidadSelect } },
       })
 
       if (!pedido) {
@@ -155,6 +174,7 @@ export async function POST(request: NextRequest) {
         data: {
           numero: `FAC-${nextNum.toString().padStart(5, '0')}`,
           clienteId,
+          negocioId: negocioIdParaFactura(clienteId, pedido),
           pedidoId,
           subtotal: pedido.total,
           total: pedido.total,

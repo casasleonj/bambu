@@ -81,7 +81,7 @@ export interface ItemPedidoResuelto {
   cantidad: number
   precio: number
   subtotal: number
-  origen: 'manual' | 'cliente' | 'volumen' | 'base'
+  origen: 'manual' | 'cliente' | 'volumen' | 'base' | 'recogida'
 }
 
 /** #1056: canal de un rango de precio. `AMBOS` aplica a Punto y a Domicilio. */

@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto'
 import type { Prisma } from '@prisma/client'
-import { acquireAdvisoryLockTx } from './locks'
 import { logAudit } from './audit'
 import { datosConfirmacionInicial } from './pago-confirmacion'
 import { huellaCobroFiado, idResultadoFiado, prepararCobroEntrega } from './fiados-cobro-server'
@@ -14,7 +13,8 @@ import type { AplicacionFiado, LineaCobroFiado, ResultadoCobroFiado } from './fi
  * pedido que se entrega la escribe el caso de uso con su camino de siempre (Pago, factura, proyecciones).
  *
  * Precondición: el llamador ya tiene CARTERA del cliente y PEDIDO del pedido que se entrega (en ese orden, el mismo
- * de «Cobrar fiado»). Aquí se toman los PEDIDO de las demás deudas, ordenados por id.
+ * de «Cobrar fiado»), incluidos los candidatos al reparto antes de CARGA.
+ * Si apareció una deuda nueva, se aborta para recalcular, sin adquirir candados en orden inverso.
  *
  * Devuelve `null` si el cliente no tiene otras deudas (o la función está apagada): entonces nada se escribe y el
  * cobro sigue el camino anterior sin ningún cambio.
@@ -34,6 +34,7 @@ export interface CobroEntregaFifoInput {
    */
   origen?: 'ENTREGA_OFICINA' | 'ENTREGA_RUTA' | 'CIERRE_EMBARQUE'
   usuarioId?: string
+  pedidosBloqueados: ReadonlySet<string>
 }
 
 export interface CobroEntregaFifoResultado {
@@ -47,13 +48,19 @@ export interface CobroEntregaFifoResultado {
   montoRecibidoCentavos: number
 }
 
+/** Candidatos bajo CARTERA, antes de tomar todos los PEDIDO en orden estable. */
+export async function listarPedidosCobro(tx: Prisma.TransactionClient, clienteIds: string[]): Promise<string[]> {
+  if (!clienteIds.length) return []
+  const candidatos = await tx.pedido.findMany({ where: { clienteId: { in: clienteIds }, saldo: { gt: 0 } }, select: { id: true } })
+  return candidatos.map(p => p.id)
+}
+
 export async function aplicarCobroEntregaFifo(tx: Prisma.TransactionClient, input: CobroEntregaFifoInput): Promise<CobroEntregaFifoResultado | null> {
   const { clienteId, pedidoId } = input
-  const candidatos = await tx.pedido.findMany({ where: { clienteId, saldo: { gt: 0 }, id: { not: pedidoId } },
-    select: { id: true }, orderBy: { id: 'asc' } })
-  for (const c of candidatos) await acquireAdvisoryLockTx(tx, 'PEDIDO', c.id)
   const prep = await prepararCobroEntrega(clienteId, pedidoId, tx)
   if (!prep?.activo || (!prep.anteriores.length && !prep.posteriores.length)) return null
+  if ([...prep.anteriores, ...prep.posteriores].some(p => !input.pedidosBloqueados.has(p.id)))
+    throw new Error('COBRO_CAMBIO_CONCURRENTE: Cambió la cartera del cliente. Actualiza el reparto antes de registrar.')
 
   const fondos = fondosDesdePagos(input.pagos)
   const comunes = { clienteId, fondos, offlineId: input.offlineId ?? null, extrasPago: input.extrasPago,

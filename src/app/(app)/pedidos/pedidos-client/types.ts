@@ -43,6 +43,8 @@ export interface PagoDetalle {
 export interface Pedido {
   id: string
   numero: number
+  /** #353: la oficina marcó que el repartidor recoge el botellón donde el cliente. */
+  recogerBotellon?: boolean
   clienteId: string
   negocioId?: string | null
   nombreCli: string
@@ -149,6 +151,7 @@ export interface Pedido {
   actoresError?: boolean
   entregaHoraVerificable?: boolean
   pagosDetalle?: PagoDetalle[]
+  pagosAplicados?: ReturnType<typeof import('@/lib/factura-reaplicaciones-vista-865').proyectarVistaConciliada865>
   embarqueResumen?: {
     id: string
     numeroDia: number

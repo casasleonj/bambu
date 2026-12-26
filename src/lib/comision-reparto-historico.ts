@@ -1,3 +1,4 @@
+import { comisionaReparto } from './comision-repartidor-eligibilidad'
 import { endOfDayBogota, parseDateParam, startOfDayBogota } from './dates'
 import { leerFuentesComisionRepartidor, type TxComision } from './comision-repartidor'
 import { calcularPorFuentes, tarifasRepartidor, type FuenteComision, type RevisionComision, type ComisionRepartidor } from './comision-repartidor-calculo'
@@ -41,7 +42,7 @@ export function valorarJornadaReparto(trabajadorId:string,j:JornadaReparto,versi
   if(!('comRepartAgua' in t.datos)) return {...base,estado:'NO_INTERPRETABLE',trabajadorVersionId:t.versionId}
   const plan=t.datos
   const conTrabajador={...base,trabajadorVersionId:t.versionId}
-  if(!plan.usaMoto||!['COMISION','MIXTO'].includes(plan.tipoPago)) return {...conTrabajador,estado:'NO_ELEGIBLE'}
+  if(!comisionaReparto(plan.usaMoto,plan.tipoPago)) return {...conTrabajador,estado:'NO_ELEGIBLE'}
   // Solo la tarifa general de agua/hielo es fallback. Botellón conserva 200
   // según tarifasRepartidor (#500), no se infiere del precio ni del sellador.
   const requiereGeneral=Number(plan.comRepartAgua)===0||Number(plan.comRepartHielo)===0

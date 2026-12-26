@@ -2,7 +2,7 @@
 // (sin flag): cobertura exacta de pedidos, cancelar suelta del embarque, tope de
 // valores extremos y venta al paso. Verifica en la BASE, no solo la respuesta HTTP.
 import type { Page } from '@playwright/test'
-import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE } from './fixtures'
+import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico } from './fixtures'
 
 async function cierreLogin(page: Page) {
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
@@ -30,6 +30,7 @@ async function seedEmbarqueEnRuta(page: Page, cargadas = 3) {
     horaSalida: '08:00',
     carga: [{ producto: 'PACA_AGUA', cargadas }],
   })
+  expect(eRes.status(), await eRes.text()).toBe(201)
   const eData = await eRes.json()
   const embarqueId = eData.data?.id || eData.embarque?.id
   expect(embarqueId, 'embarque creado').toBeTruthy()
@@ -42,13 +43,16 @@ async function seedEmbarqueEnRuta(page: Page, cargadas = 3) {
   const pedidoId = pData.pedido?.id || pData.data?.id
   expect(pedidoId, 'pedido creado').toBeTruthy()
 
-  await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
-  await apiPost(page, `/api/embarques/${embarqueId}/enviar`, {})
+  const asignar = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId })
+  expect(asignar.status(), await asignar.text()).toBe(201)
+  const despachar = await apiPost(page, `/api/embarques/${embarqueId}/enviar`, {})
+  expect(despachar.ok(), await despachar.text()).toBe(true)
   return { embarqueId, pedidoId }
 }
 
 
 test.describe('Cierre — integridad del servidor (ADR-CIERRE-002)', () => {
+  usarStockSintetico()
   test('#449: el preview y el cierre rechazan con 409 un pedido sin resolver; el embarque sigue en ruta', async ({ page }) => {
     await cierreLogin(page)
     const { embarqueId, pedidoId } = await seedEmbarqueEnRuta(page)

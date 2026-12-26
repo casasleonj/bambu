@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { CompraCreateSchema } from '@/lib/validators'
 import { getPaginationParams, getPrismaPagination, buildPaginationResponse } from '@/lib/pagination'
-import { buildDateRangeFilter } from '@/lib/dates'
+import { rangoFechasBogota } from '@/lib/dates'
 import { withAdvisoryLock } from '@/lib/locks'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
 
     let where: Record<string, unknown> = {}
     if (all !== 'true') {
-      const dateFilter = buildDateRangeFilter(desde, hasta)
+      const dateFilter = rangoFechasBogota(desde, hasta) // #746: día semiabierto
       if (dateFilter) {
         where = { fecha: dateFilter }
       }

@@ -116,6 +116,8 @@ export interface AbonoDelDia {
 export interface CorreccionDelDia {
   numero: string
   abonoNumero: string
+  /** Medio original, ausente en snapshots anteriores. BONO no es dinero. */
+  metodo?: string
   tipo: string
   monto: number
   motivo: string
@@ -127,14 +129,14 @@ export interface CorreccionDelDia {
 }
 
 type FilaCorreccion = {
-  numero: string; tipo: string; montoRevertido: Prisma.Decimal; motivo: string; createdAt: Date; abonoNumero: string
+  numero: string; tipo: string; montoRevertido: Prisma.Decimal; motivo: string; createdAt: Date; abonoNumero: string; metodo: string
   pedidoId: string | null; pedidoNumero: number | null; cliente: string | null; autorizadoNombre: string | null; autorizadoUsuario: string | null
 }
 
 async function leerCorreccionesDeAbonos(tx: TxLecturaCartera, abonoIds: string[]): Promise<CorreccionDelDia[]> {
   if (abonoIds.length === 0) return []
   const filas = await tx.$queryRaw<FilaCorreccion[]>(Prisma.sql`
-    SELECT c.numero, c.tipo, c."montoRevertido", c.motivo, c."createdAt", a.numero AS "abonoNumero",
+    SELECT c.numero, c.tipo, c."montoRevertido", c.motivo, c."createdAt", a.numero AS "abonoNumero", a."metodoPago"::text AS metodo,
       p.id AS "pedidoId", p.numero AS "pedidoNumero", cl.nombre AS cliente,
       u.nombre AS "autorizadoNombre", u.username AS "autorizadoUsuario"
     FROM "CorreccionAbono" c
@@ -146,7 +148,7 @@ async function leerCorreccionesDeAbonos(tx: TxLecturaCartera, abonoIds: string[]
     WHERE c."abonoId" IN (${Prisma.join(abonoIds)})
     ORDER BY c."createdAt", c.numero`)
   return filas.map((f) => ({
-    numero: f.numero, abonoNumero: f.abonoNumero, tipo: f.tipo, monto: Number(f.montoRevertido), motivo: f.motivo,
+    numero: f.numero, abonoNumero: f.abonoNumero, metodo: f.metodo, tipo: f.tipo, monto: Number(f.montoRevertido), motivo: f.motivo,
     autorizadoPor: (f.autorizadoNombre?.trim() || f.autorizadoUsuario) ?? 'Sin dato',
     cliente: f.cliente ?? 'Sin cliente', pedidoId: f.pedidoId, pedidoNumero: f.pedidoNumero, fecha: f.createdAt.toISOString(),
   }))
@@ -255,7 +257,7 @@ export async function resumirAbonosDelDia(
     reversiones += centavos
     if (f.metodo === 'EFECTIVO') reversionesEfectivo += centavos
     correcciones.push({
-      numero: f.numero, abonoNumero: f.abonoNumero, tipo: f.tipo, monto: Number(f.montoRevertido), motivo: f.motivo,
+      numero: f.numero, abonoNumero: f.abonoNumero, metodo: f.metodo, tipo: f.tipo, monto: Number(f.montoRevertido), motivo: f.motivo,
       autorizadoPor: (f.autorizadoNombre?.trim() || f.autorizadoUsuario) ?? 'Sin dato',
       cliente: f.cliente ?? 'Sin cliente', pedidoId: f.pedidoId, pedidoNumero: f.pedidoNumero, fecha: f.createdAt.toISOString(),
     })
@@ -277,7 +279,7 @@ export async function resumirAbonosDelDia(
     reversiones += centavos
     if (d.metodo === 'EFECTIVO') reversionesEfectivo += centavos
     correcciones.push({
-      numero: 'Devolución', abonoNumero: 'Saldo a favor', tipo: 'DEVOLUCION_SALDO_FAVOR', monto: Number(d.monto), motivo: d.motivo,
+      numero: 'Devolución', abonoNumero: 'Saldo a favor', metodo: d.metodo, tipo: 'DEVOLUCION_SALDO_FAVOR', monto: Number(d.monto), motivo: d.motivo,
       autorizadoPor: nombreDe.get(d.autorizadoPorId) ?? 'Sin dato', cliente: d.cliente.nombre, pedidoId: null, pedidoNumero: null, fecha: d.createdAt.toISOString(),
     })
   }

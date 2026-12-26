@@ -1,5 +1,5 @@
 import { calcularMontoPagado, calcularTotalEntregado, type CuadrePedido, type Pedido, type VentaLibre } from './types'
-import { derivarEntrega, lineasEntrega, resumenDineroPedido, validarVentaLibre } from './cierre-logic'
+import { comandoEntregaCierre, lineasEntrega, resumenDineroPedido, validarVentaLibre } from './cierre-logic'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 
 /**
@@ -9,8 +9,7 @@ import type { DeudasRuta } from '@/lib/cobro-entrega'
  * incompletos. Cada paso expone `{ valido, motivos }`; la UI deshabilita
  * "Siguiente" y muestra los motivos cuando `valido === false`.
  *
- * Pasos (0-index): 0 Pedidos · 1 Ventas Libres · 2 Físico/Conciliación ·
- * 3 Gastos · 4 Cuadre y Confirmar.
+ * Pasos (0-index): 0 Pedidos · 1 Ventas Libres · 2 Gastos · 3 Conciliación física y de dinero.
  */
 
 export interface PasoValidez {
@@ -54,13 +53,14 @@ export function pasoPedidosValidoV2(
     const c = cuadres[pedido.id]
     if (!c) continue
     const lineas = lineasEntrega(pedido, c.productosEntregados)
-    const r = derivarEntrega(lineas)
+    const r = comandoEntregaCierre(pedido,lineas)
     if (r.hayExceso) {
       motivos.push(`Pedido #${pedido.numero}: entregas ${r.totalExceso} unidad(es) más de lo pendiente. Si el cliente pidió más, registra una venta libre.`)
     }
     if (r.requiereDecision && !c.decisionPendiente) {
       motivos.push(`Pedido #${pedido.numero}: quedan ${r.totalFalta} unidad(es) sin entregar. Elige qué pasa con lo que falta.`)
     }
+    if (r.estado === 'NO_ENTREGADO' && c.pagos.some(p=>p.monto>0)) motivos.push(`Pedido #${pedido.numero}: retira el cobro anotado; no hay entrega nueva para registrar este cobro en el cierre.`)
     if (r.estado !== 'NO_ENTREGADO') {
       const d = resumenDineroPedido(pedido, c.pagos, { deudas: deudas?.[pedido.id] })
       if (d.excede) {
@@ -81,7 +81,7 @@ export function pasoVentasLibresValido(ventas: VentaLibre[], totales: number[]):
 }
 
 /**
- * Paso 2 — Físico/Conciliación: si hay unidades sin conciliar, exigen
+ * Paso final — Físico/Conciliación: si hay unidades sin conciliar, exigen
  * justificación (o ajustar devueltas/cambios/rotas).
  */
 export function pasoFisicoValido(
@@ -103,7 +103,7 @@ export function pasoFisicoValido(
 }
 
 /**
- * Paso 4 — Cuadre y Confirmar.
+ * Paso final — Cuadre y Confirmar.
  *
  * El preview autoritativo (`POST /cerrar/preview`, dry-run del mismo
  * `CerrarEmbarqueUseCase` con rollback) es **best-effort**: sirve para mostrar
@@ -150,4 +150,11 @@ export function pasoConfirmarValido(
     return { valido: false, motivos: ['Cargando verificación del cuadre…'] }
   }
   return { valido: true, motivos: [] }
+}
+
+/** No convertir un campo vacío en una constatación de faltante. $0 explícito es válido. */
+export function pasoConteoEfectivoValido(esperado: number, anotado: boolean): PasoValidez {
+  return esperado > 0 && !anotado
+    ? { valido: false, motivos: ['Anota el efectivo que realmente entregó el repartidor; si no entregó dinero, escribe 0.'] }
+    : { valido: true, motivos: [] }
 }

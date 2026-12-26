@@ -232,6 +232,8 @@ enum ImportDecision {
 // ====================
 
 model User {
+  fiadoConciliacionesActor FiadoConciliacion[] @relation("FiadoConciliacionActor")
+  fiadoConciliacionesAutor FiadoConciliacion[] @relation("FiadoConciliacionAutor")
   unificacionesClientes ClienteUnificacion[] @relation("ClienteUnificacionAutor")
   correccionesGastos CorreccionGasto[] @relation("CorreccionGastoAutor")
   fiadoReasignacionesActor FiadoReasignacion[] @relation("FiadoReasignacionActor")
@@ -517,6 +519,8 @@ model Cliente {
   verificadoEn        DateTime?  @db.Timestamptz()
   creadoPorRol        RolUsuario @default(ASISTENTE)
   bloqueado           Boolean    @default(false)
+  /// #452: protección de todos sus destinos contra reasignación por escasez.
+  protegerEntregaRuta Boolean    @default(false)
   reclamaciones       Int        @default(0)
   limitePedidosFiados Int?
 
@@ -623,6 +627,8 @@ model Negocio {
   ruta   Ruta?   @relation("RutaNegocio", fields: [rutaId], references: [id])
 
   preciosEspeciales String? // si null, fallback a cliente.preciosEspeciales
+  /// #452: protección exclusiva de este negocio, no altera cartera.
+  protegerEntregaRuta Boolean @default(false)
 
   habAgua       Boolean @default(true)
   habHielo      Boolean @default(true)
@@ -913,6 +919,8 @@ model Trabajador {
 
   @@index([createdById])
   @@index([rol, activo])
+  /// #1029 HU-05: comisión pagada de pedidos anulados que no le corresponde, para revisión del ADMIN.
+  comisionesPorRevisar ComisionPorRevisar[]
 }
 
 // ====================
@@ -1089,9 +1097,14 @@ model Pedido {
   clienteId               String
   cliente                 Cliente              @relation(fields: [clienteId], references: [id])
   deudasTrabajador        DeudaTrabajador[]    @relation("DeudaTrabajadorPedido")
+  /// #1029 HU-05: decisión del ADMIN sobre la comisión al anular (una por pedido anulado con impacto).
+  anulacionComision       AnulacionComision?
+  comisionesPorRevisar    ComisionPorRevisar[]
   responsibilityCases     ResponsibilityCase[]
   negocioId               String?
   negocio                 Negocio?             @relation(fields: [negocioId], references: [id])
+  /// #452: evidencia de prioridad de recuperación al perder compromiso por escasez.
+  recuperacionEscasezAt    DateTime? @db.Timestamptz()
   embarqueId              String?
   embarque                Embarque?            @relation("PedidoEmbarqueActual", fields: [embarqueId], references: [id])
 
@@ -1113,6 +1126,8 @@ model Pedido {
   /// herencia de cantidad/pago — es un Pedido completo con su propio ciclo
   /// de vida). `onDelete: Restrict` preserva la trazabilidad: nunca se puede
   /// borrar el Pedido original mientras exista un relacionado apuntándolo.
+  // #452: prueba de igualdad del comando adicional; nunca reconstruir desde el saldo actual.
+  huellaVentaRuta      String?
   pedidoOrigenId      String?
   pedidoOrigen        Pedido?  @relation("PedidoRelacionado", fields: [pedidoOrigenId], references: [id], onDelete: Restrict)
   pedidosRelacionados Pedido[] @relation("PedidoRelacionado")
@@ -1230,6 +1245,9 @@ model Pedido {
   /// #836 F2b: «hora acordada» (HH:MM, America/Bogota) del día prometido `fechaEntrega`. Solo ordena y agrupa
   /// (franjas «Ya toca / Normales / Más tarde»); no avisa, no bloquea. Distinta de `horaPreferida` (texto libre).
   entregaNoAntesDe String?
+  /// #353: la oficina pidió recoger el botellón vacío donde el cliente (se llena y se devuelve con este mismo
+  /// pedido). Solo en pedidos a domicilio con botellón; cobra el precio «Domicilio con recogida» del producto.
+  recogerBotellon Boolean @default(false)
 
   // Referencia polimórfica: PlantillaRecurrente.id o null
   idOrigen String?
@@ -1351,6 +1369,8 @@ model PedidoItem {
 // ====================
 
 model Pago {
+  conciliacionReciboHistorico FiadoConciliacion? @relation("ConciliacionPagoR1")
+  conciliacionReciboReaplicado FiadoConciliacion? @relation("ConciliacionPagoR2")
   id               String            @id @default(cuid())
   pedidoId         String
   pedido           Pedido            @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
@@ -1488,6 +1508,10 @@ model Embarque {
   horaSalida              DateTime?      @db.Timestamptz()
   horaLlegada             DateTime?      @db.Timestamptz()
   estado                  EstadoEmbarque @default(ABIERTO)
+  /// #452: snapshot del único destino que puede resultar afectado por escasez
+  /// en este embarque. No reutilizar por cambio de titular ni eliminación.
+  escasezClienteId        String?
+  escasezNegocioId        String?
 
   // Legacy — se mantiene para compatibilidad
   pacasAgua      Int @default(0)
@@ -1934,6 +1958,7 @@ model ReceivableEntry {
 // porque una investigación puede ocurrir días después de la operación.
 
 model ResponsibilityCase {
+  fiadoConciliacion FiadoConciliacion?
   fiadoTraslado FiadoTraslado?
   id            String         @id @default(cuid())
   embarqueId    String?
@@ -1977,6 +2002,8 @@ model ResponsibilityCase {
   // ADR-CORRECCION-MONETARIA-001 D.7: correcciones de abono NO_RECIBIDO que
   // abrieron este caso.
   correccionesAbono CorreccionAbono[]
+  // #1029 HU-03-B: correcciones de inventario hechas al revisar este caso.
+  ajustesInventario AjusteInventario[]
 
   @@unique([tipo, pedidoId])
   @@index([embarqueId])
@@ -2177,6 +2204,8 @@ model DescuentoRepartidor {
 // ====================
 
 model Factura {
+  conciliacionesOrigen FiadoConciliacion[] @relation("ConciliacionFacturaOrigen")
+  conciliacionesDestino FiadoConciliacion[] @relation("ConciliacionFacturaDestino")
   id          String   @id @default(cuid())
   createdById String?
   createdBy   User?    @relation("FacturaCreador", fields: [createdById], references: [id])
@@ -2509,6 +2538,11 @@ model ProduccionItem {
   // #630 F4A: NULL = «sin dato» (no se contó el stock final físico). No es 0: 0 es un conteo real.
   // Con NULL no hay diferencia calculable y `diferencia` queda en 0 (no afirma que cuadre).
   stockFinFisico   Int?
+  // #1029 HU-03-B: instante en que se contó `stockFinFisico` (NULL = registro anterior: se usa createdAt de la
+  // producción como aproximado). Solo cambia cuando llega un conteo nuevo, no al corregir otros campos.
+  conteoFinalAt    DateTime? @db.Timestamptz()
+  // #630: foto versionada de movimientos físicos. NULL = semántica histórica; no reconstruir.
+  fotoBodega       Json?
   diferencia       Int @default(0) // stockFinEsperado - stockFinFisico - perdidasTotales (0 si stockFinFisico es NULL)
 
   // Pérdidas
@@ -2524,6 +2558,28 @@ model ProduccionItem {
 
   @@unique([produccionId, producto])
   @@index([producto])
+}
+
+/// #1029 HU-03-B (decisión del dueño 22-dic): corrección de inventario hecha al revisar un caso de la lista. Entra en
+/// el inventario del día `dia` (el primer día sin cerrar cuando se registró); el cierre ya guardado nunca cambia. Una
+/// corrección de un ajuste es otra fila con `corrigeAId`: ninguna se borra ni se edita.
+model AjusteInventario {
+  id          String               @id @default(cuid())
+  dia         DateTime             @db.Timestamptz()
+  producto    String               @db.VarChar(20) // 'PACA_AGUA' | 'PACA_HIELO'
+  cantidad    Int
+  motivo      String               @db.VarChar(500)
+  casoId      String
+  caso        ResponsibilityCase   @relation(fields: [casoId], references: [id], onDelete: Restrict)
+  corrigeAId  String?
+  corrigeA    AjusteInventario?    @relation("AjusteCorreccion", fields: [corrigeAId], references: [id], onDelete: Restrict)
+  correcciones AjusteInventario[]  @relation("AjusteCorreccion")
+  creadoPorId String?
+  offlineId   String?              @unique
+  createdAt   DateTime             @default(now()) @db.Timestamptz()
+
+  @@index([dia])
+  @@index([casoId])
 }
 
 // ====================
@@ -2702,6 +2758,8 @@ model Producto {
   aplicaDomicilio     Boolean @default(false)
   sobreCostoDomicilio Decimal @default(0) @db.Decimal(10, 2)
   precioBase          Decimal @default(0) @db.Decimal(10, 2)
+  /// #353: precio final «Domicilio con recogida» (solo botellón). NULL = el producto no ofrece recogida.
+  precioRecogidaDomicilio Decimal? @db.Decimal(10, 2)
 
   precios PrecioVolumen[]
 
@@ -2966,6 +3024,7 @@ model NotificationRuleTargetUser {
 // ====================
 
 model Historial {
+  fiadoConciliaciones FiadoConciliacion[]
   id         String   @id @default(cuid())
   entidad    String
   registroId String
@@ -3809,4 +3868,111 @@ model FiadoReasignacion {
 
   @@index([trasladoId])
   @@index([origenId])
+}
+
+/// #1029 HU-05: decisión del ADMIN sobre la comisión del repartidor al anular un pedido entregado.
+/// CONSERVA: la comisión sigue contando aunque el pedido esté anulado. NO_CORRESPONDE: deja de contar.
+/// `detalle` guarda el impacto revisado al confirmar (por trabajador y día). Solo se inserta; nunca se edita.
+model AnulacionComision {
+  id            String   @id @default(cuid())
+  pedidoId      String   @unique
+  pedido        Pedido   @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
+  decision      String   @db.VarChar(20)
+  motivo        String   @db.VarChar(500)
+  decididoPorId String?
+  diaCerrado    Boolean  @default(false)
+  detalle       Json
+  createdAt     DateTime @default(now()) @db.Timestamptz()
+}
+
+/// #1029 HU-05: comisión ya pagada (por caja o nómina) de un pedido anulado que no le corresponde.
+/// No se descuenta sola: el ADMIN la perdona o la pasa a deuda (DeudaTrabajador, con su autorización de siempre).
+model ComisionPorRevisar {
+  id            String     @id @default(cuid())
+  trabajadorId  String
+  trabajador    Trabajador @relation(fields: [trabajadorId], references: [id], onDelete: Restrict)
+  pedidoId      String
+  pedido        Pedido     @relation(fields: [pedidoId], references: [id], onDelete: Restrict)
+  /// Inicio (Bogotá) del día de la comisión afectada.
+  dia           DateTime   @db.Timestamptz()
+  monto         Decimal    @db.Decimal(10, 2)
+  /// CAJA (pago diario) o NOMINA (incluida en una nómina del período).
+  origen        String     @db.VarChar(10)
+  motivo        String     @db.VarChar(500)
+  anuladoPorId  String?
+  /// PENDIENTE | PERDONADA | PASADA_A_DEUDA
+  estado        String     @default("PENDIENTE") @db.VarChar(20)
+  resueltoPorId String?
+  resueltoAt    DateTime?  @db.Timestamptz()
+  deudaId       String?    @unique
+  createdAt     DateTime   @default(now()) @db.Timestamptz()
+
+  @@unique([pedidoId, trabajadorId, dia])
+  @@index([estado])
+  @@index([trabajadorId])
+}
+
+/// #865 B: prueba inmutable de reconocimiento histórico R1 + reaplicación
+/// neutral del Pago R2, sin nuevo ingreso. Pedido/Factura siguen canónicos.
+/// Primer patrón inequívoco: un solo recibo original y un destino diferente.
+/// Un remanente no acreditado queda por revisar, no se adjudica automáticamente.
+model FiadoConciliacion {
+  soportes          FiadoConciliacionSoporte[]
+  id                String @id @default(cuid())
+  pagoR1Id          String @unique
+  pagoR1            Pago @relation("ConciliacionPagoR1", fields: [pagoR1Id], references: [id], onDelete: Restrict)
+  pagoR2Id          String @unique
+  pagoR2            Pago @relation("ConciliacionPagoR2", fields: [pagoR2Id], references: [id], onDelete: Restrict)
+  facturaOrigenId   String
+  facturaOrigen     Factura @relation("ConciliacionFacturaOrigen", fields: [facturaOrigenId], references: [id], onDelete: Restrict)
+  facturaDestinoId  String
+  facturaDestino    Factura @relation("ConciliacionFacturaDestino", fields: [facturaDestinoId], references: [id], onDelete: Restrict)
+  casoId            String @unique
+  caso              ResponsibilityCase @relation(fields: [casoId], references: [id], onDelete: Restrict)
+  auditoriaR2Id     String
+  auditoriaR2       Historial @relation(fields: [auditoriaR2Id], references: [id], onDelete: Restrict)
+  actorId           String
+  actor             User @relation("FiadoConciliacionActor", fields: [actorId], references: [id], onDelete: Restrict)
+  autorizadoPorId   String
+  autorizadoPor     User @relation("FiadoConciliacionAutor", fields: [autorizadoPorId], references: [id], onDelete: Restrict)
+  // Identidad comprobada en el acto: snapshot, no una nueva FK que impida unificar clientes.
+  clienteIdEnActo   String
+  negocioIdEnActo   String?
+  reciboR1Clave     String @unique
+  evidenciaR1Ref    String
+  evidenciaIntencionR2Ref String
+  evidenciaCajaR2Ref      String
+  autorizacionRef   String @unique
+  requestKey        String @unique
+  fingerprint       String
+  previewVersion    String
+  monto             Decimal @db.Decimal(10,2)
+  // Porciones documentadas aún no reconocidas/reaplicadas. No son nuevas deudas ni ingresos.
+  pendienteRevisionR1 Decimal @default(0) @db.Decimal(10,2)
+  pendienteRevisionR2 Decimal @default(0) @db.Decimal(10,2)
+  fechaRecepcionR2  DateTime @db.Timestamptz()
+  createdAt         DateTime @default(now()) @db.Timestamptz()
+
+  @@index([facturaOrigenId])
+  @@index([facturaDestinoId])
+  @@index([auditoriaR2Id])
+}
+
+
+// #865: soportes originales de una conciliación revisada por ADMIN.
+// No son pagos ni un juicio automático de autenticidad. Nunca se incluyen
+// en la factura del cliente ni en el DTO de conciliación de un asistente.
+model FiadoConciliacionSoporte {
+  id              String @id @default(cuid())
+  conciliacionId  String
+  conciliacion    FiadoConciliacion @relation(fields: [conciliacionId], references: [id], onDelete: Restrict)
+  tipo            String
+  sha256          String
+  mime            String
+  contenido       Bytes
+  referencia      String @db.VarChar(160)
+  createdAt       DateTime @default(now()) @db.Timestamptz()
+
+  @@unique([conciliacionId, tipo])
+  @@index([sha256])
 }

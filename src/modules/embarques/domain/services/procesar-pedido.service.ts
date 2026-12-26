@@ -1,5 +1,5 @@
 import { importeEntregaCentavos } from '@/shared/domain/unit-price'
-import { registrarEntregaExigible } from '@/lib/entregas-exigibles-db'
+import { registrarEntregaExigible, type LineaEntregada } from '@/lib/entregas-exigibles-db'
 /**
  * ProcesarPedido Domain Service.
  *
@@ -37,6 +37,7 @@ import { aplicarCobroEntregaFifo } from '@/lib/cobro-entrega-fifo'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import type { LineaCobroFiado } from '@/lib/fiados-cobro'
 import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
+import { registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 
 // Tipo del cliente (Tx o Prisma global)
 // Reutilizamos la misma técnica que el use case
@@ -63,6 +64,7 @@ export interface PedidoRawInput {
   // para conciliar el `Pago` en el embarque correcto.
   embarqueOrigenId: string | null
   estadoEntrega: string
+  entregadoAt?: Date | null
   estado: string
   tipo: string
   canal: string
@@ -190,17 +192,27 @@ function validarEntregaCompleta(pedido: PedidoRawInput, entProd: ProductosEntreg
   }
 }
 
-/** #795: mismo redondeo acumulado que la entrega directa y la deuda exigible. */
-function valorEntregaCierre(precios: PreciosPedido, pedido: PedidoRawInput, entrega: ProductosEntregados): number {
-  const lineas = [
-    [precios.pacaAgua, entrega.cPacaAguaEnt || 0, pedido.cPacaAguaEnt],
-    [precios.pacaHielo, entrega.cPacaHieloEnt || 0, pedido.cPacaHieloEnt],
-    [precios.botellonFab, entrega.cBotellonFabEnt || 0, pedido.cBotellonFabEnt || 0],
-    [precios.botellonDom, entrega.cBotellonDomEnt || 0, pedido.cBotellonDomEnt || 0],
-    [precios.bolsaAgua, entrega.cBolsaAguaEnt || 0, pedido.cBolsaAguaEnt],
-    [precios.bolsaHielo, entrega.cBolsaHieloEnt || 0, pedido.cBolsaHieloEnt],
+/** #1335: las mismas líneas y el mismo redondeo para el hecho exigible y el valor de la misión. */
+function preciosCongelados(pedido: PedidoRawInput): PreciosPedido {
+  return { pacaAgua: toNumber(pedido.precioPacaAgua), pacaHielo: toNumber(pedido.precioPacaHielo),
+    botellonFab: toNumber(pedido.precioBotellonFab), botellonDom: toNumber(pedido.precioBotellonDom),
+    bolsaAgua: toNumber(pedido.precioBolsaAgua), bolsaHielo: toNumber(pedido.precioBolsaHielo) }
+}
+function lineasEntregaCierre(precios: PreciosPedido, pedido: PedidoRawInput, entrega: ProductosEntregados): LineaEntregada[] {
+  const filas: Array<[string, number, number, number]> = [
+    ['PACA_AGUA', precios.pacaAgua, entrega.cPacaAguaEnt || 0, pedido.cPacaAguaEnt || 0],
+    ['PACA_HIELO', precios.pacaHielo, entrega.cPacaHieloEnt || 0, pedido.cPacaHieloEnt || 0],
+    ['BOTELLON', precios.botellonFab, entrega.cBotellonFabEnt || 0, pedido.cBotellonFabEnt || 0],
+    ['BOTELLON', precios.botellonDom, entrega.cBotellonDomEnt || 0, pedido.cBotellonDomEnt || 0],
+    ['BOLSA_AGUA', precios.bolsaAgua, entrega.cBolsaAguaEnt || 0, pedido.cBolsaAguaEnt || 0],
+    ['BOLSA_HIELO', precios.bolsaHielo, entrega.cBolsaHieloEnt || 0, pedido.cBolsaHieloEnt || 0],
   ]
-  return lineas.reduce((sum, [precio, cantidad, previa]) => sum + importeEntregaCentavos(precio, cantidad, previa), 0) / 100
+  return filas.filter(([, , cantidad]) => cantidad > 0).map(([producto, precioUnitario, cantidad, cantidadPrevia]) => ({
+    producto, cantidad, precioCents: Math.round(precioUnitario * 100), precioUnitario, cantidadPrevia,
+  }))
+}
+function valorEntregaCierre(precios: PreciosPedido, pedido: PedidoRawInput, entrega: ProductosEntregados): number {
+  return lineasEntregaCierre(precios, pedido, entrega).reduce((sum, l) => sum + importeEntregaCentavos(l.precioUnitario ?? 0, l.cantidad, l.cantidadPrevia ?? 0), 0) / 100
 }
 
 /** Delta físico entregado por un pedido en el cierre (PR-1C). */
@@ -218,6 +230,8 @@ export interface EntregaDelCierre {
 export interface CobroCierreContexto {
   embarqueId: string
   recibidoPorId: string | null
+  pedidosBloqueados: ReadonlySet<string>
+  titularesPorPedido: ReadonlyMap<string, string>
 }
 
 type PagoCuadre = CerrarEmbarqueInput['pedidos'][number]['pagos'][number]
@@ -266,7 +280,7 @@ export class ProcesarPedidoService {
 
     // NO_ENTREGADO case
     if (cuadre.entregado === 'NO_ENTREGADO') {
-      return this.procesarNoEntregado(client, pedido, cuadre, pedidosActualizados)
+      return this.procesarNoEntregado(client, pedido, cuadre, pedidosActualizados, userId)
     }
 
     // El cuadre legado no captura cuántas de las unidades de la línea son
@@ -309,22 +323,28 @@ export class ProcesarPedidoService {
       }
     }
 
+    // #1335: un único hecho por el delta físico nuevo de esta misión, tanto
+    // COMPLETO como PARCIAL. El flag del registrador #656 no cambia.
+    // Cero unidades nuevas (por ejemplo ya entregado en Mi Ruta) no escribe
+    // otro hecho ni mueve la fecha histórica. Toda la operación sigue en la tx.
+    const preciosOriginales = preciosCongelados(pedido)
+    const lineasCierre = lineasEntregaCierre(preciosOriginales, pedido, entProd)
+    const fechaEntregaCierre = lineasCierre.length > 0 ? new Date() : null
+    if (fechaEntregaCierre) {
+      if (!pedido.embarqueId) throw new Error('ENTREGA_SIN_EMBARQUE')
+      await registrarEntregaExigible(client as unknown as Parameters<typeof registrarEntregaExigible>[0], {
+        pedidoId: pedido.id, eventoId: `cierre:${pedido.embarqueId}:${pedido.id}`,
+        entregadoAt: fechaEntregaCierre, lineas: lineasCierre,
+        pedido: { total: toNumber(pedido.total), totalPagado: toNumber(pedido.totalPagado), saldo: Math.max(0, toNumber(pedido.total) - toNumber(pedido.totalPagado)) },
+      })
+    }
+
     // PARCIAL (PR-1, integridad de entrega parcial): entrega interina que NO
     // toca la obligación económica (`total`/`totalPagado`/`saldo`), NO crea
     // pedido hijo y NO registra pagos (eso es PR-2). Solo acumula lo entregado
     // físicamente y deja el pendiente re-planificable.
     if (cuadre.entregado === 'PARCIAL') {
-      return this.procesarEntregaParcial(client, pedido, entProd, cuadre, userRole, userId, pedidosActualizados, metodosRequieren, cobroCierre)
-    }
-
-    // Resolve prices (frozen original prices)
-    const preciosOriginales: PreciosPedido = {
-      pacaAgua: toNumber(pedido.precioPacaAgua),
-      pacaHielo: toNumber(pedido.precioPacaHielo),
-      botellonFab: toNumber(pedido.precioBotellonFab),
-      botellonDom: toNumber(pedido.precioBotellonDom),
-      bolsaAgua: toNumber(pedido.precioBolsaAgua),
-      bolsaHielo: toNumber(pedido.precioBolsaHielo),
+      return this.procesarEntregaParcial(client, pedido, entProd, cuadre, userRole, userId, pedidosActualizados, metodosRequieren, cobroCierre, fechaEntregaCierre)
     }
 
     // #1057 (F3 de #1060): el precio del cierre es de solo lectura para todos. Se usa SIEMPRE el
@@ -396,6 +416,7 @@ export class ProcesarPedidoService {
       data: {
         estadoEntrega: 'ENTREGADO',
         estado: 'ENTREGADO',
+        ...(fechaEntregaCierre ? { entregadoAt: fechaEntregaCierre } : {}),
         estadoPago,
         cPacaAguaEnt: entAcum.cPacaAguaEnt,
         cPacaHieloEnt: entAcum.cPacaHieloEnt,
@@ -470,7 +491,7 @@ export class ProcesarPedidoService {
       await tx.factura.update({
         where: { id: pedido.factura.id },
         data: {
-          fecha: new Date(),
+          ...(fechaEntregaCierre ? { fecha: fechaEntregaCierre } : {}),
           total: totalObligacion,
           saldo: totalObligacion - nuevoTotalPagado,
           montoPagado: nuevoTotalPagado,
@@ -508,6 +529,7 @@ export class ProcesarPedidoService {
     pedidosActualizados: Array<{ id: string; estado: string }>,
     metodosRequieren?: string[],
     cobroCierre?: CobroCierreContexto,
+    fechaEntregaCierre: Date | null = null,
   ): Promise<number> {
     const tx = client as unknown as {
       pedido: { update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<unknown> }
@@ -582,23 +604,6 @@ export class ProcesarPedidoService {
     // #1057: el precio del cierre es de solo lectura; se usa el precio congelado del pedido.
     const precios: Record<string, number | undefined> = {}
 
-    const precioPorProducto: Record<string, number> = {
-      PACA_AGUA: precios.precioPacaAgua ?? toNumber(pedido.precioPacaAgua),
-      PACA_HIELO: precios.precioPacaHielo ?? toNumber(pedido.precioPacaHielo),
-      BOTELLON: (pedido.cBotellonFabPed > 0 ? precios.precioBotellonFab ?? toNumber(pedido.precioBotellonFab) : precios.precioBotellonDom ?? toNumber(pedido.precioBotellonDom)),
-      BOLSA_AGUA: precios.precioBolsaAgua ?? toNumber(pedido.precioBolsaAgua),
-      BOLSA_HIELO: precios.precioBolsaHielo ?? toNumber(pedido.precioBolsaHielo),
-    }
-    await registrarEntregaExigible(client as unknown as Parameters<typeof registrarEntregaExigible>[0], {
-        pedidoId: pedido.id, eventoId: `cierre:${pedido.embarqueId}:${pedido.id}`,
-        entregadoAt: new Date(),
-        lineas: construirEntregasAValidar(pedido, entProd).map(e => ({ producto: e.producto,
-          cantidad: e.cantidadAEntregar,
-          precioCents: Math.round((precioPorProducto[e.producto] ?? 0) * 100),
-          precioUnitario: precioPorProducto[e.producto] ?? 0,
-          cantidadPrevia: e.cantEntregaActual })),
-        pedido: { total: Number(pedido.total), totalPagado: Number(pedido.totalPagado), saldo: Math.max(0, toNumber(pedido.total) - toNumber(pedido.totalPagado)) },
-      })
     await tx.pedido.update({
       where: { id: pedido.id },
       data: {
@@ -610,6 +615,7 @@ export class ProcesarPedidoService {
         cBolsaHieloEnt: acum.cBolsaHieloEnt,
         estadoEntrega: completo ? 'ENTREGADO' : 'PENDIENTE',
         estado: completo ? 'ENTREGADO' : 'PENDIENTE',
+        ...(fechaEntregaCierre && (completo || !pedido.entregadoAt) ? { entregadoAt: fechaEntregaCierre } : {}),
         embarqueId: completo ? pedido.embarqueId : null,
         estadoPago,
         ...camposDinero,
@@ -665,7 +671,7 @@ export class ProcesarPedidoService {
       await tx.factura.update({
         where: { id: pedido.factura.id },
         data: {
-          ...(completo ? { fecha: new Date() } : {}),
+          ...(completo && fechaEntregaCierre ? { fecha: fechaEntregaCierre } : {}),
           total: totalObligacionPed,
           saldo: totalObligacionPed - nuevoTotalPagado,
           montoPagado: nuevoTotalPagado,
@@ -681,6 +687,7 @@ export class ProcesarPedidoService {
         accion: 'ENTREGA_PARCIAL_CIERRE',
         datos: JSON.stringify({
           pedidoNumero: pedido.numero,
+          embarqueId: pedido.embarqueId,
           entregadoAcumulado: totalEntregadoAcum,
           totalPedido,
           completo,
@@ -692,25 +699,15 @@ export class ProcesarPedidoService {
       },
     })
 
+    // #447: sale de la misión con algo entregado; la siguiente descuenta este acumulado.
+    if (!completo && pedido.embarqueId) await registrarAcumuladoAlSalir(client as unknown as Parameters<typeof registrarAcumuladoAlSalir>[0], pedido, pedido.embarqueId, acum, userId)
     pedidosActualizados.push({ id: pedido.id, estado: completo ? 'ENTREGADO' : 'PENDIENTE' })
 
     // Comisión / totalVentas: solo el valor entregado EN ESTE cierre.
-    const valorEntregadoEnCierre = valorEntregaCierre({
-      pacaAgua: toNumber(pedido.precioPacaAgua), pacaHielo: toNumber(pedido.precioPacaHielo),
-      botellonFab: toNumber(pedido.precioBotellonFab), botellonDom: toNumber(pedido.precioBotellonDom),
-      bolsaAgua: toNumber(pedido.precioBolsaAgua), bolsaHielo: toNumber(pedido.precioBolsaHielo),
-    }, pedido, entProd)
+    const originales = preciosCongelados(pedido)
+    const valorEntregadoEnCierre = valorEntregaCierre(originales, pedido, entProd)
 
-    // B-11: ya no hay cambio de precio en el cierre (#1057); `logPrecioCierre` solo registra el valor
-    // entregado y no audita ningún antes/después porque los precios son los del pedido.
-    const originales: PreciosPedido = {
-      pacaAgua: toNumber(pedido.precioPacaAgua),
-      pacaHielo: toNumber(pedido.precioPacaHielo),
-      botellonFab: toNumber(pedido.precioBotellonFab),
-      botellonDom: toNumber(pedido.precioBotellonDom),
-      bolsaAgua: toNumber(pedido.precioBolsaAgua),
-      bolsaHielo: toNumber(pedido.precioBolsaHielo),
-    }
+    // B-11: el precio del cierre es de solo lectura (#1057).
     await this.logPrecioCierre(client, pedido, originales, originales, valorEntregadoEnCierre, userId)
 
     return valorEntregadoEnCierre
@@ -748,6 +745,7 @@ export class ProcesarPedidoService {
     if (!cobroCierre || !lineas.length || isConsumidorFinalCanonical(pedido.clienteId)) return pagos
     const reparto = await aplicarCobroEntregaFifo(client as unknown as Prisma.TransactionClient, {
       clienteId: pedido.clienteId,
+      pedidosBloqueados: cobroCierre.pedidosBloqueados,
       pedidoId: pedido.id,
       pedidoNumero: pedido.numero,
       saldoPedidoCentavos: Math.round(Math.max(0, saldoPendientePrevio) * 100),
@@ -770,6 +768,7 @@ export class ProcesarPedidoService {
     pedido: PedidoRawInput,
     cuadre: CerrarEmbarqueInput['pedidos'][number],
     pedidosActualizados: Array<{ id: string; estado: string }>,
+    userId?: string,
   ): Promise<number> {
     const tx = client as unknown as {
       pedido: { update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<unknown> }
@@ -844,6 +843,10 @@ export class ProcesarPedidoService {
     }
 
     await tx.pedido.update({ where: { id: pedido.id }, data: updateData })
+    // #447: lo ya entregado sigue en el pedido; la próxima misión no lo cuenta como suyo.
+    if (parcialmenteEntregado && pedido.embarqueId) {
+      await registrarAcumuladoAlSalir(client as unknown as Parameters<typeof registrarAcumuladoAlSalir>[0], pedido, pedido.embarqueId, pedido, userId)
+    }
 
     pedidosActualizados.push({ id: pedido.id, estado: updateData.estadoEntrega as string })
     return 0

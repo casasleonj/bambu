@@ -11,7 +11,7 @@ function fakeDb(
 ): Db {
   return {
     // Cierre de hoy: la consulta sin fecha lo toma tal cual (no hay días intermedios sin cierre, #630 F2-C).
-    cierreDia: { findFirst: async () => (cierre ? { id: 'cierre-qa', fecha: dateRangeForDay(todayInBogota()).gte, ...cierre } : null) },
+    cierreDia: { findFirst: async () => (cierre ? { id: 'cierre-qa', fecha: dateRangeForDay(todayInBogota()).gte, ...cierre } : null), count: async () => 0 },
     historial: { findMany: async () => ajustes },
     config: { findMany: async () => configs },
   } as unknown as Db

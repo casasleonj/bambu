@@ -2,29 +2,39 @@
 
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 import { ComisionRepartidorDetalle } from '@/components/comision-repartidor-detalle'
-import type { ComisionRepartidor } from '@/lib/comision-repartidor-calculo'
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { toast } from 'sonner'
+import { useSession } from 'next-auth/react'
+import { offlineDb, type FailedItem, type ComandoRutaPendiente } from '@/lib/db/offline'
+import { useCierresPorRevisar, leerBorradorCierre, cuadresRestaurables, evidenciaPedidoCierre, guardarCierreObsoleto, type BorradorCierre } from './borrador-cierre'
+import { useComandoRuta } from '@/hooks/use-comando-ruta'
+import { conservarComandoRuta, resolverComandoRuta, resultadoInciertoRuta } from '@/lib/db/comando-ruta'
+import { CorreccionPrecioPanel, type ComandoCorreccionPrecio } from '@/components/correccion-precio/correccion-precio-panel'
+import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio, correccionHistoricaExacta, revisionServidorPrecioVigente, actorAutorizadoPrecio } from './precio-inline'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
 import { formatCurrency } from '@/lib/utils'
+import { resumirGastosPorMedio, etiquetaMetodoGasto } from '@/lib/gastos-medios'
+import { diferenciaCaja, montoCasoFaltanteCaja, formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
+import { previewVigente, type ResultadoPreview, type PreviewCierre } from './preview-cierre'
 import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
 import { getCapacidadInfo, calcularPesoDesdeCarga, type CargaSnapshot, emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import type { Cliente, PagoItem, Embarque, EmbarqueAbierto, CuadrePedido, VentaLibre, ProductoRetorno, GastoItem } from './types'
-import { calcularMontoPagado, calcularTotalEntregado } from './types'
+import { calcularMontoPagado } from './types'
+import { agruparPedidosCierre } from './tarjeta-pedido'
 import { PedidoCuadre } from './pedido-cuadre'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cambiosPorProducto, clasificarErrorPreview, conciliar, pedidoEntregable, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
 import { CambiosRegistrados } from './cambios-registrados'
-import { pasoPedidosValido, pasoPedidosValidoV2, pasoVentasLibresValido, pasoFisicoValido, pasoConfirmarValido, type PasoValidez } from './wizard-gating'
+import { pasoPedidosValido, pasoPedidosValidoV2, pasoVentasLibresValido, pasoFisicoValido, pasoConfirmarValido, pasoConteoEfectivoValido, type PasoValidez } from './wizard-gating'
 
 const GASTO_CATEGORIAS = ['Gasolina', 'Alimentación', 'Peajes', 'Parqueadero', 'Mantenimiento', 'Otros']
 
@@ -33,6 +43,28 @@ export default function CerrarEmbarqueClient() {
   const params = useParams()
   const embarqueId = params.id as string
   const v2 = cierreV2Enabled()
+  const usuario = useSession().data?.user
+  const actorId = usuario?.role === 'ADMIN' || usuario?.role === 'ASISTENTE' ? (usuario.id ?? undefined) : undefined
+  const cierresRevisables = useCierresPorRevisar(actorId, embarqueId)
+  const [borradorRestaurado, setBorradorRestaurado] = useState<{id:number;ownerId:string} | null>(null)
+  const [conflictoDirecto, setConflictoDirecto] = useState<Omit<FailedItem,'id'> | null>(null)
+  const { lectura: comandoPrecio } = useComandoRuta(actorId??'', embarqueId, 'corregir-precio', !!actorId)
+  const [permisoPrecioActor, setPermisoPrecioActor] = useState<string|null>(null)
+  const [editorPrecio, setEditorPrecio] = useState<{pedidoId:string;producto:string}|null>(null)
+  const [precioEnCurso,setPrecioEnCurso] = useState(false)
+  const precioEnCursoRef = useRef(false)
+  const [revisarPrecio,setRevisarPrecio] = useState(false)
+  const [errorPrecio,setErrorPrecio] = useState('')
+  const actorPrecioRef = useRef(actorId)
+  useEffect(()=>{actorPrecioRef.current=actorId},[actorId])
+  const [precioRevision, setPrecioRevision] = useState<string|null>(null)
+  const precioPendiente = comandoPrecio.estado==='propio' || comandoPrecio.estado==='ajeno'
+  const claveRevisionPrecio=actorId+':'+embarqueId+':'+(comandoPrecio.estado==='propio'?comandoPrecio.comando.offlineId:comandoPrecio.estado)
+  const soloServidorPrecio=precioPendiente && precioRevision===claveRevisionPrecio
+  const precioSinRevisar=precioPendiente && !soloServidorPrecio
+  const precioBloqueaCierre = precioEnCurso || precioSinRevisar || revisarPrecio || !!editorPrecio || (!!actorId && comandoPrecio.estado==='cargando')
+  const puedeCorregirPrecio = !!actorId && permisoPrecioActor===actorId && usuario?.role==='ADMIN' && comandoPrecio.estado==='libre' && !precioEnCurso
+
 
   const { productos: productosDomicilio } = useProductosDomicilio()
   const PRODUCTOS = productosDomicilio.map(p => ({
@@ -73,18 +105,18 @@ export default function CerrarEmbarqueClient() {
   }, [v2, embarqueId, sustVersion])
   // #1224: lo que el repartidor ya recibió en la calle (hoja «Entregar») y lo que cada cliente debía de antes. Entra
   // en «Debe entregar» para que la pantalla y la caja del servidor den lo mismo.
-  const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta> } | null>(null)
+  const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta>; previas: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados: Partial<CuadrePedido['productosEntregados']> | null } | null>(null)
   const [rutaEstado, setRutaEstado] = useState<'cargando' | 'ok' | 'error'>('cargando')
   const [rutaVersion, setRutaVersion] = useState(0)
   useEffect(() => {
     let cancelled = false
     fetch(`/api/embarques/${embarqueId}/cerrar/recibido`, { credentials: 'include' })
       .then((res) => (res.ok
-        ? (res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta> }>)
+        ? (res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta>; previas?: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados?: Partial<CuadrePedido['productosEntregados']> }>)
         : Promise.reject(new Error(String(res.status)))))
       .then((data) => {
         if (cancelled) return
-        setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {} } : null)
+        setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {}, previas: data.previas ?? {}, soltados: data.soltados ?? null } : null)
         setRutaEstado('ok')
       })
       .catch(() => {
@@ -114,25 +146,19 @@ export default function CerrarEmbarqueClient() {
   }, [v2, retornosEditables, cambiosSust])
   const [gastos, setGastos] = useState<GastoItem[]>([])
   const [dineroEntregado, setDineroEntregado] = useState(0)
+  const [efectivoAnotado, setEfectivoAnotado] = useState(false)
   const [justificacion, setJustificacion] = useState('')
   const [justificacionFaltante, setJustificacionFaltante] = useState('')
   const [obsGeneral, setObsGeneral] = useState('')
-  const [showConfirmModal, setShowConfirmModal] = useState(false)
+  const [confirmKey, setConfirmKey] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState(0)
-  // A.3.4: preview autoritativo del cierre (dry-run del backend).
-  const [preview, setPreview] = useState<{
-    comisionDetalle?: ComisionRepartidor
-    caja: { efectivoEsperado: number; efectivoReal: number; diferencia: number; otrosPagos: number; sobranteFaltante: number }
-    conciliacion: { totalDiscrepancy: number }
-    responsibilityCases: Array<{ id: string; tipo: string; montoEstimado: number }>
-    /** ADR-CIERRE-002 §5: avisos para revisar; nunca bloquean el cierre. */
-    senales: Array<{ codigo: string; mensaje: string }>
-  } | null>(null)
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const [previewError, setPreviewError] = useState(false)
-  // 4xx del preview = el servidor rechazó el cierre por una regla de negocio.
-  // No es «sin red»: el cierre real fallaría igual, así que se muestra y bloquea.
-  const [previewRechazo, setPreviewRechazo] = useState<string | null>(null)
+  const [previewEpoch, setPreviewEpoch] = useState(0)
+  const [previewResult, setPreviewResult] = useState<ResultadoPreview | null>(null)
+  function irPaso(paso: number) {
+    setActiveSection(paso)
+    setConfirmKey(null)
+    if (paso === 3) setPreviewEpoch(n => n + 1)
+  }
   const [precios, setPrecios] = useState<PreciosVentaLibre>({})
 
   // V2: precios vigentes (+ sobrecosto de domicilio) para estimar el total de una venta libre.
@@ -156,6 +182,50 @@ export default function CerrarEmbarqueClient() {
     }
   }, [v2, productosDomicilio])
 
+  // #447 (QA ronda 3, C3.2b): el precio real de cada venta libre (volumen y cliente) lo resuelve el servidor, igual
+  // que al guardar. Sin esto la venta al paso pedía pagar el precio base y no se podía cerrar.
+  const [preciosVL, setPreciosVL] = useState<Record<string, PreciosVentaLibre>>({})
+  const [fallidosVL, setFallidosVL] = useState<Record<string, true>>({})
+  const clavesVL = useMemo(() => [...new Set(ventasLibres
+    .map((v) => pedidoPrecioVentaLibre(v))
+    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .map((r) => JSON.stringify(r)))], [ventasLibres])
+  const pedidosVL = useRef(new Set<string>())
+  useEffect(() => {
+    if (!v2) return
+    const faltan = clavesVL.filter((k) => !pedidosVL.current.has(k))
+    if (faltan.length === 0) return
+    const t = setTimeout(() => {
+      for (const k of faltan) {
+        pedidosVL.current.add(k)
+        fetch('/api/precios/resolver', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: k })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { precios?: Record<string, { precio: number | string }> } | null) => {
+            if (!data?.precios) throw new Error('sin precios')
+            const resueltos = preciosDesdeResolver(data.precios)
+            setPreciosVL((prev) => ({ ...prev, [k]: resueltos }))
+          })
+          // Sin respuesta queda el estimado (el servidor fija el precio al guardar) y la fila lo dice.
+          .catch(() => { setFallidosVL((prev) => ({ ...prev, [k]: true })) })
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [v2, clavesVL])
+  // QA ronda 4: mientras llega el precio real no se muestra ni se cobra el estimado (antes «Cobrar el total» fijaba
+  // $13.000 en una venta al paso de $5.600).
+  const precioPendienteDe = useCallback((v: VentaLibre): boolean => {
+    if (!v2) return false
+    const req = pedidoPrecioVentaLibre(v)
+    if (!req) return false
+    const k = JSON.stringify(req)
+    return !(k in preciosVL) && !(k in fallidosVL)
+  }, [v2, preciosVL, fallidosVL])
+  const preciosDe = useCallback((v: VentaLibre): PreciosVentaLibre => {
+    const req = pedidoPrecioVentaLibre(v)
+    const resueltos = req ? preciosVL[JSON.stringify(req)] : undefined
+    return resueltos ? { ...precios, ...resueltos } : precios
+  }, [precios, preciosVL])
+
   useEffect(() => {
     async function fetchData() {
       try {
@@ -178,21 +248,11 @@ export default function CerrarEmbarqueClient() {
         const embarquesData = await embarquesRes.json()
         const profileData = await profileRes.json()
         setIsAdmin(profileData.user?.rol === 'ADMIN')
+        setPermisoPrecioActor(actorAutorizadoPrecio(profileData))
 
         if (embarqueData.embarque) {
           const emb = embarqueData.embarque
-          emb.pedidos = emb.pedidos.map((p: Record<string, unknown>) => ({
-            ...p,
-            precioPacaAgua: Number(p.precioPacaAgua || 0),
-            precioPacaHielo: Number(p.precioPacaHielo || 0),
-            precioBotellonFab: Number(p.precioBotellonFab || 0),
-            precioBotellonDom: Number(p.precioBotellonDom || 0),
-            precioBolsaAgua: Number(p.precioBolsaAgua || 0),
-            precioBolsaHielo: Number(p.precioBolsaHielo || 0),
-            total: Number(p.total || 0),
-            totalPagado: Number(p.totalPagado || 0),
-            saldo: Number(p.saldo || 0),
-          }))
+          emb.pedidos = emb.pedidos.map(normalizarPedidoCierre)
           if (emb.trabajador) {
             emb.trabajador.comPacaAgua = Number(emb.trabajador.comPacaAgua || 0)
             emb.trabajador.comPacaHielo = Number(emb.trabajador.comPacaHielo || 0)
@@ -213,26 +273,10 @@ export default function CerrarEmbarqueClient() {
             if (!pedidoEntregable(p)) continue
             initialCuadres[p.id] = {
               pedidoId: p.id,
-              entregado: 'COMPLETO',
-              // PR-1: "Entregó" = lo entregado EN ESTE cierre. Default = el
-              // RESTO (pedido − ya entregado). En un pedido fresco eso es el
-              // total pedido; en uno re-planificado, solo el faltante.
-              productosEntregados: {
-                cPacaAguaEnt: Math.max(0, p.cPacaAguaPed - (p.cPacaAguaEnt || 0)),
-                cPacaHieloEnt: Math.max(0, p.cPacaHieloPed - (p.cPacaHieloEnt || 0)),
-                cBotellonFabEnt: Math.max(0, p.cBotellonFabPed - (p.cBotellonFabEnt || 0)),
-                cBotellonDomEnt: Math.max(0, p.cBotellonDomPed - (p.cBotellonDomEnt || 0)),
-                cBolsaAguaEnt: Math.max(0, p.cBolsaAguaPed - (p.cBolsaAguaEnt || 0)),
-                cBolsaHieloEnt: Math.max(0, p.cBolsaHieloPed - (p.cBolsaHieloEnt || 0)),
-              },
-              preciosReales: {
-                pacaAgua: p.precioPacaAgua,
-                pacaHielo: p.precioPacaHielo,
-                botellonFab: p.precioBotellonFab,
-                botellonDom: p.precioBotellonDom,
-                bolsaAgua: p.precioBolsaAgua,
-                bolsaHielo: p.precioBolsaHielo,
-              },
+              entregado: comandoEntregaCierre(p, lineasEntrega(p, cantidadesNuevasIniciales())).estado,
+              // New delivery evidence must be recorded by the operator; prior deliveries remain visible.
+              productosEntregados: cantidadesNuevasIniciales(),
+              preciosReales: preciosDePedido(p),
               pagado: p.totalPagado >= p.total ? 'COMPLETO' : p.totalPagado > 0 ? 'PARCIAL' : 'NO_PAGADO',
               // PR-2 (ADR-PAGO-EMBARQUE-CAPTURA-001 §6): se retira el prellenado
               // histórico. `cuadre.pagos` representa SOLO el dinero NUEVO cobrado
@@ -426,28 +470,34 @@ export default function CerrarEmbarqueClient() {
     const entregado: StockSnapshot = emptyStock()
     let totalFiado = 0
     let totalCobrado = 0
+    let totalVendido = 0
     let noEntregados = 0
     let parciales = 0
 
     for (const pedido of embarque.pedidos) {
       const cuadre = cuadres[pedido.id]
       if (!cuadre) continue
-      if (cuadre.entregado === 'NO_ENTREGADO') { noEntregados++; continue }
-      if (cuadre.entregado === 'PARCIAL') parciales++
-
-      const p = cuadre.productosEntregados
+      const noEntregado = cuadre.entregado === 'NO_ENTREGADO'
+      // #437: como el servidor, la conciliación cuenta lo que el pedido ya tenía entregado (también en la calle).
+      // #447: sin lo que el pedido traía de misiones anteriores (parcial reprogramado).
+      const previas = ruta?.previas[pedido.id] ?? null
+      const p = entregadoAcumulado(pedido, noEntregado ? { cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 } : cuadre.productosEntregados, previas)
       entregado.PACA_AGUA += p.cPacaAguaEnt
       entregado.PACA_HIELO += p.cPacaHieloEnt
       entregado.BOTELLON += p.cBotellonFabEnt + p.cBotellonDomEnt
       entregado.BOLSA_AGUA += p.cBolsaAguaEnt
       entregado.BOLSA_HIELO += p.cBolsaHieloEnt
+      if (noEntregado) { noEntregados++; continue }
+      if (cuadre.entregado === 'PARCIAL') parciales++
 
-      const totalReal = calcularTotalEntregado(cuadre)
-      const pagado = calcularMontoPagado(cuadre.pagos)
-      totalCobrado += pagado
-      const saldo = totalReal - pagado
-      if (saldo > 0) totalFiado += saldo
+      totalCobrado += calcularMontoPagado(cuadre.pagos)
+      const ingresos = ingresosPedidoCierre(pedido, cuadre, { deudas: ruta?.deudas[pedido.id] ?? null, previas })
+      totalVendido += ingresos.vendido
+      totalFiado += ingresos.fiado
     }
+
+    // QA ronda 4 (R4.2): pedidos que una entrega parcial en la calle soltó del embarque; sus unidades sí salieron.
+    sumarSoltados(entregado, ruta?.soltados)
 
     for (const v of ventasLibres) {
       if (!v.clienteId) continue
@@ -456,10 +506,10 @@ export default function CerrarEmbarqueClient() {
       entregado.BOTELLON += v.cBotellonFab + v.cBotellonDom
       entregado.BOLSA_AGUA += v.cBolsaAgua
       entregado.BOLSA_HIELO += v.cBolsaHielo
-      const totalV = ventasLibreTotal(v)
-      const pagadoV = v.pagos.reduce((s, p) => s + p.monto, 0)
-      totalCobrado += pagadoV
-      if (totalV > pagadoV) totalFiado += totalV - pagadoV
+      const ingresosV = ingresosVentaLibreCierre(v, preciosDe(v), ventasLibreTotal(v))
+      totalCobrado += v.pagos.reduce((s, p) => s + p.monto, 0)
+      totalVendido += ingresosV.vendido
+      totalFiado += ingresosV.fiado
     }
 
     const devueltas: StockSnapshot = emptyStock()
@@ -484,15 +534,16 @@ export default function CerrarEmbarqueClient() {
     const discrepancias: Record<string, number> = { ...conc.porProducto }
     const totalDiscrepancia = conc.total
 
-    const totalGastos = gastos.reduce((s, g) => s + g.monto, 0)
+    const gastosResumen = resumirGastosPorMedio([...(embarque.gastos ?? []), ...gastos])
+    const totalGastos = gastosResumen.gastosCajaCalculados
     const totalEfectivoRecibido = calcularEfectivoRecibido()
     // El efectivo esperado es solo lo cobrado en efectivo; fiado y pagos
     // electrónicos no son dinero físico que el repartidor debe entregar.
     const efectivoEsperado = totalEfectivoRecibido
-    const debeEntregar = efectivoEsperado - totalGastos + (embarque.baseDinero || 0)
-    const faltanteSobrante = dineroEntregado - debeEntregar
+    const debeEntregar = debeEntregarEnEfectivo(efectivoEsperado, totalGastos, embarque.baseDinero)
+    const faltanteSobrante = diferenciaCaja(dineroEntregado, debeEntregar)
     const faltanteEfectivo = faltanteSobrante < 0 ? Math.abs(faltanteSobrante) : 0
-    const generaraDeuda = faltanteEfectivo >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim()
+    const generaraDeuda = montoCasoFaltanteCaja(faltanteSobrante, justificacionFaltante) > 0
 
     const totalEntregadoUnidades = Object.values(entregado).reduce((s, v) => s + v, 0)
 
@@ -513,14 +564,14 @@ export default function CerrarEmbarqueClient() {
       entregado, devueltas, cambios, rotas,
       totalDevueltas, totalCambios, totalRotas,
       discrepancias, totalDiscrepancia,
-      totalCobrado, totalFiado, totalGastos,
+      totalCobrado, totalFiado, totalVendido, totalGastos, gastosResumen,
       totalRecibido: totalRecibidoConRuta(totalCobrado, ruta?.recibido.porMetodo),
       totalEfectivoRecibido, efectivoEsperado, debeEntregar, faltanteSobrante, faltanteEfectivo, generaraDeuda,
       totalEntregadoUnidades,
       pagosPorMetodo,
       noEntregados, parciales,
     }
-  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta])
+  }, [embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, ventasLibreTotal, calcularEfectivoRecibido, ruta, preciosDe])
 
   // A.3.4: shape del payload compartido entre el envío real y el preview
   // dry-run — evita que ambos diverjan por copy-paste.
@@ -568,80 +619,192 @@ export default function CerrarEmbarqueClient() {
     }
   }
 
-  // A.3.4: preview autoritativo del cuadre de caja — pide el mismo cálculo
-  // que hará el backend al cerrar (dry-run, sin persistir nada) en vez de
-  // confiar solo en `calculos` (recalculado en el cliente, puede divergir).
-  // Best-effort: si falla (offline, error), la UI sigue funcionando con
-  // `calculos` como estimado local — el cierre real sigue siendo la
-  // fuente de verdad final vía POST /cerrar.
+  // La clave cambia en el render que cambia el borrador, ANTES del debounce.
+  // Al volver a Conciliación o reintentar se exige una lectura nueva aunque
+  // el cuerpo sea idéntico. Solo el error de la petición vigente admite el
+  // fallback offline-first existente.
+  const payloadPreview = JSON.stringify(buildCierrePayload())
+  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, soloServidorPrecio, payloadPreview])
+  const { preview, previewLoading, previewError, previewRechazo } = previewVigente(previewResult, clavePreview)
+  const puedePedirPreview = activeSection === 3 && !!embarque && !precioBloqueaCierre
   useEffect(() => {
-    if (activeSection !== 4 || !embarque) return
-    let cancelled = false
+    if (!puedePedirPreview) return
+    const controller = new AbortController()
     const timer = setTimeout(async () => {
-      setPreviewLoading(true)
       try {
         const res = await fetch(`/api/embarques/${embarqueId}/cerrar/preview`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildCierrePayload()),
+          method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+          body: payloadPreview, signal: controller.signal,
         })
-        if (cancelled) return
         if (res.ok) {
-          const json = await res.json()
-          setPreview({ comisionDetalle: json.comisionDetalle, caja: json.caja, conciliacion: json.conciliacion, responsibilityCases: json.responsibilityCases || [], senales: json.senales || [] })
-          setPreviewError(false)
-          setPreviewRechazo(null)
+          const datos: PreviewCierre = await res.json()
+          if (!controller.signal.aborted) setPreviewResult(typeof datos.revisionConciliacion === 'string' && /^[a-f0-9]{64}$/.test(datos.revisionConciliacion)
+            ? { clave: clavePreview, estado: 'ok', datos }
+            : { clave: clavePreview, estado: 'rechazo', mensaje: 'No se pudo verificar esta versión del cuadre. Vuelve a intentar.' })
         } else {
-          setPreview(null)
           let mensaje: string | undefined
           try {
             const body = (await res.json()) as { error?: string | { message?: string } }
             mensaje = typeof body.error === 'string' ? body.error : body.error?.message
-          } catch {
-            mensaje = undefined
-          }
+          } catch { mensaje = undefined }
           const clase = clasificarErrorPreview(res.status, mensaje)
-          if (clase.tipo === 'rechazo') {
-            setPreviewRechazo(clase.mensaje ?? null)
-            setPreviewError(false)
-          } else {
-            setPreviewRechazo(null)
-            setPreviewError(true)
-          }
+          if (!controller.signal.aborted) setPreviewResult(clase.tipo !== 'red'
+            ? { clave: clavePreview, estado: 'rechazo', mensaje: clase.mensaje ?? (clase.tipo === 'sesion' ? 'Verifica tu sesión y permisos antes de cerrar.' : 'El servidor rechazó el cierre.') }
+            : { clave: clavePreview, estado: 'error' })
         }
       } catch {
-        if (!cancelled) {
-          setPreview(null)
-          setPreviewRechazo(null)
-          setPreviewError(true)
-        }
-      } finally {
-        if (!cancelled) setPreviewLoading(false)
+        if (!controller.signal.aborted) setPreviewResult({ clave: clavePreview, estado: 'error' })
       }
     }, 500)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSection, embarque, cuadres, ventasLibres, retornos, gastos, dineroEntregado, justificacionFaltante, justificacion, obsGeneral])
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [puedePedirPreview, embarqueId, payloadPreview, clavePreview])
 
+  function borradorActualCierre(): BorradorCierre {
+    return {
+      version:1, numero:embarque!.numero,
+      pedidoNumeros:Object.fromEntries(embarque!.pedidos.map(p=>[p.id,p.numero])),
+      evidenciaPedidos:Object.fromEntries(embarque!.pedidos.flatMap(p=>{
+        const evidencia=evidenciaPedidoCierre(p); return evidencia===null ? [] : [[p.id,evidencia]]
+      })),
+      cuadres, ventasLibres, retornos:retornosEditables, gastos, dineroEntregado, efectivoAnotado, justificacion, justificacionFaltante, obsGeneral,
+    }
+  }
+
+  // Tras una corrección, la fuente sigue siendo el pedido y los cobros
+  // registrados por el servidor. Nunca reconstruir pagos o stock en el cliente.
+  async function refrescarDatosPrecio(objetivoId:string, resolver?:ComandoRutaPendiente, revisarSiempre=false) {
+    if(!actorId||!embarque)return false
+    const [misionRes,rutaRes,perfil]=await Promise.all([
+      fetch(`/api/embarques/${embarqueId}?full=true`,{credentials:'include'}),
+      fetch(`/api/embarques/${embarqueId}/cerrar/recibido`,{credentials:'include'}),
+      // Mismo perfil canónico de Pedidos. Si no se puede leer, no ofrecer
+      // modificar precios, pero no descartar un resultado económico verificado.
+      fetch('/api/auth/profile',{credentials:'include'}).then(r=>r.ok?r.json():null).catch(()=>null),
+    ])
+    if(!misionRes.ok||!rutaRes.ok)throw new Error('Actualiza las cifras antes de continuar. La corrección sigue pendiente de verificar.')
+    const mision=(await misionRes.json()).embarque as Embarque | undefined
+    const recibido=await rutaRes.json() as {recibido?:RecibidoMision;deudas?:Record<string,DeudasRuta>;previas?:Record<string,Partial<CuadrePedido['productosEntregados']>>;soltados?:Partial<CuadrePedido['productosEntregados']>}
+    if(!mision || !recibido.recibido || !Array.isArray(mision.pedidos))throw new Error('No se pudo verificar la información del embarque.')
+    if(actorPrecioRef.current!==actorId)return false
+    setPermisoPrecioActor(actorAutorizadoPrecio(perfil))
+    mision.pedidos=mision.pedidos.map(normalizarPedidoCierre)
+    if(mision.trabajador) {
+      mision.trabajador.comPacaAgua=Number(mision.trabajador.comPacaAgua||0)
+      mision.trabajador.comPacaHielo=Number(mision.trabajador.comPacaHielo||0)
+      mision.trabajador.comBotellon=Number(mision.trabajador.comBotellon||0)
+    }
+    const actual=refrescarCuadresPrecio(embarque.pedidos,mision.pedidos,cuadres,objetivoId)
+    if(actual.estado==='cambio-contexto'||mision.estado!=='EN_RUTA'){
+      const borrador=borradorActualCierre()
+      const id=generateUUID()
+      await guardarCierreObsoleto({ownerId:actorId,url:`/api/embarques/${embarqueId}/cerrar`,method:'POST',body:JSON.stringify({...buildCierrePayload(),offlineId:id}),offlineId:id,localEndpoint:'cerrar-embarque',localDraft:borrador,attempts:0,lastError:'Cambió la información de entregas mientras corregías el precio. Revisa las anotaciones antes de continuar.',errorCode:'PRECIO_CIERRE_CAMBIO_CONTEXTO',firstAttemptAt:new Date(),failedAt:new Date()},borradorRestaurado?.id)
+      if(resolver)await resolverComandoRuta(resolver)
+      window.location.reload()
+      return false
+    }
+    setEmbarque(mision);setCuadres(actual.cuadres)
+    setRuta({recibido:recibido.recibido,deudas:recibido.deudas??{},previas:recibido.previas??{},soltados:recibido.soltados??null});setRutaEstado('ok')
+    setRevisarPrecio(actual.revisarCobros||revisarSiempre)
+    setEditorPrecio(null);setPreviewEpoch(n=>n+1);setConfirmKey(null)
+    if(resolver)await resolverComandoRuta(resolver)
+    return true
+  }
+
+  // Reenvío explícito del mismo comando, nunca un nuevo precio con la misma
+  // referencia. Si se revocó permiso, una constancia histórica exacta sí
+  // permite reconocer el resultado, sin volver a autorizar la escritura.
+  async function verificarCorreccionPrecio(registro: ComandoRutaPendiente, inicial=false) {
+    if(!actorId || registro.ownerId!==actorId || !embarque || precioEnCursoRef.current) return
+    const destino=/^\/api\/pedidos\/([^/]+)\/corregir-precio$/.exec(registro.url)
+    if(!destino || registro.localEndpoint!=='corregir-precio')return
+    precioEnCursoRef.current=true
+    setPrecioEnCurso(true);setErrorPrecio('');setConfirmKey(null);setPreviewEpoch(n=>n+1);setPrecioRevision(null)
+    try {
+      let aplicada=false, rechazoDefinitivo=false, mensaje=''
+      try {
+        const r=await fetch(registro.url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-Bambu-Owner-Id':actorId},body:registro.body,signal:AbortSignal.timeout(15000)})
+        const j=await r.json()
+        aplicada=r.ok && (j.data?.estado ?? j.estado)==='APLICADA'
+        const codigo=j.error?.code
+        mensaje=j.error?.message??''
+        // Solo en el primer envío conocido, una negativa de dominio es
+        // definitiva. Tras un resultado incierto, no inferir no-aplicación.
+        rechazoDefinitivo=inicial && !r.ok && !resultadoInciertoRuta(r.status) &&
+          ['CORRECCION_OBSOLETA','PEDIDO_NO_CORREGIBLE','LINEA_NO_ENCONTRADA','CORRECCION_PENDIENTE','PRECIO_INVALIDO','PRECIO_SIN_CAMBIO','MOTIVO_REQUERIDO','LINEA_SIN_CANTIDAD','PRECIO_GENERARIA_SOBREPAGO','EXCEDENTE_SIN_CLIENTE','EXCEDENTE_SIN_CONFIRMAR','PEDIDO_NOT_FOUND'].includes(codigo)
+      }catch { /* Resultado de transporte no acredita ni rechazo ni éxito. */ }
+      if(actorPrecioRef.current!==actorId)return
+      if(!aplicada && !rechazoDefinitivo){
+        const h=await fetch(`/api/pedidos/${destino[1]}/correcciones-precio`,{credentials:'include',signal:AbortSignal.timeout(10000)})
+        if(h.ok)aplicada=correccionHistoricaExacta(registro,destino[1],(await h.json()).correcciones)
+      }
+      if(!aplicada && !rechazoDefinitivo)throw new Error(mensaje||'Todavía no se confirmó la corrección. Puedes revisar los datos antes de continuar.')
+      if(await refrescarDatosPrecio(destino[1],registro)){
+        if(aplicada)toast.success('Precio corregido. Se actualizaron el pedido y sus cobros registrados.')
+        else toast.error(mensaje||'No se aplicó la corrección. Revisa el precio actual.')
+      }
+    } catch(e) {
+      setErrorPrecio(e instanceof Error?e.message:'No se pudo verificar la corrección.')
+      setEditorPrecio(null)
+    } finally {
+      precioEnCursoRef.current=false;setPrecioEnCurso(false)
+    }
+  }
+
+  // El operador de oficina puede continuar otra sesión sin conocer el
+  // comando ajeno. Conserva el registro y exige servidor+revisión de cierre;
+  // si el precio llega tarde, el cierre rechaza el hash previo atómicamente.
+  async function revisarPrecioPendiente(){
+    if(!actorId||!precioPendiente||precioEnCursoRef.current)return
+    precioEnCursoRef.current=true
+    setPrecioEnCurso(true);setErrorPrecio('');setConfirmKey(null);setPrecioRevision(null)
+    try {
+      if(await refrescarDatosPrecio('',undefined,true)){
+        setPrecioRevision(claveRevisionPrecio)
+        irPaso(0)
+      }
+    }catch(e){setErrorPrecio(e instanceof Error?e.message:'No se pudieron actualizar las cifras.')}
+    finally{precioEnCursoRef.current=false;setPrecioEnCurso(false)}
+  }
+
+  async function enviarPrecio(pedidoId:string,comando:ComandoCorreccionPrecio) {
+    const p=embarque?.pedidos.find(x=>x.id===pedidoId)
+    const item=p?.items?.find(x=>x.producto===comando.producto)
+    if(!puedeCorregirPrecio || !actorId || !p || !item || !item.cantPedido)return
+    // Persistir antes de enviar; el ámbito único evita dos correcciones
+    // concurrentes desde pestañas de la misma sesión en este embarque.
+    const body={...comando,esperado:{embarqueId,precio:Number(item.precio),cantidad:item.cantPedido,total:p.total,totalPagado:p.totalPagado}}
+    const registro=await conservarComandoRuta({ownerId:actorId,embarqueId,accion:'corregir-precio',url:`/api/pedidos/${pedidoId}/corregir-precio`,body,offlineId:comando.offlineId,etiqueta:`Pedido #${p.numero}`})
+    setEditorPrecio(null)
+    await verificarCorreccionPrecio(registro,true)
+  }
   async function handleCerrar() {
-    if (!embarque || !calculos) return
+    if (soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return
+    if (precioBloqueaCierre || conflictoDirecto || !embarque || !calculos || confirmKey !== clavePreview || activeSection !== 3 || !pasoValidez[3].valido || submitting) return
     setSubmitting(true)
     try {
       const payload = {
         ...buildCierrePayload(),
+        ...(preview?.revisionConciliacion ? { revisionConciliacion: preview.revisionConciliacion } : {}),
         // BAMBU-LOG-006: offline-first dedup — mismo offlineId en la cola
         // y en el body para que el server deduplique un replay.
         offlineId: generateUUID(),
       }
 
+      if (!actorId || (borradorRestaurado && borradorRestaurado.ownerId !== actorId)) { toast.error('Espera a que se confirme tu sesión antes de cerrar.'); return }
+      const url = `/api/embarques/${embarqueId}/cerrar`
+      const borradorActual = borradorActualCierre()
       const result = await fetchResilient<{ responsibilityCases?: Array<{ id: string; tipo: string; montoEstimado: number }> }>(
-        `/api/embarques/${embarqueId}/cerrar`,
-        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque' }
+        url,
+        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque', ownerId: actorId, localDraft:borradorActual, onlineOnly:soloServidorPrecio }
       )
+
+      if ((result.status === 'ok' || result.status === 'offline') && borradorRestaurado !== null) {
+        const idRecuperado = borradorRestaurado.id
+        await offlineDb.failedItems.get(idRecuperado).then(previo=>{
+          if (previo?.ownerId === actorId && previo?.localEndpoint === 'cerrar-embarque' && previo.url === `/api/embarques/${embarqueId}/cerrar`) return offlineDb.failedItems.delete(idRecuperado)
+        }).catch(()=>{})
+
+      }
 
       if (result.status === 'ok') {
         const casos = result.data.responsibilityCases || []
@@ -662,12 +825,22 @@ export default function CerrarEmbarqueClient() {
         router.push('/embarques')
       } else {
         toast.error(result.error || 'Error al cerrar')
+        if (result.statusCode === 409 || (soloServidorPrecio && (result.statusCode===0 || result.statusCode>=500))) {
+          // No reconfirmar cantidades/cobros con hechos previos desactualizados.
+          // Guardar primero el borrador exacto y recargar los datos reales.
+          const item: Omit<FailedItem,'id'> = {ownerId:actorId,url,method:'POST',body:JSON.stringify(payload),offlineId:payload.offlineId,
+            localEndpoint:'cerrar-embarque',localDraft:borradorActual,attempts:1,lastError:result.error || 'El cuadre cambió.',
+            errorCode:result.code || (result.statusCode===409?'CIERRE_CONFLICTO_409':'CIERRE_RESULTADO_INCIERTO'),firstAttemptAt:new Date(),failedAt:new Date()}
+          try { await guardarCierreObsoleto(item,borradorRestaurado?.id); window.location.reload() }
+          catch { setConflictoDirecto(item); toast.error('No se pudo guardar el borrador en este dispositivo. Las anotaciones siguen en la pantalla.') }
+
+        }
       }
     } catch {
       toast.error('Error de conexión')
     } finally {
       setSubmitting(false)
-      setShowConfirmModal(false)
+      setConfirmKey(null)
     }
   }
 
@@ -678,6 +851,8 @@ export default function CerrarEmbarqueClient() {
       </div>
     )
   }
+
+  if ((borradorRestaurado && borradorRestaurado.ownerId !== actorId) || (conflictoDirecto && conflictoDirecto.ownerId !== actorId)) return <p className="p-4 text-sm">Inicia sesión como el autor del cierre pendiente.</p>
 
   if (!embarque || !calculos) {
     return <div className="text-center py-12 text-gray-500">Embarque no encontrado</div>
@@ -700,14 +875,22 @@ export default function CerrarEmbarqueClient() {
     debeEntregar: preview ? preview.caja.efectivoReal : calculos.debeEntregar,
     faltanteSobrante,
     faltanteEfectivo,
-    generaraDeuda: faltanteEfectivo >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim(),
+    generaraDeuda: montoCasoFaltanteCaja(faltanteSobrante, justificacionFaltante) > 0,
     totalDiscrepancia: preview ? preview.conciliacion.totalDiscrepancy : calculos.totalDiscrepancia,
   }
 
+  const conteoEfectivo = pasoConteoEfectivoValido(authoritative.debeEntregar, efectivoAnotado)
+  const mostrarResultadoCaja = conteoEfectivo.valido && !previewLoading && !previewRechazo
+  const casosVisibles = preview?.responsibilityCases.filter(c => c.tipo !== 'FALTANTE_CAJA' || conteoEfectivo.valido) ?? []
+  const filasFisicas = preview?.conciliacion.productos
+  const totalCargadoVerificado = filasFisicas?.reduce((n,p)=>n+p.cargadas,0) ?? calculos.totalCargado
+  const totalEntregadoVerificado = filasFisicas?.reduce((n,p)=>n+p.entregadas,0) ?? calculos.totalEntregadoUnidades
+  const totalPromociones = filasFisicas?.reduce((n,p)=>n+p.promociones,0) ?? 0
+
   // Fase 7 (D7): wizard forzado. `pasoValidez[i].valido` controla si se puede
   // avanzar desde el paso i; la UI deshabilita "Siguiente" y muestra el motivo.
-  // Ventas Libres (1) y Gastos (3) son opcionales y siempre válidos.
-  // Cómputo inline (5 llamadas puras baratas), no useMemo: vive después de los
+  // Ventas libres y gastos preceden al cuadre único.
+  // Cómputo inline (4 llamadas puras baratas), no useMemo: vive después de los
   // early-returns de `loading`/`!embarque`, donde un hook violaría rules-of-hooks.
   // Cierre legacy V1 no aplica precios V2, pero sí debe bloquear una fecha inválida.
   // Para V2 esta misma validación ya vive en validarVentaLibre().
@@ -716,17 +899,25 @@ export default function CerrarEmbarqueClient() {
     return error ? [`Venta ${i + 1}: ${error}`] : []
   })
   const pasoValidez: PasoValidez[] = [
-    v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
+    precioBloqueaCierre ? {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']} :
+      v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
     v2
-      ? pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, precios)))
+      ? (ventasLibres.some(precioPendienteDe)
+        ? { valido: false, motivos: ['Calculando el precio de la venta libre…'] }
+        : pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, preciosDe(vl)))))
       : { valido: erroresFechaLegacy.length === 0, motivos: erroresFechaLegacy },
-    pasoFisicoValido(calculos.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok'),
     { valido: true, motivos: [] },
     (() => {
+      const fisico = pasoFisicoValido(authoritative.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok')
+      if(soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return {valido:false,motivos:['Con esta corrección pendiente, el cierre necesita una nueva revisión del servidor y no se guarda sin conexión.']}
+      if (precioBloqueaCierre) return {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']}
+      if (conflictoDirecto) return { valido:false, motivos:['El cuadre cambió. Guarda las anotaciones y vuelve a verificar los datos.'] }
       const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
+      if (!fisico.valido || !conteoEfectivo.valido) return { valido: false, motivos: [...fisico.motivos, ...conteoEfectivo.motivos, ...base.motivos], advertencias: base.advertencias }
+
       // V2 (ADR-CIERRE-002 §5): un sobrante de caja sobre el umbral exige nota, igual que el faltante.
       if (v2 && base.valido && authoritative.faltanteSobrante >= UMBRAL_MINIMO_FALTANTE_CAJA && !justificacionFaltante.trim()) {
-        return { valido: false, motivos: [`Sobran ${formatCurrency(authoritative.faltanteSobrante)} en caja. Agrega una nota que lo explique (por ejemplo, un cobro sin registrar).`] }
+        return { valido: false, motivos: [`Sobran ${formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))} en caja. Agrega una nota que lo explique (por ejemplo, un cobro sin registrar).`] }
       }
       return base
     })(),
@@ -735,9 +926,8 @@ export default function CerrarEmbarqueClient() {
   const sections = [
     { label: 'Pedidos', count: embarque.pedidos.length },
     { label: 'Ventas Libres', count: ventasLibres.length },
+    { label: 'Gastos', count: gastos.length + (embarque.gastos?.length ?? 0) },
     { label: 'Conciliación', count: null },
-    { label: 'Gastos', count: gastos.length },
-    { label: 'Preview', count: null },
   ]
 
   return (
@@ -771,7 +961,7 @@ export default function CerrarEmbarqueClient() {
                 <button
                   key={i}
                   data-testid={`wizard-step-${i}`}
-                  onClick={() => { if (isPast) setActiveSection(i) }}
+                  onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
                   className={`px-4 py-2 rounded-t-lg text-sm font-medium whitespace-nowrap transition ${
                     isCurrent
@@ -798,11 +988,43 @@ export default function CerrarEmbarqueClient() {
       </div>
 
       <div className="min-w-0 px-3 py-6 space-y-6 sm:px-4">
+        {conflictoDirecto && <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm" role="alert">
+          <p className="font-semibold">El cuadre cambió. Conserva las anotaciones antes de actualizar.</p>
+          <button type="button" className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-3" onClick={()=>void guardarCierreObsoleto(conflictoDirecto,borradorRestaurado?.id).then(()=>window.location.reload()).catch(()=>toast.error('Aún no se pudo guardar; las anotaciones siguen aquí.'))}>Guardar anotaciones y actualizar</button>
+        </div>}
+        {cierresRevisables.filter(item=>item.id!==borradorRestaurado?.id).map(item=>{
+          const d = leerBorradorCierre(item)
+          return <div key={item.id} role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="cierre-por-revisar">
+            <p className="font-semibold">Este cierre quedó por revisar, no está confirmado.</p><p className="mt-1">{item.lastError}</p>
+            {d && <p className="mt-1">{d.efectivoAnotado ? `Anotaste ${formatMontoConciliacion(d.dineroEntregado)} de efectivo,` : 'Sin efectivo anotado,'} {Object.keys(d.cuadres).length} pedidos y {d.gastos.length} gastos.</p>}
+            {d && actorId && cuadresRestaurables(d,cuadres,embarque.pedidos,item.errorCode) && item.id!==undefined
+              ? <button type="button" className="mt-2 min-h-11 rounded-lg border border-amber-300 bg-white px-3 font-medium" onClick={()=>{
+                setCuadres(actual=>({...actual,...d.cuadres}));setVentasLibres(d.ventasLibres);setRetornos(d.retornos);setGastos(d.gastos)
+                setDineroEntregado(d.dineroEntregado);setEfectivoAnotado(d.efectivoAnotado);setJustificacion(d.justificacion)
+                setJustificacionFaltante(d.justificacionFaltante);setObsGeneral(d.obsGeneral);setBorradorRestaurado({id:item.id!,ownerId:actorId})
+                irPaso(0);setPreviewEpoch(n=>n+1)
+              }}>Recuperar lo anotado y revisar</button>
+              : <p className="mt-1">Se necesita revisión manual; no se puede recuperar automáticamente. La anotación se conserva; revísala antes de registrar un cierre nuevo.</p>}
+            {d && !cuadresRestaurables(d,cuadres,embarque.pedidos,item.errorCode) && <details className="mt-2"><summary className="cursor-pointer font-medium">Ver cobros y cantidades anotados</summary><ul className="mt-2 space-y-1">{Object.entries(d.cuadres).map(([id,c])=><li key={id}>Pedido #{d.pedidoNumeros[id]}: {c.productosEntregados.cPacaAguaEnt} pacas de agua, {c.productosEntregados.cPacaHieloEnt} pacas de hielo, {c.productosEntregados.cBotellonFabEnt+c.productosEntregados.cBotellonDomEnt} botellones, {c.productosEntregados.cBolsaAguaEnt} bolsas de agua, {c.productosEntregados.cBolsaHieloEnt} bolsas de hielo; cobro {formatMontoConciliacion(calcularMontoPagado(c.pagos))}</li>)}</ul></details>}
+          </div>
+        })}
+        {borradorRestaurado!==null && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">Anotaciones recuperadas. Comprueba cantidades y cobros; el cuadre se verificará de nuevo antes de cerrar.</div>}
+        {(precioPendiente || precioEnCurso || errorPrecio || revisarPrecio) && <section role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="precio-pendiente-cierre">
+          {comandoPrecio.estado==='ajeno' && <p>Hay una corrección pendiente de otra sesión. Puedes revisar los datos actuales y continuar; solo su autor puede verificarla.</p>}
+          {comandoPrecio.estado==='propio' && <><p>Corrección pendiente de verificar · {comandoPrecio.comando.etiqueta}. No repitas el cambio.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" disabled={precioEnCurso} onClick={()=>void verificarCorreccionPrecio(comandoPrecio.comando)}>{precioEnCurso?'Verificando…':'Verificar corrección'}</button></>}
+          {precioEnCurso && comandoPrecio.estado!=='propio' && <p>Actualizando el precio y los cobros…</p>}
+          {errorPrecio && <p className="text-red-700">{errorPrecio}</p>}
+          {precioSinRevisar && !precioEnCurso && <button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" data-testid="precio-revisar-continuar" onClick={()=>void revisarPrecioPendiente()}>Revisar datos y continuar</button>}
+          {soloServidorPrecio && <p>La corrección sigue pendiente. El cierre solo podrá guardarse después de verificar las cifras en línea.</p>}
+          {revisarPrecio && <><p>Revisa los precios, cantidades y cobros anotados con los datos actualizados antes de continuar.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" onClick={()=>setRevisarPrecio(false)}>Ya revisé las anotaciones</button></>}
+        </section>}
         {/* Section 0: Pedidos */}
         {activeSection === 0 && (
-          <div className="space-y-4">
+          <fieldset disabled={precioSinRevisar || precioEnCurso} className="min-w-0 space-y-4">
             <h2 className="text-lg font-semibold">Pedidos Asignados ({embarque.pedidos.length})</h2>
-            {embarque.pedidos.map((pedido) => {
+            {agruparPedidosCierre(embarque.pedidos).map(grupo => <section key={grupo.clave} className="space-y-3" data-testid="grupo-pedidos-cierre">
+              <h3 className="text-sm font-semibold text-gray-700">{grupo.nombre} · {grupo.pedidos.length} {grupo.pedidos.length === 1 ? 'pedido' : 'pedidos'}</h3>
+              {grupo.pedidos.map((pedido) => {
               const cuadre = cuadres[pedido.id]
               if (!cuadre && !pedidoEntregable(pedido)) {
                 return (
@@ -812,10 +1034,18 @@ export default function CerrarEmbarqueClient() {
                 )
               }
               if (!cuadre) return null
+              const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? <CorreccionPrecioPanel
+                pedidoId={pedido.id} lineas={(pedido.items??[]).filter(i=>(i.cantPedido??0)>0).map(i=>({producto:i.producto,cantPedido:i.cantPedido??0,precio:Number(i.precio)}))}
+                userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> : null
+              const propsPrecio={
+                onEditarPrecio:puedeCorregirPrecio && !editorPrecio ? (producto:string)=>setEditorPrecio({pedidoId:pedido.id,producto}) : undefined,
+                editorPrecio:edicion,
+              }
               if (v2) {
                 return (
                   <PedidoCuadreV2
                     key={pedido.id}
+                    {...propsPrecio}
                     pedido={pedido}
                     cuadre={cuadre}
                     embarquesAbiertos={embarquesAbiertos}
@@ -828,16 +1058,26 @@ export default function CerrarEmbarqueClient() {
                     recibidoEnRuta={ruta?.recibido.porPedido[pedido.id] ?? null}
                     repartidor={embarque.trabajador?.nombre ?? 'el repartidor'}
                     embarqueNumero={embarque.numero}
+                    isAdmin={isAdmin}
+                    enlacesPermitidos={!!actorId}
+                    repartoVerificado={rutaEstado==='ok' && !!ruta}
                   />
                 )
               }
               return (
                 <PedidoCuadre
                   key={pedido.id}
+                  {...propsPrecio}
                   pedido={pedido}
                   cuadre={cuadre}
                   embarquesAbiertos={embarquesAbiertos}
                   isAdmin={isAdmin}
+                  enlacesPermitidos={!!actorId}
+                    repartoVerificado={rutaEstado==='ok' && !!ruta}
+                  deudas={ruta?.deudas[pedido.id] ?? null}
+                  recibidoEnRuta={ruta?.recibido.porPedido[pedido.id] ?? null}
+                  repartidor={embarque.trabajador?.nombre ?? 'el repartidor'}
+                  embarqueNumero={embarque.numero}
                   onUpdateCuadre={updateCuadre}
                   onUpdateProductoEntregado={updateProductoEntregado}
                   onUpdatePrecioReal={updatePrecioReal}
@@ -846,8 +1086,8 @@ export default function CerrarEmbarqueClient() {
                   onUpdatePago={updatePagoPedido}
                 />
               )
-            })}
-          </div>
+            })}</section>)}
+          </fieldset>
         )}
 
         {/* Section 1: Ventas Libres */}
@@ -871,7 +1111,8 @@ export default function CerrarEmbarqueClient() {
                 venta={venta}
                 index={i}
                 clientes={clientes}
-                precios={precios}
+                precios={preciosDe(venta)}
+                precioPendiente={precioPendienteDe(venta)}
                 onUpdate={updateVentaLibre}
                 onAgregarPago={agregarPagoVentaLibre}
                 onEliminarPago={eliminarPagoVentaLibre}
@@ -894,112 +1135,11 @@ export default function CerrarEmbarqueClient() {
           </div>
         )}
 
-        {/* Section 2: Conciliación de Productos */}
+        {/* Section 2: Gastos */}
         {activeSection === 2 && (
           <div className="bg-white rounded-lg shadow-sm border p-4">
-            <h2 className="text-lg font-semibold mb-4">Conciliación de Productos</h2>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Producto</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Cargado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Entregado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-green-600">Devueltas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-amber-600">Cambios</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-red-600">Filtradas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Diferencia</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {PRODUCTOS.map(({ key, label, emoji }) => {
-                    const cargado = calculos.carga[key as keyof StockSnapshot] || 0
-                    const entregado = calculos.entregado[key as keyof StockSnapshot] || 0
-                    const ret = retornos[key] || { devueltas: 0, cambios: 0, rotas: 0 }
-                    const disc = calculos.discrepancias[key] || 0
-                    return (
-                      <tr key={key} className="hover:bg-gray-50">
-                        <td className="px-3 py-2 font-medium">{emoji} {label}</td>
-                        <td className="px-3 py-2 text-center font-bold">{cargado}</td>
-                        <td className="px-3 py-2 text-center">{entregado}</td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.devueltas}
-                            onChange={(e) => updateRetorno(key, 'devueltas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className="px-3 py-2">
-                          {v2 ? (
-                            <span className="block w-16 text-center text-sm font-semibold" data-testid={`cambios-${key}`}>{ret.cambios}</span>
-                          ) : (
-                            <input type="number" min={0} value={ret.cambios}
-                              onChange={(e) => updateRetorno(key, 'cambios', parseInt(e.target.value) || 0)}
-                              className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.rotas}
-                            onChange={(e) => updateRetorno(key, 'rotas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className={`px-3 py-2 text-center font-bold ${disc > 0 ? 'text-red-600' : disc < 0 ? 'text-green-600' : 'text-gray-400'}`}>
-                          {disc > 0 ? `-${disc}` : disc < 0 ? `+${Math.abs(disc)}` : '0'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-                <tfoot className="bg-gray-50 font-bold">
-                  <tr>
-                    <td className="px-3 py-2">Total</td>
-                    <td className="px-3 py-2 text-center">{calculos.totalCargado}</td>
-                    <td className="px-3 py-2 text-center">{calculos.totalEntregadoUnidades}</td>
-                    <td className="px-3 py-2 text-center text-green-600">{calculos.totalDevueltas}</td>
-                    <td className="px-3 py-2 text-center text-amber-600">{calculos.totalCambios}</td>
-                    <td className="px-3 py-2 text-center text-red-600">{calculos.totalRotas}</td>
-                    <td className={`px-3 py-2 text-center ${calculos.totalDiscrepancia > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                      {calculos.totalDiscrepancia > 0 ? `-${calculos.totalDiscrepancia}` : '0 ✅'}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-
-            {v2 && (
-              <CambiosRegistrados
-                embarqueId={embarqueId}
-                sustituciones={sustituciones}
-                cargando={sustEstado === 'cargando'}
-                error={sustEstado === 'error'}
-                onReintentar={reintentarSustituciones}
-              />
-            )}
-
-            {calculos.totalDiscrepancia > 0 && (
-              <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-                <p className="text-sm text-red-700 font-medium">⚠️ Hay {calculos.totalDiscrepancia} unidades sin conciliar</p>
-                <p className="text-xs text-red-600 mt-1">Si no se justifica, se aplicará descuento al repartidor.</p>
-                <textarea
-                  data-testid="justificacion-discrepancia"
-                  value={justificacion}
-                  onChange={(e) => setJustificacion(e.target.value)}
-                  placeholder="Justificar discrepancia..."
-                  className="w-full mt-2 px-3 py-2 border rounded-lg text-sm"
-                  rows={2}
-                />
-              </div>
-            )}
-            {calculos.totalDiscrepancia === 0 && (
-              <p className="mt-3 text-sm text-green-600 font-medium">✅ Conciliación correcta — sin discrepancias</p>
-            )}
-          </div>
-        )}
-
-        {/* Section 3: Gastos */}
-        {activeSection === 3 && (
-          <div className="bg-white rounded-lg shadow-sm border p-4">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Gastos del Embarque ({gastos.length})</h2>
+              <h2 className="text-lg font-semibold">Gastos del Embarque ({gastos.length + (embarque.gastos?.length ?? 0)})</h2>
               <button
                 onClick={agregarGasto}
                 className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition"
@@ -1007,7 +1147,11 @@ export default function CerrarEmbarqueClient() {
                 + Agregar gasto
               </button>
             </div>
-            {gastos.length === 0 && (
+            {!!embarque.gastos?.length && <div className="mb-3 rounded-lg border bg-gray-50 p-3" data-testid="gastos-previos">
+              <h3 className="text-sm font-semibold mb-2">Gastos ya registrados (no los vuelvas a agregar)</h3>
+              <ul className="divide-y text-sm">{embarque.gastos.map(g => <li key={g.id} className="flex justify-between gap-2 py-2"><span>{g.descripcion || g.categoria}<small className="block text-gray-500">{etiquetaMetodoGasto(g.metodoPago)}</small></span><strong>{formatMontoConciliacion(Number(g.monto))}</strong></li>)}</ul>
+            </div>}
+            {gastos.length === 0 && !embarque.gastos?.length && (
               <p className="text-gray-400 text-sm py-4 text-center">No hay gastos registrados</p>
             )}
             {gastos.map((gasto, i) => (
@@ -1041,37 +1185,138 @@ export default function CerrarEmbarqueClient() {
                 </button>
               </div>
             ))}
-            {gastos.length > 0 && (
+            {(gastos.length > 0 || !!embarque.gastos?.length) && (
               <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                <p className="text-sm font-medium text-amber-800">Total gastos: {formatCurrency(calculos.totalGastos)}</p>
+                <p className="text-sm font-medium text-amber-800">Total gastos: {formatMontoConciliacion(calculos.gastosResumen.totalGastos)}</p>
+                {calculos.gastosResumen.gastosDigitales > 0 && <p className="text-xs text-amber-800">Digitales: {formatMontoConciliacion(calculos.gastosResumen.gastosDigitales)} (no se restan del efectivo).</p>}
               </div>
             )}
           </div>
         )}
 
-        {/* Section 4: Preview */}
-        {activeSection === 4 && calculos && (
+        {/* Section 3: Conciliación física y financiera */}
+        {activeSection === 3 && calculos && (
           <div className="space-y-6">
             {previewRechazo && (
               <div className="rounded-lg border-2 border-red-400 bg-red-50 p-4" role="alert" data-testid="preview-rechazo">
                 <p className="text-sm font-bold text-red-900">El servidor no puede cerrar así</p>
                 <p className="mt-1 text-sm text-red-800">{previewRechazo}</p>
-                <button type="button" onClick={() => setActiveSection(0)} className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">
+                <button type="button" onClick={() => irPaso(0)} className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">
                   Revisar los pedidos
                 </button>
+                <button type="button" onClick={() => setPreviewEpoch(e => e + 1)} className="mt-2 ml-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">Volver a verificar</button>
               </div>
             )}
+          <div className="bg-white rounded-lg shadow-sm border p-4">
+            <h2 className="text-lg font-semibold mb-1">Conciliación de Productos</h2>
+            <p className="text-xs text-gray-500 mb-3">{preview ? 'Cantidades verificadas con el servidor.' : 'Cantidades locales, pendientes de verificación.'}</p>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Producto</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Cargado</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Entregado</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-green-600">Devueltas</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-amber-600">Cambios</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-red-600">Filtradas</th>
+                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Diferencia</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {PRODUCTOS.map(({ key, label, emoji }) => {
+                    const fila = preview?.conciliacion.productos?.find(p => p.producto === key)
+                    const cargado = fila?.cargadas ?? (calculos.carga[key as keyof StockSnapshot] || 0)
+                    const entregado = fila?.entregadas ?? (calculos.entregado[key as keyof StockSnapshot] || 0)
+                    const ret = retornos[key] || { devueltas: 0, cambios: 0, rotas: 0 }
+                    const disc = fila?.discrepancia ?? (calculos.discrepancias[key] || 0)
+                    return (
+                      <tr key={key} className="hover:bg-gray-50">
+                        <td className="px-3 py-2 font-medium">{emoji} {label}</td>
+                        <td className="px-3 py-2 text-center font-bold">{cargado}</td>
+                        <td className="px-3 py-2 text-center">{entregado}{!!fila?.promociones && <span className="block text-xs text-gray-600">+ {fila.promociones} promoción</span>}</td>
+                        <td className="px-3 py-2">
+                          <input type="number" min={0} value={ret.devueltas}
+                            onChange={(e) => updateRetorno(key, 'devueltas', parseInt(e.target.value) || 0)}
+                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
+                        </td>
+                        <td className="px-3 py-2">
+                          {v2 ? (
+                            <span className="block w-16 text-center text-sm font-semibold" data-testid={`cambios-${key}`}>{ret.cambios}</span>
+                          ) : (
+                            <input type="number" min={0} value={ret.cambios}
+                              onChange={(e) => updateRetorno(key, 'cambios', parseInt(e.target.value) || 0)}
+                              className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <input type="number" min={0} value={ret.rotas}
+                            onChange={(e) => updateRetorno(key, 'rotas', parseInt(e.target.value) || 0)}
+                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
+                        </td>
+                        <td className={`px-3 py-2 text-center font-bold ${disc > 0 ? 'text-red-600' : disc < 0 ? 'text-green-600' : 'text-gray-400'}`}>
+                          {disc > 0 ? `-${disc}` : disc < 0 ? `+${Math.abs(disc)}` : '0'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+                <tfoot className="bg-gray-50 font-bold">
+                  <tr>
+                    <td className="px-3 py-2">Total</td>
+                    <td className="px-3 py-2 text-center">{totalCargadoVerificado}</td>
+                    <td className="px-3 py-2 text-center">{totalEntregadoVerificado}{totalPromociones > 0 && <span className="block text-xs">+ {totalPromociones} promociones</span>}</td>
+                    <td className="px-3 py-2 text-center text-green-600">{calculos.totalDevueltas}</td>
+                    <td className="px-3 py-2 text-center text-amber-600">{calculos.totalCambios}</td>
+                    <td className="px-3 py-2 text-center text-red-600">{calculos.totalRotas}</td>
+                    <td className={`px-3 py-2 text-center ${authoritative.totalDiscrepancia > 0 ? 'text-red-600' : 'text-green-600'}`}>
+                      {authoritative.totalDiscrepancia > 0 ? `${authoritative.totalDiscrepancia} sin cuadrar` : '0 ✅'}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {v2 && (
+              <CambiosRegistrados
+                embarqueId={embarqueId}
+                sustituciones={sustituciones}
+                cargando={sustEstado === 'cargando'}
+                error={sustEstado === 'error'}
+                onReintentar={reintentarSustituciones}
+              />
+            )}
+
+            {authoritative.totalDiscrepancia > 0 && (
+              <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+                <p className="text-sm text-red-700 font-medium">⚠️ Hay {authoritative.totalDiscrepancia} unidades sin conciliar</p>
+                <p className="text-xs text-red-600 mt-1">Escribe qué pasó. El cierre sigue, y la diferencia queda en Casos por revisar con tu justificación y tu nombre.</p>
+                <textarea
+                  data-testid="justificacion-discrepancia"
+                  value={justificacion}
+                  onChange={(e) => setJustificacion(e.target.value)}
+                  placeholder="Justificar discrepancia..."
+                  className="w-full mt-2 px-3 py-2 border rounded-lg text-sm"
+                  rows={2}
+                />
+              </div>
+            )}
+            {authoritative.totalDiscrepancia === 0 && (
+              <p className="mt-3 text-sm text-green-600 font-medium">{preview ? "✅ Conciliación correcta — sin discrepancias" : "Sin diferencias en la estimación local"}</p>
+            )}
+          </div>
             {/* Ingresos */}
             <div className="bg-white rounded-lg shadow-sm border p-4">
-              <h2 className="text-lg font-semibold mb-3">💰 Ingresos</h2>
+              <h2 className="text-lg font-semibold mb-3">Conciliación de dinero</h2>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
                 <div className="p-3 bg-green-50 rounded-lg">
                   <p className="text-xs text-green-600">Total vendido</p>
-                  <p className="text-xl font-bold text-green-700">{formatCurrency(calculos.totalCobrado + calculos.totalFiado)}</p>
+                  <p className="text-xl font-bold text-green-700">{formatCurrency(calculos.totalVendido)}</p>
                 </div>
                 <div className="p-3 bg-blue-50 rounded-lg">
-                  <p className="text-xs text-blue-600">Recibido</p>
-                  <p className="text-xl font-bold text-blue-700" data-testid="ingresos-recibido">{formatCurrency(calculos.totalRecibido)}</p>
+                  <p className="text-xs text-blue-600">Cobros registrados</p>
+                  <p className="text-xl font-bold text-blue-700" data-testid="ingresos-recibido">{formatMontoConciliacion(preview?.caja.pagosPorMetodo?.reduce((t,p)=>t+p.total,0) ?? calculos.totalRecibido)}</p>
                 </div>
                 <div className="p-3 bg-amber-50 rounded-lg">
                   <p className="text-xs text-amber-600">Fiado pendiente</p>
@@ -1079,36 +1324,48 @@ export default function CerrarEmbarqueClient() {
                 </div>
               </div>
 
-              {Object.keys(calculos.pagosPorMetodo).length > 0 && (
-                <div className="mt-3 grid grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-                  {Object.entries(calculos.pagosPorMetodo).map(([metodo, monto]) => (
-                    <div key={metodo} className="flex justify-between p-2 bg-gray-50 rounded">
-                      <span className="text-gray-600">{metodo}</span>
-                      <span className="font-medium">{formatCurrency(monto)}</span>
+              {preview?.caja.pagosPorMetodo ? (
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs" data-testid="pagos-por-metodo-verificado">
+                  {preview.caja.pagosPorMetodo.map(p => (
+                    <div key={p.metodo} className="p-2 bg-gray-50 rounded">
+                      <div className="flex justify-between gap-2 font-medium"><span>{p.metodo === 'BONO' ? 'Saldo a favor aplicado' : p.metodo}</span><span>{formatMontoConciliacion(p.total)}</span></div>
+                      {p.metodo !== 'EFECTIVO' && p.metodo !== 'BONO' && <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-gray-600">
+                        {p.confirmado > 0 && <span>Confirmado {formatMontoConciliacion(p.confirmado)}</span>}
+                        {p.reportado > 0 && <span className="text-amber-800">Por verificar {formatMontoConciliacion(p.reportado)}</span>}
+                        {p.discrepante > 0 && <span className="text-red-700">Discrepante {formatMontoConciliacion(p.discrepante)}</span>}
+                        {p.sinEstado > 0 && <span>Sin estado de confirmación {formatMontoConciliacion(p.sinEstado)}</span>}
+                      </div>}
                     </div>
                   ))}
                 </div>
+              ) : Object.keys(calculos.pagosPorMetodo).length > 0 && (
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs" data-testid="pagos-por-metodo-estimado">
+                  {Object.entries(calculos.pagosPorMetodo).map(([metodo, monto]) => (
+                    <div key={metodo} className="flex justify-between gap-1 p-2 bg-gray-50 rounded"><span>{metodo}</span><span>{formatMontoConciliacion(monto)}</span></div>
+                  ))}
+                  <p className="col-span-2 text-gray-500">Montos locales sin estado de confirmación verificado.</p>
+                </div>
               )}
-            </div>
 
-            {/* Cuadre de Caja */}
-            <div className="bg-white rounded-lg shadow-sm border p-4">
+              {/* Cuadre de Caja */}
+              <div className="mt-4 border-t pt-4">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-lg font-semibold">📊 Cuadre de Caja</h2>
                 {previewLoading ? (
-                  <span className="text-xs text-gray-400">Verificando con backend…</span>
+                  <span className="text-xs text-gray-400">Verificando cuadre…</span>
                 ) : preview ? (
-                  <span className="text-xs text-green-600">✓ Verificado con backend</span>
+                  <span className="text-xs text-green-600">✓ Cuadre verificado</span>
                 ) : previewError ? (
-                  <span className="text-xs text-amber-600" title="No se pudo confirmar con el backend (sin conexión o error). Mostrando estimado local.">
+                  <span className="text-xs text-amber-600" title="No se pudo verificar el cuadre (sin conexión o error). Mostrando estimado local.">
                     ⚠️ Estimado local (sin verificar)
+                    <button type="button" onClick={() => setPreviewEpoch(n => n + 1)} className="ml-2 min-h-11 underline">Reintentar</button>
                   </span>
                 ) : null}
               </div>
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between py-1">
                   <span className="text-gray-600">Efectivo cobrado</span>
-                  <span className="font-medium">{formatCurrency(calculos.totalEfectivoRecibido)}</span>
+                  <span className="font-medium">{formatMontoConciliacion(preview?.caja.efectivoEsperado ?? calculos.totalEfectivoRecibido)}</span>
                 </div>
                 {efectivoEnRuta > 0 && (
                   <p className="text-xs text-gray-500" data-testid="cuadre-efectivo-en-ruta">
@@ -1122,34 +1379,37 @@ export default function CerrarEmbarqueClient() {
                   </div>
                 )}
                 <div className="flex justify-between py-1 text-red-600">
-                  <span>(-) Gastos del embarque</span>
-                  <span className="font-medium">- {formatCurrency(calculos.totalGastos)}</span>
+                  <span>(-) Gastos que se restan del efectivo</span>
+                  <span className="font-medium">- {formatMontoConciliacion(preview?.caja.gastos ?? calculos.totalGastos)}</span>
                 </div>
+                {!!(preview?.caja.gastosResumen?.gastosSinMedio ?? calculos.gastosResumen.gastosSinMedio) && <p className="text-xs text-gray-500">Incluye gastos sin medio registrado, según la regla vigente.</p>}
+                {!!(preview?.caja.gastosResumen?.gastosDigitales ?? calculos.gastosResumen.gastosDigitales) && <p className="text-xs text-gray-500">Gastos digitales {formatMontoConciliacion(preview?.caja.gastosResumen?.gastosDigitales ?? calculos.gastosResumen.gastosDigitales)}: no reducen el efectivo.</p>}
+                <div className="flex justify-between py-1 font-medium"><span>Cobros netos de gastos</span><span>{formatMontoConciliacion(diferenciaCaja(authoritative.debeEntregar, preview?.caja.base ?? (embarque.baseDinero || 0)))}</span></div>
                 <div className="flex justify-between py-1 text-blue-600">
                   <span>(+) Base para cambio</span>
-                  <span className="font-medium">+ {formatCurrency(embarque.baseDinero || 0)}</span>
+                  <span className="font-medium">+ {formatMontoConciliacion(preview?.caja.base ?? (embarque.baseDinero || 0))}</span>
                 </div>
                 <div className="border-t pt-2 flex justify-between font-bold text-base">
-                  <span>Debió entregar en efectivo</span>
-                  <span>{formatCurrency(authoritative.debeEntregar)}</span>
+                  <span>Total esperado (incluye base)</span>
+                  <span>{formatMontoConciliacion(authoritative.debeEntregar)}</span>
                 </div>
                 <p className="text-xs text-gray-500" data-testid="cuadre-fuera-efectivo">
-                  Fuera del efectivo: fiado nuevo {formatCurrency(calculos.totalFiado)} (no es dinero físico) y cobros digitales por verificar.
+                  Fuera del efectivo: fiado nuevo {formatCurrency(calculos.totalFiado)} (no es dinero físico). Revisa arriba los pagos digitales.
                 </p>
               </div>
 
               <div className="mt-4 p-3 bg-gray-50 rounded-lg">
-                <label className="text-sm font-medium text-gray-700 block mb-2">💵 Dinero que ENTREGÓ el repartidor</label>
+                <label htmlFor="dinero-entregado" className="text-sm font-medium text-gray-700 block mb-2">💵 Dinero que ENTREGÓ el repartidor</label>
                 <input
-                  type="number" min={0}
-                  value={dineroEntregado || ''}
-                  onChange={(e) => setDineroEntregado(parseFloat(e.target.value) || 0)}
+                  id="dinero-entregado" type="number" min={0} step="0.01"
+                  value={efectivoAnotado ? dineroEntregado : ''}
+                  onChange={(e) => { setEfectivoAnotado(e.target.value !== ''); setDineroEntregado(parseFloat(e.target.value) || 0) }}
                   className="w-full px-4 py-3 border-2 border-blue-300 rounded-lg text-lg font-bold text-center"
                   placeholder="$0"
                 />
               </div>
 
-              {dineroEntregado > 0 && (
+              {mostrarResultadoCaja && (efectivoAnotado || authoritative.faltanteSobrante === 0) && (
                 <div className={`mt-3 p-4 rounded-lg border-2 ${
                   authoritative.faltanteSobrante < 0
                     ? 'bg-red-50 border-red-300'
@@ -1159,16 +1419,16 @@ export default function CerrarEmbarqueClient() {
                 }`}>
                   <p className="text-lg font-bold text-center">
                     {authoritative.faltanteSobrante < 0
-                      ? `⚠️ FALTANTE: ${formatCurrency(authoritative.faltanteSobrante)}`
+                      ? `${preview ? '⚠️ FALTANTE' : 'Faltante estimado'}: ${formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))}`
                       : authoritative.faltanteSobrante > 0
-                      ? `✅ SOBRANTE: ${formatCurrency(authoritative.faltanteSobrante)}`
-                      : `✅ CUADRE PERFECTO`}
+                      ? `${preview ? '✅ SOBRANTE' : 'Sobrante estimado'}: ${formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))}`
+                      : (preview ? "✅ CUADRE PERFECTO" : "Sin diferencia en la estimación local")}
                   </p>
                   {authoritative.faltanteSobrante < 0 && (
                     <p className="text-xs text-red-600 text-center mt-1">
                       {authoritative.generaraDeuda
                         ? 'Se detectará una responsabilidad por faltante si no se justifica'
-                        : 'No genera responsabilidad (por debajo del umbral o justificado)'}
+                        : justificacionFaltante.trim() ? 'Faltante justificado; no abre un caso de caja.' : 'Diferencia inferior a $1; no abre caso automático.'}
                     </p>
                   )}
                 </div>
@@ -1177,7 +1437,7 @@ export default function CerrarEmbarqueClient() {
               {v2 && authoritative.faltanteSobrante >= UMBRAL_MINIMO_FALTANTE_CAJA && (
                 <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4" data-testid="nota-sobrante">
                   <label className="block text-sm font-semibold text-amber-900" htmlFor="nota-sobrante-input">
-                    Sobran {formatCurrency(authoritative.faltanteSobrante)} en caja: explica por qué
+                    Sobran {formatMontoConciliacion(Math.abs(authoritative.faltanteSobrante))} en caja: explica por qué
                   </label>
                   <textarea
                     id="nota-sobrante-input"
@@ -1203,16 +1463,16 @@ export default function CerrarEmbarqueClient() {
                 </div>
               )}
 
-              {authoritative.generaraDeuda && (
+              {conteoEfectivo.valido && authoritative.faltanteEfectivo >= 1 && (
                 <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-lg">
                   <div className="flex items-start gap-3">
                     <span className="text-xl shrink-0">⚠️</span>
                     <div className="flex-1">
                       <p className="text-sm font-semibold text-amber-900">
-                        Faltante de {formatCurrency(authoritative.faltanteEfectivo)} — se detectará una responsabilidad, pendiente de resolución autorizada (nunca un cargo automático).
+                        Faltante de {formatMontoConciliacion(authoritative.faltanteEfectivo)} — {authoritative.generaraDeuda ? "si el faltante se confirma sin justificar, queda un caso por revisar; no es una deuda automática." : "justificación anotada."}
                       </p>
                       <p className="text-xs text-amber-700 mt-1">
-                        ADR-RESPONSABILIDAD-001: el cargo económico al trabajador solo se materializa tras una resolución autorizada.
+                        El cargo solo puede decidirse al resolver el caso con autorización.
                       </p>
                       <label className="block text-xs font-medium text-amber-800 mt-3 mb-1">
                         Justificación del faltante (opcional)
@@ -1232,24 +1492,25 @@ export default function CerrarEmbarqueClient() {
                 </div>
               )}
 
-              {preview && preview.responsibilityCases.length > 0 && (
+              {casosVisibles.length > 0 && (
                 <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-lg" data-testid="responsibility-cases-preview">
                   <p className="text-sm font-semibold text-amber-900 mb-2">
-                    Responsabilidades detectadas (quedarán pendientes de resolución autorizada):
+                    Casos que quedarán por revisar al cerrar:
                   </p>
                   <ul className="space-y-1 text-sm text-amber-800">
-                    {preview.responsibilityCases.map((c) => (
+                    {casosVisibles.map((c) => (
                       <li key={c.id} className="flex justify-between">
-                        <span>{c.tipo}</span>
-                        <span className="font-semibold">{formatCurrency(c.montoEstimado)}</span>
+                        <span>{c.tipo === 'FALTANTE_CAJA' ? 'Faltante de caja' : c.tipo}</span>
+                        <span className="font-semibold">{formatMontoConciliacion(c.montoEstimado)}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
+              </div>
             </div>
 
-            {/* Resumen Final */}
+            {/* Resumen de ruta (no otro paso) */}
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
               <h2 className="text-lg font-semibold text-blue-900 mb-3">📋 Resumen Final</h2>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
@@ -1324,16 +1585,16 @@ export default function CerrarEmbarqueClient() {
             </button>
             {activeSection > 0 && (
               <button
-                onClick={() => setActiveSection(activeSection - 1)}
+                onClick={() => irPaso(activeSection - 1)}
                 className="flex-1 px-4 py-3 border rounded-lg hover:bg-gray-50 transition font-medium"
               >
                 ← Volver
               </button>
             )}
-            {activeSection < 4 ? (
+            {activeSection < 3 ? (
               <button
                 data-testid="siguiente-paso"
-                onClick={() => setActiveSection(activeSection + 1)}
+                onClick={() => irPaso(activeSection + 1)}
                 disabled={!pasoValidez[activeSection].valido}
                 className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -1342,8 +1603,8 @@ export default function CerrarEmbarqueClient() {
             ) : (
               <button
                 data-testid="confirmar-cierre"
-                onClick={() => setShowConfirmModal(true)}
-                disabled={submitting || !pasoValidez[4].valido}
+                onClick={() => setConfirmKey(clavePreview)}
+                disabled={submitting || !pasoValidez[3].valido}
                 className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {submitting ? 'Cerrando...' : 'Confirmar Cierre'}
@@ -1353,16 +1614,16 @@ export default function CerrarEmbarqueClient() {
         </div>
       </div>
 
-      {showConfirmModal && (
+      {confirmKey === clavePreview && activeSection === 3 && pasoValidez[3].valido && (
         <ConfirmModal
           cuadres={cuadres}
           submitting={submitting}
-          onClose={() => setShowConfirmModal(false)}
+          onClose={() => setConfirmKey(null)}
           onConfirm={handleCerrar}
           resumen={{
-            totalCobrado: calculos?.totalRecibido || 0,
+            totalCobrado: preview?.caja.pagosPorMetodo?.reduce((t,p)=>t+p.total,0) ?? calculos.totalRecibido,
             totalFiado: calculos?.totalFiado || 0,
-            totalGastos: calculos?.totalGastos || 0,
+            totalGastos: preview?.caja.gastos ?? calculos.totalGastos,
             noEntregados: calculos?.noEntregados || 0,
             parciales: calculos?.parciales || 0,
             faltante: authoritative.faltanteSobrante || 0,

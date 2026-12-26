@@ -26,6 +26,8 @@ export const PUT_CAMPOS_PROCESADOS = [
   'entregaLng',
   'estado',
   'estadoEntrega',
+  // #353: recoger el botellón donde el cliente (cambia el precio del botellón; solo oficina).
+  'recogerBotellon',
 ] as const
 
 /** Acompañan la petición; no piden un cambio. `offlineId` se acepta pero este PUT es declarativo (idempotente por construcción). */

@@ -1,0 +1,1 @@
+ALTER TABLE "ProduccionItem" ADD COLUMN IF NOT EXISTS "fotoBodega" JSONB;

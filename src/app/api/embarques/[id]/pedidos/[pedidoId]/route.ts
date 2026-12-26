@@ -1,5 +1,5 @@
+import { conPedidosYEmbarque } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { NextRequest } from 'next/server'
-import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
@@ -33,7 +33,7 @@ export async function DELETE(
   if (!hasAccess) return apiError('Forbidden', 403)
 
   try {
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await conPedidosYEmbarque(id, [pedidoId], async (tx) => {
       const embarque = await tx.embarque.findUnique({
         where: { id },
         select: { id: true, estado: true, numero: true, trabajador: { select: { userId: true } } },

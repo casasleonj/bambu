@@ -199,7 +199,8 @@ export function ClienteStats({ clienteId }: ClienteStatsProps) {
       {/* Métodos de pago */}
       {stats.metodosPago.length > 0 && (
         <div className="bg-white p-4 rounded-xl shadow-sm">
-          <h3 className="text-sm font-semibold text-gray-700 mb-3">Métodos de pago</h3>
+          <h3 className="text-sm font-semibold text-gray-700 mb-3">Métodos de pago registrados</h3>
+          <p className="mb-2 text-xs text-gray-500">Antes de correcciones; cada recibo se cuenta una vez.</p>
           <div className="space-y-2">
             {stats.metodosPago.map((m) => (
               <div key={m.metodo} className="flex justify-between items-center text-sm">

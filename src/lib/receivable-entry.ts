@@ -17,7 +17,7 @@ import { logger } from './logger'
 // ADR-CORRECCION-MONETARIA-001: REVERSION compensa un PAGO/ABONO previo
 // (corrección de abono, o anulación/cancelación de pedido pagado). Toda
 // agregación de cartera que sume PAGO|ABONO debe restar REVERSION.
-export type ReceivableTipo = 'PAGO' | 'ABONO' | 'REVERSION'
+export type ReceivableTipo = 'PAGO' | 'ABONO' | 'REVERSION' | 'REAPLICACION_SALIDA' | 'REAPLICACION_ENTRADA'
 
 export interface ReceivableEntryInput {
   pedidoId?: string | null
@@ -74,7 +74,7 @@ export async function registrarReversionPedido(
     select: { tipo: true, monto: true },
   })
   const neto = entries.reduce(
-    (sum, e) => sum + (e.tipo === 'REVERSION' ? -Number(e.monto) : Number(e.monto)),
+    (sum, e) => sum + ((e.tipo === 'REVERSION' || e.tipo === 'REAPLICACION_SALIDA') ? -Number(e.monto) : Number(e.monto)),
     0,
   )
   if (neto <= 0) return 0

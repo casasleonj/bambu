@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 
 const requireRole = vi.fn()
 const clienteFindUnique = vi.fn()
+const negocioFindMany = vi.fn()
 const facturaFindMany = vi.fn()
 const facturaGroupBy = vi.fn()
 const facturaAggregate = vi.fn()
@@ -20,6 +21,7 @@ vi.mock('@/lib/clientes-unificacion', async importOriginal => ({
 vi.mock('@/lib/auth-check', () => ({ requireRole: (...a: unknown[]) => requireRole(...a) }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    negocio: { findMany: (...a: unknown[]) => negocioFindMany(...a) },
     cliente: { findUnique: (...a: unknown[]) => clienteFindUnique(...a) },
     factura: {
       findMany: (...a: unknown[]) => facturaFindMany(...a),
@@ -42,6 +44,7 @@ const get = async (query: string) => {
 describe('GET /api/clientes/[id]/resumen-facturas', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    negocioFindMany.mockResolvedValue([{ id: "pinos" }, { id: "sol" }])
     requireRole.mockResolvedValue({ user: { id: 'u1', role: 'ADMIN' } })
     clienteFindUnique.mockResolvedValue({ id: 'c1', nombre: 'sandra', apellido: 'leon', telefono: '1', direccion: null, barrio: null })
     facturaFindMany.mockResolvedValue([])
@@ -168,5 +171,36 @@ describe('GET /api/clientes/[id]/resumen-facturas', () => {
       expect(body.facturas.map((x: { estado: string }) => x.estado)).toEqual(['PAGADA', 'PARCIAL'])
       expect(facturaAggregate.mock.calls[0][0].where.estado).toBe('ANULADA')
     })
+  })
+})
+
+
+describe('la selección de cuentas es exacta (#1328)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    requireRole.mockResolvedValue({ user: { id: 'u1', role: 'ADMIN' } })
+    negocioFindMany.mockResolvedValue([{ id: 'pinos' }, { id: 'sol' }])
+  })
+  it('no convierte una selección de otras cuentas en historial completo', async () => {
+    negocioFindMany.mockResolvedValue([{ id: 'pinos' }])
+    expect((await get('?alcance=seleccion&negocioId=pinos&negocioId=ajeno')).status).toBe(400)
+    expect(facturaFindMany).not.toHaveBeenCalled()
+  })
+  it('rechaza el filtro vacío antes de consultar las facturas', async () => {
+    expect((await get('?alcance=seleccion')).status).toBe(400)
+    expect(facturaFindMany).not.toHaveBeenCalled()
+  })
+  it('aplica el mismo filtro a facturas y agregados, solo las cuentas marcadas', async () => {
+    await get('?alcance=seleccion&negocioId=pinos&negocioId=sol&personal=false')
+    const esperado = {
+      clienteId: 'c1',
+      OR: [
+        { clienteId: 'c1', pedido: { clienteId: 'c1', negocioId: 'pinos', negocio: { clienteId: 'c1', id: 'pinos' } }, OR: [{ negocioId: null }, { negocioId: 'pinos' }] },
+        { clienteId: 'c1', pedido: { clienteId: 'c1', negocioId: 'sol', negocio: { clienteId: 'c1', id: 'sol' } }, OR: [{ negocioId: null }, { negocioId: 'sol' }] },
+      ],
+    }
+    expect(facturaFindMany.mock.calls[0][0].where).toMatchObject(esperado)
+    expect(facturaAggregate.mock.calls[0][0].where).toMatchObject(esperado)
+    expect(facturaGroupBy.mock.calls[0][0].where).toMatchObject(esperado)
   })
 })

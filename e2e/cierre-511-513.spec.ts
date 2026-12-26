@@ -70,7 +70,7 @@ test.describe('Cierre diario: identidad y recuperación #511/#513', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await capturar(page, testInfo, 'revision')
 
-    await page.getByRole('button', { name: 'Contar Efectivo Físico' }).click()
+    await page.getByRole('button', { name: 'Contar el efectivo' }).click()
     await page.getByRole('button', { name: 'Sumar 1 a $10.000', exact: true }).click()
     // #624: la moneda de $1.000 se cuenta y suma al total físico (10.000 + 3 × 1.000 = 13.000)
     for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Sumar 1 a $1.000', exact: true }).click()

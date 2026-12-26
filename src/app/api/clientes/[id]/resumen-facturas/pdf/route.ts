@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { negocioIdentidadSelect, leerSeleccionCuentasFactura, resolverIdentidadComercialFactura } from '@/lib/factura-identidad-comercial'
+import { whereFacturaCuentas, verificarSeleccionCuentas } from '@/lib/factura-cuentas-where'
 import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { NextRequest } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
@@ -90,12 +93,16 @@ export async function GET(
       pendiente: false,
       incluirAnuladas: false,
     }
-    const baseWhere = buildFacturasBaseWhere(filtros)
+    const seleccion = leerSeleccionCuentasFactura(searchParams)
+    if (!(await verificarSeleccionCuentas(prisma, clienteId, seleccion))) {
+      return apiError('La selección de cuentas no pertenece al titular', 400)
+    }
+    const baseWhere = { ...buildFacturasBaseWhere(filtros), ...whereFacturaCuentas(clienteId, seleccion) }
 
     const [cliente, facturas, anuladasAgg, empresaConfigs] = await Promise.all([
       prisma.cliente.findUnique({
         where: { id: clienteId },
-        select: { nombre: true, apellido: true, telefono: true, direccion: true, barrio: true },
+        select: { nombre: true, apellido: true, telefono: true, direccion: true, barrio: true, negocios: { select: { id: true, nombre: true } } },
       }),
       prisma.factura.findMany({
         where: { ...baseWhere, estado: { in: estadosDeResumen(estadoPedido) } },
@@ -103,7 +110,7 @@ export async function GET(
         include: {
           pedido: {
             select: {
-              id: true, estadoEntrega: true,
+              id: true, estadoEntrega: true, clienteId: true, negocioId: true, negocio: { select: negocioIdentidadSelect },
               _count: { select: { entregasExigibles: true } },
               items: { select: { producto: true, cantPedido: true, cantEntrega: true, precio: true, subtotal: true } },
             },
@@ -125,6 +132,9 @@ export async function GET(
 
     if (!cliente) return apiError('Cliente no encontrado', 404)
     if (facturas.length === 0) return apiError('No hay facturas para compartir con ese filtro', 404)
+    if (facturas.some(f => resolverIdentidadComercialFactura(f).estado === 'REVISAR')) {
+      return apiError('Hay facturas con identidad por revisar. Selecciona cuentas verificadas antes de compartir.', 409)
+    }
 
     const empresa: Record<string, string> = {}
     empresaConfigs.forEach((cfg) => { empresa[cfg.clave] = cfg.valor })
@@ -170,6 +180,7 @@ export async function GET(
       const ui = sinEntrega ? ESTADO_PDF_SIN_ENTREGA : ESTADO_PDF[f.estado as keyof typeof ESTADO_PDF] ?? ESTADO_PDF.EMITIDA
       return {
         numero: f.numero,
+        identidadComercial: resolverIdentidadComercialFactura(f),
         fechaTxt: fmtFecha(f.fecha),
         estadoTxt: ui.texto,
         color: ui.color,
@@ -215,6 +226,10 @@ export async function GET(
         telefono: empresa.empresa_telefono || '',
       },
       clienteNombre: nombre,
+      cuentaNombre: seleccion.tipo === 'SELECCION'
+        ? [...seleccion.negocioIds.map(id => cliente.negocios.find(n => n.id === id)?.nombre ?? 'Negocio seleccionado'),
+          ...(seleccion.personal ? ['Pedidos personales'] : [])].join(' · ')
+        : 'Todas las cuentas del titular',
       clienteTelefono: cliente.telefono ?? '',
       clienteDireccion: [cliente.direccion, cliente.barrio].filter(Boolean).join(', '),
       generadoTxt: new Date().toLocaleString('es-CO', {
@@ -222,7 +237,7 @@ export async function GET(
       }),
       encabezado,
       datosTxt: encabezado.datos.map((d) => ({ etiqueta: d.etiqueta, valor: datoTexto(d, fechaLarga) })),
-      contextoTxt: `${CONTEXTO_TXT[porCobrar ? 'POR_COBRAR' : estadoPedido === 'PAGADA' ? 'PAGADA' : 'TODAS']} (${totales.count}) · ${periodoTxt(desde, hasta)} · de la más antigua a la más reciente`,
+      contextoTxt: `${CONTEXTO_TXT[porCobrar ? 'POR_COBRAR' : estadoPedido === 'PAGADA' ? 'PAGADA' : 'TODAS']} (${totales.count}) · ${periodoTxt(desde, hasta)} · por cuenta, de la más antigua a la más reciente`,
       facturas: filas,
       pie: porCobrar ? { etiqueta: `Suma de las ${totales.conDeuda} con deuda${totales.sinEntrega > 0 ? ` (+${totales.sinEntrega} sin entrega registrada)` : ''}`, monto: totales.saldo } : null,
       anuladasTxt: estadoPedido === 'TODAS' && anuladas.count > 0
@@ -233,16 +248,24 @@ export async function GET(
     const buffer = await renderToBuffer(ResumenFacturasPdf({ data }))
     const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }).replace(/-/g, '')
 
+    // Evitar que dos PDF de cuentas distintas del mismo titular se guarden con el mismo nombre.
+    const sufijoCuenta = seleccion.tipo === 'SELECCION'
+      ? `-${slug(data.cuentaNombre ?? 'Cuenta')}-${createHash('sha256').update(JSON.stringify([clienteId, [...seleccion.negocioIds].sort(), seleccion.personal, estadoPedido, desde, hasta])).digest('hex').slice(0, 10)}`
+      : ''
+
     return new Response(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="Resumen-${slug(nombre)}-${hoy}.pdf"`,
+        'X-Resumen-Facturas': String(totales.count),
+        'X-Resumen-Saldo-Centavos': String(Math.round(totales.saldo * 100)),
+        'Content-Disposition': `attachment; filename="Resumen-${slug(nombre)}${sufijoCuenta}-${hoy}.pdf"`,
         // Datos financieros del cliente: nunca en caché compartida.
         'Cache-Control': 'private, no-store',
       },
     })
   } catch (error) {
+    if (error instanceof Error && error.message === "SELECCION_CUENTAS_INVALIDA") return apiError("Selecciona al menos una cuenta válida", 400)
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error generando PDF del resumen de facturas')
     return apiError('No se pudo generar el PDF', 500)
   }

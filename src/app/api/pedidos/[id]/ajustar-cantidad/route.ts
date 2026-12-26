@@ -1,3 +1,4 @@
+import { CompromisoFisicoError } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { z } from 'zod'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -49,6 +50,7 @@ export async function POST(
 
     return apiSuccess(result, result.deduped ? 200 : 201)
   } catch (error) {
+    if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof Error) {
       const msg = error.message
       if (msg === 'AJUSTE_EXIGE_AUTORIZACION') return apiError('El ajuste exige autorización', 403)

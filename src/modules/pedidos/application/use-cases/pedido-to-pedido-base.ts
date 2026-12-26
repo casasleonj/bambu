@@ -16,7 +16,7 @@ interface ResolvedItem {
   cantidad: number
   precio: number
   subtotal: number
-  origen: 'manual' | 'cliente' | 'volumen' | 'base'
+  origen: 'manual' | 'cliente' | 'volumen' | 'base' | 'recogida'
 }
 
 function emptyLegacyCols() {

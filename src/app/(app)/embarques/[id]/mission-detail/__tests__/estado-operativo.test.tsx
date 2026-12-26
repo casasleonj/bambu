@@ -15,14 +15,23 @@ describe('derivarExcepciones', () => {
     expect(derivarExcepciones({ deudas: [], productos: [], recovery: [] })).toEqual([])
   })
 
-  it('mapea una discrepancia física (devueltas/cambios/rotas > 0)', () => {
+  it('#1314 devueltas/cambios/rotas son retorno normal, no una discrepancia física', () => {
     const res = derivarExcepciones({
-      productos: [{ producto: 'PACA_AGUA', cargadas: 10, devueltas: 2, cambios: 0, rotas: 0 }],
+      productos: [{ producto: 'PACA_AGUA', cargadas: 10, devueltas: 2, cambios: 1, rotas: 1 }],
+    })
+    expect(res).toEqual([])
+  })
+
+  it('#1315 caso de faltante con cálculo: texto legible y sin repetir el estimado', () => {
+    const res = derivarExcepciones({
+      responsibilityCases: [{
+        id: 'rc9', tipo: 'DISCREPANCIA_INVENTARIO', estado: 'ABIERTA', montoEstimado: 6000,
+        descripcion: 'Discrepancia conciliacion: 2 PACA_AGUA × $3.000 = $6.000. Justificación: «Se rompió», escrita por Ernei',
+      }],
     })
     expect(res).toHaveLength(1)
-    expect(res[0]).toMatchObject({ tipo: 'PHYSICAL_MISMATCH', cta: 'fisico' })
-    expect(res[0].titulo).toContain('Paca Agua')
-    expect(res[0].descripcion).toContain('2 devueltas')
+    expect(res[0].descripcion).toContain('Faltante: 2 Paca Agua × $3.000 = $6.000')
+    expect(res[0].descripcion).not.toContain('estimado')
   })
 
   it('ignora productos sin desviación', () => {

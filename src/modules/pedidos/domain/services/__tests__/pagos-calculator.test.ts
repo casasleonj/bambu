@@ -88,6 +88,52 @@ describe('Fase 2 §3.4: normalizarPagos devuelve excedente explícito', () => {
     expect(result.excedente).toBe(0)
     expect(result.pagosAplicados).toHaveLength(0)
   })
+
+  it('#561: el excedente conserva el medio que lo aportó (pago mixto)', () => {
+    const result = normalizarPagos(
+      [
+        { metodo: 'EFECTIVO', monto: 2000 },
+        { metodo: 'NEQUI', monto: 1500 },
+      ],
+      2800,
+    )
+    expect(result.excedente).toBe(700)
+    expect(result.excedentePorMetodo).toEqual({ NEQUI: 700 })
+    expect(result.pagosAplicados).toEqual([
+      { metodo: 'EFECTIVO', monto: 2000 },
+      { metodo: 'NEQUI', monto: 800 },
+    ])
+  })
+
+  it('#561: dos medios con remanente real se desglosan cada uno', () => {
+    const result = normalizarPagos(
+      [
+        { metodo: 'EFECTIVO', monto: 1000 },
+        { metodo: 'DAVIPLATA', monto: 3000 },
+      ],
+      2000,
+    )
+    expect(result.excedente).toBe(2000)
+    expect(result.excedentePorMetodo).toEqual({ DAVIPLATA: 2000 })
+  })
+
+  it('#561: pagos del mismo medio reparten el remanente en ambos', () => {
+    const result = normalizarPagos(
+      [
+        { metodo: 'EFECTIVO', monto: 700 },
+        { metodo: 'NEQUI', monto: 600 },
+        { metodo: 'EFECTIVO', monto: 500 },
+      ],
+      1000,
+    )
+    expect(result.excedente).toBe(800)
+    expect(result.excedentePorMetodo).toEqual({ NEQUI: 300, EFECTIVO: 500 })
+  })
+
+  it('#561: sin excedente el desglose por medio queda vacío', () => {
+    const result = normalizarPagos([{ metodo: 'EFECTIVO', monto: 2000 }], 2000)
+    expect(result.excedentePorMetodo).toEqual({})
+  })
 })
 
 describe('Fase 2 §3.1: cálculo de saldo y estado de pago', () => {

@@ -1,3 +1,7 @@
+import { ajustarCargaAbierta, CargaBodegaError } from '@/modules/embarques/domain/services/carga-bodega.service'
+import { conPedidosYEmbarque, CompromisoFisicoError, exigirCompromisoFisico, exigirDespachoFisico, leerCapacidadComprometida } from '@/modules/embarques/domain/services/compromiso-fisico.service'
+import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
+import { cargarCasosEmbarque } from '@/lib/embarque-casos'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { Prisma } from '@prisma/client'
@@ -5,16 +9,23 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { EmbarqueUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
-import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
+import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { withAdvisoryLock } from '@/lib/locks'
-import { emptyStock } from '@/lib/stock'
+import { emptyStock, bloquearStockBodegaTx, getStockDisponible, evaluarStock } from '@/lib/stock'
+import { Carga } from '@/modules/embarques/domain/value-objects/Carga'
+import { EmbarqueValidationService } from '@/modules/embarques/domain/services/embarque-validation.service'
 import { ROLES } from '@/lib/constants'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { sendPushToUser } from '@/lib/push'
+import { leerAvisosCobroPendiente } from '@/lib/fiados-anteriores-db'
+import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
+import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { mapsLinkParaCompartirPedido } from '@/lib/geo/pedido-coords'
 import { enrichPedidosWithNegocio } from '@/lib/embarque-pedido-enrich'
 import { getConfigInt } from '@/lib/config'
+import { horaDelDiaBogota } from '@/lib/dates'
 import { MAX_UNIDADES } from '@/modules/embarques/domain/services/embarque-validation.service'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -27,6 +38,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const { searchParams } = new URL(request.url)
     const full = searchParams.get('full') === 'true'
+    const gastosParaCierre = full && (session.user?.role === 'ADMIN' || session.user?.role === 'ASISTENTE')
     const embarqueRaw = await prisma.embarque.findUnique({
       where: { id },
       include: {
@@ -56,6 +68,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             cBotellonDomEnt: true,
             cBolsaAguaEnt: true,
             cBolsaHieloEnt: true,
+            // #353: solo los pedidos con recogida marcada muestran «Botellón por recoger».
+            recogerBotellon: true,
             // Precios congelados del pedido: el cierre los usa como precio real
             // por defecto (#436). Sin ellos llegaban en 0 y el total salía $0.
             precioPacaAgua: true,
@@ -81,34 +95,70 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                   },
                 }
               : {}),
+            ...(gastosParaCierre ? {
+              fechaEntrega: true, entregaNoAntesDe: true,
+              direccionEntrega: true, barrioEntrega: true, entregaLat: true, entregaLng: true,
+              negocio: { select: { direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true } },
+              pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } } } : {}),
             cliente: { select: { id: true, nombre: true, apellido: true, barrio: true, telefono: true, direccion: true, lat: true, lng: true, linkUbicacion: true } },
           },
           orderBy: { numero: 'asc' },
         },
         productos: true,
+        ...(gastosParaCierre ? { gastos: { where: { anuladoAt: null }, select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true }, orderBy: { createdAt: 'asc' } } } : {}),
       },
     })
     if (!embarqueRaw) return apiError('Not found', 404)
     const pedidosEnriquecidos = await enrichPedidosWithNegocio(embarqueRaw.pedidos)
-    const deudas = await prisma.deudaTrabajador.findMany({
-      where: { embarqueId: id },
-      select: { id: true, montoOriginal: true, montoPendiente: true, tipo: true, descripcion: true },
-      orderBy: { createdAt: 'desc' },
-    })
+    const consultaAvisos = gastosParaCierre
+      ? leerAvisosCobroPendiente(pedidosEnriquecidos, prisma, true).then(snapshot => ({ snapshot, error:false })).catch(error => {
+        logger.warn({err:error}, 'No se pudieron verificar cobros pendientes del embarque (#1332)')
+        return {snapshot:null,error:true}
+      })
+      : Promise.resolve(null)
+    const [deudas, casos, avisos] = await Promise.all([
+      prisma.deudaTrabajador.findMany({
+        where: { embarqueId: id },
+        select: { id: true, montoOriginal: true, montoPendiente: true, tipo: true, descripcion: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      // #1319: sin esto, el refresco del detalle borraba los casos abiertos y el historial.
+      cargarCasosEmbarque(prisma, id),
+      consultaAvisos,
+    ])
     const embarque = {
       ...embarqueRaw,
-      pedidos: pedidosEnriquecidos.map((p) => ({
-        ...p,
-        precioPacaAgua: Number(p.precioPacaAgua),
-        precioPacaHielo: Number(p.precioPacaHielo),
-        precioBotellonFab: Number(p.precioBotellonFab),
-        precioBotellonDom: Number(p.precioBotellonDom),
-        precioBolsaAgua: Number(p.precioBolsaAgua),
-        precioBolsaHielo: Number(p.precioBolsaHielo),
-        total: Number(p.total),
-        totalPagado: Number(p.totalPagado),
-        saldo: Number(p.saldo),
-      })),
+      pedidos: pedidosEnriquecidos.map((p) => {
+        const { negocio, direccionEntrega, barrioEntrega, entregaLat, entregaLng, ...resto } = p
+        const direccion = pickDireccionTexto({ cliente:p.cliente, negocio, overrideDireccion:direccionEntrega, overrideBarrio:barrioEntrega })
+        const guardada = pickDireccionTexto({ cliente:p.cliente, negocio })
+        const normalizar = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
+        const mapa = mapsLinkParaCompartirPedido({
+          pedido:{lat:entregaLat,lng:entregaLng}, cliente:p.cliente, negocio,
+          destinoDistintoSinPin: (Boolean(p.negocioId) && !negocio) ||
+            normalizar(direccion.direccion)!==normalizar(guardada.direccion) ||
+            normalizar(direccion.barrio)!==normalizar(guardada.barrio),
+        })
+        return {
+          ...resto,
+          ...(gastosParaCierre ? {
+            barrioCli:direccion.barrio,
+            ubicacionEntregaUrl:mapa,
+            fiadosAnteriores:avisos?.snapshot?.avisos.get(p.id),
+            fiadoVigente:avisos?.snapshot?.fiadosPropios.get(p.id),
+            fiadosConsultaError:avisos?.error && !isConsumidorFinalCanonical(p.clienteId),
+          } : {}),
+          precioPacaAgua: Number(p.precioPacaAgua),
+          precioPacaHielo: Number(p.precioPacaHielo),
+          precioBotellonFab: Number(p.precioBotellonFab),
+          precioBotellonDom: Number(p.precioBotellonDom),
+          precioBolsaAgua: Number(p.precioBolsaAgua),
+          precioBolsaHielo: Number(p.precioBolsaHielo),
+          total: Number(p.total),
+          totalPagado: Number(p.totalPagado),
+          saldo: Number(p.saldo),
+        }
+      }),
       deudas: deudas.map((d) => ({
         id: d.id,
         montoOriginal: Number(d.montoOriginal),
@@ -116,6 +166,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         tipo: d.tipo,
         descripcion: d.descripcion,
       })),
+      responsibilityCases: casos.responsibilityCases,
+      casosResueltos: casos.casosResueltos,
     }
     return apiSuccess({ embarque })
   } catch (_error) {
@@ -165,7 +217,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     // El dedup por offlineId también se mueve adentro (antes línea 70-81):
     // si dos requests idénticos llegan, el primero persiste el offlineId,
     // el segundo lo lee dentro del lock y retorna deduped: true.
-    const embarque = await withAdvisoryLock('EMBARQUE_CARGA', id, async (tx) => {
+    const embarque = await conPedidosYEmbarque(id, pedidoIds ?? [], async (tx) => {
       // Re-leer current embarque DENTRO del lock
       const currentEmbarque = await tx.embarque.findUnique({
         where: { id },
@@ -236,12 +288,27 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           throw new Error(`PESO_EXCEDIDO:${pesoKg.toFixed(0)}:${capacidadKg}`)
         }
 
-        // Stock validation (read-only, no lock needed)
-        const { getStockDisponible, evaluarStock } = await import('@/lib/stock')
-        const stockResult = await getStockDisponible()
-        const stockEval = await evaluarStock(cargaSnapshot)
+        // Solo la carga adicional sale de bodega: la carga previa ya se descontó.
+        await bloquearStockBodegaTx(tx)
+        const stockResult = await getStockDisponible(tx)
+        const delta = emptyStock()
+        for (const key of Object.keys(delta) as Array<keyof typeof delta>) {
+          const anterior = currentEmbarque.productos.find(p => p.producto === key)?.cargadas ?? 0
+          delta[key] = Math.max(0, cargaSnapshot[key] - anterior)
+        }
+        const aumenta = Object.values(delta).some(n => n > 0)
+        if (aumenta) {
+          // Sin estimado, el tope histórico se aplica al total físico de la
+          // misión (no a cada edición). Una reducción pura no exige stock.
+          const validacion = new EmbarqueValidationService().validarStock(
+            new Carga(stockResult.tieneEstimado ? delta : cargaSnapshot),
+            stockResult.tieneEstimado ? { ...stockResult.stock } : null,
+          )
+          if (!validacion.valid) throw new Error('STOCK_INSUFFICIENT: ' + validacion.errors.join('; '))
+        }
+        const stockEval = await evaluarStock(stockResult.tieneEstimado ? delta : cargaSnapshot, stockResult)
 
-        if (stockEval.hasDeficit && !stockResult.tieneEstimado) {
+        if (aumenta && stockEval.hasDeficit && !stockResult.tieneEstimado) {
           const MAX_OVERRIDE_PCT = 0.5
           const HARD_CAP_SIN_ESTIMADO = 30
           for (const key of ['PACA_AGUA', 'PACA_HIELO'] as const) {
@@ -276,13 +343,23 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           where: { embarqueId: id },
           include: { items: true },
         })
-        const unidadesActuales = calcularPacasEmbarque(pedidosActuales.map(pedidoParaCargaPendiente))
+        const unidadesActuales = calcularPacasEmbarque(pedidosParaCompromisoPendiente(pedidosActuales))
 
         const nuevosPedidos = await tx.pedido.findMany({
           where: { id: { in: pedidoIds } },
           include: { items: true },
         })
+        // #353: el botellón en punto no sale en un embarque; se rechaza la selección completa.
+        exigirSinBotellonEnPunto(nuevosPedidos)
         const yaAsignados = new Set(pedidosActuales.map(p => p.id))
+        // Un reintento del mismo embarque conserva su estado. Una solicitud
+        // antigua o manipulada no puede volver a abrir un pedido cancelado,
+        // anulado o entregado que ya quedó sin embarque (#429/#452).
+        const noDisponibles = [...new Set(pedidoIds)].filter(pid => {
+          const p = nuevosPedidos.find(n => n.id === pid)
+          return !p || (p.embarqueId === null && !esEstadoAsignableEmbarque(p.estadoEntrega))
+        })
+        if (noDisponibles.length) throw new Error(`PEDIDOS_NO_DISPONIBLES:${noDisponibles.join(',')}`)
         const unidadesNuevas = calcularPacasEmbarque(nuevosPedidos.filter(p => !yaAsignados.has(p.id)).map(pedidoParaCargaPendiente))
 
         const totalUnidades = unidadesActuales + unidadesNuevas
@@ -291,8 +368,13 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
-      // Handle carga update — replace all EmbarqueProducto records
+      const capacidadAntes = carga || pedidoIds?.length ? await leerCapacidadComprometida(tx,id) : null
+      let cambioCarga = false
+      let cantidadAsignada = 0
+      // Handle carga update: preservar la carga inicial y registrar su ajuste.
       if (carga && currentEmbarque.estado === 'ABIERTO') {
+        const actorId=(authResult.user as {id?:string}|undefined)?.id ?? ''
+        cambioCarga=await ajustarCargaAbierta(tx,id,currentEmbarque.productos,carga,actorId,currentEmbarque.trabajador.capacidadKg||500)
         await tx.embarqueProducto.deleteMany({ where: { embarqueId: id } })
         if (carga.length > 0) {
           await tx.embarqueProducto.createMany({
@@ -310,7 +392,12 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       if (obs !== undefined) updateData.obs = obs
       if (estado) updateData.estado = estado
       if (horaLlegada) updateData.horaLlegada = new Date(horaLlegada)
-      if (horaSalida) updateData.horaSalida = new Date(horaSalida)
+      if (horaSalida) {
+        // QA de #1313: el modal manda «HH:MM»; se arma con el día del embarque en Bogotá.
+        const salida = horaDelDiaBogota(horaSalida, currentEmbarque.fecha)
+        if (!salida) throw new Error('HORA_SALIDA_INVALIDA')
+        updateData.horaSalida = salida
+      }
       if (trabajadorId) updateData.trabajadorId = trabajadorId
       if (rutaId !== undefined) updateData.rutaId = rutaId
       if (tipoMoto !== undefined) updateData.tipoMoto = tipoMoto
@@ -340,10 +427,11 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         // Ahora: detectar el race y devolver 409 con los pedidos
         // que NO se pudieron asignar.
         const assignResult = await tx.pedido.updateMany({
-          where: { id: { in: pedidoIds }, embarqueId: null },
+          where: { id: { in: pedidoIds }, embarqueId: null, estadoEntrega: { in: [...ESTADOS_ASIGNABLES_EMBARQUE] } },
           data: { embarqueId: id, estado: 'EN_RUTA', estadoEntrega: 'EN_RUTA' },
         })
 
+        cantidadAsignada = assignResult.count
         if (assignResult.count < pedidoIds.length) {
           // Algunos pedidos ya estaban asignados. Identificarlos.
           const asignados = await tx.pedido.findMany({
@@ -368,6 +456,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         updateData.optimizadoEn = null
       }
 
+      if (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO')
+        await exigirDespachoFisico(tx, id)
+      else if (cambioCarga || cantidadAsignada > 0)
+        await exigirCompromisoFisico(tx, id, currentEmbarque.estado, capacidadAntes)
       const updated = await tx.embarque.update({
         where: { id },
         data: updateData,
@@ -449,6 +541,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ embarque: serialized })
   } catch (error) {
+    if (error instanceof CargaBodegaError) return apiError(error.message, 409, { code: error.code })
+    if (error instanceof CompromisoFisicoError) return apiError(error.message,409,{code:error.code})
+    const enPunto = respuestaBotellonEnPunto(error)
+    if (enPunto) return enPunto
     // Mapear errores thrown desde dentro del lock a HTTP responses
     if (error instanceof Error) {
       const msg = error.message
@@ -476,6 +572,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         const [, peso, cap] = msg.split(':')
         return apiError(`Peso excede capacidad del repartidor (${peso}kg > ${cap}kg)`, 400)
       }
+      if (msg === 'HORA_SALIDA_INVALIDA') return apiError('Hora de salida inválida: usa el formato HH:MM', 400)
+      if (msg.startsWith('STOCK_INSUFFICIENT: ')) return apiError(msg.slice('STOCK_INSUFFICIENT: '.length), 409)
       if (msg.startsWith('STOCK_EXCEDIDO:')) {
         const [, key, max] = msg.split(':')
         return apiError(`${key} excede límite de stock (${max} máximo)`, 400)
@@ -487,6 +585,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       if (msg.startsWith('FORBIDDEN_FIELDS_EN_RUTA:')) {
         const [, fields] = msg.split(':')
         return apiError(`No se pueden editar estos campos en estado EN_RUTA: ${fields}`, 400)
+      }
+      if (msg.startsWith('PEDIDOS_NO_DISPONIBLES:')) {
+        return apiError('Hay pedidos que ya no están pendientes de entrega. Actualiza la lista antes de asignar.', 409, { code: 'PEDIDOS_NO_DISPONIBLES' })
       }
       if (msg.startsWith('PEDIDOS_YA_ASIGNADOS:')) {
         const [, count, ids] = msg.split(':')

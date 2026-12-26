@@ -10,6 +10,7 @@ import { EmptyState } from '@/components/empty-state'
 import { Modal } from '@/components/modal'
 import type { PrecioVolumen, PreciosClientProps, HistorialEntry } from './types'
 import { formatCOP, tierLabel } from './types'
+import { PreciosBotellon } from './precios-botellon'
 import { buscarCruce, etiquetaRango, huecosParaMostrar, textoHuecos, vistaPorCanal, type RangoPrecio } from '@/lib/precios-rangos'
 
 /** Extrae el primer mensaje de error de fieldErrors (Record<string, string[]>) */
@@ -404,7 +405,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
     }
   }
 
-  async function updateProductoConfig(productoId: string, data: { aplicaDomicilio?: boolean; sobreCostoDomicilio?: number; precioBase?: number }) {
+  async function updateProductoConfig(productoId: string, data: { aplicaDomicilio?: boolean; sobreCostoDomicilio?: number; precioBase?: number; precioRecogidaDomicilio?: number | null }): Promise<boolean> {
     // Si se cambia precioBase, verificar impacto antes de guardar
     if (data.precioBase !== undefined) {
       setImpactoLoading(true)
@@ -418,7 +419,7 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
             impactoConfirmCallback.current = async () => {
               await doUpdateProductoConfig(productoId, data)
             }
-            return
+            return false
           }
         }
       } catch (error) {
@@ -429,10 +430,10 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
     }
 
     // Si no es precioBase o no hay impacto, guardar directamente
-    await doUpdateProductoConfig(productoId, data)
+    return doUpdateProductoConfig(productoId, data)
   }
 
-  async function doUpdateProductoConfig(productoId: string, data: { aplicaDomicilio?: boolean; sobreCostoDomicilio?: number; precioBase?: number }) {
+  async function doUpdateProductoConfig(productoId: string, data: { aplicaDomicilio?: boolean; sobreCostoDomicilio?: number; precioBase?: number; precioRecogidaDomicilio?: number | null }): Promise<boolean> {
     try {
       const res = await fetch('/api/productos', {
         method: 'PUT',
@@ -445,12 +446,15 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
           ...p,
           ...data,
         } : p))
+        return true
       } else {
         const data = await res.json().catch(() => ({}))
         toast.error(extractErrorMessage(data, 'Error actualizando configuración'))
+        return false
       }
     } catch {
       toast.error('Error de conexión')
+      return false
     }
   }
 
@@ -520,6 +524,9 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                           className="w-28 text-right h-8 text-sm pl-6"
                         />
                       </div>
+                      <span className="text-xs text-muted-foreground" data-testid={`sobrecosto-nota-${producto.id}`}>
+                        Solo se suma cuando la cantidad no entra en ningún rango.
+                      </span>
                     </div>
                   )}
                   <div className="flex items-center gap-2 text-sm">
@@ -545,6 +552,14 @@ export default function ProductosClient({ productos: initialProductos, isAdmin =
                     </div>
                   </div>
                 </div>
+                {producto.codigo === 'BOTELLON' && (
+                  <PreciosBotellon
+                    key={`${producto.id}-${producto.precioRecogidaDomicilio ?? ''}`}
+                    producto={producto}
+                    isAdmin={isAdmin}
+                    onGuardarRecogida={(precio) => updateProductoConfig(producto.id, { precioRecogidaDomicilio: precio })}
+                  />
+                )}
               </CardHeader>
               <CardContent>
                 {producto.precios.length === 0 ? (

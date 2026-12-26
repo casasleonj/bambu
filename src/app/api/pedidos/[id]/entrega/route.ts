@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { mapReduccionComercialError } from '@/modules/pedidos/presentation/reduccion-comercial-http'
 import { generateUUID } from '@/lib/uuid'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
@@ -29,13 +31,9 @@ export async function POST(
   // FIX HIGH (C-SEC-8): REPARTIDOR can only deliver pedidos assigned to their own embarques.
   // Previously: requireAuth() only — any REPARTIDOR could mark any pedido as delivered.
   const user = (authResult as { user?: { id?: string; role?: string } }).user
-  if (user?.role === 'REPARTIDOR' && user.id) {
-    const hasOwnership = await requireOwnership('pedido', id, { id: user.id, role: user.role })
-    if (!hasOwnership) {
-      return apiError('No tiene permisos para entregar este pedido', 403)
-    }
-  }
-
+  // Protección de cola/reanudación ante cambio de sesión a mitad de envío.
+  const ownerId = request.headers?.get('X-Bambu-Owner-Id')
+  if (ownerId && ownerId !== user?.id) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
   try {
     const body = await request.json()
     const parsed = EntregaSchema.safeParse(body)
@@ -45,6 +43,10 @@ export async function POST(
 
     const {
       itemsEntregados,
+      cantidadesEsperadas,
+      saldoEsperado,
+      clienteEsperado,
+      reduccionSolicitada,
       pagos,
       embarqueId,
       embarqueEntregaId,
@@ -59,6 +61,29 @@ export async function POST(
       codigoVisita,
       offlineId,
     } = parsed.data
+
+    if (user?.role === 'REPARTIDOR' && user.id) {
+      const hasOwnership = await requireOwnership('pedido', id, { id: user.id, role: user.role })
+      if (!hasOwnership) {
+        // Después de una parcial el pedido se suelta del viaje. Solo se
+        // permite devolver el resultado de un replay exacto propio; no una
+        // entrega nueva. El caso de uso valida la huella bajo lock.
+        const previo = offlineId && embarqueEntregaId && await prisma.embarqueMovimiento.findFirst({
+          where: {
+            embarqueId: embarqueEntregaId,
+            embarque: { trabajador: { userId: user.id } },
+            AND: [
+              { metadata: { path: ['pedidoId'], equals: id } },
+              { metadata: { path: ['eventoEntregaId'], equals: offlineId } },
+            ],
+          }, select: { id: true },
+        })
+        const hecho = previo && offlineId ? await prisma.entregaExigible.findUnique({
+          where: { pedidoId_eventoId: { pedidoId: id, eventoId: offlineId } }, select: { huella: true },
+        }) : null
+        if (!hecho?.huella) return apiError('No tiene permisos para entregar este pedido', 403)
+      }
+    }
 
     // ADR-PAGO-EMBARQUE-CAPTURA-001 §4.3: si el payload trae un `embarqueId`
     // (cobro en la misión), validar que existe y que el actor tiene autoridad
@@ -117,6 +142,9 @@ export async function POST(
     // solo lo envía si está en el domicilio. Un retiro del cliente no los necesita.
     const rolActor = user?.role
     const esOficina = rolActor === 'ADMIN' || rolActor === 'ASISTENTE'
+    if (reduccionSolicitada && (rolActor !== 'REPARTIDOR' || !cantidadesEsperadas || !offlineId || !embarqueEntregaId || clienteRetiro)) {
+      return apiError('La solicitud de reducción requiere una entrega de ruta del repartidor.', 403)
+    }
     if (requerirGps && !clienteRetiro && !esOficina) {
       const tieneGps = typeof gpsLat === 'number' && typeof gpsLng === 'number'
       const tieneJustificacion = typeof gpsJustificacion === 'string' && gpsJustificacion.trim().length > 0
@@ -160,12 +188,26 @@ export async function POST(
     // REQUIERE_FOTO). Ahora el check está dentro del lock → el
     // segundo request ve el estado ENTREGADO y devuelve deduped: true.
 
-    // Upload base64 foto to Supabase Storage (same as venta-libre).
-    // If upload fails or Supabase is not configured, we fall back to the base64 string
-    // so the foto is at least persisted (better than losing the evidence).
+    // #429: prueba del comando exacto ANTES de resolver la foto en Storage.
+    // Hash versionado: no se interpreta una huella histórica como prueba de
+    // identidad completa (actor, GPS, foto, cantidades y cobros).
+    const huellaComandoRuta = rolActor === 'REPARTIDOR'
+      ? createHash('sha256').update(JSON.stringify({ version: 2, actorId: user?.id, comando: parsed.data })).digest('hex')
+      : undefined
+    // Evitar sobreescribir evidencia histórica, incluso si dos solicitudes
+    // pasan la lectura antes del lock. Cada upload usa ruta única; un replay
+    // que ya consta en la base ni siquiera vuelve a subir la imagen.
     let fotoUrl: string | undefined = fotoEntrega
-    if (fotoEntrega && isBase64Image(fotoEntrega)) {
-      const fileName = `entrega/${id}/${offlineId || generateUUID()}.jpg`
+    const fueRegistrada = offlineId && fotoEntrega && isBase64Image(fotoEntrega) && (
+      await prisma.entregaExigible.findUnique({ where: { pedidoId_eventoId: { pedidoId:id, eventoId:offlineId } }, select:{id:true} }) ||
+      await prisma.pedido.findFirst({ where: { id, entregaOfflineId: offlineId }, select: { id: true } }) ||
+      await prisma.embarqueMovimiento.findFirst({ where: { AND: [
+        { metadata: { path: ['pedidoId'], equals: id } },
+        { metadata: { path: ['eventoEntregaId'], equals: offlineId } },
+      ] }, select: { id:true } })
+    )
+    if (!fueRegistrada && fotoEntrega && isBase64Image(fotoEntrega)) {
+      const fileName = `entrega/${id}/${generateUUID()}.jpg`
       const uploadedUrl = await uploadBase64Foto(fotoEntrega, fileName)
       if (uploadedUrl) {
         fotoUrl = uploadedUrl
@@ -204,8 +246,14 @@ export async function POST(
     const result = await entregarPedidoUseCase.execute({
       pedidoId: id,
       actorId: user?.id,
+      actorRepartidor: rolActor === 'REPARTIDOR',
+      huellaComandoRuta,
       exigirDeudaAceptada,
       itemsEntregados: entregas,
+      cantidadesEsperadas,
+      saldoEsperado,
+      clienteEsperado,
+      reduccionSolicitada,
       pagos: pagosInput,
       embarqueId,
       embarqueEntregaId,
@@ -224,16 +272,17 @@ export async function POST(
     // Persist a GpsTrack snapshot when coordinates are available and the
     // pedido belongs to an embarque. Use the embarque's trabajadorId as
     // the track owner.
-    if (typeof gpsLat === 'number' && typeof gpsLng === 'number' && result.pedido.embarqueId) {
+    const embarqueHechoId = embarqueEntregaId ?? result.pedido.embarqueId
+    if (!result.deduped && typeof gpsLat === 'number' && typeof gpsLng === 'number' && embarqueHechoId) {
       try {
         const embarque = await prisma.embarque.findUnique({
-          where: { id: result.pedido.embarqueId },
+          where: { id: embarqueHechoId },
           select: { trabajadorId: true },
         })
         if (embarque?.trabajadorId) {
           await prisma.gpsTrack.create({
             data: {
-              embarqueId: result.pedido.embarqueId,
+              embarqueId: embarqueHechoId,
               trabajadorId: embarque.trabajadorId,
               lat: gpsLat,
               lng: gpsLng,
@@ -250,7 +299,7 @@ export async function POST(
       }
     }
 
-    logAudit({
+    if (!result.deduped) logAudit({
       entidad: 'Pedido',
       registroId: id,
       accion: 'UPDATE',
@@ -266,9 +315,13 @@ export async function POST(
       usuarioId: (authResult as { user?: { id?: string } }).user?.id,
     })
 
-    publishRealtimeEvent('pedido.updated', id).catch(() => {})
-    if (result.pedido.embarqueId) {
-      publishRealtimeEvent('embarque.updated', result.pedido.embarqueId).catch(() => {})
+    if (!result.deduped) {
+      publishRealtimeEvent('pedido.updated', id).catch(() => {})
+      // La parcial suelta el pedido: su misión de captura sigue siendo la
+      // autoridad física y debe refrescarse incluso cuando Pedido.embarqueId=null.
+      for (const mision of new Set([embarqueHechoId, embarqueId, result.pedido.embarqueId].filter((i): i is string => Boolean(i)))) {
+        publishRealtimeEvent('embarque.updated', mision).catch(() => {})
+      }
     }
     if (result.embarqueLiberadoId) {
       // Retiro del cliente: el embarque perdió un pedido. Se refresca y, si ya iba en
@@ -329,6 +382,16 @@ export async function POST(
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
     if (error instanceof Error && error.message === 'EMBARQUE_ENTREGA_INVALIDO')
       return apiError('La misión de entrega ya no está disponible. Actualiza el pedido antes de registrar.', 409, { code: 'EMBARQUE_ENTREGA_INVALIDO' })
+    if (error instanceof Error && error.message.startsWith('REDUCCION_RUTA:')) {
+      const conocido = mapReduccionComercialError(error.message.slice('REDUCCION_RUTA:'.length))
+      if (conocido) return apiError(conocido.message, conocido.status, { code: conocido.code })
+    }
+    if (error instanceof Error && error.message === 'ENTREGA_CAMBIO_CONCURRENTE')
+      return apiError('Cambió el pedido. Actualiza las cantidades antes de registrar esta entrega.', 409, { code: 'ENTREGA_CAMBIO_CONCURRENTE' })
+    if (error instanceof Error && error.message.startsWith('COBRO_CAMBIO_CONCURRENTE:'))
+      return apiError('Cambió la cartera del cliente. Actualiza el reparto antes de registrar.', 409, { code: 'COBRO_CAMBIO_CONCURRENTE' })
+    if (error instanceof Error && error.message === 'ENTREGA_IDEMPOTENCIA_SIN_EVIDENCIA')
+      return apiError('La entrega ya tiene un registro previo, pero no podemos confirmar que este reintento sea idéntico. Revisa el pedido y el cobro antes de continuar.', 409, { code: 'ENTREGA_IDEMPOTENCIA_SIN_EVIDENCIA' })
     if (error instanceof Error && error.message === 'ENTREGA_IDEMPOTENCIA_CONFLICTO')
       return apiError('La referencia de entrega ya se usó con otros datos.', 409)
     if (error instanceof Error && error.message === 'PEDIDO_NOT_FOUND') {

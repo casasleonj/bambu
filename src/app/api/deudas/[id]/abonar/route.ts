@@ -1,3 +1,4 @@
+import { publishRealtimeEvent } from '@/lib/realtime'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -90,6 +91,7 @@ export async function POST(
       return { abono, deuda: updatedDeuda }
     })
 
+    if (result.abono.metodo === 'EFECTIVO') void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
     // FIX: Known Issue #1 -- Prisma.Decimal serializa a string via toJSON().
     return apiSuccess({
       abono: { ...result.abono, monto: Number(result.abono.monto) },

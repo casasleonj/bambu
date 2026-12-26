@@ -13,6 +13,7 @@ const auditoria = z.object({
   recibidoPorId: id.nullish(),
   resultado: z.object({
     clienteId: id,
+    referencia: z.unknown().optional(),
     montoRecibido: importe,
     montoAplicado: importe,
     montoSobrante: importe,
@@ -35,8 +36,12 @@ export interface PedidoFifo865 {
 export type EvidenciaFifo865 =
   | { estado: 'POR_CONCILIAR'; auditoriaId: string; registradoAt: string; motivo: 'REGISTRO_INCONSISTENTE' | 'SIN_PEDIDO_ORIGEN' | 'PEDIDO_NO_VERIFICABLE' | 'ENTRE_GRUPOS' }
   | { estado: 'TRAZA_REGISTRADA'; auditoriaId: string; registradoAt: string; origen: NonNullable<z.infer<typeof auditoria>['origen']>;
-      pedidoOrigen: PedidoFifo865; recibidoPorId: string | null; montoRecibidoCentavos: number;
+      pedidoOrigen: PedidoFifo865; recibidoPorId: string | null; montoRecibidoCentavos: number; referenciaBatch?: string;
       aplicaciones: Array<{ pedido: PedidoFifo865; montoCentavos: number; esOtroPedido: boolean }> }
+
+export type VinculoPagoFifo865 =
+  | { estado: 'ACREDITADO'; auditoriaId: string; pagoId: string; evidenciaRef: string }
+  | { estado: 'NO_ACREDITADO' }
 
 function leer(datos: string) {
   try {
@@ -45,6 +50,13 @@ function leer(datos: string) {
   } catch {
     return null
   }
+}
+
+/** Filtro negativo para candidatos: el parser es el mismo de la acreditación.
+ * Encontrar el pedido en la auditoría no demuestra un nexo ni autoriza el acto. */
+export function pedidoOrigenEnAuditoria865(datos: string): string | undefined {
+  const lectura = leer(datos)
+  return lectura?.success ? lectura.data.pedidoEntregadoId : undefined
 }
 
 /** Extraer referencias no otorga acceso: el adaptador restringe los pedidos al mismo titular. */
@@ -89,9 +101,11 @@ export function reconstruirEvidenciaFifo865(
       if (pedido.negocioId !== pedidoOrigen.negocioId) return pendiente('ENTRE_GRUPOS')
       destino.push({ pedido, montoCentavos: centavos(a.montoAplicado), esOtroPedido: pedido.id !== pedidoOrigen.id })
     }
+    const referencia = id.safeParse(resultado.referencia)
     return {
       ...meta, estado: 'TRAZA_REGISTRADA', origen, pedidoOrigen, recibidoPorId: recibidoPorId ?? null,
       montoRecibidoCentavos: recibidos, aplicaciones: destino,
+      ...(referencia.success ? { referenciaBatch: referencia.data } : {}),
     }
   })
 }

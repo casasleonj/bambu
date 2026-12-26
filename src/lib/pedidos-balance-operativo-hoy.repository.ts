@@ -115,7 +115,17 @@ export async function leerBalanceOperativoHoy(
         {
           estadoEntrega: { notIn: ["ANULADO", "CANCELADO"] },
           OR: [
-            { fecha: { gte: rango.desde, lt: rango.hasta } },
+            {
+              fecha: { gte: rango.desde, lt: rango.hasta },
+              // Regla del PO (dic. 23): lo creado hoy pero programado para mañana o
+              // después cuenta en su día, salvo que hoy ya haya recibido entregas.
+              OR: [
+                { estadoEntrega: { notIn: [...ESTADOS_COLA] } },
+                { fechaEntrega: null },
+                { fechaEntrega: { lt: rango.hasta } },
+                { id: { in: idsEntregadosHoy } },
+              ],
+            },
             {
               fecha: { lt: rango.desde },
               OR: [

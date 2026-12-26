@@ -1,5 +1,8 @@
 export interface PedidoResumen {
+  items?: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido?: number; cantRegaloEntrega?: number }>
   id: string
+  /** #353: la oficina marcó la recogida del botellón donde el cliente. */
+  recogerBotellon: boolean
   numero: number
   estado: string
   estadoEntrega: string
@@ -48,6 +51,22 @@ export interface EmbarqueResponsibilityCaseResumen {
   montoEstimado: number | null
   // ABIERTA | EN_INVESTIGACION (solo se serializan los abiertos)
   estado: string
+  revisionEmbarque?: boolean
+}
+
+/** #1319: caso ya resuelto, para el historial de solo lectura del detalle del embarque. */
+export interface EmbarqueCasoResueltoResumen {
+  id: string
+  tipo: string
+  descripcion: string
+  montoEstimado: number | null
+  // RESUELTA_CON_CARGO | RESUELTA_SIN_CARGO | CERRADA
+  estado: string
+  trabajadorNombre: string | null
+  resueltoPorNombre: string | null
+  resueltoAt: string | null
+  // DESCUENTO | DEUDA (solo con cargo)
+  hechoEconomicoTipo: string | null
 }
 
 export interface EmbarqueDetalle {
@@ -64,6 +83,8 @@ export interface EmbarqueDetalle {
   obs: string | null
   deudas?: EmbarqueDeudaResumen[]
   responsibilityCases?: EmbarqueResponsibilityCaseResumen[]
+  /** #1319: casos resueltos, solo lectura. */
+  casosResueltos?: EmbarqueCasoResueltoResumen[]
   trabajador: {
     id: string
     nombre: string

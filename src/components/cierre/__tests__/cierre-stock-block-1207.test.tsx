@@ -8,7 +8,7 @@ vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
 }))
 
-const base = { label: 'Stock Agua', icon: <span />, ini: 40, prod: 60, vend: 25, perdidas: 2 }
+const base = { label: 'Agua', icon: <span />, ini: 40, prod: 60, vend: 25, perdidas: 2 }
 
 describe('CierreStockBlock sin conteo final (#1207)', () => {
   it('con producción, sin conteo y con enlace: «Falta el conteo final» y botón a Producción', () => {

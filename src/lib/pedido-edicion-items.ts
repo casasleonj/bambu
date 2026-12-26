@@ -10,6 +10,8 @@
  * precio manual, o repite el precio manual ya vigente de esa línea).
  */
 
+import { PRODUCTO_CON_RECOGIDA } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+
 export interface LineaPrevia {
   producto: string
   cantidad: number
@@ -62,9 +64,14 @@ export interface LineaGuardada {
 export function precioGuardadoVigente(
   guardada: LineaGuardada | undefined,
   solicitada: Pick<LineaSolicitadaPlana, 'cantidad' | 'precioManual'>,
+  opciones: { recogidaCambia?: boolean } = {},
 ): { precio: number; precioOrigen: string } | null {
   if (!guardada || !Number.isFinite(guardada.precio)) return null
   if (!lineaSinCambio(guardada, solicitada)) return null
+  // #353: marcar o quitar la recogida cambia el precio del botellón aunque la línea no cambie
+  // (ActualizarPedidoUseCase lo recalcula), salvo un precio a mano o el especial del cliente.
+  if (opciones.recogidaCambia && guardada.producto === PRODUCTO_CON_RECOGIDA &&
+    guardada.precioOrigen !== 'manual' && guardada.precioOrigen !== 'cliente') return null
   return { precio: guardada.precio, precioOrigen: guardada.precioOrigen }
 }
 

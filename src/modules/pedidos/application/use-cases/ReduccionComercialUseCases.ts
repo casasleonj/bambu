@@ -11,7 +11,7 @@
  * solicitar; «ya resuelta → deduped» al resolver). El permiso se lee de la base, no de la sesión.
  */
 
-import { withAdvisoryLock } from '@/lib/locks'
+import { withAdvisoryLock, type TransactionClient } from '@/lib/locks'
 import { prisma } from '@/lib/prisma'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import {
@@ -60,21 +60,19 @@ async function leerActor(actorId: string) {
   return u
 }
 
-export class SolicitarReduccionComercialUseCase {
-  async execute(input: SolicitarReduccionComercialInput): Promise<ReduccionResultado> {
-    const actor = await leerActor(input.actorId)
-    if (!actor.activo || !puedeSolicitarReduccion(actor.rol)) {
-      throw new Error('FORBIDDEN: solo ADMIN y ASISTENTE pueden registrar una reducción comercial.')
-    }
-    const motivo = input.motivo.trim()
-    if (motivo.length < 3) throw new Error('MOTIVO_REQUERIDO: indica por qué se reduce el pedido.')
-    const aceptadoPor = input.aceptadoPor.trim()
-    if (aceptadoPor.length < 2) throw new Error('CONSENTIMIENTO_REQUERIDO: indica quién del lado del cliente aceptó la reducción.')
-
-    const r = await withAdvisoryLock('PEDIDO', input.pedidoId, async (tx) => {
+/** Crea una solicitud, sin aplicarla, dentro del lock PEDIDO del caller. */
+export async function registrarSolicitudReduccion(tx: TransactionClient, input: SolicitarReduccionComercialInput): Promise<ReduccionResultado> {
+  const motivo = input.motivo.trim()
+  if (motivo.length < 3) throw new Error('MOTIVO_REQUERIDO: indica por qué se reduce el pedido.')
+  const aceptadoPor = input.aceptadoPor.trim()
+  if (aceptadoPor.length < 2) throw new Error('CONSENTIMIENTO_REQUERIDO: indica quién del lado del cliente aceptó la reducción.')
       if (input.offlineId) {
         const previa = await tx.pedidoReduccionComercial.findUnique({ where: { offlineId: input.offlineId } })
         if (previa) {
+          if (previa.pedidoId !== input.pedidoId || previa.producto !== input.producto ||
+              previa.cantidadReducida !== input.cantidadReducida || previa.solicitadoPorId !== input.actorId ||
+              previa.motivo !== motivo || previa.aceptadoPor !== aceptadoPor || previa.medio !== input.medio)
+            throw new Error('REDUCCION_OBSOLETA: la clave de la solicitud ya corresponde a otros datos.')
           return {
             id: previa.id,
             estado: previa.estado as EstadoReduccion,
@@ -134,20 +132,32 @@ export class SolicitarReduccionComercialUseCase {
         },
       })
 
+      return { id: creada.id, estado: 'PENDIENTE' as const, deduped: false, monto: calculo.monto }
+}
+
+export class SolicitarReduccionComercialUseCase {
+  async execute(input: SolicitarReduccionComercialInput): Promise<ReduccionResultado> {
+    const actor = await leerActor(input.actorId)
+    if (!actor.activo || !puedeSolicitarReduccion(actor.rol)) {
+      throw new Error('FORBIDDEN: solo ADMIN y ASISTENTE pueden registrar una reducción comercial.')
+    }
+    const r = await withAdvisoryLock('PEDIDO', input.pedidoId, async (tx) => {
+      const creada = await registrarSolicitudReduccion(tx, input)
+      if (creada.deduped) return creada
       if (decidirAplicacionReduccion(actor) === 'APLICAR') {
         const ap = await aplicarReduccionComercial(tx, { reduccionId: creada.id, actorId: input.actorId })
         return {
           id: creada.id,
           estado: 'APLICADA' as const,
           deduped: false,
-          monto: calculo.monto,
+          monto: creada.monto,
           totalAntes: ap.totalAntes,
           totalDespues: ap.totalDespues,
           notaCreditoId: ap.notaCreditoId,
           excedenteAcreditado: ap.excedenteAcreditado,
         }
       }
-      return { id: creada.id, estado: 'PENDIENTE' as const, deduped: false, monto: calculo.monto }
+      return creada
     })
 
     if (!r.deduped && r.estado === 'APLICADA') void publishRealtimeEvent('pedido.updated', input.pedidoId).catch(() => {})

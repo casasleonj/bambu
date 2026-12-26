@@ -22,6 +22,7 @@ import type { Cliente, Canal, ClientesClientProps, FormData } from './types'
 import { PRODUCTOS_PRECIO } from './types'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { ClienteTable } from './cliente-table'
+import { ProteccionRuta } from './proteccion-ruta'
 import { ClienteForm } from './cliente-form'
 import { buscarDifuso, evaluarBusqueda, type RegistroBuscable } from '@/lib/busqueda-fuzzy'
 import { fetchResilient } from '@/lib/fetch-resilient'
@@ -1910,6 +1911,7 @@ export default function ClientesClient({
               </div>
             </div>
 
+            {userRole === 'ADMIN' && <ProteccionRuta key={selectedCliente.id} clienteId={selectedCliente.id} />}
             {/* Recurring orders banner */}
             {selectedCliente.plantillaRecurrente?.activo && (
               <Link

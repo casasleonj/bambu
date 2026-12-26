@@ -1,3 +1,4 @@
+import { publishRealtimeEvent } from '@/lib/realtime'
 import { z } from 'zod'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -39,6 +40,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       actorRol: auth.user?.role ?? '',
       offlineId: parsed.data.offlineId,
     })
+    if (!result.deduped) void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
     return apiSuccess(result, result.deduped ? 200 : 201)
   } catch (error) {
     if (error instanceof CorreccionFechaComisionError) return apiError(error.message, error.status, { code: error.code })

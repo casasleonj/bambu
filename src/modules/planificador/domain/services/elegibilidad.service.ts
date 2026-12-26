@@ -11,7 +11,7 @@
 
 import type { Prisma } from '@prisma/client'
 import { CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
-import { startOfDayBogota, endOfDayBogota } from '@/lib/dates'
+import { startOfDayBogota, inicioDiaSiguienteBogota } from '@/lib/dates'
 
 const CANALES_PLANIFICABLES = ['DOMICILIO'] as const
 // ADR-VENTA-RUTA-ENTREGA-POSTERIOR-001: una venta libre/rápida con "entregar
@@ -31,7 +31,8 @@ export function wherePedidosElegiblesPlan(fecha: string): Prisma.PedidoWhereInpu
     canal: { in: [...CANALES_PLANIFICABLES] },
     origen: { in: [...ORIGENES_PLANIFICABLES] },
     // fecha-elegible(F): el pedido no es de una fecha futura > F.
-    fecha: { lte: endOfDayBogota(fecha) },
+    // #746: límite exclusivo; con `lte 23:59:59.999` se perdía el pedido del último milisegundo.
+    fecha: { lt: inicioDiaSiguienteBogota(fecha) },
     // Excluir venta anónima sin dirección propia.
     NOT: {
       AND: [
@@ -62,7 +63,7 @@ export function esPedidoElegible(p: PedidoElegibleInput, fecha: string): boolean
   if (!(ORIGENES_PLANIFICABLES as readonly string[]).includes(p.origen)) return false
 
   const f = typeof p.fecha === 'string' ? new Date(p.fecha) : p.fecha
-  if (f.getTime() > endOfDayBogota(fecha).getTime()) return false
+  if (f.getTime() >= inicioDiaSiguienteBogota(fecha).getTime()) return false
 
   const esAnonimoSinDireccion =
     p.clienteId === CANONICAL_CONSUMIDOR_FINAL_ID &&
@@ -73,7 +74,7 @@ export function esPedidoElegible(p: PedidoElegibleInput, fecha: string): boolean
   return true
 }
 
-/** Rango [inicio, fin] del día operativo, útil para queries auxiliares. */
-export function rangoDia(fecha: string): { gte: Date; lte: Date } {
-  return { gte: startOfDayBogota(fecha), lte: endOfDayBogota(fecha) }
+/** Rango [inicio, inicio del día siguiente) del día operativo, útil para queries auxiliares (#746). */
+export function rangoDia(fecha: string): { gte: Date; lt: Date } {
+  return { gte: startOfDayBogota(fecha), lt: inicioDiaSiguienteBogota(fecha) }
 }

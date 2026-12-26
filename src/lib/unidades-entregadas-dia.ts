@@ -44,6 +44,8 @@ export interface UnidadEntregadaDetalle {
   cantidadPrevia: number // unidades físicas anteriores
   cantidadRegalo?: number // ausente cuando la evidencia no distingue regalos
   cantidadRegaloPrevia: number
+  /** Fuente física cuando la captura permite probarla. */
+  embarqueSalidaId?: string | null
 }
 
 /** Acumulado físico actual, también para el fallback explícitamente aproximado del cierre. */
@@ -129,7 +131,7 @@ export async function detalleUnidadesEntregadasDelDia(db: Db, rango: RangoDia) {
             res[k] += l.cantidad
             detalle.push({ pedidoId: p.id, producto: l.producto, cantidad: l.cantidad, cantidadPrevia,
               ...(l.cantidadRegalo !== undefined ? { cantidadRegalo: l.cantidadRegalo } : {}),
-              cantidadRegaloPrevia })
+              cantidadRegaloPrevia, ...(e.embarqueSalidaId !== undefined ? { embarqueSalidaId: e.embarqueSalidaId } : {}) })
           }
           previas.set(l.producto, cantidadPrevia + l.cantidad)
           if (l.cantidadRegalo !== undefined) previasRegalo.set(l.producto, cantidadRegaloPrevia + l.cantidadRegalo)

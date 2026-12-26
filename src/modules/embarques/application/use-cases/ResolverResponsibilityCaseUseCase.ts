@@ -17,6 +17,7 @@
 
 import { withAdvisoryLock } from '@/lib/locks'
 import { incrementMetric } from '@/lib/metrics'
+import { descripcionConRevision } from '@/lib/casos-revision'
 
 export interface ResolverResponsibilityCaseInput {
   caseId: string
@@ -45,6 +46,13 @@ export class ResolverResponsibilityCaseUseCase {
         throw new Error('RESPONSIBILITY_CASE_NOT_FOUND')
       }
 
+      // #865: el faltante de un reconocimiento histórico no es un
+      // faltante ordinario de embarque. Su resolución posterior necesita
+      // su propia autorización y vínculo con las recuperaciones del caso.
+      if (await tx.fiadoConciliacion.findUnique({ where: { casoId: caso.id }, select: { id: true } })) {
+        throw new Error('CONCILIACION_865_REQUIERE_REVISION_DEDICADA')
+      }
+
       // Métrica §24: investigación de responsabilidad sin embarque activo.
       if (!caso.embarqueId) {
         incrementMetric('responsibility_case_without_embarque_count')
@@ -60,12 +68,17 @@ export class ResolverResponsibilityCaseUseCase {
       }
 
       if (input.resolucion === 'SIN_CARGO') {
+        // #444: «Marcar revisado» deja escrito quién lo revisó y su nota en el caso.
+        const revisor = input.resueltoPorId
+          ? await tx.user.findUnique({ where: { id: input.resueltoPorId }, select: { nombre: true, username: true } })
+          : null
         await tx.responsibilityCase.update({
           where: { id: caso.id },
           data: {
             estado: 'RESUELTA_SIN_CARGO',
             resueltoPorId: input.resueltoPorId,
             resueltoAt: new Date(),
+            descripcion: descripcionConRevision(caso.descripcion, input.motivo, revisor?.nombre || revisor?.username || 'la oficina'),
           },
         })
         return { caseId: caso.id, deduped: false }

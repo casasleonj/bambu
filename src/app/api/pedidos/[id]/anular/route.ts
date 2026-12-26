@@ -1,3 +1,4 @@
+import { esConciliacion865Protegida, MENSAJE_CONCILIACION_865_PROTEGIDA, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -8,6 +9,7 @@ import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { anularPedidoUseCase } from '@/modules/pedidos'
 import { publishRealtimeEvent } from '@/lib/realtime'
+import { AnulacionProtegidaError } from '@/lib/anulacion-comision'
 
 export async function POST(
   request: NextRequest,
@@ -26,7 +28,8 @@ export async function POST(
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    const { motivo, offlineId } = parsed.data
+    const { motivo, offlineId, decisionComision, impactoToken } = parsed.data
+    const actorRol = (authResult as { user?: { role?: string } }).user?.role
 
     // FIX F-N21 (hallazgo 2): el dedup por estado ANULADO se movió
     // al AnularPedidoUseCase (dentro del lock NC). Antes este check
@@ -34,7 +37,7 @@ export async function POST(
     // el check y el segundo recibía 400 'YA_ANULADO' en vez de
     // 200 idempotente. Ahora el use case retorna { deduped: true }
     // y la route lo propaga al cliente.
-    const result = await anularPedidoUseCase.execute({ pedidoId: id, motivo, offlineId, actorId: (authResult as { user?: { id?: string } }).user?.id ?? '' })
+    const result = await anularPedidoUseCase.execute({ pedidoId: id, motivo, offlineId, actorId: (authResult as { user?: { id?: string } }).user?.id ?? '', actorRol, decisionComision, impactoToken })
 
     if (result.deduped) {
       logAudit({
@@ -51,7 +54,7 @@ export async function POST(
       entidad: 'Pedido',
       registroId: id,
       accion: 'UPDATE',
-      datos: { motivo, estado: result.pedido.estadoEntrega, hijosAnulados: result.hijosAnulados },
+      datos: { motivo, estado: result.pedido.estadoEntrega, hijosAnulados: result.hijosAnulados, ...(decisionComision ? { decisionComision } : {}), ...(result.comisionPorRevisar ? { comisionPorRevisar: result.comisionPorRevisar } : {}) },
       usuarioId: (authResult as { user?: { id?: string } }).user?.id,
     })
 
@@ -62,6 +65,11 @@ export async function POST(
 
     return apiSuccess(result)
   } catch (error) {
+    if (esConciliacion865Protegida(error)) return apiError(MENSAJE_CONCILIACION_865_PROTEGIDA, 409, { code: CONCILIACION_865_PROTEGIDA })
+    // #1029 HU-05: día cerrado o comisión afectada: decisión, rol o revisión que faltan. No se anuló nada.
+    if (error instanceof AnulacionProtegidaError) {
+      return apiError(error.message, error.code === 'REQUIERE_ADMIN' ? 403 : 409, { code: error.code })
+    }
     if (error instanceof Error) {
       if (error.message === 'PEDIDO_NOT_FOUND') return apiError('Pedido no encontrado', 404)
       if (error.message === 'YA_ANULADO') return apiError('Pedido ya está anulado', 400)

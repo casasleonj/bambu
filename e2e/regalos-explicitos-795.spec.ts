@@ -160,6 +160,13 @@ test.describe('#795 · regalos separados del importe', () => {
       productos: { create: { producto: 'PACA_AGUA', cargadas: 63 } },
       movimientos: { create: { tipo: 'CARGA', producto: 'PACA_AGUA', cantidad: 63, origen: 'ALMACEN', destino: 'VEHICULO' } },
     } })
+    const carga = await db.embarqueCarga.create({ data: {
+      embarqueId: embarque.id, capacidadKg: 1000,
+      productos: { create: { producto: 'PACA_AGUA', cantidad: 63 } },
+    } })
+    await db.embarqueMovimiento.updateMany({ where: {
+      embarqueId: embarque.id, tipo: 'CARGA', producto: 'PACA_AGUA',
+    }, data: { cargaId: carga.id } })
     const offlineId = randomUUID()
     const creado = await apiPost(admin, '/api/pedidos', { clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', offlineId,
       items: [{ producto: 'PACA_AGUA', cantidad: 60, cantidadRegalo: 3, precioManual: 2300 }] })

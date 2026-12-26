@@ -5,7 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import CierreStockBlock from '../cierre-stock-block'
 
 const base = {
-  label: 'Stock Agua',
+  label: 'Agua',
   icon: <span />,
   ini: 100,
   prod: 50,

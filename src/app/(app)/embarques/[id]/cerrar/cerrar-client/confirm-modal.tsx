@@ -1,5 +1,6 @@
 import type { CuadrePedido } from './types'
 import { formatCurrency } from '@/lib/utils'
+import { formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
 
 interface ConfirmModalProps {
   cuadres: Record<string, CuadrePedido>
@@ -21,8 +22,8 @@ interface ConfirmModalProps {
 }
 
 export function ConfirmModal({ cuadres, submitting, onClose, onConfirm, resumen }: ConfirmModalProps) {
-  const noEntregados = Object.values(cuadres).filter((c) => c.entregado === 'NO_ENTREGADO').length
-  const parciales = Object.values(cuadres).filter((c) => c.entregado === 'PARCIAL').length
+  const noEntregados = resumen?.noEntregados ?? Object.values(cuadres).filter((c) => c.entregado === 'NO_ENTREGADO').length
+  const parciales = resumen?.parciales ?? Object.values(cuadres).filter((c) => c.entregado === 'PARCIAL').length
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" data-testid="confirm-modal">
@@ -51,7 +52,7 @@ export function ConfirmModal({ cuadres, submitting, onClose, onConfirm, resumen 
             {resumen.faltante !== 0 && (
               <div className={`flex justify-between border-t pt-1 ${resumen.faltante < 0 ? 'text-red-600' : 'text-green-600'}`}>
                 <span>{resumen.faltante < 0 ? 'Faltante' : 'Sobrante'}</span>
-                <span className="font-bold">{formatCurrency(resumen.faltante)}</span>
+                <span className="font-bold">{formatMontoConciliacion(Math.abs(resumen.faltante))}</span>
               </div>
             )}
             {resumen.discrepancia > 0 && (
@@ -63,10 +64,10 @@ export function ConfirmModal({ cuadres, submitting, onClose, onConfirm, resumen 
             {resumen.generaraDeuda && resumen.faltanteEfectivo && resumen.faltanteEfectivo > 0 && (
               <div className="mt-2 p-3 bg-amber-50 border border-amber-200 rounded-lg space-y-1">
                 <p className="text-sm font-semibold text-amber-900">
-                  Se detectará una responsabilidad por {formatCurrency(resumen.faltanteEfectivo)}, pendiente de resolución autorizada
+                  Se detectará una responsabilidad por {formatMontoConciliacion(resumen.faltanteEfectivo)}, pendiente de resolución autorizada
                 </p>
                 <p className="text-xs text-amber-700">
-                  ADR-RESPONSABILIDAD-001: el cargo económico nunca es automático.
+                  No se crea una deuda ni se descuenta dinero automáticamente.
                 </p>
               </div>
             )}

@@ -1,5 +1,14 @@
 import type { DraftPedido } from './types'
 
+/**
+ * #353: la recogida solo vale para un pedido a domicilio que lleva botellón. Si la oficina cambia a punto o
+ * quita el botellón, la marca deja de enviarse (el servidor la rechazaría).
+ */
+export function recogerBotellonEfectivo(draft: DraftPedido): boolean {
+  return draft.recogerBotellon === true && draft.canal === 'DOMICILIO' &&
+    draft.items.some((i) => i.producto === 'BOTELLON' && i.cantidad > 0)
+}
+
 /** ¿el draft tiene lo mínimo para pedir un preview? */
 export function isPreviewable(draft: DraftPedido): boolean {
   return (!!draft.clienteId || !!draft.clienteNuevo) && draft.items.some((i) => i.cantidad > 0)
@@ -26,6 +35,8 @@ function toRequestBody(draft: DraftPedido, pedidoId?: string, borradorId?: strin
     pedidoOrigenId: draft.pedidoOrigenId,
     ventaEnRuta: draft.ventaEnRuta ? true : undefined,
     excepcionId: draft.excepcionId,
+    // #353: al editar se envía siempre (true/false) para poder quitar la marca; al crear, solo si aplica.
+    recogerBotellon: pedidoId ? recogerBotellonEfectivo(draft) : (recogerBotellonEfectivo(draft) || undefined),
     pedidoId,
     // #408: el reintento del MISMO borrador no es una venta repetida (solo al crear).
     borradorId: pedidoId ? undefined : borradorId,

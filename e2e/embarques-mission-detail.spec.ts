@@ -68,9 +68,25 @@ test.describe('Mission Detail — panel estado operativo', () => {
     await expect(main.getByTestId('estado-operativo-cta-fisico')).toBeVisible()
   })
 
-  test('muestra un ResponsibilityCase FALTANTE_CAJA abierto con CTA a trabajador (contrato §13)', async ({ page }) => {
+  test('muestra un ResponsibilityCase FALTANTE_CAJA pendiente y enlaza exclusivamente sus casos por revisar (contrato §13)', async ({ page }) => {
     await loginAs(page, 'admin')
     const embarqueId = await seedEmbarqueAbierto(page)
+
+    const otroEmbarqueId = await seedEmbarqueAbierto(page)
+    const descripcion = 'Faltaron $8.000 en la caja al cierre (E2E)'
+    const descripcionAjena = 'Faltante de otro embarque (E2E)'
+    const embarque = await prisma.embarque.findUniqueOrThrow({
+      where: { id: embarqueId }, select: { trabajadorId: true },
+    })
+    await prisma.responsibilityCase.create({
+      data: {
+        embarqueId: otroEmbarqueId,
+        tipo: 'FALTANTE_CAJA',
+        descripcion: descripcionAjena,
+        montoEstimado: 9000,
+        estado: 'ABIERTA',
+      },
+    })
 
     // El cierre con faltante deja un ResponsibilityCase PENDIENTE (nunca deuda
     // automática). Se siembra directo para no depender del payload de cierre.
@@ -78,7 +94,8 @@ test.describe('Mission Detail — panel estado operativo', () => {
       data: {
         embarqueId,
         tipo: 'FALTANTE_CAJA',
-        descripcion: 'Faltaron $8.000 en la caja al cierre (E2E)',
+        trabajadorId: embarque.trabajadorId,
+        descripcion,
         montoEstimado: 8000,
         estado: 'ABIERTA',
       },
@@ -95,7 +112,43 @@ test.describe('Mission Detail — panel estado operativo', () => {
     await expect(panel).toHaveCount(1)
     await expect(panel).toContainText('Faltante de caja')
     await expect(panel).toContainText('pendiente de resolución autorizada')
-    await expect(main.getByTestId('estado-operativo-cta-trabajador')).toBeVisible()
+    // #1332: un caso pendiente va al flujo de resolución autorizada, no
+    // a la ficha del trabajador como si ya existiera una deuda.
+    await expect(panel.getByTestId('estado-operativo-cta-trabajador')).toHaveCount(0)
+    expect(await prisma.deudaTrabajador.count({ where: { embarqueId } })).toBe(0)
+    const href = `/embarques/revisar?embarqueId=${encodeURIComponent(embarqueId)}`
+    const revisar = panel.getByTestId('estado-operativo-cta-revisar')
+    await expect(revisar).toBeVisible()
+    await expect(revisar).toHaveAttribute('href', href)
+    await revisar.click()
+    await expect(page).toHaveURL(BASE + href)
+    const casos = appMain(page).getByTestId('caso-por-revisar')
+    await expect(casos).toHaveCount(1)
+    await expect(casos.first()).toContainText(descripcion)
+    await expect(casos.first()).not.toContainText(descripcionAjena)
+    expect(await prisma.deudaTrabajador.count({ where: { embarqueId } })).toBe(0)
+  })
+
+  test('una deuda atribuida real conserva el CTA a su trabajador', async ({ page }) => {
+    await loginAs(page, 'admin')
+    const embarqueId = await seedEmbarqueAbierto(page)
+    const { trabajadorId } = await prisma.embarque.findUniqueOrThrow({
+      where: { id: embarqueId }, select: { trabajadorId: true },
+    })
+    await prisma.deudaTrabajador.create({
+      data: {
+        embarqueId, trabajadorId, tipo: 'DEFICIT_EFECTIVO',
+        montoOriginal: 8000, montoPendiente: 8000,
+        descripcion: 'Deuda atribuida histórica (E2E)',
+      },
+    })
+    await page.goto(`${BASE}/embarques/${embarqueId}`)
+    const panel = appMain(page).getByTestId('estado-operativo')
+    await expect(panel).toContainText('Deuda del trabajador')
+    const trabajador = panel.getByTestId('estado-operativo-cta-trabajador')
+    await expect(trabajador).toBeVisible()
+    await expect(trabajador).toHaveAttribute('href', `/trabajadores/${trabajadorId}`)
+    await expect(panel.getByTestId('estado-operativo-cta-revisar')).toHaveCount(0)
   })
 })
 

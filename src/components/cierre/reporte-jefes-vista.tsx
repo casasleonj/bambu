@@ -1,4 +1,5 @@
 import type { BloqueReporte, ReporteJefes, TonoReporte } from '@/lib/reporte-jefes'
+import { pesos } from '@/lib/reporte-jefes'
 
 // #1183: pantalla del Reporte Jefes. Dibuja el mismo modelo que el PDF (`construirReporteJefes`), en el mismo orden.
 
@@ -88,6 +89,46 @@ function Bloque({ b }: { b: BloqueReporte }) {
   }
 }
 
+const SEGMENTO: Record<TonoReporte, string> = {
+  ok: 'bg-emerald-600', mal: 'bg-red-600', aviso: 'bg-amber-500', info: 'bg-blue-600', neutro: 'bg-slate-500',
+}
+
+function VistaResumen({ reporte }: { reporte: ReporteJefes }) {
+  if (!reporte.resumen) return null
+  return (
+    <div className="space-y-4 px-4 py-4 sm:px-6" data-testid="reporte-resumen">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Cifras clave del cierre">
+        {reporte.resumen.tarjetas.map((t) => (
+          <div key={t.etiqueta} className={`min-w-0 rounded-xl border border-t-4 p-3 ${TONO[t.tono ?? 'info']}`} data-testid="reporte-kpi">
+            <p className="text-xs font-semibold">{t.etiqueta}</p>
+            <p className="mt-1 break-words text-xl font-bold tabular-nums sm:text-2xl">{t.valor}</p>
+            {t.detalle && <p className="mt-1 text-xs">{t.detalle}</p>}
+          </div>
+        ))}
+      </div>
+      {reporte.resumen.graficos.length > 0 && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {reporte.resumen.graficos.map((g) => (
+            <figure key={g.titulo} className="min-w-0 rounded-xl border bg-white p-3" data-testid="reporte-grafico">
+              <figcaption className="mb-2 text-sm font-semibold">{g.titulo} · {pesos(g.total / 100)}</figcaption>
+              <div className="flex h-4 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                {g.partes.map((p) => <span key={p.etiqueta} className={SEGMENTO[p.tono]} style={{ width: `${p.centavos * 100 / g.total}%` }} />)}
+              </div>
+              <ul className="mt-3 space-y-2 text-xs sm:text-sm">
+                {g.partes.map(p => <li key={p.etiqueta} className="flex items-start gap-2">
+                  <span className={`mt-0.5 size-3 shrink-0 rounded-sm ${SEGMENTO[p.tono]}`} aria-hidden="true" />
+                  <span className="min-w-0 flex-1">{p.etiqueta}</span>
+                  <b className="shrink-0 tabular-nums">{pesos(p.centavos / 100)}</b>
+                </li>)}
+              </ul>
+            </figure>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ReporteJefesVista({ reporte }: { reporte: ReporteJefes }) {
   return (
     <article className="rounded-xl border bg-white" data-testid="reporte-jefes" aria-label={`Reporte Jefes del ${reporte.fechaLarga}`}>
@@ -97,13 +138,32 @@ export function ReporteJefesVista({ reporte }: { reporte: ReporteJefes }) {
         <span data-testid="reporte-jefes-fecha">{reporte.fechaLarga.toUpperCase()}</span>
         {reporte.horaCierre && <span className="ml-auto text-xs font-normal text-muted-foreground">Cierre registrado a las {reporte.horaCierre}</span>}
       </header>
+      <VistaResumen reporte={reporte} />
       {reporte.secciones.map((s) => (
-        <section key={s.numero} className="space-y-3 border-b px-4 py-5 last:border-b-0 sm:px-6" data-testid={`reporte-seccion-${s.numero}`}>
+        <section key={s.numero} className={reporte.resumen ? 'mx-4 mb-4 space-y-3 rounded-xl border bg-white p-4 sm:mx-6' : 'space-y-3 border-b px-4 py-5 last:border-b-0 sm:px-6'} data-testid={`reporte-seccion-${s.numero}`}>
           <div>
-            <h3 className="text-xl font-bold">{s.titulo}</h3>
+            <h3 className="text-xl font-bold">{reporte.resumen && <span className="mr-2 inline-flex rounded-lg bg-emerald-50 px-2 py-1 text-sm text-emerald-800">{s.numero}</span>}{s.titulo}</h3>
             <p className="text-sm text-muted-foreground">{s.subtitulo}</p>
           </div>
-          {s.bloques.map((b, i) => <Bloque key={i} b={b} />)}
+          {/* Los cobros vivos pendientes del #1222 conservan su visibilidad directa. */}
+          {reporte.resumen && s.numero !== '04' ? <>
+            {s.cifras && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {s.cifras.map(c => <div key={c.etiqueta} className="min-w-0 rounded-lg border border-l-4 border-l-emerald-600 bg-slate-50 p-2">
+                <p className="text-xs font-semibold text-slate-700">{c.etiqueta}</p>
+                <p className="break-words text-lg font-bold tabular-nums">{c.valor}</p>
+                {c.detalle && <p className="text-xs text-slate-600">{c.detalle}</p>}
+              </div>)}
+            </div>}
+            {s.bloques.filter(b => b.tipo === 'aviso').map((b, i) => <Bloque key={i} b={b} />)}
+            <details className="rounded-lg border p-2">
+              <summary className="flex min-h-11 cursor-pointer items-center justify-between px-2 text-sm font-semibold text-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600">
+                Ver detalle de {s.titulo}<span aria-hidden="true">▾</span>
+              </summary>
+              <div className="space-y-3 px-2 pb-2">
+                {s.bloques.filter(b => b.tipo !== 'aviso').map((b, i) => <Bloque key={i} b={b} />)}
+              </div>
+            </details>
+          </> : s.bloques.map((b, i) => <Bloque key={i} b={b} />)}
         </section>
       ))}
       <footer className="px-4 py-3 text-xs text-muted-foreground sm:px-6">Agua Bambú · Reporte Jefes · Cifras en pesos colombianos</footer>

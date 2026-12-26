@@ -1,6 +1,7 @@
 'use client'
 
 import { CorreccionPrecioPanel } from '@/components/correccion-precio/correccion-precio-panel'
+import { AnulacionRastro } from '@/components/pedidos/anulacion-rastro'
 import { CorregirFechaPago } from '@/components/pagos/corregir-fecha-pago'
 import { cobroAnteriorAlPedido, puedeCorregirFechaPago } from '@/lib/pago-fecha-correccion'
 import { ReduccionComercialPanel } from '@/components/reduccion-comercial/reduccion-comercial-panel'
@@ -125,7 +126,7 @@ export function PedidoDetalle({
       toast.error('No se pudo copiar el enlace. Prueba desde el navegador.')
     }
   }
-  const acciones = accionesDetalle(pedido.estadoEntrega, pedido.embarqueResumen?.estado, { gestionAdmin, puedeEditar: canEditPedidos(userRole) })
+  const acciones = accionesDetalle(pedido.estadoEntrega, pedido.embarqueResumen?.estado, { gestionAdmin, puedeEditar: canEditPedidos(userRole), conciliacionHistorica: pedido.pagosAplicados?.estado === 'CONCILIADO' })
   const busy = updatingId === pedido.id
   const pasos = lineaDeTiempo(pedido)
   const items = itemsDe(pedido)
@@ -284,6 +285,7 @@ export function PedidoDetalle({
               {(pedido.estadoEntrega === 'CANCELADO' || pedido.estadoEntrega === 'ANULADO') && (
                 <p className="mt-3 text-xs text-gray-500">Pedido {pedido.estadoEntrega === 'CANCELADO' ? 'cancelado' : 'anulado'}.</p>
               )}
+              {pedido.estadoEntrega === 'ANULADO' && <AnulacionRastro pedidoId={pedido.id} />}
               {pedido.embarqueId && (
                 <div className="mt-3 flex items-center justify-between text-sm border-t pt-3">
                   <span className="text-gray-500">Embarque #{embarqueNumeroDia ?? pedido.embarqueResumen?.numeroDia ?? pedido.embarqueId}</span>
@@ -360,7 +362,21 @@ export function PedidoDetalle({
             )}
 
             <Seccion titulo="Pagos y factura" testId="detalle-pagos">
-              {pagos.length === 0 ? (
+              {pedido.pagosAplicados?.estado === 'CONCILIADO' ? (
+                <div className="space-y-2" data-testid="detalle-pagos-aplicados">
+                  <p className="text-sm text-gray-600">Pagos aplicados a este pedido</p>
+                  {pedido.pagosAplicados.efectivo.filas.map((p, i) => (
+                    <div key={i} className="flex flex-wrap justify-between gap-2 text-sm">
+                      <span>{METODO_LABEL[p.metodo] ?? p.metodo} · {fmtFecha(p.fecha)}</span>
+                      <b>{formatCurrency(p.monto)}</b>
+                    </div>
+                  ))}
+                  {pedido.pagosAplicados.efectivo.totalCorrecciones > 0 && <p className="text-sm">Ajuste de pagos: −{formatCurrency(pedido.pagosAplicados.efectivo.totalCorrecciones)}</p>}
+                  <p className="text-sm font-semibold">Total pagado: {formatCurrency(pedido.pagosAplicados.efectivo.totalNeto)}</p>
+                </div>
+              ) : pedido.pagosAplicados?.estado === 'REVISAR' ? (
+                <p role="alert" className="text-sm text-amber-700">No pudimos comprobar el detalle de pagos. Consulta el saldo y vuelve a intentar.</p>
+              ) : pagos.length === 0 ? (
                 <p className="text-sm text-gray-400">Sin pagos registrados.</p>
               ) : (
                 <ul className="space-y-2">

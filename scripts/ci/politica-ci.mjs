@@ -28,17 +28,48 @@ export function diffAptoBorrador(entradas) {
   })
 }
 
-export function planCI({ event, action, draft, fastDraft, required, diffOk }) {
+export function planCI({ event, action, draft, fastDraft, required, diffOk, nightlyFull, baseRef, cosmeticEnabled, cosmeticProof, sameRepo }) {
   if (!['true', 'false'].includes(required)) throw new Error('e2e_required inválido o ausente')
   if (required === 'false' && event !== 'pull_request') throw new Error('Solo un PR puede ser declarativo')
+  let cosmetico = false
+  if (cosmeticProof) {
+    cosmetico = cosmeticProof === 'passed' && cosmeticEnabled === 'true' && event === 'pull_request' &&
+      ['opened', 'synchronize', 'reopened', 'ready_for_review'].includes(action) &&
+      baseRef === 'dev' && draft === 'false' && sameRepo === 'true' && nightlyFull !== 'true' &&
+      required === 'true' && diffOk === 'true'
+    if (!cosmetico) throw new Error('Prueba cosmética incompatible con el contexto: no certifica merge')
+  }
   const candidato = required === 'true' && diffOk === 'true' && event === 'pull_request' && draft === 'true' &&
     ['opened', 'synchronize', 'reopened'].includes(action)
   const diferido = candidato && fastDraft === 'true'
   return {
-    e2e_run: String(required === 'true' && !diferido),
+    e2e_run: String(required === 'true' && !diferido && !cosmetico),
     draft_deferred: String(diferido),
     draft_candidate: String(candidato),
   }
+}
+
+// #896: comparte únicamente el artefacto del mismo run; no omite pruebas.
+export function planBuildCompartido({ event, baseRef, sameRepo, ref, refType, nightlyFull, shareDev, manualReuse, e2eRun }) {
+  if (!['true', 'false'].includes(e2eRun)) throw new Error('Plan E2E no comprobado')
+  if (event === 'workflow_dispatch' && manualReuse === 'true') {
+    if (refType !== 'branch' || !ref?.startsWith('refs/heads/') || ref === 'refs/heads/main' ||
+        nightlyFull === 'true' || e2eRun !== 'true') throw new Error('Piloto manual fuera de alcance')
+    return 'true'
+  }
+  // Solo vacío/true activan el rollout; valor desconocido conserva ruta independiente.
+  const habilitado = shareDev === '' || shareDev === undefined || shareDev === 'true'
+  const interno = event === 'pull_request' && baseRef === 'dev' && sameRepo === 'true'
+  const pushDev = event === 'push' && ref === 'refs/heads/dev' && refType === 'branch'
+  return String(habilitado && nightlyFull !== 'true' && e2eRun === 'true' && (interno || pushDev))
+}
+
+export function revisarBuildCompartido(contexto, resultados) {
+  const esperado = planBuildCompartido(contexto)
+  if (resultados.plan !== esperado) throw new Error('Plan build compartido ausente o incompatible')
+  if (resultados.producer !== (esperado === 'true' ? 'success' : 'skipped')) throw new Error('Productor build compartido: resultado incompatible')
+  if (esperado === 'true' && (resultados.shards !== 'success' || resultados.hub !== 'success')) throw new Error('Build compartido: E2E completo y Hub exigidos')
+  return esperado
 }
 
 export function revisarGate(contexto, resultados) {
@@ -80,7 +111,8 @@ export function revisarGate(contexto, resultados) {
 function contexto(env) {
   return { event: env.CI_EVENT, action: env.CI_ACTION, draft: env.CI_DRAFT,
     fastDraft: env.CI_FAST_DRAFT, required: env.E2E_REQUIRED, diffOk: env.CI_DIFF_OK,
-    nightlyFull: env.NIGHTLY_FULL }
+    nightlyFull: env.NIGHTLY_FULL, baseRef: env.CI_BASE_REF, cosmeticEnabled: env.CI_COSMETIC_ENABLED,
+    cosmeticProof: env.CI_COSMETIC_PROOF, sameRepo: env.CI_SAME_REPO }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -95,6 +127,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!env.GITHUB_OUTPUT) throw new Error('Falta GITHUB_OUTPUT')
       appendFileSync(env.GITHUB_OUTPUT, Object.entries(plan).map(([k, v]) => `${k}=${v}\n`).join(''))
       console.log(JSON.stringify(plan))
+    } else if (['shared', 'shared-gate'].includes(process.argv[2])) {
+      const c = { ...contexto(env), ref: env.CI_REF, refType: env.CI_REF_TYPE,
+        shareDev: env.CI_SHARE_DEV, manualReuse: env.CI_MANUAL_REUSE, e2eRun: env.E2E_RUN }
+      if (process.argv[2] === 'shared') {
+        if (!env.GITHUB_OUTPUT) throw new Error('Falta GITHUB_OUTPUT')
+        const value = planBuildCompartido(c)
+        appendFileSync(env.GITHUB_OUTPUT, 'reuse=' + value + '\n')
+        console.log('Build compartido: ' + value)
+      } else {
+        console.log('Build compartido comprobado: ' + revisarBuildCompartido(c, {
+          plan: env.CI_SHARED_PLAN, producer: env.R_SHARED, shards: env.R_E2E, hub: env.R_HUB }))
+      }
     } else if (process.argv[2] === 'gate') {
       const r = revisarGate(contexto(env), { detect: env.R_DETECT, quality: env.R_QUALITY,
         integration: env.R_INTEGRATION, integrationOk: env.INTEGRATION_OK,
@@ -104,7 +148,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       for (const error of r.errores) console.error(error)
       if (r.ok) console.log('CI gate: validaciones exigidas aprobadas')
       else process.exitCode = 1
-    } else throw new Error('Uso: politica-ci.mjs diff <ruta>|plan|gate')
+    } else throw new Error('Uso: politica-ci.mjs diff <ruta>|plan|gate|shared|shared-gate')
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

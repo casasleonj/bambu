@@ -7,17 +7,19 @@ import { leerActoresFiados, puedeVerActoresFiados, type ActoresFiado } from '@/l
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { mapRegaloPedidoError } from '@/modules/pedidos/presentation/regalo-pedido-http'
+import { mapPrecioNoResueltoError } from '@/modules/pedidos/presentation/precio-no-resuelto-http'
 import { Prisma } from '@prisma/client'
 import * as Sentry from '@sentry/nextjs'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { hayPrecioManual, leerPermisoPrecios, respuestaSinPermisoPrecio, marcarPreciosManualesAutorizados } from '@/lib/permiso-precios'
 import { PedidoCreateSchema } from '@/lib/validators'
 import { getPaginationParams, buildPaginationResponse } from '@/lib/pagination'
-import { getTodayRange, buildDateRangeFilter, startOfDayBogota } from '@/lib/dates'
+import { getTodayString, rangoFechasBogota, startOfDayBogota } from '@/lib/dates'
 import { normalizeCanalFilter } from '@/lib/pedido-canal'
 import { ROLES } from '@/lib/constants'
 import { canReadFacturas } from '@/lib/permissions'
 import { getAnonymousClientDisplayName } from '@/lib/cliente-canonical'
+import { respuestaRecogidaBotellon } from '@/lib/recogida-botellon-http'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import {
@@ -38,6 +40,10 @@ import { fiadoTrasladoActivado } from '@/lib/fiado-traslado-prisma'
 import { EntregaOficinaError, ESTADO_HTTP_OFICINA } from '@/modules/pedidos/domain/services/entrega-oficina.errors'
 
 const puedeTrasladar = (rol?: string): boolean => rol === 'ADMIN' || rol === 'ASISTENTE'
+
+// #1325: tope de 60 s. Una petición normal tarda menos de 15 s; si algo la
+// deja esperando, falla al minuto en vez de dejar Pedidos cargando 5 minutos.
+export const maxDuration = 60
 
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
@@ -98,15 +104,10 @@ export async function GET(request: NextRequest) {
         // No filter
       }
     } else {
-      const dateFilter = buildDateRangeFilter(desde, hasta)
-      if (dateFilter) {
-        if (dateFilter.gte) filter.desde = dateFilter.gte
-        if (dateFilter.lte) filter.hasta = dateFilter.lte
-      } else {
-        const { startOfDay, endOfDay } = getTodayRange()
-        filter.desde = startOfDay
-        filter.hasta = endOfDay
-      }
+      // #746: `hasta` es el límite exclusivo (`lt`) del repositorio: 00:00 del día siguiente, no 23:59:59.999.
+      const dateFilter = rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(getTodayString(), getTodayString())!
+      if (dateFilter.gte) filter.desde = dateFilter.gte
+      if (dateFilter.lt) filter.hasta = dateFilter.lt
     }
 
     if (clienteFilter) {
@@ -242,6 +243,10 @@ export async function GET(request: NextRequest) {
     const exigibles = deuda
       ? new Map([...deuda.porPedido].map(([id, d]) => [id, d.exigible]))
       : await leerExigibles(prisma, whereDeuda)
+    const recuperacion = new Set((await prisma.pedido.findMany({
+      where: { id: { in: result.pedidos.map(p => p.id) }, recuperacionEscasezAt: { not: null }, estadoEntrega: { in: ['PENDIENTE', 'NO_ENTREGADO'] } },
+      select: { id: true },
+    })).map(p => p.id))
     const enriched = result.pedidos.map(p => {
       const cliente = clienteById.get(p.clienteId)
       const negocio = p.negocioId ? negocioById.get(p.negocioId) : undefined
@@ -263,6 +268,7 @@ export async function GET(request: NextRequest) {
       return {
         ...p,
         exigible: exigibles.get(p.id) ?? 0,
+        prioridadRecuperacion: recuperacion.has(p.id),
         ...(versiones ? { versionTraslado: versiones.get(p.id) ?? null, trasladoDisponible, promesaPagoFecha: promesas?.get(p.id) ?? undefined } : {}),
         ...(deuda ? { corteOperativo: deuda.porPedido.get(p.id) ?? null } : {}),
         ...(scoped ? { factura: facturaByPedido.get(p.id) ?? null } : {}),
@@ -416,6 +422,7 @@ export async function POST(request: NextRequest) {
       obs,
       fechaEntrega: fechaEntrega ? new Date(fechaEntrega) : undefined,
       entregaNoAntesDe: entregaNoAntesDe || undefined,
+      recogerBotellon: parsed.data.recogerBotellon === true,
       entregado: entregadoInput,
       pedidoOrigenId,
       offlineId,
@@ -504,7 +511,9 @@ export async function POST(request: NextRequest) {
     // FIX M4-OFFLINE: devolver 200 + deduped=true cuando el pedido ya existía
     // (reintento offline). Antes siempre devolvía 201, rompiendo el contrato
     // offline-first con los hooks que esperan 200 para dedup.
-    return apiSuccess({ pedido: result.pedido, deduped: result.deduped, ...(ubicacionGuardada ? { ubicacionGuardada } : {}) }, result.deduped ? 200 : 201)
+    return apiSuccess({ pedido: result.pedido, deduped: result.deduped, ...(ubicacionGuardada ? { ubicacionGuardada } : {}),
+      // #1243: reparto del dinero recibido entre fiados anteriores y este pedido (aviso «Venta guardada»).
+      ...(result.cobroFiadosAnteriores ? { cobroFiadosAnteriores: result.cobroFiadosAnteriores } : {}) }, result.deduped ? 200 : 201)
   } catch (error) {
     const rechazo = respuestaErrorCliente(error, authResult.user?.role)
     if (rechazo) return rechazo
@@ -517,6 +526,8 @@ export async function POST(request: NextRequest) {
         violaciones: error.violaciones,
       })
     }
+    const sinPrecio = await mapPrecioNoResueltoError(error, 'pedido')
+    if (sinPrecio) return apiError(sinPrecio.message, sinPrecio.status, { code: sinPrecio.code, productos: sinPrecio.productos })
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
     Sentry.captureException(error, {
@@ -559,6 +570,8 @@ export async function POST(request: NextRequest) {
       if (error.name === 'UbicacionSoloDomicilioError') {
         return apiError('La ubicación de destino solo aplica a pedidos a domicilio.', 422, { code: 'UBICACION_SOLO_DOMICILIO' })
       }
+      const recogida = respuestaRecogidaBotellon(error)
+      if (recogida) return recogida
     }
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error creating pedido:')
     return apiError('Error creando pedido')

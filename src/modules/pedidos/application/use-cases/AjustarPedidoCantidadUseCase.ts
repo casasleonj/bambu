@@ -39,7 +39,8 @@ import { importeLinea } from '@/shared/domain/unit-price'
  * de auditoría — de forma idempotente por `offlineId`.
  */
 
-import { withAdvisoryLock } from '@/lib/locks'
+import { exigirCompromisoFisico, prepararAumentoCompromiso } from '@/modules/embarques/domain/services/compromiso-fisico.service'
+import { acquireAdvisoryLockTx, withAdvisoryLock } from '@/lib/locks'
 import { incrementMetric } from '@/lib/metrics'
 import { calcularEstadoPago } from '../../domain/services/pagos-calculator.service'
 
@@ -78,12 +79,16 @@ export class AjustarPedidoCantidadUseCase {
         throw new Error('AJUSTE_EXIGE_AUTORIZACION')
       }
 
-      const pedido = await tx.pedido.findUnique({
+      const leerPedido = () => tx.pedido.findUnique({
         where: { id: input.pedidoId },
-        select: { estadoEntrega: true, total: true, totalPagado: true },
+        select: { embarqueId: true, estadoEntrega: true, total: true, totalPagado: true },
       })
-      if (!pedido) {
-        throw new Error('PEDIDO_NOT_FOUND')
+      let pedido = await leerPedido()
+      if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
+      if (pedido.embarqueId) {
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', pedido.embarqueId)
+        pedido = await leerPedido()
+        if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
       }
 
       // Guard D: un Pedido cerrado no se reabre silenciosamente.
@@ -134,6 +139,7 @@ export class AjustarPedidoCantidadUseCase {
       const nuevoSaldo = nuevoTotalPedido - totalPagado
       const nuevoEstadoPago = calcularEstadoPago(nuevoTotalPedido, totalPagado, pedido.estadoEntrega)
 
+      const compromiso = pedido.embarqueId && delta > 0 ? await prepararAumentoCompromiso(tx, pedido.embarqueId) : null
       await tx.pedidoItem.update({
         where: { id: item.id },
         data: { cantPedido: input.cantidadNueva, subtotal: nuevoSubtotalItem },
@@ -143,6 +149,8 @@ export class AjustarPedidoCantidadUseCase {
         where: { id: input.pedidoId },
         data: { total: nuevoTotalPedido, saldo: nuevoSaldo, estadoPago: nuevoEstadoPago },
       })
+
+      if (pedido.embarqueId && compromiso) await exigirCompromisoFisico(tx, pedido.embarqueId, compromiso.estado, compromiso.antes)
 
       // Sincronizar Factura (todo Pedido nace con una, CrearPedidoUseCase
       // paso 9) — mismo patrón que ActualizarPedidoUseCase/N2.

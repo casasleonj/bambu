@@ -12,6 +12,7 @@ vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefin
 
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { GET as listarProduccion, POST as crearProduccion } from '@/app/api/produccion/route'
+import { GET as previewProduccion } from '@/app/api/produccion/preview/route'
 import { PUT as editarProduccion } from '@/app/api/produccion/[id]/route'
 
 let adminId: string
@@ -54,6 +55,107 @@ describe('#630 F4A — conteo único y stock final físico opcional', () => {
     const res = await crearProduccion(post({ turno: 'MANANA', trabajadorId: s.id, items, ...extra }))
     return { res, s }
   }
+
+  it('BODEGA-1 · 20 pacas cargadas no son una venta ni un faltante del sellador', async () => {
+    await testPrisma.config.upsert({ where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' } })
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const ahora = new Date()
+    const e = await testPrisma.embarque.create({ data: {
+      trabajadorId: rep.id, fecha: ahora, numeroDia: 901, estado: 'EN_RUTA', horaSalida: ahora, pacasAgua: 20,
+      productos: { create: [{ producto: 'PACA_AGUA', cargadas: 20 }] },
+      cargas: { create: [{ createdAt: ahora, productos: { create: [{ producto: 'PACA_AGUA', cantidad: 20 }] } }] },
+    } })
+    try {
+      const { res } = await alta([{ producto: 'PACA_AGUA', producido: 50, stockFinFisico: 130 }, { producto: 'PACA_HIELO', producido: 0 }])
+      expect(res.status, await res.clone().text()).toBe(201)
+      const a = await agua((await res.json()).produccion.id)
+      expect(a).toMatchObject({ ventas: 0, stockFinEsperado: 130, stockFinFisico: 130, diferencia: 0 })
+    } finally {
+      await testPrisma.embarque.delete({ where: { id: e.id } })
+    }
+  })
+
+  it('BODEGA-6 · carga histórica contradictoria: no convierte la falta de evidencia en faltante', async () => {
+    await testPrisma.config.upsert({ where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' } })
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const ahora = new Date()
+    const e = await testPrisma.embarque.create({ data: {
+      trabajadorId: rep.id, fecha: ahora, numeroDia: 906, estado: 'EN_RUTA', horaSalida: ahora, pacasAgua: 7,
+      productos: { create: [{ producto: 'PACA_AGUA', cargadas: 7 }] },
+      cargas: { create: [{ createdAt: ahora, productos: { create: [{ producto: 'PACA_AGUA', cantidad: 5 }] } }] },
+    } })
+    try {
+      const vista = await (await previewProduccion(new NextRequest('http://localhost/api/produccion/preview'))).json()
+      expect(vista.bodega.movimientos.agua.incierta).toBe(true)
+      expect(vista.bodega.movimientos.hielo.incierta).toBeUndefined()
+      expect(vista.bodega.custodia.agua.enRuta).toBeNull()
+      const rechazo = await alta([{ producto: 'PACA_AGUA', producido: 50, stockFinFisico: 143 }, { producto: 'PACA_HIELO', producido: 0 }], { obs: 'No fabricar faltantes' })
+      expect(rechazo.res.status, await rechazo.res.clone().text()).toBe(409)
+      expect((await rechazo.res.json()).error.code).toBe('BODEGA_SIN_EVIDENCIA')
+      expect(await testPrisma.produccion.count({ where: { trabajadorId: rechazo.s.id } })).toBe(0)
+      const ok = await alta([{ producto: 'PACA_AGUA', producido: 50 }, { producto: 'PACA_HIELO', producido: 0 }])
+      expect(ok.res.status, await ok.res.clone().text()).toBe(201)
+      const id = (await ok.res.json()).produccion.id
+      expect(await agua(id)).toMatchObject({ stockFinFisico: null, diferencia: 0 })
+      const editar = await editarProduccion(put(id, { items: [{ producto: 'PACA_AGUA', stockFinFisico: 143 }, { producto: 'PACA_HIELO' }], obs: 'Sin inventar' }), ctx(id))
+      expect(editar.status, await editar.clone().text()).toBe(409)
+      expect((await editar.json()).error.code).toBe('BODEGA_SIN_EVIDENCIA')
+      expect(await agua(id)).toMatchObject({ stockFinFisico: null, diferencia: 0 })
+    } finally { await testPrisma.embarque.delete({ where: { id: e.id } }) }
+  })
+
+  it('BODEGA-2 · nuevo cargamento después de la vista previa exige revisar, no crea un faltante falso', async () => {
+    await testPrisma.config.upsert({ where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' } })
+    const vista = await (await previewProduccion(new NextRequest('http://localhost/api/produccion/preview'))).json()
+    expect(vista.bodega.esperadoPrevio.agua).toBe(100)
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const ahora = new Date()
+    const e = await testPrisma.embarque.create({ data: {
+      trabajadorId: rep.id, fecha: ahora, numeroDia: 902, estado: 'EN_RUTA', horaSalida: ahora, pacasAgua: 20,
+      productos: { create: [{ producto: 'PACA_AGUA', cargadas: 20 }] },
+      cargas: { create: [{ createdAt: ahora, productos: { create: [{ producto: 'PACA_AGUA', cantidad: 20 }] } }] },
+    } })
+    try {
+      const items = [{ producto: 'PACA_AGUA', producido: 50, stockFinFisico: 150 }, { producto: 'PACA_HIELO', producido: 0 }]
+      const stale = await alta(items, { huellaBodegaEsperada: vista.bodega.huella, obs: 'No convertir la falta en descuadre' })
+      expect(stale.res.status).toBe(409)
+      expect(JSON.stringify(await stale.res.json())).toContain('BODEGA_CAMBIO_CONCURRENTE')
+      expect(await testPrisma.produccion.count({ where: { trabajadorId: stale.s.id } })).toBe(0)
+      const vigente = await (await previewProduccion(new NextRequest('http://localhost/api/produccion/preview'))).json()
+      expect(vigente.bodega.esperadoPrevio.agua).toBe(80)
+      const ok = await alta([{...items[0], stockFinFisico: 130}, items[1]], { huellaBodegaEsperada: vigente.bodega.huella })
+      expect(ok.res.status, await ok.res.clone().text()).toBe(201)
+    } finally { await testPrisma.embarque.delete({ where: { id: e.id } }) }
+  })
+
+  it('BODEGA-5 · editar notas conserva la foto; recuento requiere vista exacta y toma solo movimientos vigentes', async () => {
+    await testPrisma.config.upsert({ where: { clave: 'STOCK_INI_AGUA' }, create: { clave: 'STOCK_INI_AGUA', valor: '100' }, update: { valor: '100' } })
+    const items = [{ producto: 'PACA_AGUA', producido: 50, stockFinFisico: 150 }, { producto: 'PACA_HIELO', producido: 0 }]
+    const { res } = await alta(items)
+    expect(res.status).toBe(201)
+    const id = (await res.json()).produccion.id
+    const original = await agua(id)
+    const vista = await (await previewProduccion(new NextRequest(`http://localhost/api/produccion/preview?registroId=${id}`))).json()
+    expect(vista.bodega.esperadoPrevio.agua).toBe(100) // excluye la propia producción
+    const rep = await testPrisma.trabajador.create({ data: { nombre: `Rep ${randomUUID()}`, rol: 'REPARTIDOR', tipoPago: 'COMISION' } })
+    const ahora = new Date()
+    const e = await testPrisma.embarque.create({ data: { trabajadorId: rep.id, fecha: ahora, numeroDia: 903, estado: 'EN_RUTA', horaSalida: ahora, pacasAgua: 20,
+      productos: { create: [{ producto: 'PACA_AGUA', cargadas: 20 }] }, cargas: { create: [{ createdAt: ahora, productos: { create: [{ producto: 'PACA_AGUA', cantidad: 20 }] } }] } } })
+    try {
+      expect((await editarProduccion(put(id,{ obs: 'Nota nueva' }),ctx(id))).status).toBe(200)
+      expect((await agua(id))).toMatchObject({ stockFinEsperado: 150, stockFinFisico: 150, fotoBodega: original.fotoBodega, conteoFinalAt: original.conteoFinalAt })
+      const nuevoConteo = [{ producto: 'PACA_AGUA', stockFinFisico: 130 }, { producto: 'PACA_HIELO' }]
+      const stale = await editarProduccion(put(id,{ items: nuevoConteo, huellaBodegaEsperada: vista.bodega.huella }),ctx(id))
+      expect(stale.status).toBe(409)
+      expect(JSON.stringify(await stale.json())).toContain('BODEGA_CAMBIO_CONCURRENTE')
+      expect((await agua(id)).stockFinFisico).toBe(150)
+      const vigente = await (await previewProduccion(new NextRequest(`http://localhost/api/produccion/preview?registroId=${id}`))).json()
+      expect(vigente.bodega.esperadoPrevio.agua).toBe(80)
+      const ok = await editarProduccion(put(id,{ items: nuevoConteo, huellaBodegaEsperada: vigente.bodega.huella }),ctx(id))
+      expect(ok.status, await ok.clone().text()).toBe(200)
+      expect(await agua(id)).toMatchObject({ stockFinEsperado: 130, stockFinFisico: 130, diferencia: 0, fotoBodega: { salidas: 20 } })
+    } finally { await testPrisma.embarque.delete({where:{id:e.id}}) }
+  })
 
   it('A · un solo conteo `producido`: queda en producido y en conteoA/conteoB, sin físico = NULL y sin diferencia', async () => {
     const { res } = await alta([{ producto: 'PACA_AGUA', producido: 25 }, { producto: 'PACA_HIELO', producido: 0 }])

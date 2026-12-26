@@ -35,6 +35,7 @@ export class PrismaPricingAdapter implements IPricingPort {
     items: Array<{ codigo: ProductCode; cantidad: number; precioManual?: number }>,
     canal: Canal,
     pricingData: PricingData,
+    opciones?: { recogerBotellon?: boolean },
   ): Promise<ItemPedidoResuelto[]> {
     return resolverPreciosPedido({
       items,
@@ -42,6 +43,7 @@ export class PrismaPricingAdapter implements IPricingPort {
       clienteOverrides: pricingData.clienteOverrides,
       tiersByCode: pricingData.tiersByCode,
       productosByCode: pricingData.productosByCode,
+      recogerBotellon: opciones?.recogerBotellon === true,
     })
   }
 }

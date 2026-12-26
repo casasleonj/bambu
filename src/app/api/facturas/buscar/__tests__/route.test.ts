@@ -61,14 +61,16 @@ describe('GET /api/facturas/buscar', () => {
   it('incluye negocios y erratas cortas, sin autocompletar identificadores numéricos', async () => {
     clienteFindMany.mockResolvedValue([
       { id: 'c1', nombre: 'Camilo', apellido: null, telefono: '3000000000', direccion: null,
-        negocios: [{ nombre: 'Punti Frío' }] },
+        negocios: [{ id: 'n1', nombre: 'Punti Frío', barrio: 'Centro', direccion: null }] },
       { id: 'c2', nombre: 'Punto', apellido: 'Frío', telefono: '3000000001', direccion: null,
         negocios: [] },
     ])
     const body = await (await get('punt frio')).json()
-    expect(body.clientes.map((c: { id: string }) => c.id)).toContain('c1')
+    expect(body.clientes.map((c: { id: string }) => c.id)).not.toContain('c1')
+    expect(body.negocios).toEqual([{ id: 'n1', nombre: 'Punti Frío', barrio: 'Centro', direccion: null, clienteId: 'c1', titularNombre: 'Camilo' }])
     const filtroFactura = facturaFindMany.mock.calls[0][0].where
-    expect(filtroFactura.OR[1].clienteId.in).toContain('c1')
+    expect(filtroFactura.OR[1].clienteId.in).not.toContain('c1')
+    expect(filtroFactura.OR[2]).toMatchObject({ clienteId: 'c1', pedido: { clienteId: 'c1', negocioId: 'n1', negocio: { clienteId: 'c1', id: 'n1' } } })
     // El número que escriben las personas permanece literal.
     expect(filtroFactura.OR[0].numero.contains).toBe('punt frio')
   })

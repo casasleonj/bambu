@@ -11,7 +11,7 @@ import { elegirTramo } from './pricing-algorithm.service'
 
 export const CODIGO_PRECIO_BAJO_MINIMO = 'PRECIO_BAJO_MINIMO' as const
 
-export type OrigenPrecio = 'manual' | 'cliente' | 'volumen' | 'base'
+export type OrigenPrecio = 'manual' | 'cliente' | 'volumen' | 'base' | 'recogida'
 
 export interface ItemParaMinimo {
   codigo: string

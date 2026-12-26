@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { leerMetodosAplicadosVentas } from '@/lib/reporte-ventas-pagos'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { getPrismaPagination, buildPaginationResponse } from '@/lib/pagination'
 import { z } from 'zod'
@@ -66,15 +67,15 @@ export async function GET(request: NextRequest) {
     const pagination = all ? { all: true } : { page: page ?? 1, pageSize: pageSize ?? 10 }
     const prismaPagination = getPrismaPagination(pagination)
 
-    const [pedidos, total, ventasAgg, pagosPorMetodo, fiadoAgg] = await Promise.all([
-      prisma.pedido.findMany({
+    const [pedidos, total, ventasAgg, pagosPorMetodo, fiadoAgg] = await prisma.$transaction(tx => Promise.all([
+      tx.pedido.findMany({
         where,
         include: { cliente: true, pagos: true },
         orderBy: { fecha: 'desc' },
         ...prismaPagination,
       }),
-      prisma.pedido.count({ where }),
-      prisma.pedido.aggregate({
+      tx.pedido.count({ where }),
+      tx.pedido.aggregate({
         where,
         _sum: {
           total: true,
@@ -87,21 +88,12 @@ export async function GET(request: NextRequest) {
           cBolsaHieloPed: true,
         },
       }),
-      prisma.pago.groupBy({
-        by: ['metodo'],
-        where: {
-          pedido: {
-            fecha: dateFilter,
-            estadoEntrega: { notIn: [EstadoEntrega.CANCELADO, EstadoEntrega.ANULADO] },
-          },
-        },
-        _sum: { monto: true },
-      }),
-      prisma.pedido.aggregate({
+      leerMetodosAplicadosVentas(tx, dateFilter),
+      tx.pedido.aggregate({
         where: { ...where, saldo: { gt: 0 }, estadoEntrega: EstadoEntrega.ENTREGADO },
         _sum: { saldo: true },
       }),
-    ])
+    ]), { isolationLevel: 'RepeatableRead', timeout: 20000 })
 
     const resumen = {
       totalPedidos: total,
@@ -116,9 +108,9 @@ export async function GET(request: NextRequest) {
         bolsaAgua: Number(ventasAgg._sum.cBolsaAguaPed ?? 0),
         bolsaHielo: Number(ventasAgg._sum.cBolsaHieloPed ?? 0),
       },
-      porMetodoPago: Object.fromEntries(
-        pagosPorMetodo.map((p) => [p.metodo, Number(p._sum.monto ?? 0)])
-      ),
+      // Desglose bruto de asignaciones; totalPagado es neto. pedidos.pagos
+      // conserva los recibos físicos del registro para consumidores existentes.
+      porMetodoPago: pagosPorMetodo,
     }
 
     return apiSuccess(

@@ -128,6 +128,21 @@ describe('armarMovimientosSaldoFavor', () => {
     expect(r.hayMas).toBe(true)
   })
 
+  it('#561: el ingreso conserva el origen real de la fila (excedente de creación no se rotula PAGAR_FIADO)', () => {
+    const e = base()
+    e.ingresos.push({ id: 'i1', metodo: 'EFECTIVO', monto: 700, createdAt: new Date('2026-11-08'), createdById: null, auditoriaId: null, offlineId: 'ped-1', origen: 'Excedente de pago de pedido' })
+    e.ingresos.push({ id: 'i2', metodo: 'EFECTIVO', monto: 4000, createdAt: new Date('2026-11-08'), createdById: null, auditoriaId: null, offlineId: 'cobro-1', origen: 'PAGAR_FIADO' })
+    const { movimientos } = armarMovimientosSaldoFavor(e)
+    expect(movimientos.find((m) => m.id === 'i1')?.origenTipo).toBe('Excedente de pago de pedido')
+    expect(movimientos.find((m) => m.id === 'i2')?.origenTipo).toBe('PAGAR_FIADO')
+  })
+
+  it('ingreso legado sin `origen` sigue rotulado PAGAR_FIADO', () => {
+    const e = base()
+    e.ingresos.push({ id: 'i1', metodo: 'EFECTIVO', monto: 4000, createdAt: new Date('2026-11-08'), createdById: null, auditoriaId: null, offlineId: null })
+    expect(armarMovimientosSaldoFavor(e).movimientos[0].origenTipo).toBe('PAGAR_FIADO')
+  })
+
   it('con la misma fecha el orden es estable (por id)', () => {
     const e = base()
     const f = new Date('2026-11-08T10:00:00Z')

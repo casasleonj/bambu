@@ -8,6 +8,8 @@ interface PedidoClienteDisplayProps extends PedidoClienteInput {
   showBadge?: boolean
   className?: string
   linkToClient?: boolean
+  /** Keep an active closure draft and scroll position when opening a client. */
+  openClientNewTab?: boolean
 }
 
 export function PedidoClienteDisplay({
@@ -15,20 +17,22 @@ export function PedidoClienteDisplay({
   showBadge = false,
   className,
   linkToClient = false,
+  openClientNewTab = false,
   ...pedido
 }: PedidoClienteDisplayProps) {
   const display = getPedidoClienteDisplay(pedido)
 
+  const params = new URLSearchParams({ openCliente: pedido.clienteId })
+  if (display.esNegocio && pedido.negocioId) params.set('openNegocio', pedido.negocioId)
+  const href = linkToClient && pedido.clienteId && !pedido.clienteId.startsWith('offline-') && !display.anonymousVariant
+    ? `/clientes?${params.toString()}`
+    : null
+  const nuevaPestana = openClientNewTab ? {target:'_blank', rel:'noopener noreferrer', 'aria-label':display.nombrePrincipal+' (abre otra pestaña)'} : {}
   if (variant === 'heading') {
-    const params = new URLSearchParams({ openCliente: pedido.clienteId })
-    if (display.esNegocio && pedido.negocioId) params.set('openNegocio', pedido.negocioId)
-    const href = linkToClient && pedido.clienteId && !pedido.clienteId.startsWith('offline-') && !display.anonymousVariant
-      ? `/clientes?${params.toString()}`
-      : null
     return (
       <h2 className={`text-lg font-bold text-gray-800 ${className || ''}`}>
         {href ? (
-          <Link href={href} prefetch={false} className="text-blue-700 underline underline-offset-2 hover:text-blue-900" data-testid="pedido-ficha-cliente">
+          <Link href={href} prefetch={false} {...nuevaPestana} className="text-blue-700 underline underline-offset-2 hover:text-blue-900" data-testid="pedido-ficha-cliente">
             {display.nombrePrincipal}
           </Link>
         ) : display.nombrePrincipal}
@@ -72,7 +76,7 @@ export function PedidoClienteDisplay({
   // variant === 'row' (default)
   return (
     <div className={`flex items-center gap-1.5 flex-wrap ${className || ''}`}>
-      <span className="font-medium text-gray-800">{display.nombrePrincipal}</span>
+      {href ? <Link href={href} prefetch={false} {...nuevaPestana} className="font-medium text-blue-700 underline underline-offset-2" data-testid="pedido-ficha-cliente">{display.nombrePrincipal}</Link> : <span className="font-medium text-gray-800">{display.nombrePrincipal}</span>}
       {display.subtextoPersona && (
         <span className="text-xs text-gray-500">{display.subtextoPersona}</span>
       )}

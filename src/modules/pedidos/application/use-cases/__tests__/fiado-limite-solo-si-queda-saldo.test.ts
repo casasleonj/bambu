@@ -39,7 +39,8 @@ describe('CrearPedidoUseCase: límite de fiados solo si el pedido queda fiado', 
 
     // El resultado (errorDeuda) se evalúa después de la llamada, antes de
     // persistir — no antes de calcular totalPagado.
-    const totalPagadoIdx = crearSource.indexOf('const totalPagado =')
+    // #1243: `let` porque el cobro de fiados anteriores (después del chequeo) puede bajar lo que recibe el pedido nuevo.
+    const totalPagadoIdx = crearSource.search(/(const|let) totalPagado =/)
     const throwIdx = crearSource.indexOf('CLIENTE_DEBE', callIdx)
     expect(totalPagadoIdx).toBeGreaterThan(-1)
     expect(callIdx).toBeGreaterThan(totalPagadoIdx)

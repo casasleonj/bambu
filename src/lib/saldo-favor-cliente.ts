@@ -133,6 +133,8 @@ export interface EntradaArmado {
     createdById: string | null
     auditoriaId: string | null
     offlineId: string | null
+    /** #561: origen real de la fila (`PAGAR_FIADO` o el origen propio del excedente de creación). */
+    origen?: string | null
   }>
   /** `Historial.datos` por id de auditoría. */
   auditorias: Map<string, string>
@@ -185,7 +187,7 @@ export function armarMovimientosSaldoFavor(e: EntradaArmado): { movimientos: Mov
       fecha: i.createdAt.toISOString(),
       metodo: i.metodo,
       motivo: null,
-      origenTipo: 'PAGAR_FIADO',
+      origenTipo: i.origen ?? 'PAGAR_FIADO',
       registro: registroDe(i.createdById, e.usuarios),
       pedido: null,
       cobro,
@@ -284,6 +286,7 @@ export async function leerSaldoFavorCliente(
       createdById: i.createdById,
       auditoriaId: i.auditoriaId,
       offlineId: i.offlineId,
+      origen: i.origen,
     })),
     auditorias,
     movimientos: movimientos.map((m) => ({

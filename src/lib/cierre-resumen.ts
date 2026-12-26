@@ -1,3 +1,7 @@
+import { cambiosMonetariosGastos, huellaEfectivoCierre } from './cierre-huella-efectivo'
+import { leerBaseDelDia } from './base-caja-dia'
+import { calcularInventarioCierre } from './inventario-cierre'
+import { ajustesInventarioEntre } from './ajustes-inventario'
 import { proyectarGasto, ultimasCorreccionesGastos } from './gastos-correcciones'
 import { Prisma, EstadoEntrega, EstadoFactura, MetodoPago } from '@prisma/client'
 import { sueldosPendientesAl } from '@/lib/sueldos-pendientes'
@@ -7,7 +11,7 @@ import { whereEmbarquesPendientesCierreDia } from '@/lib/cierre-dia-embarques'
 import { comisionesDelCierre } from '@/lib/comision-pagada'
 import { resumirAbonosDelDia } from '@/lib/cobro-cartera'
 import { leerAbonosDeudaDelDia } from '@/lib/abono-deuda-caja'
-import { resumirEntregadoCierre, resumirVentasCierre } from '@/lib/cierre-totales'
+import { entregadoPorOrigen, resumirEntregadoCierre, resumirVentasCierre } from '@/lib/cierre-totales'
 import { logger } from '@/lib/logger'
 import { detalleUnidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
 import { leerVentasEntregadasDiaPorPedido } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
@@ -19,8 +23,9 @@ import { leerFiadosDeEntregasDelDia } from '@/lib/cierre-fiados-por-entrega'
 import { resumirGastosPorMedio } from '@/lib/gastos-medios'
 import { leerExigibles } from '@/lib/entregas-exigibles-db'
 import { clasificarCobrosDePedidos } from '@/lib/cobro-clasificacion-db'
-import { valorEntregadoPedidoCentavos, importesEntregaPedido } from '@/lib/valor-entregado-pedido'
+import { importesEntregaPedido } from '@/lib/valor-entregado-pedido'
 import { separarPorConfirmacion } from '@/lib/cierre-cobro-confirmado'
+import { getPedidoClienteDisplay } from '@/lib/pedido-display'
 
 type PagoMetodoMonto = { metodo: MetodoPago; monto: unknown }
 
@@ -160,7 +165,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         // físicamente. `null` = la oficina; con trabajador = se cobró en la calle y puede no
         // haber llegado al cajón todavía. El modelo SÍ distingue oficina de reparto; antes
         // el cierre no lo consultaba y sumaba todo como si ya estuviera en la caja.
-        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true } } },
+        select: { id: true, pedidoId: true, metodo: true, monto: true, confirmacion: true, recibidoPorId: true, createdAt: true, pedido: { select: { fecha: true, numero: true, clienteId: true, negocioId: true, negocio: { select: { nombre: true } }, cliente: { select: { nombre: true, apellido: true } } } } },
         // #885: orden estable; el pago por adelantado se toma de los últimos pagos del pedido.
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
@@ -174,7 +179,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       // #646: cada gasto del día (descripción, categoría, hora, quién lo registró e importe) para el desplegable del cierre.
       prisma.gasto.findMany({
         where: { fecha: dateRange },
-        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, nominaId: true, createdBy: { select: { nombre: true, username: true } } },
+        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, version: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, nominaId: true, createdBy: { select: { nombre: true, username: true } } },
         orderBy: [{ fecha: 'asc' }, { id: 'asc' }],
       }),
     ])
@@ -314,15 +319,20 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         const c = clasificados.porCobro.get(pg.id)
         return {
           metodo: pg.metodo, monto: pg.monto, pedidoFecha: pg.pedido.fecha, pedidoNumero: pg.pedido.numero, pedidoId: pg.pedidoId,
+          evidenciaReporte: { id: pg.id, cliente: pg.pedido.cliente ? getPedidoClienteDisplay({
+            clienteId: pg.pedido.clienteId, nombreCli: pg.pedido.cliente.nombre, apellidoCli: pg.pedido.cliente.apellido,
+            negocioId: pg.pedido.negocioId, nombreNegocioCli: pg.pedido.negocio?.nombre,
+          }).nombrePrincipal : 'Sin cliente', fecha: pg.createdAt.toISOString(), confirmacion: pg.confirmacion ?? null },
           ...(c ? { clasificacion: { ventaDiaCentavos: c.ventaDiaCentavos, carteraCentavos: c.carteraCentavos, aproximado: c.aproximado } } : {}),
         }
       }),
       startOfDay, endOfDay, abonos, cobroVentasHoy + cobroCartera,
       // #885: separa el pago por adelantado (producto que aún no sale) del cobro de lo entregado hoy.
-      { entregadoHoyPorPedidoCentavos: valorEntregado.porPedidoCentavos, pedidosSinPrecio: valorEntregado.pedidosSinPrecio },
+      { entregadoHoyPorPedidoCentavos: valorEntregado.porPedidoCentavos, pedidosSinPrecio: valorEntregado.pedidosSinPrecio, detalleReporte: true },
     )
     const ajustesGastos = await ultimasCorreccionesGastos(prisma, { id: { in: gastosLista.map(g => g.id) } })
-    const gastosDelDia = listarGastosDelDia(gastosLista.map(g => proyectarGasto(g, ajustesGastos)))
+    const gastosProyectados = gastosLista.map(g => proyectarGasto(g, ajustesGastos))
+    const gastosDelDia = listarGastosDelDia(gastosProyectados)
     const gastosPorMedio = resumirGastosPorMedio(gastosDelDia)
     const categoriasGastos = new Map<string, { centavos: number; cantidad: number }>()
     for (const gasto of gastosDelDia) {
@@ -337,15 +347,15 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const facturasPorCobrar = facturas.filter(f => f.estado === EstadoFactura.EMITIDA)
     const facturasAnuladas = facturas.filter(f => f.estado === EstadoFactura.ANULADA)
 
-    const porOrigen = new Map<string, { origen: string; centavos: number; count: number }>()
-    for (const p of pedidos) {
-      const fila = porOrigen.get(p.origen) ?? { origen: p.origen, centavos: 0, count: 0 }
-      fila.centavos += valorEntregadoPedidoCentavos(p)
-      fila.count++
-      porOrigen.set(p.origen, fila)
+    // #1029 HU-04 (maquetas aprobadas 15-dic): por tipo de venta se cuenta lo que SALIÓ hoy, con la
+    // misma base de «Entregado hoy», aunque el pedido se haya creado otro día.
+    const origenPorPedido = new Map<string, string>(pedidos.map(p => [p.id, p.origen]))
+    const faltanOrigen = [...valorEntregado.porPedidoCentavos.keys()].filter(id => !origenPorPedido.has(id))
+    if (faltanOrigen.length) {
+      for (const p of await prisma.pedido.findMany({ where: { id: { in: faltanOrigen } }, select: { id: true, origen: true } }))
+        origenPorPedido.set(p.id, p.origen)
     }
-    const ventasPorOrigen = [...porOrigen.values()].sort((a, b) => a.origen.localeCompare(b.origen))
-      .map(v => ({ origen: v.origen, total: v.centavos / 100, count: v.count }))
+    const ventasPorOrigen = entregadoPorOrigen(valorEntregado.porPedidoCentavos, origenPorPedido)
 
     const status = embarquesAbiertos.length > 0 ? 'INCOMPLETO' : 'COMPLETO'
 
@@ -357,6 +367,13 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const primera = produccion[0]
     const ultima = produccion[produccion.length - 1]
     const itemDe = (p: typeof primera | undefined, producto: string) => p?.items.find(i => i.producto === producto)
+    // #1029 HU-03-B: el inventario final es el último conteo menos lo que salió de la fábrica después de contar, más lo
+    // que volvió. Hasta ahora (o el fin del día si ya pasó). Sin salidas ni entradas es el conteo, como antes.
+    const hastaInventario = new Date(Math.min(Date.now(), endOfDay.getTime()))
+    const inventario = await calcularInventarioCierre(prisma, produccion, hastaInventario)
+    // Ajustes de la revisión de casos que entraron en este día (entran sumando al esperado, no cambian el inicial).
+    const aj = await ajustesInventarioEntre(prisma, { desde: startOfDay, hasta: endOfDay })
+    const ajustesInventario = { agua: aj.PACA_AGUA, hielo: aj.PACA_HIELO, botellon: aj.BOTELLON }
     const produccionFlat = primera
       ? {
           ...primera,
@@ -367,8 +384,11 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
           prodAgua: sumaItems('PACA_AGUA', 'producido'),
           prodHielo: sumaItems('PACA_HIELO', 'producido'),
           // #1207: sin conteo final («Aún no se cuenta») queda null, no 0: el cierre pide completarlo en Producción.
-          stockFinAgua: itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? null,
-          stockFinHielo: itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? null,
+          // #1029 HU-03-B: el inventario final es el calculado; el conteo tal cual queda en `stockFinContado*`.
+          stockFinAgua: inventario.PACA_AGUA?.valor ?? itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? null,
+          stockFinHielo: inventario.PACA_HIELO?.valor ?? itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? null,
+          stockFinContadoAgua: itemDe(ultima, 'PACA_AGUA')?.stockFinFisico ?? null,
+          stockFinContadoHielo: itemDe(ultima, 'PACA_HIELO')?.stockFinFisico ?? null,
           // #645: pérdidas del día (filtradas, merma = rotas, consumo interno) por producto
           filtradasAgua: sumaItems('PACA_AGUA', 'filtradas'),
           rotasAgua: sumaItems('PACA_AGUA', 'rotas'),
@@ -379,7 +399,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
           botellonesLlenados: sumaItems('BOTELLON', 'producido'),
           // #618: inventario de botellones llenos: inicial de la primera producción, conteo final de la última
           stockIniBotellon: itemDe(primera, 'BOTELLON')?.stockIni ?? 0,
-          stockFinBotellon: itemDe(ultima, 'BOTELLON')?.stockFinFisico ?? 0,
+          stockFinBotellon: inventario.BOTELLON?.valor ?? itemDe(ultima, 'BOTELLON')?.stockFinFisico ?? 0,
           comSelladorAgua: sumaItems('PACA_AGUA', 'comSellador'),
           comSelladorHielo: sumaItems('PACA_HIELO', 'comSellador'),
           comSelladorBotellon: sumaItems('BOTELLON', 'comSellador'),
@@ -402,6 +422,18 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       botellonesLlenados: itemDe(p, 'BOTELLON')?.producido ?? 0,
     }))
 
+    // El corte de efectivo incluye la base del mismo snapshot de lectura.
+    const baseArqueo = await leerBaseDelDia(prisma, fechaStr)
+    const gastosEditados = gastosLista.filter(g => g.version > 0).map(g => g.id)
+    const cambiosGastos = gastosEditados.length ? cambiosMonetariosGastos(await prisma.historial.findMany({
+      where: { entidad: 'Gasto', registroId: { in: gastosEditados }, accion: { in: ['UPDATE', 'DELETE'] } },
+      select: { id: true, datos: true },
+    })) : []
+    const huellaEfectivo = huellaEfectivoCierre({
+      fecha: fechaStr, base: baseArqueo, pagos: pagosCapturadosHoy,
+      abonos: abonos.detalle.abonos, correcciones: abonos.detalle.correcciones,
+      abonosDeuda: abonosDeuda.abonos, gastos: gastosProyectados, cambiosGastos, comisiones: comisionesAuto.pagosCaja,
+    })
     return {
       status,
       embarquesPendientes: embarquesAbiertos.map(e => ({
@@ -410,6 +442,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         repartidor: e.trabajador?.nombre,
       })),
       cierre: {
+        huellaEfectivo,
+        baseArqueo: baseArqueo ? { valor: baseArqueo.valor, actualizadaAt: baseArqueo.actualizadaAt.toISOString() } : null,
         // Financiero
         numPedidos: pedidos.length,
         totalVentas,
@@ -468,8 +502,9 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         daviplata,
         bono,
 
-        // Ventas por origen
+        // #1029 HU-04: entregado hoy por tipo de venta (suma igual a «Entregado hoy»).
         ventasPorOrigen,
+        reglaVentasPorOrigen: 'ENTREGA' as const,
 
         // Facturas
         facturasEmitidas: facturas.length,
@@ -541,6 +576,9 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         unidadesError,
         produccion: produccionFlat,
         producciones: produccionesDelDia,
+        // #1029 HU-03-B: de dónde sale el inventario final de cada producto y los ajustes de revisión del día.
+        inventario,
+        ajustesInventario,
         // #545: stock inicial a mostrar cuando el día aún no tiene producción registrada
         // #668: para un cierre atrasado, solo cierres anteriores a la fecha que se cierra (no el último que exista).
         stockInicialSugerido: await resolverStockInicial(prisma, startOfDay),

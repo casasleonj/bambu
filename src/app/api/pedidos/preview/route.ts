@@ -6,6 +6,7 @@ import { apiSuccess, apiError } from '@/lib/api-response'
 import { formatZodError } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import { PreviewPedidoSchema } from '@/lib/validators'
+import { respuestaRecogidaBotellon } from '@/lib/recogida-botellon-http'
 import { previewPedidoUseCase } from '@/modules/pedidos'
 
 /**
@@ -35,6 +36,8 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const rechazo = respuestaErrorCliente(error, auth.user?.role)
     if (rechazo) return rechazo
+    const recogida = respuestaRecogidaBotellon(error)
+    if (recogida) return recogida
     if (error instanceof Error) {
       if (error.message.startsWith('CLIENTE_NOT_FOUND')) {
         return apiError('Cliente no encontrado', 404, { code: 'CLIENTE_NOT_FOUND' })

@@ -1,5 +1,5 @@
 import { formatZodError } from '@/lib/utils'
-import { startOfDayBogota, endOfDayBogota } from '@/lib/dates'
+import { startOfDayBogota, endOfDayBogota, limiteExclusivo } from '@/lib/dates'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -11,6 +11,7 @@ import { executeSerializableWithRetry } from '@/lib/serializable'
 import { calcularDeduccionesDeuda } from '@/lib/nomina-deudas'
 import { calcularComisionRepartidor, tarifasRepartidor } from '@/lib/comision-repartidor'
 import { comisionPagadaEnPeriodo } from '@/lib/comision-pagada'
+import { comisionaReparto } from '@/lib/comision-repartidor-eligibilidad'
 import { comisionaProduccion } from '@/lib/roles-produccion'
 import { dondeParticipa, partesDe, SELECT_PRODUCCION_REPARTO } from '@/lib/equipo-produccion'
 import { bloquearDeudasTrabajador, calcularDescuentoDelPago, aplicarDeducciones } from '@/lib/descuento-deuda-db'
@@ -59,6 +60,8 @@ export async function POST(request: NextRequest) {
     // #523: la comisión diaria y el período usan el mismo día comercial.
     const ini = startOfDayBogota(fechaInicio)
     const fin = endOfDayBogota(fechaFin)
+    // #746: `fin` se guarda tal cual en la nómina (fechaFin); las consultas usan el límite exclusivo.
+    const finExclusivo = limiteExclusivo(fin)
 
     const userId = (authResult.user as { id?: string } | undefined)?.id
 
@@ -143,7 +146,7 @@ export async function POST(request: NextRequest) {
         // COMISION/MIXTO cobra comision por entregas de embarque, sin
         // depender de rol=REPARTIDOR. El cálculo vive en `comision-repartidor.ts`
         // (fuente única de la nómina, la vista del día y el cierre, #499).
-        if (trabajador.usaMoto && comisionesEnabled) {
+        if (comisionaReparto(trabajador.usaMoto, trabajador.tipoPago)) {
           const com = await calcularComisionRepartidor(
             tx,
             trabajadorId,
@@ -165,7 +168,7 @@ export async function POST(request: NextRequest) {
         // el sellador todo, o lo que queda si la oficina le paga a cada uno; el ayudante, lo suyo cuando la oficina paga.
         if (comisionaProduccion(trabajador.rol) && comisionesEnabled) {
           const producciones = await tx.produccion.findMany({
-            where: { AND: [dondeParticipa(trabajadorId), { fecha: { gte: ini, lte: fin } }] },
+            where: { AND: [dondeParticipa(trabajadorId), { fecha: { gte: ini, lt: finExclusivo } }] },
             select: SELECT_PRODUCCION_REPARTO,
           })
           totalComisiones += partesDe(producciones, trabajadorId).reduce((s, p) => s + p.totalCentavos, 0) / 100
@@ -195,7 +198,7 @@ export async function POST(request: NextRequest) {
           const descuentos = await tx.descuentoRepartidor.findMany({
             where: {
               trabajadorId,
-              fecha: { gte: ini, lte: fin },
+              fecha: { gte: ini, lt: finExclusivo },
               aplicadoEnNomina: false,
             },
           })

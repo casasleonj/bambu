@@ -16,6 +16,16 @@ export interface Pedido {
   /** Estado del pedido tal como lo devuelve la API (cancelado/anulado no se entrega). */
   estado?: string
   estadoEntrega?: string
+  estadoPago?: string
+  pagos?: Array<{id:string; metodo:string; monto:number|string; confirmacion:string}>
+  barrioCli?: string | null
+  ubicacionEntregaUrl?: string | null
+  fechaEntrega?: string | null
+  entregaNoAntesDe?: string | null
+  fiadosAnteriores?: import('@/lib/fiados-anteriores-pedido').ResumenFiadosAnteriores
+  fiadosConsultaError?: boolean
+  /** #796: sólo deuda consolidada verificable del pedido, no su saldo contractual. */
+  fiadoVigente?: number
   nombreCli: string
   apellidoCli?: string | null
   nombreNegocioCli?: string | null
@@ -45,15 +55,19 @@ export interface Pedido {
   total: number
   totalPagado: number
   saldo: number
+  /** Full shipment read includes canonical gift lines (#795). */
+  items?: Array<{ producto: string; cantRegaloPedido?: number; cantRegaloEntrega?: number; cantPedido?:number; cantEntrega?:number; precio?:number|string; subtotal?:number|string }>
 }
 
 export interface Embarque {
   id: string
+  estado?: string
   numero: number
   numeroDia: number
   trabajador: { nombre: string; comPacaAgua?: number; comPacaHielo?: number; comBotellon?: number; comRepartAgua?: number; comRepartHielo?: number; comRepartBotellon?: number }
   ruta?: { nombre: string } | null
   pedidos: Pedido[]
+  gastos?: Array<{ id: string; categoria: string; descripcion: string; monto: number | string; metodoPago: string | null }>
   productos?: Array<{ producto: string; cargadas: number; devueltas: number; cambios: number; rotas: number }>
   totalPacas?: number
   pesoKg?: number

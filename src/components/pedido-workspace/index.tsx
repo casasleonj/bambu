@@ -17,6 +17,9 @@ import type { NegocioPreseleccionado } from '@/lib/cliente-coincidencia'
 import { PedidoPricingSummary } from '@/components/pedido-form-unified/pedido-pricing-summary'
 import { PedidoRiskSignals } from './pedido-risk-signals'
 import { PedidoCreditoPanel } from './pedido-credito-panel'
+import { CobroFiadosReparto, CobroFiadosConflicto } from './cobro-fiados-reparto'
+import { cifrasPedidoNuevo, conflictoEntreRepartos, type RepartoVisto } from './reparto-workspace'
+import { fechaCortaFiado } from './cobro-aviso'
 import { useExcepcionCredito } from './use-excepcion-credito'
 import { PedidoProposal } from './pedido-proposal'
 import { PedidoReview } from './pedido-review'
@@ -46,7 +49,7 @@ import { estimarTotalOffline, precioUnitarioReferencia } from './estimar-total'
 import { tramosDelCanal } from '@/lib/precios-rangos'
 import { useItemPricing } from './use-item-pricing'
 import { usePricingSnapshot } from './use-pricing-snapshot'
-import { resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
+import { PRODUCTO_CON_RECOGIDA, resolverPreciosPedido, resolverPrecioUnitario } from '@/modules/pedidos/domain/services/pricing-algorithm.service'
 import { guardadasPorProducto, precioGuardadoVigente, type LineaGuardada } from '@/lib/pedido-edicion-items'
 import { esOrigenPrecio } from '@/components/pedido-form-unified/precio-minimo-formulario'
 import { importeLinea } from '@/shared/domain/unit-price'
@@ -55,6 +58,8 @@ import { usePedidoPropuesta } from './use-pedido-propuesta'
 import type { Propuesta } from './build-propuestas'
 import type { ValueOrigin } from './types'
 import type { DraftClienteNuevo, DraftPedido, ProductoCodigo, WorkspaceErrorKind } from './types'
+import { recogerBotellonEfectivo } from './preview-request'
+import { RecogerBotellonCasilla } from './workspace-recoger-botellon'
 import type { PreviewPedidoResult } from '@/modules/pedidos/application/dto'
 import type { PedidoUnifiedData } from '@/components/pedido-form-unified'
 import type { Cliente } from '@/components/pedido-form-unified/types'
@@ -128,6 +133,8 @@ export interface WorkspacePedidoInicial {
   /** #1252: `precio`/`precioOrigen` = lo que la línea tiene guardado; se muestra mientras no cambie. */
   items: Array<{ producto: ProductoCodigo; cantidad: number; precioManual?: number; cantidadRegalo?: number; precio?: number; precioOrigen?: string }>
   obs?: string | null
+  /** #353: el pedido ya tiene marcada la recogida del botellón. */
+  recogerBotellon?: boolean
 }
 
 export interface PedidosWorkspaceProps {
@@ -213,6 +220,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           barrioEntrega: (pedidoInicial.negocioId ? pedidoInicial.negocioBarrio : pedidoInicial.clienteBarrio) ?? '',
           entregaLat: pedidoInicial.entregaLat ?? null,
           entregaLng: pedidoInicial.entregaLng ?? null,
+          recogerBotellon: pedidoInicial.recogerBotellon === true,
         }
       : intent === 'venta-rapida'
         // venta rápida = entrega inmediata: el preview proyecta lo mismo que el
@@ -293,6 +301,29 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   } = useClienteSearch(searchTerm, clientes)
 
   const calc = state.preview?.calculation
+  // #1243: si entre dos vistas previas la deuda del mismo cliente bajó, otro usuario le cobró mientras se armaba el pedido.
+  const [conflictoReparto, setConflictoReparto] = useState(false)
+  const repartoVisto = useRef<RepartoVisto | null>(null)
+  useEffect(() => {
+    if (!state.preview) return // sin vista previa vigente (recalculando, sin conexión) no hay nada que comparar
+    const r = state.preview.repartoFiados
+    const clienteId = state.draft.clienteId ?? ''
+    const previo = repartoVisto.current
+    if (conflictoEntreRepartos(previo, r, { clienteId })) setConflictoReparto(true)
+    if (previo && previo.clienteId !== clienteId) setConflictoReparto(false)
+    if (r) repartoVisto.current = { clienteId, deudaAntes: r.deudaAntes, version: r.version }
+  }, [state.preview, state.draft.clienteId])
+  // #1243 (QA): al volver a esta pestaña o ventana, si el cliente debía, se vuelve a pedir la vista previa: si otro
+  // usuario le cobró mientras tanto, el aviso de conflicto sale antes de guardar, sin tener que editar nada.
+  const hayRepartoVisible = Boolean(state.preview?.repartoFiados) && !state.sinConexion
+  useEffect(() => {
+    if (!hayRepartoVisible) return
+    const revalidar = () => { if (document.visibilityState === 'visible') dispatch({ type: 'REVALIDATE_PREVIEW' }) }
+    window.addEventListener('focus', revalidar)
+    document.addEventListener('visibilitychange', revalidar)
+    return () => { window.removeEventListener('focus', revalidar); document.removeEventListener('visibilitychange', revalidar) }
+  }, [hayRepartoVisible])
+  const repartoRef = useRef<HTMLDivElement | null>(null)
   // #1082: avisos de riesgo a mostrar; los últimos conocidos del mismo comprador mientras no hay preview vigente.
   const riesgoMostrado = state.preview ?? state.riesgoVisual
   const pagadoBorrador = state.draft.pagos.reduce((s, p) => s + (p.monto || 0), 0)
@@ -303,10 +334,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     i.precio !== undefined && i.precioOrigen !== undefined
       ? [{ producto: i.producto, cantidad: i.cantidad, precio: i.precio, precioOrigen: i.precioOrigen }]
       : [])), [pedidoInicial])
+  // #353: recogida efectiva (domicilio + botellón + marca de la oficina).
+  const recogerEfectivo = recogerBotellonEfectivo(state.draft)
+  // #353: al editar, marcar o quitar la recogida recalcula el botellón al guardar aunque la línea no cambie.
+  const recogidaCambia = Boolean(pedidoInicial) && recogerEfectivo !== (pedidoInicial?.recogerBotellon === true)
   const precioGuardadoDe = useCallback(
     (i: { producto: string; cantidad: number; precioManual?: number } | undefined) =>
-      i ? precioGuardadoVigente(guardadas.get(i.producto), { cantidad: i.cantidad, precioManual: i.precioManual }) : null,
-    [guardadas],
+      i ? precioGuardadoVigente(guardadas.get(i.producto), { cantidad: i.cantidad, precioManual: i.precioManual }, { recogidaCambia }) : null,
+    [guardadas, recogidaCambia],
   )
   const totalReferencia = useMemo(
     () => estimarTotalOffline(state.draft.items, state.draft.canal, tabla, configs, (i) => precioGuardadoDe(i)?.precio ?? null),
@@ -328,13 +363,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         clienteOverrides: pricingSnapshot.data.pricing.clienteOverrides,
         tiersByCode: pricingSnapshot.data.pricing.tiersByCode,
         productosByCode: pricingSnapshot.data.pricing.productosByCode,
+        recogerBotellon: recogerEfectivo,
       })
     } catch {
       // Cantidad insegura o precio inválido: no romper el render ni fabricar
       // un importe. El preview remoto y el commit siguen siendo obligatorios.
       return null
     }
-  }, [pricingSnapshot.data, state.draft.items, state.draft.canal])
+  }, [pricingSnapshot.data, state.draft.items, state.draft.canal, recogerEfectivo])
   const preciosLocales = useMemo(() => preciosHoy?.map((r) => {
     const g = precioGuardadoDe(state.draft.items.find((i) => i.producto === r.producto))
     if (!g || !esOrigenPrecio(g.precioOrigen)) return r
@@ -371,6 +407,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         state.draft.negocioId,
         state.draft.canal,
         state.draft.items,
+        recogerEfectivo,
       ])
     : null
   useEffect(() => {
@@ -421,6 +458,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
             codigo, draftItem?.cantidad ?? 0, state.draft.canal, null, undefined,
             pricingSnapshot.data.pricing.tiersByCode[codigo] ?? [],
             pricingSnapshot.data.pricing.productosByCode[codigo],
+            recogerEfectivo,
           ).precio
         } catch {
           return 0 // la validación remota informará el error sin tumbar la vista
@@ -437,13 +475,21 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         // #1252: nota de la maqueta aprobada; «hoy» sale del cálculo local con el precio de hoy.
         ...(guardado
           ? { precioGuardado: { hoy: preciosHoy?.find((c) => c.producto === codigo)?.precio } }
-          : guardada && guardada.precioOrigen !== 'manual' ? { precioAntes: guardada.precio } : {}),
+          : guardada && guardada.precioOrigen !== 'manual'
+            ? {
+                precioAntes: guardada.precio,
+                // #353: misma cantidad y la recogida cambió → el motivo es la recogida, no la cantidad.
+                ...(recogidaCambia && codigo === PRODUCTO_CON_RECOGIDA && draftItem?.cantidad === guardada.cantidad
+                  ? { motivoCambio: 'recogida' as const }
+                  : {}),
+              }
+            : {}),
         // #1104: solo los tramos del canal elegido (antes salían los de ambos y se resaltaban dos).
         tiers: tramosDelCanal(tabla[codigo], state.draft.canal),
         precioBajoConfirmado: Boolean(state.precioBajoConfirmado[codigo]),
       }
     })
-  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, preciosHoy, pricingSnapshot.data, configs, tabla, precioBaseFor, precioGuardadoDe, guardadas])
+  }, [state.draft.canal, state.draft.items, state.precioBajoConfirmado, calc, preciosLocales, preciosHoy, pricingSnapshot.data, configs, tabla, precioBaseFor, precioGuardadoDe, guardadas, recogerEfectivo, recogidaCambia])
 
   const setCantidad = useCallback((prodId: string, cantidad: number) => {
     const codigo = PRODUCTO_INFO[prodId].codigo as ProductoCodigo
@@ -628,7 +674,11 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
   const pideFechaRuta = Boolean(ventaEnRuta) && tieneComprador && (calc?.saldoProyectado ?? 0) > 0
   const faltanDatosRuta = Boolean(ventaEnRuta) && (!vendidoPorId || (pideFechaRuta && !promesaPagoFecha))
   const faltaCompradorParaDespues = entregarDespues && !tieneComprador
-  const pagadoCompleto = (calc?.saldoProyectado ?? 1) <= 0
+  // #1243: el pago abona primero los fiados más antiguos del cliente (solo al crear, con conexión y si el cliente debe).
+  const repartoFiados = !modoEdicion && !sinConexion ? state.preview?.repartoFiados : undefined
+  // #1243 (QA): «Pagado», «Saldo», «Cobrar» y «anticipado (pagado)» hablan del pedido nuevo, no del dinero que fue a otros.
+  const cifrasNuevo = cifrasPedidoNuevo(calc, repartoFiados)
+  const pagadoCompleto = cifrasNuevo.quedaPagado
   // #425: «Cobrar» solo si hay dinero aplicado y el preview del servidor proyecta saldo cero.
   const cobrado = pagadoCompleto && (calc?.total ?? 0) > 0 && state.draft.pagos.some((p) => p.monto > 0)
   // #426: la casilla solo existe al crear, a domicilio, con comprador real y un punto propio del pedido.
@@ -651,7 +701,17 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     : null
   // #1088: sin conexión no se guarda una venta sin cliente que quedaría con saldo.
   const anonimaConSaldoOffline = sinConexion && !modoEdicion && ventaAnonimaConSaldo(state.draft, totalLocal ?? totalEstimado)
+  const nombreClienteReparto = clienteSeleccionado
+    ? [clienteSeleccionado.nombre, clienteSeleccionado.apellido].filter(Boolean).join(' ')
+    : ''
+  const repartidorReparto = ventaEnRuta ? (ventaEnRuta.repartidores.find((r) => r.id === vendidoPorId)?.nombre ?? null) : null
+  const entregaDespuesReparto = calc?.estadoEntregaProyectado === 'PENDIENTE'
+    ? textoEntregaDespues(state.draft.programacionFecha ?? null, todayStringBogota())
+    : null
+  // #1245: el preview del servidor avisa si un producto cobrado no tiene precio configurado.
+  const avisoSinPrecio = state.preview?.warnings.find((w) => w.code === 'PRECIO_NO_RESUELTO')
   const commitEnabled = !precioDesactualizado && !anonimaConSaldoOffline && violacionesMinimo.length === 0 && canCommit(state, accionCommit)
+    && !conflictoReparto
     && (state.phase === 'PREVIEW_READY' || (sinConexion && state.phase === 'DRAFTING'))
     && !faltaCompradorParaDespues
     && !compradorSinResolver
@@ -659,6 +719,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     && !faltaElegirUbicacion
   const blockedReason = precioDesactualizado
     ? 'Los precios cambiaron. Espera la actualización antes de registrar el pedido.'
+    : avisoSinPrecio
+    ? avisoSinPrecio.message
     : anonimaConSaldoOffline
     ? 'Con saldo pendiente hace falta elegir un cliente. Elige un cliente o cobra el total.'
     : compradorSinResolver
@@ -772,6 +834,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       entregado: state.draft.entregado,
       ...(programacion.fechaEntrega ? { fechaEntrega: programacion.fechaEntrega, entregaNoAntesDe: programacion.entregaNoAntesDe } : {}),
       excepcionId: state.draft.excepcionId,
+      // #353: al editar viaja siempre (para poder quitar la marca); al crear, solo si aplica.
+      ...(modoEdicion || recogerEfectivo ? { recogerBotellon: recogerEfectivo } : {}),
       ...(ventaRepetida && otraVentaConfirmada ? { ventaRepetidaConfirmada: true } : {}),
       ...(guardarUbic ? { guardarUbicacion: ubicEleccion.reemplazar === true ? { reemplazar: true } : {} } : {}),
       ...(ventaEnRuta ? { vendidoPorId, promesaPagoFecha: pideFechaRuta ? promesaPagoFecha : undefined } : {}),
@@ -817,6 +881,12 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
               {violacionesMinimo.length === 1 ? '1 precio está' : `${violacionesMinimo.length} precios están`} por debajo del mínimo. Corrige el precio para guardar el pedido.
             </span>
           )}
+        </div>
+      )}
+      {avisoSinPrecio && (
+        <div role="alert" data-testid="workspace-aviso-sin-precio" className="flex gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span aria-hidden="true">⚠️</span>
+          <span><strong>No se puede guardar:</strong> {avisoSinPrecio.message} Lo que escribiste sigue aquí.</span>
         </div>
       )}
       {ventaEnRuta && (
@@ -1025,6 +1095,17 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           }
           onConfirmarPrecioBajo={(codigo) => dispatch({ type: 'CONFIRMAR_PRECIO_BAJO', producto: codigo as ProductoCodigo })}
         />
+        {state.draft.canal === 'DOMICILIO' && cantOf('BOTELLON') > 0 && (
+          <RecogerBotellonCasilla
+            marcada={state.draft.recogerBotellon === true}
+            precioLinea={preciosLocales?.find((i) => i.producto === 'BOTELLON')?.precio
+              ?? calc?.items.find((i) => i.producto === 'BOTELLON')?.precioUnitario ?? null}
+            precioConfigurado={pricingSnapshot.data
+              ? (pricingSnapshot.data.pricing.productosByCode.BOTELLON?.precioRecogidaDomicilio ?? null)
+              : undefined}
+            onChange={(recoger) => dispatch({ type: 'SET_RECOGER_BOTELLON', recoger })}
+          />
+        )}
       </section>
 
       {/* ── Zona: Cálculo (del backend) ── */}
@@ -1034,8 +1115,8 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           total={totalLocal ?? calc?.total ?? totalReferencia ?? (pricingLineas.length === 0 ? 0 : null)}
           // #1082: mientras el servidor recalcula se usa lo aplicado en el borrador, para que
           // las filas «Pagado»/«Saldo» no aparezcan y desaparezcan en cada edición.
-          totalPagado={calc?.totalPagado ?? pagadoBorrador}
-          saldoPendiente={calc?.saldoProyectado ?? Math.max(0, (totalLocal ?? totalReferencia ?? 0) - pagadoBorrador)}
+          totalPagado={cifrasNuevo.totalPagado ?? pagadoBorrador}
+          saldoPendiente={cifrasNuevo.saldoPendiente ?? Math.max(0, (totalLocal ?? totalReferencia ?? 0) - pagadoBorrador)}
         />
         {/* Franja de estado con alto fijo (#1082): «Calculando…» no empuja el formulario. */}
         <div className="mt-1 h-4" aria-live="polite">
@@ -1062,7 +1143,19 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
           onSetPagos={(pagos) => dispatch({ type: 'SET_PAGOS', pagos })}
           recibido={recibidoEfectivo}
           onRecibidoChange={setRecibidoEfectivo}
-        />
+          saldoTrasReparto={repartoFiados ? repartoFiados.saldoPedido : undefined}
+        >
+          {conflictoReparto && repartoFiados && (
+            <CobroFiadosConflicto clienteNombre={nombreClienteReparto}
+              onVer={() => { setConflictoReparto(false); repartoRef.current?.scrollIntoView({ block: 'center' }) }} />
+          )}
+          {repartoFiados && (
+            <div ref={repartoRef}>
+              <CobroFiadosReparto reparto={repartoFiados} clienteNombre={repartoFiados.grupoNombre || nombreClienteReparto}
+                entregaDespues={entregaDespuesReparto} repartidorNombre={repartidorReparto} />
+            </div>
+          )}
+        </WorkspaceDinero>
       )}
 
       {entregaPosterior && (
@@ -1098,6 +1191,9 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       {sinConexion && (
         <p role="status" data-testid="workspace-offline-aviso" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           Sin conexión: el pedido se guarda en este equipo y se envía solo al reconectar. El total, los precios especiales y los límites de crédito se confirman al sincronizar.
+          {tieneComprador && state.draft.pagos.some((p) => p.monto > 0) && (
+            <> Si el cliente debe otros pedidos, el reparto entre los fiados lo hace el servidor al sincronizar; el aviso final dirá a qué pedidos fue.</>
+          )}
         </p>
       )}
 
@@ -1105,6 +1201,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       {!modoEdicion && (
         <PedidoCreditoPanel
           credito={state.preview?.credito}
+          conReparto={Boolean(repartoFiados)}
           excepcionAplicada={Boolean(state.preview?.excepcionAplicada)}
           excepcionNoAplica={state.preview?.excepcionNoAplica}
           vista={excepcionCredito.excepcion}
@@ -1168,4 +1265,14 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       />
     </div>
   )
+}
+
+/** #1243: «entrega mañana», «entrega 18 dic» o «por entregar» para el pedido nuevo que aún no se entrega. */
+function textoEntregaDespues(fecha: string | null, hoy: string): string {
+  if (!fecha) return 'por entregar'
+  const manana = new Date(`${hoy}T12:00:00-05:00`)
+  manana.setUTCDate(manana.getUTCDate() + 1)
+  if (fecha === manana.toISOString().slice(0, 10)) return 'entrega mañana'
+  if (fecha === hoy) return 'entrega hoy'
+  return `entrega ${fechaCortaFiado(`${fecha}T12:00:00-05:00`)}`
 }

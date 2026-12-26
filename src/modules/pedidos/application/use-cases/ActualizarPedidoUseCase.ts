@@ -20,6 +20,8 @@
  * dentro de la transacción del lock `PEDIDO:{id}`.
  */
 
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { exigirCompromisoFisico, prepararAumentoCompromiso } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { Money, UnitPrice } from '@/shared/domain'
 import { logAudit } from '@/lib/audit'
 import { evidenciaDemanda, type LineaDemanda } from '@/lib/pedidos-cambios-demanda'
@@ -42,6 +44,9 @@ import type { ResolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 import { resolverEntrega } from '../../domain/services/entrega-suficiencia.service'
 import { EntregaInsuficienteError } from '../../domain/services/entrega-suficiencia.errors'
 import { PrecioBajoMinimoError, encontrarViolacionesPrecioMinimo } from '../../domain/services/precio-minimo.service'
+import { exigirPreciosResueltos } from '../../domain/services/precio-no-resuelto.service'
+import { RecogidaBotellonError, validarRecogidaBotellon } from '../../domain/services/recogida-botellon'
+import { PRODUCTO_CON_RECOGIDA } from '../../domain/services/pricing-algorithm.service'
 import {
   EdicionEconomicaN2Error,
   EdicionNoPersistidaError,
@@ -116,8 +121,15 @@ export class ActualizarPedidoUseCase {
 
     // F3 (INVENTARIO §F3): toda mutación bajo `PEDIDO:{id}` (ADR-CONCURRENCIA-001 §6).
     return this.txManager.executeWithLock('PEDIDO', input.pedidoId, async (tx) => {
-      const pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
+      let pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
       if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
+      if (pedido.embarqueId && input.items?.length) {
+        // El pedido ya está bajo su propio candado. Una cancelación de misión
+        // puede soltarlo mientras esperamos CARGA: releer antes de usar datos.
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', pedido.embarqueId)
+        pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
+        if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
+      }
 
       const estadoActual = pedido.estadoEntrega.get()
       const cerrado = ESTADOS_CERRADOS.includes(estadoActual)
@@ -214,7 +226,11 @@ export class ActualizarPedidoUseCase {
                 aResolver.map((i) => ({ codigo: i.producto, cantidad: i.cantidad, precioManual: i.precioManual })),
                 pedido.canal.get(),
                 pricingDataEdicion,
+                // #353: una línea de botellón que cambia conserva la modalidad (con o sin recogida).
+                { recogerBotellon: input.recogerBotellon ?? pedido.recogerBotellon },
               )
+          // #1245: solo se revisan las líneas que cambian; una línea vieja intacta conserva su precio.
+          exigirPreciosResueltos(resueltos.map((r) => ({ codigo: r.producto, cantidad: r.cantidad, precio: r.precio })))
           // D5 (#1060): la excepción manual es exclusiva del administrador autorizado.
           if (pricingDataEdicion !== null) {
             const violaciones = encontrarViolacionesPrecioMinimo(
@@ -256,6 +272,70 @@ export class ActualizarPedidoUseCase {
             })
           }
         }
+      }
+
+      // ── ECONÓMICA: recogida del botellón (#353) ────────────────────────────
+      // La marca la ponen o quitan ventas o administración (la ruta ya exige el rol). Cambia el precio de la
+      // línea de botellón entre «Domicilio desde la planta» y «Domicilio con recogida».
+      const recogerFinal = input.recogerBotellon ?? pedido.recogerBotellon
+      // Solo cuando la edición toca líneas o la marca: una nota o una dirección no se bloquean por esto.
+      if ((input.items !== undefined || input.recogerBotellon !== undefined) && recogerFinal &&
+        !props.items.some((i) => i.producto === PRODUCTO_CON_RECOGIDA && i.cantPedido > 0)) {
+        throw new RecogidaBotellonError('RECOGIDA_SIN_BOTELLON', 'Marca la recogida solo si el pedido lleva botellón.')
+      }
+      if (input.recogerBotellon !== undefined && input.recogerBotellon !== pedido.recogerBotellon) {
+        if (cerrado) throw new PedidoCerradoError(estadoActual, ['recogerBotellon'])
+        if (!input.recogerBotellon) {
+          const yaRecogido = await tx.embarqueMovimiento.findFirst({
+            where: { tipo: 'RETORNO', producto: PRODUCTO_CON_RECOGIDA, metadata: { path: ['pedidoId'], equals: input.pedidoId } },
+            select: { id: true },
+          })
+          if (yaRecogido) {
+            throw new RecogidaBotellonError('RECOGIDA_YA_REGISTRADA', 'El botellón de este pedido ya se recogió. La marca de recogida no se puede quitar.')
+          }
+        }
+        const pricingRecogida = await this.pricingPort.loadPricingContext(pedido.clienteId, pedido.negocioId, [PRODUCTO_CON_RECOGIDA], tx)
+        validarRecogidaBotellon({
+          recogerBotellon: input.recogerBotellon,
+          canal: pedido.canal.get(),
+          items: props.items.map((i) => ({ producto: i.producto as string, cantidad: i.cantPedido })),
+          precioRecogida: pricingRecogida.productosByCode[PRODUCTO_CON_RECOGIDA]?.precioRecogidaDomicilio,
+        })
+        const linea = props.items.find((i) => i.producto === PRODUCTO_CON_RECOGIDA)
+        // Un precio escrito a mano o el especial del cliente no cambian con la modalidad.
+        if (linea && linea.precioOrigen !== 'manual' && linea.precioOrigen !== 'cliente') {
+          const [obligaciones, ajustesConDiferencial] = await Promise.all([
+            tx.obligacionPendiente.count({ where: { pedidoId: input.pedidoId } }),
+            tx.pedidoCantidadAjuste.count({ where: { pedidoId: input.pedidoId, montoDiferencial: { not: 0 } } }),
+          ])
+          if (obligaciones > 0 || ajustesConDiferencial > 0) throw new EdicionEconomicaN2Error()
+          if (linea.cantidadFisicaEntregada > 0) throw new Error('CANTIDAD_YA_ENTREGADA_USE_AJUSTAR_CANTIDAD')
+          const [r] = await this.pricingPort.resolverPrecios(
+            [{ codigo: PRODUCTO_CON_RECOGIDA, cantidad: linea.cantPedido }],
+            pedido.canal.get(),
+            pricingRecogida,
+            { recogerBotellon: input.recogerBotellon },
+          )
+          exigirPreciosResueltos(r ? [{ codigo: r.producto, cantidad: r.cantidad, precio: r.precio }] : [])
+          if (r && (r.precio !== linea.precio.toDecimal() || r.origen !== linea.precioOrigen)) {
+            const itemsAntes = props.items
+            const nuevosItems = itemsAntes.map((i) => (i === linea
+              ? new PedidoItem(i.producto, i.cantPedido, UnitPrice.fromDecimal(r.precio), r.origen, 0, i.regalo)
+              : i))
+            const nuevoTotal = nuevosItems.reduce((sum, i) => sum + i.subtotalPedido.cents, 0) / 100
+            if (nuevoTotal < totalPagado) {
+              throw new TotalMenorAPagadoError({
+                totalAnterior, totalNuevo: nuevoTotal, totalPagado, diferencia: totalPagado - nuevoTotal,
+              })
+            }
+            props.items = nuevosItems
+            props.total = Money.fromDecimal(nuevoTotal)
+            totalCambio = nuevoTotal !== totalAnterior
+            registrar('items', { items: snapshotLineas(itemsAntes), total: totalAnterior }, { items: snapshotLineas(nuevosItems), total: nuevoTotal })
+          }
+        }
+        registrar('recogerBotellon', pedido.recogerBotellon, input.recogerBotellon)
+        props.recogerBotellon = input.recogerBotellon
       }
 
       // ── INFORMACIÓN: obs ───────────────────────────────────────────────────
@@ -374,7 +454,14 @@ export class ActualizarPedidoUseCase {
         // G5.1: proyección de pago desde el estado final y el total vigente.
         props.estadoPago = EstadoPagoVO.proyectar(props.total.toDecimal(), totalPagado, props.estadoEntrega.get())
       }
+      const aumentaCompromiso = props.items.some(i => {
+        const anterior = pedido.items.find(p => p.producto === i.producto)
+        return i.cantPedido + i.cantRegaloPedido > (anterior ? anterior.cantPedido + anterior.cantRegaloPedido : 0)
+      })
+      const embarqueId = pedido.embarqueId
+      const compromiso = embarqueId && aumentaCompromiso ? await prepararAumentoCompromiso(tx, embarqueId) : null
       const saved = await this.pedidoRepo.update(Pedido.create(props), tx)
+      if (embarqueId && compromiso) await exigirCompromisoFisico(tx, embarqueId, compromiso.estado, compromiso.antes)
 
       // Guardia final: nada se declara aplicado si no quedó persistido.
       const noPersistidos: string[] = []

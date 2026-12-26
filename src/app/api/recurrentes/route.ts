@@ -12,13 +12,13 @@ import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { leerCatalogoRecurrentes } from '@/lib/recurrentes-catalogo'
 
-import { RecurrenteCreateSchema } from '@/lib/recurrentes-create-schema'
+import { RecurrenteCreateSchema, horaPreferidaHabitualSchema } from '@/lib/recurrentes-create-schema'
 import { resolverFechaEdicionHabitual } from '@/lib/recurrentes-fecha-edicion'
 
 const RecurrenteUpdateSchema = z.object({
   cadaNDias: z.coerce.number().int().min(1).optional(),
   canal: z.enum(['PUNTO', 'DOMICILIO']).optional(),
-  horaPreferida: z.string().regex(/^\d{2}:\d{2}$/, 'Formato HH:mm').optional().nullable(),
+  horaPreferida: horaPreferidaHabitualSchema,
   productos: z.object({
     pacaAgua: z.coerce.number().int().min(0).optional(),
     pacaHielo: z.coerce.number().int().min(0).optional(),

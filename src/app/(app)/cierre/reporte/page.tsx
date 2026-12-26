@@ -8,13 +8,10 @@ import { DENOMINACIONES } from '@/components/arqueo-caja'
 import type { CierreData } from '../cierre-client/types'
 import { FechasPagosComision } from '../cierre-client/fechas-pagos-comision'
 import { getTodayString } from '@/lib/dates'
+import { cuadrePorOrigen } from '@/lib/cierre-totales'
+import { etiquetaEstadoEmbarque, etiquetaOrigen } from '@/lib/etiquetas-cierre'
 import { descripcionCobro, estadoEntregaCobro, etiquetaMetodoCobro, horaCobro, idCobroFila, quienRecibio } from '@/components/cierre/cobros-post-cierre'
 
-const ORIGEN_LABELS: Record<string, string> = {
-  PEDIDO: 'Pedido',
-  VENTA_RAPIDA: 'Venta Rápida',
-  VENTA_LIBRE: 'Venta Libre',
-}
 
 const formatMoney = (val: number) => formatCurrency(val)
 
@@ -58,6 +55,8 @@ function ReporteContent() {
     : (data.efectivo || 0) + (data.transferencia || 0) + (data.nequi || 0) + (data.daviplata || 0) + (data.bono || 0) + (data.cobroCartera || 0) - (data.totalGastos || 0)
 
   const prod = data.produccion
+  const porOrigenEntrega = data.reglaVentasPorOrigen === 'ENTREGA'
+  const cuadreOrigen = porOrigenEntrega ? cuadrePorOrigen(data.ventasPorOrigen ?? [], data.notasCreditoEntregasAnteriores ?? 0, data.totalVentas) : null
 
   return (
     <div className="max-w-4xl mx-auto p-8 print:p-4">
@@ -133,13 +132,20 @@ function ReporteContent() {
 
       {data.ventasPorOrigen && data.ventasPorOrigen.length > 0 && (
         <section className="mb-6">
-          <h3 className="text-lg font-bold border-b pb-1 mb-3">Ventas por Origen</h3>
+          {/* #1029 HU-04: cierres nuevos cuentan lo entregado ese día y la suma cuadra con «Entregado hoy». */}
+          <h3 className="text-lg font-bold border-b pb-1 mb-3">{porOrigenEntrega ? 'Entregado por tipo de venta' : 'Ventas por tipo de venta'}</h3>
           <table className="w-full text-sm">
-            <thead><tr className="border-b"><th className="text-left py-1">Origen</th><th className="text-right py-1">Total</th><th className="text-right py-1">Cantidad</th></tr></thead>
+            <thead><tr className="border-b"><th className="text-left py-1">Tipo de venta</th><th className="text-right py-1">Total</th><th className="text-right py-1">Pedidos</th></tr></thead>
             <tbody>
               {data.ventasPorOrigen.map(v => (
-                <tr key={v.origen}><td className="py-1">{ORIGEN_LABELS[v.origen] || v.origen}</td><td className="text-right">{formatMoney(v.total)}</td><td className="text-right">{v.count}</td></tr>
+                <tr key={v.origen}><td className="py-1">{etiquetaOrigen(v.origen)}</td><td className="text-right">{formatMoney(v.total)}</td><td className="text-right">{v.count}</td></tr>
               ))}
+              {cuadreOrigen && (data.notasCreditoEntregasAnteriores ?? 0) > 0 && (
+                <tr><td className="py-1">− Correcciones de entregas anteriores</td><td className="text-right">{formatMoney(-(data.notasCreditoEntregasAnteriores ?? 0))}</td><td /></tr>
+              )}
+              {cuadreOrigen && (
+                <tr className="border-t font-bold"><td className="py-1">Suma = Entregado hoy {cuadreOrigen.diferencia === 0 ? '✓ cuadra' : `(no cuadra por ${formatMoney(Math.abs(cuadreOrigen.diferencia))})`}</td><td className="text-right">{formatMoney(cuadreOrigen.suma)}</td><td /></tr>
+              )}
             </tbody>
           </table>
         </section>
@@ -147,7 +153,7 @@ function ReporteContent() {
 
       {data.facturasEmitidas > 0 && (
         <section className="mb-6">
-          <h3 className="text-lg font-bold border-b pb-1 mb-3">Facturas del Día</h3>
+          <h3 className="text-lg font-bold border-b pb-1 mb-3">Facturas del día</h3>
           <p className="text-sm mb-2">Emitidas: {data.facturasEmitidas} | Pagadas: {data.facturasPagadasCount} ({formatMoney(data.facturasPagadasTotal)}) | Parciales: {data.facturasParcialCount || 0} ({formatMoney(data.facturasParcialTotal || 0)}) | Por Cobrar: {data.facturasPorCobrarCount} ({formatMoney(data.facturasPorCobrarTotal)}) | Anuladas: {data.facturasAnuladasCount}</p>
           {data.facturas && data.facturas.length > 0 && (
             <table className="w-full text-sm">
@@ -175,10 +181,10 @@ function ReporteContent() {
         <section className="mb-6">
           <h3 className="text-lg font-bold border-b pb-1 mb-3">Embarques</h3>
           <table className="w-full text-sm">
-            <thead><tr className="border-b"><th className="text-left py-1">Nº</th><th className="text-left py-1">Repartidor</th><th className="text-left py-1">Ruta</th><th className="text-right py-1">Agua</th><th className="text-right py-1">Hielo</th><th className="text-right py-1">Dev. Agua</th><th className="text-right py-1">Dev. Hielo</th><th className="text-right py-1">Estado</th></tr></thead>
+            <thead><tr className="border-b"><th className="text-left py-1">Nº</th><th className="text-left py-1">Repartidor</th><th className="text-left py-1">Ruta</th><th className="text-right py-1">Agua</th><th className="text-right py-1">Hielo</th><th className="text-right py-1">Devolución de agua</th><th className="text-right py-1">Devolución de hielo</th><th className="text-right py-1">Estado</th></tr></thead>
             <tbody>
               {data.embarques.map((e, i) => (
-                <tr key={e.numero + '-' + i}><td className="py-1">{e.numero}</td><td className="py-1">{e.repartidor || '—'}</td><td className="py-1">{e.ruta || '—'}</td><td className="text-right">{e.pacasAgua}</td><td className="text-right">{e.pacasHielo}</td><td className="text-right">{e.devueltasAgua}</td><td className="text-right">{e.devueltasHielo}</td><td className="text-right">{e.estado}</td></tr>
+                <tr key={e.numero + '-' + i}><td className="py-1">{e.numero}</td><td className="py-1">{e.repartidor || '—'}</td><td className="py-1">{e.ruta || '—'}</td><td className="text-right">{e.pacasAgua}</td><td className="text-right">{e.pacasHielo}</td><td className="text-right">{e.devueltasAgua}</td><td className="text-right">{e.devueltasHielo}</td><td className="text-right">{etiquetaEstadoEmbarque(e.estado)}</td></tr>
               ))}
             </tbody>
           </table>
@@ -186,7 +192,7 @@ function ReporteContent() {
       )}
 
       <section className="mb-6">
-        <h3 className="text-lg font-bold border-b pb-1 mb-3">Stock</h3>
+        <h3 className="text-lg font-bold border-b pb-1 mb-3">Inventario</h3>
         <div className="grid grid-cols-2 gap-4 text-sm">
           <div><p className="font-medium">Agua: {prod?.stockIniAgua || 0} + {prod?.prodAgua || 0} - {data.aguaVendida} = {prod ? prod.stockFinAgua ?? 'sin conteo final' : 0}</p></div>
           <div><p className="font-medium">Hielo: {prod?.stockIniHielo || 0} + {prod?.prodHielo || 0} - {data.hieloVendido} = {prod ? prod.stockFinHielo ?? 'sin conteo final' : 0}</p></div>
@@ -195,10 +201,10 @@ function ReporteContent() {
 
       {(data.pedidosCanceladosCount || data.pedidosNoEntregadosCount || data.pedidosAnuladosCount) && (
         <section className="mb-6">
-          <h3 className="text-lg font-bold border-b pb-1 mb-3">Pedidos Perdidos</h3>
+          <h3 className="text-lg font-bold border-b pb-1 mb-3">Pedidos que no se vendieron</h3>
           <div className="grid grid-cols-3 gap-4 text-sm">
             <div>Cancelados: {data.pedidosCanceladosCount} ({formatMoney(data.pedidosCanceladosTotal)})</div>
-            <div>No Entregados: {data.pedidosNoEntregadosCount} ({formatMoney(data.pedidosNoEntregadosTotal)})</div>
+            <div>No se pudo entregar: {data.pedidosNoEntregadosCount} ({formatMoney(data.pedidosNoEntregadosTotal)})</div>
             <div>Anulados: {data.pedidosAnuladosCount} ({formatMoney(data.pedidosAnuladosTotal)})</div>
           </div>
         </section>
@@ -322,7 +328,7 @@ function ReporteContent() {
                   </tr>
                 ))}
                 <tr className="border-t border-amber-300 font-bold">
-                  <td className="py-1">Total post-cierre</td>
+                  <td className="py-1">Total después de cerrar</td>
                   <td className="text-right">{formatMoney(data.postCierre.pedidos.reduce((s, p) => s + p.total, 0))}</td>
                   <td className="text-right">{formatMoney(data.postCierre.pedidos.reduce((s, p) => s + p.totalPagado, 0))}</td>
                 </tr>

@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { calcularFiadoAlCorte, type FiadoDePedidoAlCorte, type PedidoParaFiadoAlCorte } from './fiado-al-corte'
 
-type Db = Pick<Prisma.TransactionClient, 'pedido' | 'receivableEntry' | 'historial'>
+type Db = Pick<Prisma.TransactionClient, 'pedido' | 'receivableEntry' | 'historial' | 'fiadoConciliacion'>
 
 const centavos = (valor: unknown): number => Math.round(Number(valor) * 100)
 
@@ -45,12 +45,23 @@ export async function leerFiadoAlCorte(db: Db, corte: Date, where: Prisma.Pedido
   } })
   if (pedidos.length === 0) return []
   const ids = pedidos.map(p => p.id)
-  const [reversiones, historial] = await Promise.all([
+  const [reversiones, historial, conciliaciones] = await Promise.all([
     db.receivableEntry.findMany({ where: { pedidoId: { in: ids }, tipo: 'REVERSION' }, select: { pedidoId: true, monto: true, createdAt: true } }),
     db.historial.findMany({ where: { entidad: 'Pedido', registroId: { in: ids }, accion: 'UPDATE',
       OR: [{ datos: { contains: '"estado":"ANULADO"' } }, { datos: { contains: '"estado":"CANCELADO"' } }] },
     select: { registroId: true, fecha: true, datos: true } }),
+    db.fiadoConciliacion.findMany({
+      where: { OR: [{ facturaOrigen: { pedidoId: { in: ids } } }, { facturaDestino: { pedidoId: { in: ids } } }] },
+      select: { monto: true, fechaRecepcionR2: true, facturaOrigen: { select: { pedidoId: true } }, facturaDestino: { select: { pedidoId: true } } },
+    }),
   ])
+  const entradas = new Map<string, { fecha: Date; centavos: number }[]>()
+  const salidas = new Map<string, { fecha: Date; centavos: number }[]>()
+  for (const c of conciliaciones) {
+    const m = { fecha: c.fechaRecepcionR2, centavos: centavos(c.monto) }
+    entradas.set(c.facturaDestino.pedidoId, [...(entradas.get(c.facturaDestino.pedidoId) ?? []), m])
+    salidas.set(c.facturaOrigen.pedidoId, [...(salidas.get(c.facturaOrigen.pedidoId) ?? []), m])
+  }
   const reversionesDe = new Map<string, { fecha: Date; centavos: number }[]>()
   for (const r of reversiones) {
     if (r.pedidoId === null) continue
@@ -76,6 +87,7 @@ export async function leerFiadoAlCorte(db: Db, corte: Date, where: Prisma.Pedido
       hechosDeEntrega: p.entregasExigibles.map(h => ({ entregadoAt: h.entregadoAt, valorCentavos: centavos(h.valorEntregado) })),
       pagos: p.pagos.map(g => ({ fecha: g.ocurridoAt ?? g.createdAt, centavos: centavos(g.monto) })),
       reversiones: reversionesDe.get(p.id) ?? [],
+      conciliacionesEntrada: entradas.get(p.id) ?? [], conciliacionesSalida: salidas.get(p.id) ?? [],
       tieneAjusteDeCantidad: p.ajustesCantidad.length > 0,
       trasladadoAt: p.fiadoTraslado?.createdAt ?? null,
     }

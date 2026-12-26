@@ -13,6 +13,12 @@ describe('mensajeFalloParaUsuario', () => {
     expect(texto).toContain('mínimo permitido')
   })
 
+  it('#1245: traduce el rechazo por producto sin precio configurado', () => {
+    const texto = mensajeFalloParaUsuario('No se guardó la venta: Bolsa de Hielo 600ml no tiene precio configurado. Avisa en la oficina para que le pongan precio y vuelve a guardarla.')
+    expect(texto).toContain('no tiene precio configurado')
+    expect(texto).toContain('Corregir venta')
+  })
+
   it('usa un mensaje genérico para motivos desconocidos o HTTP', () => {
     expect(mensajeFalloParaUsuario('HTTP 500')).toBe(MENSAJE_FALLO_GENERICO)
     expect(mensajeFalloParaUsuario('el servidor no devolvió el embarque')).toBe(MENSAJE_FALLO_GENERICO)

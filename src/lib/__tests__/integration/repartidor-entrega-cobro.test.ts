@@ -24,11 +24,14 @@ vi.mock('@/lib/auth-check', () => ({
   requireRole: vi.fn(async () => ({ user: authUser })),
   requireOwnership: vi.fn(async () => true),
 }))
+const uploadFoto = vi.hoisted(() => vi.fn(async (_foto: string, ruta: string) => 'qa://foto/' + ruta))
+vi.mock('@/lib/storage', async importOriginal => ({ ...(await importOriginal<typeof import('@/lib/storage')>()), uploadBase64Foto: uploadFoto }))
 vi.mock('@/lib/audit', () => ({ logAudit: vi.fn(async () => {}) }))
 vi.mock('@/lib/realtime', () => ({ publishRealtimeEvent: vi.fn(async () => ({})) }))
 vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn(async () => {}) }))
 
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
+import { requireOwnership } from '@/lib/auth-check'
 
 const FLAG = 'EMBARQUE_ENTREGA_VIVA_DESDE'
 const PRECIO = 1_000
@@ -75,13 +78,13 @@ async function crearPedidoConSaldo(opts: { embarqueId: string; promesa?: boolean
   return pedido
 }
 
-function req(body: unknown) {
-  return { json: async () => body } as unknown as import('next/server').NextRequest
+function req(body: unknown, ownerId?:string) {
+  return { json: async () => body, headers:new Headers(ownerId?{'X-Bambu-Owner-Id':ownerId}:{}) } as unknown as import('next/server').NextRequest
 }
 
-async function entregar(pedidoId: string, body: Record<string, unknown>) {
+async function entregar(pedidoId: string, body: Record<string, unknown>,ownerId?:string) {
   const { POST } = await import('@/app/api/pedidos/[id]/entrega/route')
-  const res = await POST(req(body), { params: Promise.resolve({ id: pedidoId }) })
+  const res = await POST(req(body,ownerId), { params: Promise.resolve({ id: pedidoId }) })
   return { status: res.status, body: await res.json() }
 }
 
@@ -145,6 +148,143 @@ describe('#318 — repartidor entrega y cobra (antifraude)', () => {
     expect(pagos[0].recibidoPorId).toBe(trabajadorId)
     const ev = await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: emb.id, tipo: 'ENTREGA' } })
     expect(ev.reduce((s, m) => s + m.cantidad, 0)).toBe(CANT)
+  })
+
+  it('#429: una entrega parcial con dos medios conserva evidencia por ruta y evita doble registro', async () => {
+    const emb = await crearEmbarqueEnRuta()
+    const ped = await crearPedidoConSaldo({ embarqueId: emb.id })
+    const body = cuerpo(emb.id, 0, {
+      offlineId: 'exacta-mixta-' + ped.id,
+      itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 5 }],
+      cantidadesEsperadas: [{ producto: 'PACA_AGUA', cantPedido: 10, cantEntrega: 0, cantRegaloPedido: 0, cantRegaloEntrega: 0 }],
+      pagos: [{ metodo: 'EFECTIVO', monto: 3000 }, { metodo: 'NEQUI', monto: 2000 }],
+    })
+    const r = await entregar(ped.id, body)
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    const { p, pagos } = await estado(ped.id)
+    expect(p).toMatchObject({ estadoEntrega: 'PENDIENTE', cPacaAguaEnt: 5, embarqueId: null })
+    expect(Number(p.saldo)).toBe(5000)
+    expect(pagos).toHaveLength(2)
+    expect(pagos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ metodo: 'EFECTIVO', embarqueId: emb.id, recibidoPorId: trabajadorId, confirmacion: 'CONFIRMADO' }),
+      expect.objectContaining({ metodo: 'NEQUI', embarqueId: emb.id, recibidoPorId: trabajadorId, confirmacion: 'REPORTADO' }),
+    ]))
+    // En producción la parcial suelta el pedido y el repartidor ya no es
+    // su dueño actual; solo la evidencia exacta autoriza este replay.
+    vi.mocked(requireOwnership).mockResolvedValueOnce(false)
+    expect((await entregar(ped.id, body)).status).toBe(200)
+    vi.mocked(requireOwnership).mockResolvedValueOnce(false)
+    expect((await entregar(ped.id, { ...body, offlineId: 'sin-evidencia-' + ped.id })).status).toBe(403)
+    expect((await estado(ped.id)).pagos).toHaveLength(2)
+  })
+
+  it.each(['true', 'false'])('#429 R-CLAUDE: replay propio exacto sí, distinto sin snapshot no (exigibles=%s)', async flag => {
+    const anterior = process.env.FIADO_ENTREGA_PARCIAL
+    process.env.FIADO_ENTREGA_PARCIAL = flag
+    try {
+      const emb = await crearEmbarqueEnRuta()
+      const ped = await crearPedidoConSaldo({ embarqueId: emb.id })
+      const body = cuerpo(emb.id, 5000, {
+        itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 5 }],
+        cantidadesEsperadas: [{ producto: 'PACA_AGUA', cantPedido: 10, cantEntrega: 0, cantRegaloPedido: 0, cantRegaloEntrega: 0 }],
+        fotoEntrega:'data:image/jpeg;base64,/9j/AAAA', gpsLat:6.2, gpsLng:-75.5, entregadoAt:new Date().toISOString(),
+      })
+      uploadFoto.mockClear()
+      expect((await entregar(ped.id,body,'sesion-distinta')).status).toBe(403)
+      expect((await estado(ped.id)).pagos).toHaveLength(0)
+      expect((await entregar(ped.id, body,userId)).status).toBe(200)
+      const antes = await estado(ped.id)
+      expect(antes.p).toMatchObject({ estadoEntrega:'PENDIENTE', embarqueId:null, cPacaAguaEnt:5 })
+      vi.mocked(requireOwnership).mockResolvedValueOnce(false)
+      expect((await entregar(ped.id, body)).status).toBe(200)
+      // Reutilizar la referencia no puede ocultar un nuevo cobro ni cambiar medio.
+      for (const cambio of [
+        { ...body, cantidadesEsperadas: undefined, pagos: [{ metodo: 'NEQUI', monto: 5000 }] },
+        { ...body, cantidadesEsperadas: undefined, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 1 }] },
+        { ...body, gpsLat: 6.3 },
+        { ...body, fotoEntrega: 'data:image/jpeg;base64,/9j/BBBB' },
+        { ...body, entregadoAt: new Date(Date.parse(String((body as Record<string, unknown>).entregadoAt))+1000).toISOString() },
+      ]) {
+        vi.mocked(requireOwnership).mockResolvedValueOnce(false)
+        expect((await entregar(ped.id, cambio)).status).toBe(409)
+      }
+      expect(await estado(ped.id)).toEqual(antes)
+      expect(uploadFoto).toHaveBeenCalledTimes(1)
+      const otro=await testPrisma.user.findUniqueOrThrow({where:{username:'asistente'}})
+      authUser.id=otro.id
+      try{ expect((await entregar(ped.id,body)).status).toBe(403) }
+      finally{authUser.id=userId}
+      expect(uploadFoto).toHaveBeenCalledTimes(1)
+    } finally {
+      if (anterior === undefined) delete process.env.FIADO_ENTREGA_PARCIAL
+      else process.env.FIADO_ENTREGA_PARCIAL = anterior
+    }
+  })
+
+  it('#429 evidencia: dos fotos simultáneas con la misma clave nunca comparten archivo ni duplican cobro', async () => {
+    const emb=await crearEmbarqueEnRuta(), ped=await crearPedidoConSaldo({embarqueId:emb.id})
+    const base=cuerpo(emb.id,10000,{fotoEntrega:'data:image/jpeg;base64,/9j/AAAA',gpsLat:6.2,gpsLng:-75.5,entregadoAt:new Date().toISOString()})
+    let subidas=0, liberar!:()=>void
+    const ambas=new Promise<void>(r=>{liberar=r})
+    uploadFoto.mockClear()
+    uploadFoto.mockImplementation(async (_foto,ruta)=>{
+      if(++subidas===2) liberar()
+      await Promise.race([ambas,new Promise<void>(r=>setTimeout(r,800))])
+      return 'qa://foto/'+ruta
+    })
+    try {
+      const respuestas=await Promise.all([entregar(ped.id,base),entregar(ped.id,{...base,fotoEntrega:'data:image/jpeg;base64,/9j/BBBB'})])
+      expect(respuestas.map(r=>r.status).sort()).toEqual([200,409])
+      expect(uploadFoto).toHaveBeenCalledTimes(2)
+      const rutas=uploadFoto.mock.calls.map(c=>c[1])
+      expect(new Set(rutas).size).toBe(2)
+      const guardado=await estado(ped.id)
+      expect(guardado.pagos).toHaveLength(1)
+      const fotoGanadora=respuestas[0].status===200 ? 'data:image/jpeg;base64,/9j/AAAA':'data:image/jpeg;base64,/9j/BBBB'
+      const rutaGanadora=uploadFoto.mock.calls.find(c=>c[0]===fotoGanadora)?.[1]
+      expect(guardado.p.fotoEntrega).toBe('qa://foto/'+rutaGanadora)
+    } finally {
+      liberar()
+      uploadFoto.mockImplementation(async (_foto,ruta)=>'qa://foto/'+ruta)
+    }
+  })
+  it('#429: cantidades obsoletas se rechazan sin recortar silenciosamente la entrega o crear cobro', async () => {
+    const emb = await crearEmbarqueEnRuta()
+    const ped = await crearPedidoConSaldo({ embarqueId: emb.id })
+    const r = await entregar(ped.id, cuerpo(emb.id, 5000, {
+      itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 5 }],
+      cantidadesEsperadas: [{ producto: 'PACA_AGUA', cantPedido: 7, cantEntrega: 0, cantRegaloPedido: 0, cantRegaloEntrega: 0 }],
+    }))
+    expect(r.status, JSON.stringify(r.body)).toBe(409)
+    expect((await estado(ped.id)).p.cPacaAguaEnt).toBe(0)
+    expect((await estado(ped.id)).pagos).toHaveLength(0)
+  })
+
+  it('#451: repartidor registra consentimiento en la entrega sin modificar económicamente la venta', async () => {
+    const emb = await crearEmbarqueEnRuta()
+    const ped = await crearPedidoConSaldo({ embarqueId: emb.id })
+    await testPrisma.user.update({ where: { id: userId }, data: { rol: 'REPARTIDOR', puedeAutorizarReduccionComercial: true } })
+    try {
+      const body = cuerpo(emb.id, 5000, {
+        itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 5 }],
+        cantidadesEsperadas: [{ producto: 'PACA_AGUA', cantPedido: 10, cantEntrega: 0, cantRegaloPedido: 0, cantRegaloEntrega: 0 }],
+        reduccionSolicitada: { aceptadoPor: 'Cliente sintético', motivo: 'Ya no necesita las cinco restantes' },
+      })
+      const r = await entregar(ped.id, body)
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      const { p, pagos } = await estado(ped.id)
+      expect(Number(p.total)).toBe(10000)
+      expect(Number(p.saldo)).toBe(5000)
+      expect(p.cPacaAguaEnt).toBe(5)
+      expect(pagos).toHaveLength(1)
+      const solicitudes = await testPrisma.pedidoReduccionComercial.findMany({ where: { pedidoId: ped.id } })
+      expect(solicitudes).toHaveLength(1)
+      expect(solicitudes[0]).toMatchObject({ cantidadReducida: 5, estado: 'PENDIENTE', notaCreditoId: null, aceptadoPor: 'Cliente sintético' })
+      expect((await entregar(ped.id, body)).status).toBe(200)
+      expect(await testPrisma.pedidoReduccionComercial.count({ where: { pedidoId: ped.id } })).toBe(1)
+    } finally {
+      await testPrisma.user.update({ where: { id: userId }, data: { rol: 'ADMIN' } })
+    }
   })
 
   it('cobro parcial SIN deuda aceptada → rechazado y NO entrega (opción A)', async () => {

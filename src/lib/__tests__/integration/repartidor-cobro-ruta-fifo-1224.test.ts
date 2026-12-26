@@ -101,6 +101,179 @@ describe('#1224 — cobro en ruta: del fiado más antiguo al más nuevo, sin per
   afterEach(() => { delete process.env[FLAG_ENTREGA_VIVA]; delete process.env.COBRO_RUTA_FIFO })
   afterAll(async () => { await disconnect() })
 
+  it('#452: el cobro FIFO bloquea los pedidos candidatos antes del candado de carga', async () => {
+    const viejo = await fiadoAnterior(10)
+    const emb = await embarqueEnRuta()
+    const hoy = await pedidoEnRuta(emb.id, 10)
+    const locks = await import('@/lib/locks')
+    const spy = vi.spyOn(locks, 'acquireAdvisoryLockTx')
+    try {
+      const r = await entregar(hoy.id, emb.id, 10, [{ metodo: 'EFECTIVO', monto: 10_000 }])
+      expect(r.status).toBe(200)
+      const secuencia = spy.mock.calls.map(([, ns, id]) => `${ns}:${id}`)
+      const cargo = secuencia.indexOf(`EMBARQUE_CARGA:${emb.id}`)
+      const deuda = secuencia.indexOf(`PEDIDO:${viejo}`)
+      expect(cargo).toBeGreaterThanOrEqual(0)
+      expect(deuda).toBeGreaterThanOrEqual(0)
+      expect(deuda).toBeLessThan(cargo)
+      expect(secuencia.slice(cargo + 1).filter(k => k.startsWith('PEDIDO:'))).toEqual([])
+      expect(await cajaDelEmbarque(emb.id)).toBe(10_000)
+    } finally { spy.mockRestore() }
+  })
+
+  it('#452: una deuda nueva aparecida después de leer candidatos fuerza 409 y no cobra fuera del candado', async () => {
+    const emb = await embarqueEnRuta()
+    const hoy = await pedidoEnRuta(emb.id, 10)
+    const fifo = await import('@/lib/cobro-entrega-fifo')
+    const original = fifo.listarPedidosCobro
+    let nuevoId = ''
+    const spy = vi.spyOn(fifo, 'listarPedidosCobro').mockImplementationOnce(async (tx, clientes) => {
+      const ids = await original(tx, clientes)
+      // Simula un escritor legado que no respeta CARTERA. La base y todas las
+      // lecturas de negocio son reales; el único punto inyectado es el orden.
+      const nuevo = await testPrisma.pedido.create({ data: {
+        clienteId, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: new Date(Date.now() - 86_400_000),
+        total: 2_000, totalPagado: 0, saldo: 2_000, estadoEntrega: 'ENTREGADO',
+        estado: 'ENTREGADO', estadoPago: 'PENDIENTE', entregadoAt: new Date(Date.now() - 86_400_000),
+        items: { create: [{ producto: 'PACA_AGUA', cantPedido: 2, cantEntrega: 2, precio: PRECIO, subtotal: 2_000 }] },
+      } })
+      nuevoId = nuevo.id
+      return ids
+    })
+    try {
+      const r = await entregar(hoy.id, emb.id, 10, [{ metodo: 'EFECTIVO', monto: 10_000 }])
+      expect(nuevoId).not.toBe('')
+      expect(r.status, JSON.stringify(r.body)).toBe(409)
+      expect(await saldo(nuevoId)).toBe(2_000)
+      expect(await saldo(hoy.id)).toBe(10_000)
+      expect(await pagosDe(nuevoId)).toEqual([])
+      expect(await cajaDelEmbarque(emb.id)).toBe(0)
+      expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })).cPacaAguaEnt).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
+  it('#452: si cambia el titular al adquirir la cartera, no aplica el cobro con un reparto obsoleto', async () => {
+    const emb = await embarqueEnRuta()
+    const hoy = await pedidoEnRuta(emb.id, 10)
+    const nuevoTitular = await testPrisma.cliente.create({ data: {
+      nombre: 'Titular sintético alterno', telefono: `3${Math.floor(Math.random() * 1e9).toString().padStart(9, '0')}`, direccion: 'QA', activo: true,
+    } })
+    const fifo = await import('@/lib/cobro-entrega-fifo')
+    const original = fifo.listarPedidosCobro
+    const spy = vi.spyOn(fifo, 'listarPedidosCobro').mockImplementationOnce(async (tx, clientes) => {
+      const ids = await original(tx, clientes)
+      // Cambio externo de titular mientras se espera el candado PEDIDO.
+      await testPrisma.$transaction([
+        testPrisma.pedido.update({ where: { id: hoy.id }, data: { clienteId: nuevoTitular.id } }),
+        testPrisma.factura.updateMany({ where: { pedidoId: hoy.id }, data: { clienteId: nuevoTitular.id } }),
+      ])
+      return ids
+    })
+    try {
+      const r = await entregar(hoy.id, emb.id, 10, [{ metodo: 'EFECTIVO', monto: 10_000 }])
+      expect(r.status, JSON.stringify(r.body)).toBe(409)
+      expect(await saldo(hoy.id)).toBe(10_000)
+      expect(await cajaDelEmbarque(emb.id)).toBe(0)
+      expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })).cPacaAguaEnt).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
+  it('#429: entregar 5 de 10 y cobrar las 5 no exige fiado por las 5 pendientes', async () => {
+    vi.stubEnv('FIADO_ENTREGA_PARCIAL', 'true')
+    try {
+      const emb = await embarqueEnRuta()
+      const hoy = await pedidoEnRuta(emb.id, 10)
+      const r = await entregar(hoy.id, emb.id, 5, [{ metodo: 'EFECTIVO', monto: 5_000 }])
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })
+      expect(p).toMatchObject({ estadoEntrega: 'PENDIENTE', cPacaAguaEnt: 5, embarqueId: null })
+      expect(Number(p.total)).toBe(10_000); expect(Number(p.saldo)).toBe(5_000)
+      expect(await cajaDelEmbarque(emb.id)).toBe(5_000)
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('#429: entrega parcial pagada al precio real con deuda anterior no aumenta el exigible total', async () => {
+    vi.stubEnv('FIADO_ENTREGA_PARCIAL', 'true')
+    try {
+      const viejo = await fiadoAnterior(10)
+      const emb = await embarqueEnRuta()
+      const hoy = await pedidoEnRuta(emb.id, 10)
+      const r = await entregar(hoy.id, emb.id, 5, [{ metodo: 'EFECTIVO', monto: 5_000 }])
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      // Antes: exigibles 10.000 de viejo. Después: 5.000 viejo + 5.000 entregados hoy todavía sin pagar.
+      // Las otras 5 pacas no son exigibles. Se mantiene el FIFO y no aumenta la deuda exigible.
+      expect(await saldo(viejo)).toBe(5_000)
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })
+      expect(p).toMatchObject({ estadoEntrega: 'PENDIENTE', cPacaAguaEnt: 5, embarqueId: null })
+      expect(Number(p.saldo)).toBe(10_000)
+      expect(await cajaDelEmbarque(emb.id)).toBe(5_000)
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('#429: un anticipo de 2.000 reduce el nuevo exigible; el cobro de 3.000 conserva el total de deuda entre pedidos', async () => {
+    vi.stubEnv('FIADO_ENTREGA_PARCIAL', 'true')
+    try {
+      const viejo = await fiadoAnterior(10)
+      const emb = await embarqueEnRuta()
+      const hoy = await pedidoEnRuta(emb.id, 10)
+      // Estado inicial sintético de un pago recibido antes de salir: pedido,
+      // pago e importe de factura coinciden. No pertenece a la caja del viaje.
+      await testPrisma.$transaction([
+        testPrisma.pedido.update({ where: { id: hoy.id }, data: { totalPagado: 2_000, saldo: 8_000, estadoPago: 'PARCIAL' } }),
+        testPrisma.pago.create({ data: { pedidoId: hoy.id, metodo: 'EFECTIVO', monto: 2_000 } }),
+        testPrisma.factura.updateMany({ where: { pedidoId: hoy.id }, data: { montoPagado: 2_000, saldo: 8_000 } }),
+      ])
+      const r = await entregar(hoy.id, emb.id, 5, [{ metodo: 'EFECTIVO', monto: 3_000 }])
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      const actual = await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })
+      expect(actual).toMatchObject({ cPacaAguaEnt: 5, estadoEntrega: 'PENDIENTE', embarqueId: null })
+      expect(Number(actual.totalPagado)).toBe(2_000)
+      expect(await saldo(viejo)).toBe(7_000)
+      expect(await saldo(hoy.id)).toBe(8_000)
+      expect(await saldo(viejo) + 5_000 - Number(actual.totalPagado)).toBe(10_000)
+      expect(await cajaDelEmbarque(emb.id)).toBe(3_000)
+      expect((await pagosDe(hoy.id)).map(p => Number(p.monto))).toEqual([2_000])
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('#429: segunda entrega del mismo pedido solo exige el nuevo incremento al mantener deuda anterior', async () => {
+    vi.stubEnv('FIADO_ENTREGA_PARCIAL', 'true')
+    try {
+      const viejo = await fiadoAnterior(10)
+      const primera = await embarqueEnRuta()
+      const hoy = await pedidoEnRuta(primera.id, 10)
+      expect((await entregar(hoy.id, primera.id, 3, [{ metodo: 'EFECTIVO', monto: 3_000 }])).status).toBe(200)
+      expect(await saldo(viejo)).toBe(7_000)
+      const segunda = await embarqueEnRuta()
+      // Reasignación sintética de las 7 unidades pendientes al siguiente viaje.
+      await testPrisma.pedido.update({ where: { id: hoy.id }, data: { embarqueId: segunda.id, estadoEntrega: 'EN_RUTA', estado: 'EN_RUTA' } })
+      const r = await entregar(hoy.id, segunda.id, 2, [{ metodo: 'EFECTIVO', monto: 2_000 }])
+      expect(r.status, JSON.stringify(r.body)).toBe(200)
+      const actual = await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })
+      expect(actual).toMatchObject({ cPacaAguaEnt: 5, estadoEntrega: 'PENDIENTE', embarqueId: null })
+      expect(Number(actual.totalPagado)).toBe(0)
+      expect(await saldo(viejo)).toBe(5_000)
+      expect(await saldo(hoy.id)).toBe(10_000)
+      expect(await saldo(viejo) + 5_000 - Number(actual.totalPagado)).toBe(10_000)
+      expect(await cajaDelEmbarque(primera.id)).toBe(3_000)
+      expect(await cajaDelEmbarque(segunda.id)).toBe(2_000)
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('#429: entregar 5 de 10 cobrando 4.000 sí aumenta deuda, se revierte sin autorización', async () => {
+    vi.stubEnv('FIADO_ENTREGA_PARCIAL', 'true')
+    try {
+      const viejo = await fiadoAnterior(10)
+      const emb = await embarqueEnRuta()
+      const hoy = await pedidoEnRuta(emb.id, 10)
+      const r = await entregar(hoy.id, emb.id, 5, [{ metodo: 'EFECTIVO', monto: 4_000 }])
+      expect(r.status).toBe(422)
+      expect(await saldo(viejo)).toBe(10_000)
+      expect(await cajaDelEmbarque(emb.id)).toBe(0)
+      expect((await testPrisma.pedido.findUniqueOrThrow({ where: { id: hoy.id } })).cPacaAguaEnt).toBe(0)
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('caso A: paga lo de hoy en dinero → va al fiado más antiguo, se entrega y el pedido de hoy queda fiado', async () => {
     const viejo1 = await fiadoAnterior(10)
     const viejo2 = await fiadoAnterior(6)

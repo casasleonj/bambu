@@ -7,6 +7,7 @@ import { todayStringBogota } from '@/lib/dates'
 import { calcularEstadoPago } from '@/modules/pedidos/domain/services/pagos-calculator.service'
 import { leerVentasEntregadasDia } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 import { construirResumenCierre } from '@/lib/cierre-resumen'
+import { cuadrePorOrigen } from '@/lib/cierre-totales'
 
 const dia = todayStringBogota()
 const fecha = (d: string, hh: string) => new Date(`${d}T${hh}:00-05:00`)
@@ -113,6 +114,15 @@ describe('#885 · Entregado hoy en el cierre (PostgreSQL)', () => {
     // Pedidos de hoy que aún no salen: C 15.000 + D 4.000 = 19.000 (no suman).
     expect(cierre.pendientePedidosDelDia).toBe(19_000)
     expect(cierre.entregadoSinPrecio).toEqual([])
+  }, 120_000)
+
+  it('#1029 HU-04: por tipo de venta cuenta lo que salió hoy (incluye pedidos de ayer) y cuadra con «Entregado hoy»', async () => {
+    const { cierre } = await construirResumenCierre(testPrisma, dia)
+    expect(cierre.reglaVentasPorOrigen).toBe('ENTREGA')
+    // A 10.000 + B 8.000 (creado ayer) + C 5.000 + M 1.000 = 24.000 en 4 pedidos. D no salió; Y anulado no suma.
+    // Antes contaba los pedidos creados hoy (A, C, D): 15.000 en 3 y no cuadraba.
+    expect(cierre.ventasPorOrigen).toEqual([{ origen: 'PEDIDO', total: 24_000, count: 4 }])
+    expect(cuadrePorOrigen(cierre.ventasPorOrigen, cierre.notasCreditoEntregasAnteriores, cierre.totalVentas)).toEqual({ suma: 18_000, diferencia: 0 })
   }, 120_000)
 
   it('sin notas de entregas anteriores, «Entregado hoy» es exactamente la cifra del Dashboard', async () => {

@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import type { Trabajador } from './types'
 import { rolLabels, tipoPagoLabels } from './types'
 import { formatearTelefonoParaInput } from '@/lib/telefono'
+import { comisionaReparto } from '@/lib/comision-repartidor-eligibilidad'
 import { comisionaProduccion, TAREA_PRODUCCION } from '@/lib/roles-produccion'
 
 export function TrabajadorCard({
@@ -135,7 +136,7 @@ export function TrabajadorCard({
               </div>
             </>
           )}
-          {trabajador.usaMoto && (trabajador.tipoPago === 'COMISION' || trabajador.tipoPago === 'MIXTO') && (
+          {comisionaReparto(trabajador.usaMoto, trabajador.tipoPago) && (
             <>
               <p className="text-[10px] text-blue-500 mt-1">Reparto</p>
               <div className="flex items-center gap-2">

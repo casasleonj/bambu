@@ -21,6 +21,8 @@ export interface Producto {
   aplicaDomicilio: boolean
   sobreCostoDomicilio: string | number
   precioBase: string | number
+  /** #353: precio final «Domicilio con recogida» (solo botellón). */
+  precioRecogidaDomicilio?: string | number | null
   precios: PrecioVolumen[]
   /** #1060 F2: rangos desactivados (no se borran; se pueden reactivar desde «Inactivos»). */
   preciosInactivos?: PrecioVolumen[]

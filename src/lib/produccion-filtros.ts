@@ -1,12 +1,12 @@
 // #630 F4A · filtros del historial de producción. Pura: no toca la base; el handler hace la consulta.
 import type { Prisma } from '@prisma/client'
-import { getDateRange } from '@/lib/dates'
+import { inicioDiaSiguienteBogota, startOfDayBogota } from '@/lib/dates'
 
 export const MAX_DIAS_HISTORIAL_PRODUCCION = 93
 const TURNOS = ['MANANA', 'TARDE', 'NOCHE', 'JORNADA'] as const
 const DIA = /^\d{4}-\d{2}-\d{2}$/
 
-type Resultado = { ok: true; where: Prisma.ProduccionWhereInput & { fecha: { gte: Date; lte: Date } } } | { ok: false; error: string }
+type Resultado = { ok: true; where: Prisma.ProduccionWhereInput & { fecha: { gte: Date; lt: Date } } } | { ok: false; error: string }
 
 const diaValido = (v: string) => DIA.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00-05:00`))
   && new Date(`${v}T12:00:00Z`).toISOString().slice(0, 10) === v
@@ -34,11 +34,11 @@ export function construirFiltroProduccion(params: URLSearchParams, hoy: string):
   if (turno && !(TURNOS as readonly string[]).includes(turno)) return { ok: false, error: 'Turno inválido' }
   const trabajadorId = params.get('trabajadorId')
 
-  const { startDate, endDate } = getDateRange(desde, hasta)
   return {
     ok: true,
     where: {
-      fecha: { gte: startDate, lte: endDate },
+      // #746: [00:00 de desde, 00:00 del día siguiente a hasta).
+      fecha: { gte: startOfDayBogota(desde), lt: inicioDiaSiguienteBogota(hasta) },
       ...(trabajadorId ? { trabajadorId } : {}),
       ...(turno ? { turno: turno as (typeof TURNOS)[number] } : {}),
     },

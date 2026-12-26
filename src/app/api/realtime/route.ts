@@ -81,6 +81,7 @@ export async function GET(request: Request) {
       const onMessage = (message: string) => {
         try {
           const event = JSON.parse(message) as RealtimeEvent
+          if (event.type.startsWith('caja.') && !['ADMIN', 'ASISTENTE', 'CONTADOR'].includes(session.user?.role ?? '')) return
           controller.enqueue(sseEvent('message', event))
         } catch (err) {
           logger.error({ err, message }, 'Failed to parse realtime message')

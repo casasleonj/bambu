@@ -1,5 +1,6 @@
 import { offlineDb } from './offline'
 import { logger } from '@/lib/logger'
+import { resolverComandoRuta,marcarRevisionComandoRuta } from './comando-ruta'
 
 export const SYNC_ITEM_DONE_EVENT = 'bambu:sync-item-done'
 
@@ -15,11 +16,24 @@ function dispatchSyncItemDone(
   localEndpoint: string,
   status: SyncItemDoneStatus,
   reason?: string,
+  extra?: SyncItemDoneExtra,
 ): void {
   if (typeof window === 'undefined' || !offlineId) return
   window.dispatchEvent(
-    new CustomEvent(SYNC_ITEM_DONE_EVENT, { detail: { offlineId, localEndpoint, status, reason } }),
+    new CustomEvent(SYNC_ITEM_DONE_EVENT, { detail: { offlineId, localEndpoint, status, reason, ...extra } }),
   )
+}
+
+/**
+ * #1243: datos del pedido creado que la pantalla necesita para el aviso final (a qué fiados fue el pago).
+ * Solo se toman de la respuesta del servidor para `crear-pedido`; cualquier otro endpoint no los lleva.
+ */
+export interface SyncItemDoneExtra { numero?: number; cobroFiadosAnteriores?: unknown }
+function extraCrearPedido(localEndpoint: string, data: unknown): SyncItemDoneExtra | undefined {
+  if (localEndpoint !== 'crear-pedido' || !data || typeof data !== 'object') return undefined
+  const d = data as { pedido?: { numero?: unknown }; cobroFiadosAnteriores?: unknown }
+  if (!d.cobroFiadosAnteriores) return undefined
+  return { ...(typeof d.pedido?.numero === 'number' ? { numero: d.pedido.numero } : {}), cobroFiadosAnteriores: d.cobroFiadosAnteriores }
 }
 
 const BATCH_SIZE = 25 // Drain N items per batch to avoid long blocking sync
@@ -95,6 +109,7 @@ async function moveToDLQ(
     lastError?: string
   },
   error: string,
+  errorCode?: string,
 ): Promise<void> {
   await offlineDb.transaction('rw', offlineDb.failedItems, offlineDb.requestQueue, async () => {
     await offlineDb.failedItems.add({
@@ -107,6 +122,7 @@ async function moveToDLQ(
       localEndpoint: req.localEndpoint,
       attempts: req.attempts ?? 0,
       lastError: error,
+      ...(errorCode ? { errorCode } : {}),
       firstAttemptAt: req.createdAt,
       failedAt: new Date(),
     })
@@ -228,9 +244,20 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
   for (const req of requestQueue) {
     // Un dispositivo compartido no puede enviar altas de otro usuario.
     // Los comandos legados sin autor quedan conservados para revisión.
-    if (req.localEndpoint === 'crear-cliente' && (!req.ownerId || req.ownerId !== actorId)) {
+    if ((req.localEndpoint === 'crear-cliente' && !req.ownerId) || (req.ownerId && req.ownerId !== actorId)) {
       failed++
       continue
+    }
+    const esComandoRuta = !!req.ownerId && ['venta-libre','entregar-pedido','recarga'].includes(req.localEndpoint)
+    if (esComandoRuta) {
+      const c=await offlineDb.comandosRuta.where('offlineId').equals(req.offlineId).first()
+      if(c?.enRevisionAt && c.ownerId===req.ownerId && c.url===req.url && c.body===req.body){
+        const reason=c.revisionMotivo||'Operación de ruta en revisión; no reenviar automáticamente.'
+        await moveToDLQ(req,reason)
+        dispatchSyncItemDone(req.offlineId,req.localEndpoint,'dlq',reason)
+        failedPermanently++
+        continue
+      }
     }
     const newAttempts = (req.attempts ?? 0) + 1
     await offlineDb.requestQueue.update(req.id!, {
@@ -284,7 +311,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
       const res = await fetch(req.url, {
         method: req.method,
         // #1057: le dice al servidor que es un reenvío de la cola sin conexión (la venta ya ocurrió).
-        headers: { 'Content-Type': 'application/json', 'X-Bambu-Replay': 'offline' },
+        headers: { 'Content-Type': 'application/json', 'X-Bambu-Replay': 'offline', ...(req.ownerId ? {'X-Bambu-Owner-Id':req.ownerId}: {}) },
         credentials: 'include',
         body: req.body,
         signal: controller.signal,
@@ -304,23 +331,56 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
         return { synced, failed, conflicts, remaining: 0, drained: true, failedPermanently, sessionExpired }
       }
 
+      const revisarRuta=async(motivo:string)=>{
+        if(!esComandoRuta)return
+        const c=await offlineDb.comandosRuta.where('offlineId').equals(req.offlineId).first()
+        if(c && c.ownerId===req.ownerId && c.url===req.url && c.body===req.body)await marcarRevisionComandoRuta(c,motivo)
+      }
       if (res.ok) {
         const data = await res.json().catch(() => ({}))
+        if (esComandoRuta && (data.success !== true || data.pagosNoAplicados)) {
+          const reason = 'La operación de ruta requiere revisar el resultado y el cobro antes de continuar.'
+          await revisarRuta(reason)
+          await moveToDLQ({ ...req, attempts:newAttempts, lastAttemptAt:new Date() },reason)
+          dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
+          failedPermanently++
+          continue
+        }
+        if (esComandoRuta) {
+          const c=await offlineDb.comandosRuta.where('offlineId').equals(req.offlineId).first()
+          if(c && c.ownerId===req.ownerId && c.url===req.url && c.body===req.body) await resolverComandoRuta(c)
+        }
         await finalizeRequestQueueItem(req, data, 'synced')
-        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'synced')
+        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'synced', undefined, extraCrearPedido(req.localEndpoint, data))
         synced++
         logger.info(
           { localId: req.offlineId, endpoint: req.localEndpoint, attempts: newAttempts },
           'Sync: request completada',
         )
+      } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && req.localEndpoint === 'cerrar-embarque'))) {
+        // La cookie pudo cambiar después de comprobar actorId. No consumir
+        // intentos ni mandar a revisión un comando del dueño original.
+        await offlineDb.requestQueue.update(req.id!, {
+          attempts: req.attempts ?? 0,
+          lastError: 'Verifica la sesión y los permisos antes de reenviar esta operación.',
+        })
+        failed++
+        break
       } else if (res.status === 409) {
         const data = await res.json().catch(() => ({}))
         // #515: una revisión de deuda caducada no es un pago aplicado. Conservar
         // el cuerpo en la DLQ existente para revisión humana, no anunciar éxito.
-        if ((req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') ||
+        // Producción confirma un reintento idéntico con 200 + deduped. Un
+        // 409 sin esa evidencia (incluidos los nuevos BODEGA_*) no guardó
+        // el turno: preservar el cuerpo íntegro, no darlo por sincronizado.
+        const esProduccion = req.url.split('?')[0].endsWith('/api/produccion')
+        // Un 409 de cierre sin dedup explícito NO prueba que se haya aplicado.
+        const cierreRechazado = req.localEndpoint === 'cerrar-embarque' && /^\/api\/embarques\/[^/]+\/cerrar$/.test(req.url)
+        if ((cierreRechazado || esComandoRuta || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
-          const reason = data.error?.message || 'El cobro requiere revisión antes de registrarse.'
-          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason)
+          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
+          await revisarRuta(reason)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : undefined)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++
         } else {
@@ -348,6 +408,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
           (data as { error?: { message?: string; formErrors?: string[] } })?.error?.message
           ?? (data as { error?: { formErrors?: string[] } })?.error?.formErrors?.[0]
         const reason = serverMessage || `HTTP ${res.status}: error de cliente`
+        await revisarRuta(reason)
         await moveToDLQ(
           { ...req, attempts: newAttempts, lastAttemptAt: new Date() },
           reason,

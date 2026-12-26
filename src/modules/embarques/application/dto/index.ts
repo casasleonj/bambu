@@ -100,6 +100,7 @@ export interface CerrarEmbarqueInput {
   // DryRunSignal en CerrarEmbarqueUseCase. Garantiza que el preview de
   // Reconciliation vea exactamente lo que el cierre real decidiría.
   dryRun?: boolean
+  revisionConciliacion?: string
 }
 
 export interface AutoGenerarEmbarquesInput {
@@ -198,6 +199,8 @@ export interface CierreResultadoDTO {
   pedidosActualizados: Array<{ id: string; estado: string }>
   ventasLibresCreadas: number
   discrepanciaTotal: number
+  revisionConciliacion?: string
+  productosConciliados?: import('../../domain/services/cierre-embarque.service').ProductoConciliacion[]
   // FASE 6 (§13): casos de responsabilidad detectados, pendientes de
   // resolución autorizada. Ya NO se crea el cargo económico automáticamente.
   responsibilityCases: Array<{ id: string; tipo: string; montoEstimado: number }>
@@ -212,6 +215,10 @@ export interface CierreResultadoDTO {
     otrosPagos: number
     dineroEntregadoReportado: number
     sobranteFaltante: number
+    base?: number
+    gastos?: number
+    gastosResumen?: ReturnType<typeof import('@/lib/gastos-medios').resumirGastosPorMedio>
+    pagosPorMetodo?: import('../use-cases/cerrar-embarque-caja.helper').PagoMetodoCierre[]
   }
   /** ADR-CIERRE-002 §5: avisos para revisar; nunca bloquean ni crean deuda. */
   senales?: Array<{ codigo: string; mensaje: string }>

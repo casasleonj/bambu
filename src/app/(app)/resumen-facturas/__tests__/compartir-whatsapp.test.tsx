@@ -80,6 +80,33 @@ describe('CompartirWhatsapp', () => {
     expect(screen.getByTestId('compartir-listo').textContent).toContain('No sabemos si se envió')
   })
 
+  it('comparte exactamente las cuentas elegidas y anota el mismo alcance', async () => {
+    const seleccion = { tipo: 'SELECCION' as const, negocioIds: ['pinos','sol'], personal: false }
+    render(<CompartirWhatsapp {...props} seleccion={seleccion} nombreCuenta="Los Pinos · El Sol" />)
+    fireEvent.click(screen.getByTestId('btn-compartir-whatsapp'))
+    expect(screen.getByTestId('compartir-confirmar')).toHaveTextContent('Los Pinos · El Sol')
+    fireEvent.click(screen.getByTestId('compartir-generar'))
+    await screen.findByTestId('compartir-listo')
+    const q = new URL(String(fetchMock.mock.calls[0][0]), 'http://localhost').searchParams
+    expect(q.getAll('negocioId')).toEqual(['pinos','sol'])
+    expect(q.get('personal')).toBe('false')
+    expect(q.get('alcance')).toBe('seleccion')
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body)).seleccion).toEqual(seleccion)
+  })
+
+  it('no comparte ni anota un PDF cuyos saldos cambiaron después de abrir la cuenta', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(new Blob(['%PDF-1.7'], {type: 'application/pdf'}), {
+      headers: { 'X-Resumen-Facturas': '3', 'X-Resumen-Saldo-Centavos': '10000000' },
+    }))
+    render(<CompartirWhatsapp {...props} />)
+    fireEvent.click(screen.getByTestId('btn-compartir-whatsapp'))
+    fireEvent.click(screen.getByTestId('compartir-generar'))
+    expect(await screen.findByTestId('compartir-error')).toHaveTextContent('La cuenta cambió')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(clickSpy).not.toHaveBeenCalled()
+  })
+
   it('un doble clic en «Generar» pide un solo PDF', async () => {
     render(<CompartirWhatsapp {...props} />)
     fireEvent.click(screen.getByTestId('btn-compartir-whatsapp'))

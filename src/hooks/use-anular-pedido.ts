@@ -16,7 +16,13 @@ export interface AnularPedidoPayload {
   pedidoId: string
   motivo?: string
   devolverStock?: boolean
+  /** #1029 HU-05: decisión del ADMIN sobre la comisión y huella del impacto revisado. */
+  decisionComision?: 'CONSERVA' | 'NO_CORRESPONDE'
+  impactoToken?: string
 }
+
+/** #1029 HU-05: resultado con el código del servidor, para volver a revisar si el impacto cambió. */
+export interface ResultadoAnular { ok: boolean; code?: string; error?: string }
 
 export interface UseAnularPedidoOptions {
   onSuccess?: () => void
@@ -32,14 +38,18 @@ export function useAnularPedido(options?: UseAnularPedidoOptions) {
   const [submitting, setSubmitting] = useState(false)
   const [pendingOffline, setPendingOffline] = useState<string[]>([])
 
-  const anular = useCallback(async (payload: AnularPedidoPayload): Promise<boolean> => {
+  const anularDetallado = useCallback(async (payload: AnularPedidoPayload): Promise<ResultadoAnular> => {
     setSubmitting(true)
     try {
-      const result = await fetchResilient<{ success: boolean; hijosAnulados?: number; error?: { message?: string } } & ResultadoSaldoFavor>(
+      const result = await fetchResilient<{ success: boolean; hijosAnulados?: number; comisionPorRevisar?: number; error?: { message?: string } } & ResultadoSaldoFavor>(
         `/api/pedidos/${payload.pedidoId}/anular`,
         {
           method: 'POST',
-          body: { motivo: payload.motivo, devolverStock: payload.devolverStock, offlineId: generateUUID() },
+          body: {
+            motivo: payload.motivo, devolverStock: payload.devolverStock, offlineId: generateUUID(),
+            ...(payload.decisionComision ? { decisionComision: payload.decisionComision } : {}),
+            ...(payload.impactoToken ? { impactoToken: payload.impactoToken } : {}),
+          },
           localEndpoint: 'anular-pedido',
         }
       )
@@ -47,32 +57,39 @@ export function useAnularPedido(options?: UseAnularPedidoOptions) {
       if (result.status === 'ok') {
         options?.onSuccess?.()
         const hijos = result.data?.hijosAnulados ?? 0
-        const base = hijos > 0
+        const porRevisar = result.data?.comisionPorRevisar ?? 0
+        const base = (hijos > 0
           ? `Pedido anulado junto con ${hijos} pedido${hijos === 1 ? '' : 's'} hijo${hijos === 1 ? '' : 's'}`
-          : 'Pedido anulado correctamente'
+          : 'Pedido anulado correctamente')
+          + (porRevisar > 0 ? `. Quedan ${formatCurrency(porRevisar)} de comisión para revisar en Nómina` : '')
         const saldoFavor = mensajeSaldoFavor(result.data, formatCurrency)
         if (saldoFavor && hayParteYaUsada(result.data) && options?.onSaldoFavorYaUsado) {
           toast.success(base)
           options.onSaldoFavorYaUsado(saldoFavor)
         } else {
-          toast.success(saldoFavor ? `${base}. ${saldoFavor}` : base, saldoFavor ? { duration: 10000 } : undefined)
+          toast.success(saldoFavor ? `${base}. ${saldoFavor}` : base, saldoFavor || porRevisar > 0 ? { duration: 10000 } : undefined)
         }
-        return true
+        return { ok: true }
       }
 
       if (result.status === 'offline') {
         setPendingOffline(prev => [...prev, result.localId])
         toast.info('Sin conexión. Anulación guardada, se enviará al recuperar la red.')
-        return false
+        return { ok: false }
       }
 
-      options?.onError?.(result.error)
-      toast.error(result.error)
-      return false
+      // #1029 HU-05: si el impacto cambió, la ventana pide revisar de nuevo; no hace falta otro aviso.
+      if (result.code !== 'IMPACTO_CAMBIO') {
+        options?.onError?.(result.error)
+        toast.error(result.error)
+      }
+      return { ok: false, code: result.code, error: result.error }
     } finally {
       setSubmitting(false)
     }
   }, [options])
 
-  return { anular, submitting, pendingOffline }
+  const anular = useCallback(async (payload: AnularPedidoPayload): Promise<boolean> => (await anularDetallado(payload)).ok, [anularDetallado])
+
+  return { anular, anularDetallado, submitting, pendingOffline }
 }

@@ -75,7 +75,7 @@ export const REGLAS: readonly Regla[] = [
   },
   {
     id: 'V2',
-    titulo: 'totalPagado = Σ Pago + Σ Abono (sin el Abono espejo de pagar-fiado) − excedente trasladado a saldo a favor − correcciones de abono',
+    titulo: 'totalPagado = Σ Pago + Σ Abono (sin el Abono espejo de pagar-fiado) − excedente trasladado a saldo a favor − correcciones de abono ± conciliación de recibos',
     severidad: 'ALTA',
     // #533: el excedente de una corrección de precio / reducción se traslada del pedido al saldo a
     // favor del cliente SIN tocar los Pago. Lo trasladado (Σ ACREDITACION − Σ REAPLICACION) es lo
@@ -90,6 +90,13 @@ export const REGLAS: readonly Regla[] = [
              SELECT "pedidoId",
                SUM(CASE tipo WHEN 'ACREDITACION' THEN -monto WHEN 'REAPLICACION' THEN monto ELSE 0 END) AS s
              FROM "PedidoSaldoFavorMovimiento" GROUP BY 1
+           ),
+           cf AS (
+             SELECT "pedidoId", SUM(s) AS s FROM (
+               SELECT a."pedidoId", -c.monto AS s FROM "FiadoConciliacion" c JOIN "Factura" a ON a.id = c."facturaOrigenId"
+               UNION ALL
+               SELECT b."pedidoId", c.monto AS s FROM "FiadoConciliacion" c JOIN "Factura" b ON b.id = c."facturaDestinoId"
+             ) u GROUP BY 1
            ),
            cr AS (
              -- ADR-002: una corrección está anclada a un abono O a un pago sin abono; ambas bajan totalPagado.
@@ -112,15 +119,17 @@ export const REGLAS: readonly Regla[] = [
           'abonos', COALESCE(ab.s, 0)::float8,
           'trasladadoASaldoFavor', (-COALESCE(mv.s, 0))::float8,
           'correccionesDeAbono', COALESCE(cr.s, 0)::float8,
-          'diferencia', (p."totalPagado" - COALESCE(pg.s, 0) - COALESCE(ab.s, 0) - COALESCE(mv.s, 0) + COALESCE(cr.s, 0))::float8
+          'conciliacionNeutra', COALESCE(cf.s, 0)::float8,
+          'diferencia', (p."totalPagado" - COALESCE(pg.s, 0) - COALESCE(ab.s, 0) - COALESCE(mv.s, 0) + COALESCE(cr.s, 0) - COALESCE(cf.s, 0))::float8
         ) AS detalle
       FROM "Pedido" p
       LEFT JOIN pg ON pg."pedidoId" = p.id
       LEFT JOIN ab ON ab."pedidoId" = p.id
       LEFT JOIN mv ON mv."pedidoId" = p.id
       LEFT JOIN cr ON cr."pedidoId" = p.id
+      LEFT JOIN cf ON cf."pedidoId" = p.id
       WHERE ${ACTIVO}
-        AND p."totalPagado" <> COALESCE(pg.s, 0) + COALESCE(ab.s, 0) + COALESCE(mv.s, 0) - COALESCE(cr.s, 0)
+        AND p."totalPagado" <> COALESCE(pg.s, 0) + COALESCE(ab.s, 0) + COALESCE(mv.s, 0) - COALESCE(cr.s, 0) + COALESCE(cf.s, 0)
       ORDER BY p.numero`,
   },
   {

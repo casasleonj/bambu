@@ -1,6 +1,6 @@
 // @tests #696 — textos y lectura del saldo a favor de una fila de cliente.
 import { describe, it, expect } from 'vitest'
-import { saldoFavorDeFila } from '../saldo-favor-textos'
+import { saldoFavorDeFila, tituloMovimientoSaldoFavor } from '../saldo-favor-textos'
 
 describe('saldoFavorDeFila', () => {
   it('lee números y textos decimales', () => {
@@ -12,5 +12,16 @@ describe('saldoFavorDeFila', () => {
     expect(saldoFavorDeFila({ saldoFavor: null })).toBe(0)
     expect(saldoFavorDeFila({ saldoFavor: -5 })).toBe(0)
     expect(saldoFavorDeFila({ saldoFavor: 'abc' })).toBe(0)
+  })
+})
+
+describe('tituloMovimientoSaldoFavor', () => {
+  it('#561: un ingreso con origen de excedente de creación dice el origen propio', () => {
+    expect(tituloMovimientoSaldoFavor({ tipo: 'ENTRADA_COBRO', origenTipo: 'Excedente de pago de pedido' }))
+      .toBe('Excedente de pago de pedido')
+  })
+  it('un ingreso de cobro de fiado conserva su texto de siempre', () => {
+    expect(tituloMovimientoSaldoFavor({ tipo: 'ENTRADA_COBRO', origenTipo: 'PAGAR_FIADO' }))
+      .toBe('Entregó de más al pagar fiados')
   })
 })

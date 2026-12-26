@@ -568,6 +568,218 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
   })
 
 
+  describe('#1335 — entrega canónica desde el cierre', () => {
+    it('fecha y hecho exactos al completar desde oficina, sin duplicar prepago ni entrega', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 10 })
+      const { pedido } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 10 })
+      const antes = new Date()
+      await buildUseCase().execute({
+        id: emb.id, pedidos: [{ pedidoId: pedido.id, entregado: 'COMPLETO', productosEntregados: entregaDe('PACA_AGUA', 10), pagos: [] }], gastos: [], dineroEntregado: 0,
+      })
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, entregasExigibles: true, pagos: true } })
+      expect(p.entregadoAt).not.toBeNull()
+      expect(p.entregadoAt!.getTime()).toBeGreaterThanOrEqual(antes.getTime())
+      expect(p.factura!.fecha).toEqual(p.entregadoAt)
+      expect(p.entregasExigibles).toHaveLength(1)
+      expect(p.entregasExigibles[0]).toMatchObject({ eventoId: `cierre:${emb.id}:${pedido.id}`, entregadoAt: p.entregadoAt,
+        lineas: [{ producto: 'PACA_AGUA', cantidad: 10, precioCents: 100000, precioUnitario: 1000, cantidadPrevia: 0 }] })
+      expect(Number(p.entregasExigibles[0].valorEntregado)).toBe(10000)
+      expect(p.pagos).toHaveLength(1)
+      expect(Number(p.saldo)).toBe(0)
+    })
+
+    it('cierre con delta cero conserva la fecha comprobada y no inventa otro hecho', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 0 })
+      const { pedido, factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 10, entAcum: 10 })
+      const fecha = new Date(Date.now() - 86400000)
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: { estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO', estadoPago: 'PAGADO', entregadoAt: fecha } })
+      await testPrisma.factura.update({ where: { id: factura.id }, data: { fecha } })
+      await testPrisma.entregaExigible.create({ data: { pedidoId: pedido.id, eventoId: `entrega-viva:${pedido.id}`, entregadoAt: fecha, valorEntregado: 10000,
+        lineas: [{ producto: 'PACA_AGUA', cantidad: 10, precioCents: 100000, precioUnitario: 1000, cantidadPrevia: 0 }] } })
+      await buildUseCase().execute({ id: emb.id, pedidos: [{ pedidoId: pedido.id, entregado: 'COMPLETO', productosEntregados: entregaDe('PACA_AGUA', 0), pagos: [] }], gastos: [], dineroEntregado: 0 })
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, entregasExigibles: true, pagos: true } })
+      expect(p.entregadoAt).toEqual(fecha)
+      expect(p.factura!.fecha).toEqual(fecha)
+      expect(p.entregasExigibles).toHaveLength(1)
+      expect(p.pagos).toHaveLength(1)
+    })
+
+    it('arrastre parcial anterior: completa solo las unidades nuevas y no reescribe el hecho anterior', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 6 })
+      const { pedido } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 10, entAcum: 4 })
+      const fechaAnterior = new Date(Date.now() - 86400000)
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: { entregadoAt: fechaAnterior } })
+      const primero = await testPrisma.entregaExigible.create({ data: { pedidoId: pedido.id, eventoId: 'primera-entrega', entregadoAt: fechaAnterior, valorEntregado: 4000,
+        lineas: [{ producto: 'PACA_AGUA', cantidad: 4, precioCents: 100000, precioUnitario: 1000, cantidadPrevia: 0 }] } })
+      await buildUseCase().execute({ id: emb.id, pedidos: [{ pedidoId: pedido.id, entregado: 'COMPLETO', productosEntregados: entregaDe('PACA_AGUA',6), pagos: [] }], gastos: [], dineroEntregado: 0 })
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, entregasExigibles: { orderBy:{entregadoAt:'asc'} }, pagos: true } })
+      expect(p.entregadoAt!.getTime()).toBeGreaterThan(fechaAnterior.getTime())
+      expect(p.factura!.fecha).toEqual(p.entregadoAt)
+      expect(p.entregasExigibles).toHaveLength(2)
+      expect(p.entregasExigibles[0]).toEqual(primero)
+      expect(p.entregasExigibles[1].lineas).toEqual([{producto:'PACA_AGUA',cantidad:6,precioCents:100000,precioUnitario:1000,cantidadPrevia:4}])
+      expect(p.entregasExigibles.reduce((a,e)=>a+Number(e.valorEntregado),0)).toBe(10000)
+      expect(p.pagos).toHaveLength(1)
+    })
+
+    it('parcial nueva: fecha y hecho coherentes, no cambia fecha de factura pendiente', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 10 })
+      const { pedido,factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 10 })
+      await buildUseCase().execute({ id:emb.id,pedidos:[{pedidoId:pedido.id,entregado:'PARCIAL',productosEntregados:entregaDe('PACA_AGUA',4),pagos:[]}],gastos:[],dineroEntregado:0 })
+      const p=await testPrisma.pedido.findUniqueOrThrow({where:{id:pedido.id},include:{factura:true,entregasExigibles:true}})
+      expect(p.estadoEntrega).toBe('PENDIENTE'); expect(p.entregadoAt).not.toBeNull()
+      expect(p.factura!.fecha).toEqual(factura.fecha)
+      expect(p.entregasExigibles).toHaveLength(1); expect(p.entregasExigibles[0].entregadoAt).toEqual(p.entregadoAt)
+      expect(Number(p.entregasExigibles[0].valorEntregado)).toBe(4000)
+    })
+
+    it('dos productos y pago mixto: hecho de 20.000, caja 10.000 físico y replay sin duplicación', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 5, BOTELLON: 2 })
+      const { pedido,factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 5 })
+      await testPrisma.pago.deleteMany({where:{pedidoId:pedido.id}})
+      await testPrisma.pedido.update({where:{id:pedido.id},data:{cBotellonDomPed:2,precioBotellonDom:7500,total:20000,totalPagado:0,saldo:20000,estadoPago:'PENDIENTE',items:{create:{producto:'BOTELLON',cantPedido:2,precio:7500,subtotal:15000}}}})
+      await testPrisma.factura.update({where:{id:factura.id},data:{subtotal:20000,total:20000,montoPagado:0,saldo:20000,estado:'EMITIDA'}})
+      const input={id:emb.id,offlineId:`qa1335-mixto-${emb.id}`,pedidos:[{pedidoId:pedido.id,entregado:'COMPLETO' as const,productosEntregados:{...SIN_ENTREGA,cPacaAguaEnt:5,cBotellonDomEnt:2},pagos:[{metodo:'EFECTIVO' as const,monto:10000},{metodo:'NEQUI' as const,monto:10000}]}],gastos:[],dineroEntregado:10000}
+      await buildUseCase().execute(input)
+      await buildUseCase().execute(input)
+      const p=await testPrisma.pedido.findUniqueOrThrow({where:{id:pedido.id},include:{entregasExigibles:true,pagos:true,factura:true}})
+      expect(p.entregasExigibles).toHaveLength(1); expect(Number(p.entregasExigibles[0].valorEntregado)).toBe(20000)
+      expect(p.entregasExigibles[0].lineas).toHaveLength(2)
+      expect(p.entregasExigibles[0].lineas).toEqual(expect.arrayContaining([{producto:'PACA_AGUA',cantidad:5,precioCents:100000,precioUnitario:1000,cantidadPrevia:0},{producto:'BOTELLON',cantidad:2,precioCents:750000,precioUnitario:7500,cantidadPrevia:0}]))
+      expect(p.pagos).toHaveLength(2); expect(p.pagos.reduce((a,r)=>a+Number(r.monto),0)).toBe(20000)
+      expect(p.pagos.every(r=>r.embarqueId===emb.id)).toBe(true); expect(Number(p.saldo)).toBe(0)
+      expect(p.factura!.fecha).toEqual(p.entregadoAt); expect(Number((await testPrisma.embarque.findUniqueOrThrow({where:{id:emb.id}})).dineroEntregado)).toBe(10000)
+    })
+
+    it('impago: preview no persiste, cierre registra entrega y saldo sin inventar cobro ni efectivo', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 5 })
+      const { pedido, factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 5 })
+      await testPrisma.pago.deleteMany({ where: { pedidoId: pedido.id } })
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: { totalPagado: 0, saldo: 5000, estadoPago: 'PENDIENTE' } })
+      await testPrisma.factura.update({ where: { id: factura.id }, data: { estado: 'EMITIDA', montoPagado: 0, saldo: 5000 } })
+      const input = { id: emb.id, pedidos: [{ pedidoId: pedido.id, entregado: 'COMPLETO' as const,
+        productosEntregados: entregaDe('PACA_AGUA', 5), pagos: [] }], gastos: [], dineroEntregado: 0 }
+      const previo = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, entregasExigibles: true, pagos: true } })
+      const preview = await buildUseCase().execute({ ...input, dryRun: true })
+      expect(preview.totalVentas).toBe(5000)
+      expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, entregasExigibles: true, pagos: true } })).toEqual(previo)
+      expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: emb.id } })).estado).toBe('EN_RUTA')
+      const resultado = await buildUseCase().execute(input)
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, entregasExigibles: true, pagos: true } })
+      expect(resultado.totalVentas).toBe(5000)
+      expect(p.estadoEntrega).toBe('ENTREGADO')
+      expect(Number(p.saldo)).toBe(5000)
+      expect(Number(p.factura!.saldo)).toBe(5000)
+      expect(p.pagos).toHaveLength(0)
+      expect(p.entregasExigibles).toHaveLength(1)
+      expect(Number(p.entregasExigibles[0].valorEntregado)).toBe(5000)
+      expect(Number((await testPrisma.embarque.findUniqueOrThrow({ where: { id: emb.id } })).dineroEntregado)).toBe(0)
+    })
+
+    it('dos confirmaciones concurrentes con el mismo offlineId: un hecho, un cobro', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 5 })
+      const { pedido, factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 5 })
+      const comprador = await testPrisma.cliente.create({ data: { nombre: 'QA1335 concurrencia', telefono: '3000001335', direccion: 'Calle sintética', activo: true } })
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: { clienteId: comprador.id } })
+      await testPrisma.factura.update({ where: { id: factura.id }, data: { clienteId: comprador.id } })
+      await testPrisma.pago.deleteMany({ where: { pedidoId: pedido.id } })
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: { totalPagado: 0, saldo: 5000, estadoPago: 'PENDIENTE' } })
+      await testPrisma.factura.update({ where: { id: factura.id }, data: { estado: 'EMITIDA', montoPagado: 0, saldo: 5000 } })
+      const input = { id: emb.id, offlineId: `qa1335-concurrente-${emb.id}`, pedidos: [{ pedidoId: pedido.id,
+        entregado: 'COMPLETO' as const, productosEntregados: entregaDe('PACA_AGUA', 5),
+        pagos: [{ metodo: 'EFECTIVO' as const, monto: 5000 }] }], gastos: [], dineroEntregado: 5000 }
+      await Promise.all([buildUseCase().execute(input), buildUseCase().execute(input)])
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, entregasExigibles: true, pagos: true } })
+      expect(p.entregasExigibles).toHaveLength(1)
+      expect(p.pagos).toHaveLength(1)
+      expect(Number(p.pagos[0].monto)).toBe(5000)
+      expect(Number(p.saldo)).toBe(0)
+      expect(p.cPacaAguaEnt).toBe(5)
+      expect(p.factura!.fecha).toEqual(p.entregadoAt)
+      expect(Number((await testPrisma.embarque.findUniqueOrThrow({ where: { id: emb.id } })).dineroEntregado)).toBe(5000)
+    })
+
+    it('dos columnas históricas de botellón: hecho exacto, exigible completo acotado al saldo', async () => {
+      const emb = await crearEmbarque({ BOTELLON: 4 })
+      const { pedido, factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'BOTELLON', cantPedido: 2 })
+      await testPrisma.pago.deleteMany({ where: { pedidoId: pedido.id } })
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: {
+        cBotellonFabPed: 2, precioBotellonFab: 7500, cBotellonDomPed: 2, precioBotellonDom: 8000,
+        total: 31000, totalPagado: 0, saldo: 31000, estadoPago: 'PENDIENTE',
+      } })
+      await testPrisma.pedidoItem.updateMany({ where: { pedidoId: pedido.id }, data: { cantPedido: 4, subtotal: 31000 } })
+      await testPrisma.factura.update({ where: { id: factura.id }, data: { subtotal: 31000, total: 31000, montoPagado: 0, saldo: 31000, estado: 'EMITIDA' } })
+      const r = await buildUseCase().execute({ id: emb.id, pedidos: [{ pedidoId: pedido.id,
+        entregado: 'COMPLETO', productosEntregados: { ...SIN_ENTREGA, cBotellonFabEnt: 2, cBotellonDomEnt: 2 }, pagos: [] }], gastos: [], dineroEntregado: 0 })
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { entregasExigibles: true, items: true } })
+      expect(r.totalVentas).toBe(31000)
+      expect(p.entregasExigibles).toHaveLength(1)
+      expect(Number(p.entregasExigibles[0].valorEntregado)).toBe(31000)
+      expect(p.entregasExigibles[0].lineas).toEqual([
+        { producto: 'BOTELLON', cantidad: 2, precioCents: 750000, precioUnitario: 7500, cantidadPrevia: 0 },
+        { producto: 'BOTELLON', cantidad: 2, precioCents: 800000, precioUnitario: 8000, cantidadPrevia: 0 },
+      ])
+      const { leerExigibles } = await import('@/lib/entregas-exigibles-db')
+      expect((await leerExigibles(testPrisma, { id: pedido.id })).get(pedido.id)).toBe(31000)
+      expect(p.items[0].cantEntrega).toBe(4)
+    })
+
+    it('segundo parcial de otro día: conserva primera fecha conocida y solo registra las unidades nuevas', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 3 })
+      const { pedido } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 10, entAcum: 4 })
+      const ayer = new Date(Date.now() - 86400000)
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: { entregadoAt: ayer } })
+      const previo = await testPrisma.entregaExigible.create({ data: { pedidoId: pedido.id, eventoId: 'parcial-dia-previo',
+        entregadoAt: ayer, valorEntregado: 4000, lineas: [{ producto: 'PACA_AGUA', cantidad: 4, precioCents: 100000, precioUnitario: 1000, cantidadPrevia: 0 }] } })
+      const flagAnterior = process.env.EMBARQUE_ENTREGA_VIVA_DESDE
+      process.env.EMBARQUE_ENTREGA_VIVA_DESDE = '2000-01-01T00:00:00Z'
+      try {
+        await buildUseCase().execute({ id: emb.id, pedidos: [{ pedidoId: pedido.id, entregado: 'PARCIAL',
+          productosEntregados: entregaDe('PACA_AGUA', 3), pagos: [] }], gastos: [], dineroEntregado: 0 })
+      } finally {
+        if (flagAnterior === undefined) delete process.env.EMBARQUE_ENTREGA_VIVA_DESDE
+        else process.env.EMBARQUE_ENTREGA_VIVA_DESDE = flagAnterior
+      }
+      const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { entregasExigibles: { orderBy: { entregadoAt: 'asc' } } } })
+      expect(p.entregadoAt).toEqual(ayer)
+      expect(p.estadoEntrega).toBe('PENDIENTE')
+      expect(p.cPacaAguaEnt).toBe(7)
+      expect(p.entregasExigibles).toHaveLength(2)
+      expect(p.entregasExigibles[0]).toEqual(previo)
+      expect(p.entregasExigibles[1].entregadoAt.getTime()).toBeGreaterThan(ayer.getTime())
+      expect(Number(p.entregasExigibles[1].valorEntregado)).toBe(3000)
+      const { leerFuentesComisionRepartidor } = await import('@/lib/comision-repartidor')
+      const com = await leerFuentesComisionRepartidor(testPrisma, emb.trabajadorId, ayer, new Date(Date.now() + 1000))
+      expect(com.fuentes.filter(f => f.origen === 'SIN_EMBARQUE')).toHaveLength(0)
+      expect(com.fuentes.reduce((n, f) => n + f.unidades.agua, 0)).toBe(3)
+    })
+
+    it('rechazo posterior del cobro excedido revierte también el hecho nuevo', async () => {
+      const emb = await crearEmbarque({ PACA_AGUA: 5 })
+      const { pedido, factura } = await crearPedidoPrepago({ embarqueId: emb.id, producto: 'PACA_AGUA', cantPedido: 5 })
+      const comprador = await testPrisma.cliente.create({ data: { nombre: 'QA1335 rollback', telefono: '3000001336', direccion: 'Calle sintética', activo: true } })
+      await testPrisma.pedido.update({ where: { id: pedido.id }, data: { clienteId: comprador.id } })
+      await testPrisma.factura.update({ where: { id: factura.id }, data: { clienteId: comprador.id } })
+      const previo = await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, pagos: true, entregasExigibles: true } })
+      await expect(buildUseCase().execute({ id: emb.id, pedidos: [{ pedidoId: pedido.id, entregado: 'COMPLETO',
+        productosEntregados: entregaDe('PACA_AGUA', 5), pagos: [{ metodo: 'EFECTIVO', monto: 1 }] }], gastos: [], dineroEntregado: 1 })).rejects.toThrow(/PAGOS_EXCEDIDOS/)
+      expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: pedido.id }, include: { factura: true, pagos: true, entregasExigibles: true } })).toEqual(previo)
+      expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: emb.id } })).estado).toBe('EN_RUTA')
+    })
+
+    it('flag OFF: fecha efectiva e invoice coherentes, sin crear hecho exigible', async () => {
+      const prior=process.env.FIADO_ENTREGA_PARCIAL
+      try {
+        process.env.FIADO_ENTREGA_PARCIAL='false'
+        const emb=await crearEmbarque({PACA_AGUA:5})
+        const {pedido}=await crearPedidoPrepago({embarqueId:emb.id,producto:'PACA_AGUA',cantPedido:5})
+        await buildUseCase().execute({id:emb.id,pedidos:[{pedidoId:pedido.id,entregado:'COMPLETO',productosEntregados:entregaDe('PACA_AGUA',5),pagos:[]}],gastos:[],dineroEntregado:0})
+        const p=await testPrisma.pedido.findUniqueOrThrow({where:{id:pedido.id},include:{factura:true,entregasExigibles:true}})
+        expect(p.entregadoAt).not.toBeNull(); expect(p.factura!.fecha).toEqual(p.entregadoAt); expect(p.entregasExigibles).toHaveLength(0)
+      } finally { if(prior===undefined) delete process.env.FIADO_ENTREGA_PARCIAL; else process.env.FIADO_ENTREGA_PARCIAL=prior }
+    })
+  })
+
   // ── Guardas: pasan hoy y deben seguir pasando tras el fix ───────────────
   describe('Guardas (verdes hoy)', () => {
     it('[GUARDA] prueba 6: cobro previo 100% y entrega física ahora → sin Pago nuevo, saldo 0, sin fiado', async () => {

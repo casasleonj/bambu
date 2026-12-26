@@ -37,6 +37,8 @@ vi.mock('@/lib/prisma', () => ({
         $queryRaw: vi.fn().mockResolvedValue([]),
         pedido: { findUnique: mockPedidoFindUnique, updateMany: mockPedidoUpdateMany },
         embarque: { findUnique: mockEmbarqueFindUnique, update: mockEmbarqueUpdate },
+        // Plan ABIERTO sin carga acreditada: prueba la guarda updateMany.
+        embarqueCarga: { findFirst: vi.fn().mockResolvedValue(null) },
         trabajador: { findUnique: mockTrabajadorFindUnique },
       }),
   },
@@ -91,7 +93,7 @@ describe('POST /api/pedidos/[id]/enviar — BAMBU-LOG-003', () => {
     const { POST } = await import('../route')
     const res = await POST(makeRequest({ embarqueId: 'emb_1' }), { params: Promise.resolve({ id: 'ped_1' }) })
 
-    expect(res.status).toBe(201)
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
     expect(mockPedidoUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'ped_1', embarqueId: null } }),
     )

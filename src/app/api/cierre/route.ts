@@ -1,3 +1,7 @@
+import { publishRealtimeEvent } from '@/lib/realtime'
+import { mensajeProduccionSinVerificar } from '@/lib/foto-bodega'
+import { InventarioCambioError, InventarioSinEvidenciaError, JustificacionInventarioError, resolverInventarioAGuardar } from '@/lib/inventario-cierre-guardar'
+import { abrirCasosInventario } from '@/lib/casos-inventario'
 import { leerNovedadesGastosCierre } from '@/lib/gastos-correcciones'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
@@ -27,7 +31,7 @@ import { resolverStockInicial } from '@/lib/stock-inicial'
 import { exigirStockInicialVigente, StockInicialCambioError } from '@/lib/stock-inicial-contrato'
 import { exigirProduccionReportada, exigirConteoFinalReportado, ProduccionFaltanteError, ConteoFinalFaltanteError } from '@/lib/cierre-produccion-requerida'
 import { leerPagosComisionCaja, leerCorreccionesPosterioresAlCierre } from '@/lib/comision-pagada'
-import { gastosSinReferencia, leerObservacionesComisionCaja, puedeLeerObservaciones } from '@/lib/observacion-pago'
+import { gastosDeReporte, gastosSinReferencia, gastosConReferencia, idsGastosReporte, leerObservacionesComisionCaja, leerObservacionesNominaCaja, normalizarObservacion, puedeLeerObservaciones } from '@/lib/observacion-pago'
 import { leerGastosRetroactivosCierre } from '@/lib/cierre-gastos-retroactivos'
 // #1222: cobros registrados hoy después del cierre (también sobre pedidos anteriores al cierre).
 import { leerCobrosPostCierre } from '@/lib/cobros-post-cierre'
@@ -43,6 +47,10 @@ class HuecoConOperacionError extends Error {
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
+  // #1183: el detalle financiero del corte no se expone a repartidores ni
+  // producción. Los roles coinciden con el PDF y no se cambian permisos de UI.
+  const rol = (authResult.user as { role?: string } | undefined)?.role
+  if (rol !== 'ADMIN' && rol !== 'ASISTENTE' && rol !== 'CONTADOR') return apiError('No tiene permisos para consultar el cierre.', 403)
   // #1264: la observación general (y las referencias/notas de pago) solo se sirven a ADMIN/CONTADOR.
   const leeNotas = puedeLeerObservaciones((authResult.user as { role?: string } | undefined)?.role)
   try {
@@ -177,11 +185,24 @@ export async function GET(request: NextRequest) {
       }
       // #796 fase 2: la cifra guardada no se recalcula ni se reescribe; solo se informa lo que sigue pendiente hoy.
       const fiadoAlCorte = await resumirFiadoDeDiaPasado(prisma, fechaStr, { guardado: true })
+      // #1264: tras cerrar, la nota del sueldo pagado en caja se consulta también en Cierre → Gastos. El snapshot
+      // guarda `gastosDelDia` sin `nominaId` y no persiste la nota; se reconstruye solo en esta RESPUESTA (lectura),
+      // por id de gasto y solo para ADMIN/CONTADOR, sin tocar el JSON guardado, PDF, Reporte Jefes ni importes.
+      const gastosGuardados = gastosDeReporte(reporteGuardado)
+      // Solo las filas con `id` string sirven para el lookup; la lista de la respuesta siempre es la original completa.
+      const notasNominaCerrado = leeNotas && gastosGuardados
+        ? await leerObservacionesNominaCaja(prisma, idsGastosReporte(gastosGuardados))
+        : null
       return apiSuccess({
         status: 'CERRADO',
         embarquesPendientes: [],
         cierre: {
           ...reporte,
+          // #1264: solo si el snapshot traía la lista de gastos; los cierres históricos sin ella conservan su forma.
+          // Se enriquece la lista ORIGINAL (mismas filas, sin borrar legado sin id) solo para ADMIN/CONTADOR.
+          ...(leeNotas && notasNominaCerrado && gastosGuardados
+            ? { gastosDelDia: gastosConReferencia(gastosGuardados, notasNominaCerrado.porGasto), observacionesNomina: notasNominaCerrado.observaciones }
+            : {}),
           ...(fiadoAlCorte ? { fiadoAlCorte } : {}),
           numPedidos: cierreExistente.numPedidos,
           totalVentas: Number(cierreExistente.totalVentas),
@@ -234,7 +255,8 @@ export async function GET(request: NextRequest) {
       const nominas = idsNomina.length ? await prisma.nomina.findMany({
         where: { id: { in: idsNomina }, observacion: { not: null } }, select: { id: true, observacion: true },
       }) : []
-      observacionesNomina = nominas.filter((n) => (n.observacion ?? '').length > 0)
+      // #1264: misma canonización que la rama cerrada: espacios en los extremos o nota solo-espacios no es nota.
+      observacionesNomina = nominas.filter((n) => normalizarObservacion(n.observacion) !== null)
         .map((n) => ({ nominaId: n.id, observacion: n.observacion ?? '' }))
     }
     return apiSuccess({ ...resumen, cierre: { ...cierreConFiltro, confirmaPagos, ...(fiadoAlCorte ? { fiadoAlCorte } : {}),
@@ -327,6 +349,8 @@ export async function POST(request: NextRequest) {
         // contaría el mismo trabajo dos veces—. Distinto es el inicial de un REGISTRO, que sí incorpora lo producido
         // antes por otros turnos; esa suma vive en el alta y en el PUT, no en el cierre.
         const anclaCierre = await resolverStockInicial(tx, startOfDay)
+        const fechaIncierta = Object.values(anclaCierre.incertidumbreProduccion??{}).filter((f):f is string=>!!f).sort()[0]
+        if(fechaIncierta)throw new Error('BODEGA_PRODUCCION_INCIERTA:'+fechaIncierta)
         const stockIniVigenteAgua = anclaCierre.stockIniAgua
         const stockIniVigenteHielo = anclaCierre.stockIniHielo
         const stockIniVigenteBotellon = anclaCierre.stockIniBotellon
@@ -354,7 +378,7 @@ export async function POST(request: NextRequest) {
         // dentro de esta transacción. No se guardan cifras aportadas por el navegador.
         // #885: el desglose por precio de lo entregado ya viene del resumen (misma lectura que «Entregado hoy»);
         // se guarda dentro de `datosReporteJefes` y no se duplica en el resto del snapshot.
-        const { cierre: { entregadoPorPrecio, ...resumen } } = await construirResumenCierre(tx, fechaStr)
+        const { cierre: { entregadoPorPrecio, huellaEfectivo: huellaVigente, baseArqueo: _baseArqueo, ...resumen } } = await construirResumenCierre(tx, fechaStr)
         const { totalVentas, cobrado, fiado, efectivo, transferencia, nequi, daviplata, bono, cobroVentasHoy, cobroCartera } = resumen
         const gastosTotal = resumen.totalGastos
         const comisiones = resumen.comisionesAuto
@@ -372,11 +396,44 @@ export async function POST(request: NextRequest) {
           baseDia: parsed.data.baseDia, efectivoPagos: efectivo, cobroCarteraEfectivo: resumen.cobroCarteraEfectivo, abonosDeudaEfectivo: resumen.abonosDeudaEfectivo,
           totalGastos: gastosTotal, gastosCajaCalculados: resumen.gastosCajaCalculados, comisiones: comisiones.total, salariosEfectivo,
         })
+        // El nuevo cliente acredita el corte exacto: protege incluso cambios
+        // de igual saldo neto. Los clientes anteriores con expectativa numérica
+        // deben refrescar antes de confirmar; no se inventa evidencia histórica.
+        if (parsed.data.huellaEfectivoConfirmada !== undefined &&
+            parsed.data.huellaEfectivoConfirmada !== huellaVigente) {
+          throw new Error('EFECTIVO_ESPERADO_CAMBIO')
+        }
         if (parsed.data.efectivoEsperadoConfirmado !== undefined &&
           Math.round(parsed.data.efectivoEsperadoConfirmado * 100) !== Math.round(efectivoEsperado * 100)) {
           throw new Error('EFECTIVO_ESPERADO_CAMBIO')
         }
+        if (parsed.data.efectivoEsperadoConfirmado !== undefined && !parsed.data.huellaEfectivoConfirmada) {
+          throw new Error('EFECTIVO_HUELLA_FALTANTE')
+        }
         const arqueo = leerArqueoDeclarado(parsed.data.reporte, efectivoEsperado)
+        // #1029 HU-03-B: el inventario final lo calcula el servidor (último conteo − lo que salió después + lo que volvió,
+        // nunca negativo). Si no cuadra, se cierra igual con justificación y queda un caso por producto para revisar.
+        const prodR = resumen.produccion
+        const perdidas = (f: number, r: number, c: number) => f + r + c
+        const esperadoInventario = {
+          PACA_AGUA: stockIniVigenteAgua + (prodR?.prodAgua ?? 0) - resumen.aguaVendida
+            - perdidas(prodR?.filtradasAgua ?? 0, prodR?.rotasAgua ?? 0, prodR?.consumoInternoAgua ?? 0) + resumen.ajustesInventario.agua,
+          PACA_HIELO: stockIniVigenteHielo + (prodR?.prodHielo ?? 0) - resumen.hieloVendido
+            - perdidas(prodR?.filtradasHielo ?? 0, prodR?.rotasHielo ?? 0, prodR?.consumoInternoHielo ?? 0) + resumen.ajustesInventario.hielo,
+          BOTELLON: stockIniVigenteBotellon + (prodR?.botellonesLlenados ?? 0) - resumen.botellonVendido + resumen.ajustesInventario.botellon,
+        }
+        const sinEvidencia = (Object.keys(resumen.inventario ?? {}) as Array<keyof typeof resumen.inventario>).filter(p => resumen.inventario?.[p]?.incierta)
+        if (sinEvidencia.length) throw new InventarioSinEvidenciaError(sinEvidencia)
+        const guardarInventario = resolverInventarioAGuardar({
+          inventario: parsed.data.sinProduccion ? {} : resumen.inventario,
+          declarado: { PACA_AGUA: parsed.data.stockFinAgua, PACA_HIELO: parsed.data.stockFinHielo, BOTELLON: parsed.data.stockFinBotellon },
+          esperado: esperadoInventario,
+          justificacion: parsed.data.justificacionInventario,
+        })
+        const casosInventario = await abrirCasosInventario(tx, {
+          fecha: fechaStr, marcados: guardarInventario.marcados, inventario: resumen.inventario,
+          justificacion: guardarInventario.justificacion,
+        })
         // #1183: lo que el Reporte Jefes necesita y el resumen no guarda: los conteos confirmados y las ventas
         // entregadas del día por precio y canal (misma valoración que el dashboard, #883). Se guarda una vez aquí;
         // la pantalla y el PDF lo leen después sin recalcular. #885: sale de la misma lectura que «Entregado hoy»;
@@ -397,6 +454,13 @@ export async function POST(request: NextRequest) {
           ...resumenParaReporte, ...arqueo, _version: '2.3', netoCaja, efectivoEsperado,
           baseDia: parsed.data.baseDia, salarios: 0, comisiones: comisiones.total,
           salariosEfectivo, salariosOtrosMedios: 0, datosReporteJefes,
+          // #1029 HU-03-B: el inventario final se calculó con la regla nueva; el día siguiente le resta lo que salió de la
+          // fábrica después de este cierre (los cierres anteriores no traen la marca y no cambian).
+          inventarioCalculadoV1: true,
+          // #1029 HU-03-B: evidencia del inventario guardado: si se marcó, por qué y qué casos abrió.
+          inventarioMarcado: guardarInventario.marcados.length > 0
+            ? { justificacion: guardarInventario.justificacion, marcados: guardarInventario.marcados, casos: casosInventario }
+            : null,
         }
 
         // 8. Create cierre
@@ -420,14 +484,14 @@ export async function POST(request: NextRequest) {
             // Si el cliente no declaró nada (compatibilidad), se respeta su valor como antes.
             stockIniAgua: parsed.data.stockInicialEsperado ? stockIniVigenteAgua : parsed.data.stockIniAgua,
             prodAgua: parsed.data.prodAgua,
-            stockFinAgua: parsed.data.stockFinAgua,
+            stockFinAgua: guardarInventario.stockFin.PACA_AGUA ?? parsed.data.stockFinAgua,
             stockIniHielo: parsed.data.stockInicialEsperado ? stockIniVigenteHielo : parsed.data.stockIniHielo,
             prodHielo: parsed.data.prodHielo,
-            stockFinHielo: parsed.data.stockFinHielo,
+            stockFinHielo: guardarInventario.stockFin.PACA_HIELO ?? parsed.data.stockFinHielo,
             // #618: NULL si el cliente no manda botellones (cierre anterior a este cambio)
             stockIniBotellon: parsed.data.stockInicialEsperado && parsed.data.stockIniBotellon != null ? stockIniVigenteBotellon : (parsed.data.stockIniBotellon ?? null),
             prodBotellon: parsed.data.prodBotellon ?? null,
-            stockFinBotellon: parsed.data.stockFinBotellon ?? null,
+            stockFinBotellon: guardarInventario.stockFin.BOTELLON ?? null,
             aguaVendida: resumen.aguaVendida,
             hieloVendido: resumen.hieloVendido,
             botellonVendido: resumen.botellonVendido,
@@ -471,6 +535,7 @@ export async function POST(request: NextRequest) {
       })
 
       // #1264: la respuesta del POST no lleva la observación para nadie; la pantalla relee por GET según rol.
+      void publishRealtimeEvent('caja.updated', 'efectivo').catch(() => {})
       return apiSuccess({ cierre: { ...cierre, observacion: undefined } }, 201)
 
     } catch (error) {
@@ -514,14 +579,33 @@ export async function POST(request: NextRequest) {
           { code: 'STOCK_INICIAL_CAMBIO', impacto: error.impacto as unknown as Record<string, number | string> },
         )
       }
+      if(error instanceof Error && error.message.startsWith('BODEGA_PRODUCCION_INCIERTA:')){
+        const fecha=error.message.split(':')[1]
+        return apiError(mensajeProduccionSinVerificar(fecha),409,{code:'BODEGA_PRODUCCION_INCIERTA',impacto:{fecha}})
+      }
+      if (error instanceof InventarioSinEvidenciaError) return apiError('Hay cargas de embarque sin verificar. Revisa su historial antes de cerrar; no se registró un faltante.', 409, { code: error.code, productos: error.productos })
+      if (error instanceof InventarioCambioError) {
+        return apiError('Salieron o volvieron pacas mientras cerrabas. Revisa el inventario calculado y confirma de nuevo.', 409, {
+          code: error.code,
+          impacto: Object.fromEntries(Object.entries(error.impacto).flatMap(([p, v]) => [[`${p}_antes`, v.antes], [`${p}_ahora`, v.ahora]])),
+        })
+      }
+      if (error instanceof JustificacionInventarioError) {
+        return apiError('El inventario no cuadra. Escribe por qué para cerrar; quedará en la lista para revisar.', 422, {
+          code: error.code, productos: error.productos,
+        })
+      }
       if (error instanceof ConteoFinalFaltanteError) {
         return apiError('Falta el conteo final de la producción de este día. Agrégalo en Producción y vuelve a cerrar.', 422, { code: 'CONTEO_FINAL_FALTANTE' })
       }
       if (error instanceof ProduccionFaltanteError) {
         return apiError('Falta reportar la producción de este día. Regístrala o marca «Ese día no se produjo».', 422, { code: 'PRODUCCION_FALTANTE' })
       }
+      if (lastError.message === 'EFECTIVO_HUELLA_FALTANTE') {
+        return apiError('Actualiza la página y confirma de nuevo el conteo del efectivo.', 409, { code: 'EFECTIVO_HUELLA_FALTANTE' })
+      }
       if (lastError.message === 'EFECTIVO_ESPERADO_CAMBIO') {
-        return apiError('Cambió el efectivo esperado mientras revisabas. Revisa el nuevo importe y confirma de nuevo.', 409, { code: 'EFECTIVO_ESPERADO_CAMBIO' })
+        return apiError('Hubo movimientos de efectivo mientras revisabas. Revisa el conteo y confirma de nuevo.', 409, { code: 'EFECTIVO_ESPERADO_CAMBIO' })
       }
       if (lastError.message === 'CIERRE_YA_EXISTE') {
         return apiError('Ya existe un cierre para esta fecha', 409)

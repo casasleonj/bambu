@@ -1,3 +1,4 @@
+import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 /**
  * Embarques API Route — Thin Controller.
  *
@@ -11,7 +12,7 @@ import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { EmbarqueCreateSchema } from '@/lib/validators'
-import { getTodayRange, buildDateRangeFilter, todayStringBogota } from '@/lib/dates'
+import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
 import { logAudit } from '@/lib/audit'
 import { calcularPesoDesdeCarga, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { emptyStock } from '@/lib/stock'
@@ -81,13 +82,10 @@ export async function GET(request: NextRequest) {
     }
 
     if (!(all === 'true')) {
-      const dateFilter = buildDateRangeFilter(desde, hasta)
-      if (dateFilter) {
-        where.fecha = dateFilter
-      } else {
-        const { startOfDay, endOfDay } = getTodayRange()
-        where.fecha = { gte: startOfDay, lt: endOfDay }
-      }
+      // #746: día Bogotá semiabierto [00:00, 00:00 del día siguiente). Antes, sin fechas, usaba
+      // `lt` 23:59:59.999 (fin inclusivo de getTodayRange) y perdía el último milisegundo de hoy.
+      const hoy = todayStringBogota()
+      where.fecha = rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(hoy, hoy)
     }
 
     const [embarquesRaw, total] = await Promise.all([
@@ -153,6 +151,7 @@ export async function GET(request: NextRequest) {
     // pedidos de todos los embarques y se enriquecen en una sola llamada
     // (2 queries totales); el orden se preserva así que se puede volver a
     // repartir por embarque usando la longitud de cada `e.pedidos` original.
+    const casosPendientes = await cargarResumenCasosPendientesEmbarques(prisma, embarquesRaw.map(e => e.id), session.user?.role)
     const allPedidos = embarquesRaw.flatMap((e) => e.pedidos)
     const allPedidosEnriquecidos = await enrichPedidosWithNegocio(allPedidos)
 
@@ -175,6 +174,7 @@ export async function GET(request: NextRequest) {
       cursor += e.pedidos.length
       return {
         ...e,
+        casosPendientes: casosPendientes.get(e.id),
         pedidos: pedidosEnriquecidos.map((p) => ({
           ...p,
           total: Number(p.total),

@@ -1,6 +1,6 @@
 // @tests api/abono, api/cierre, api/embarque, api/factura, api/pedido, api/reporte
 import type { Page } from '@playwright/test'
-import { test, expect, loginAs, apiPost, apiGet, apiPut, createCliente, createTrabajador, createEmbarque, resetTestDatabase, registrarBaseDia, CONTEOS_REPORTE_E2E } from './fixtures'
+import { test, expect, loginAs, apiPost, apiGet, apiPut, createCliente, createTrabajador, createEmbarque, resetTestDatabase, registrarBaseDia, CONTEOS_REPORTE_E2E, usarStockSintetico } from './fixtures'
 
 function cierrePayload(partial: Record<string, unknown> = {}) {
   return {
@@ -17,6 +17,7 @@ async function cerrarEmbarqueTest(page: Page, embarqueId: string, payload: Recor
 }
 
 test.describe('Ciclo Completo Pedido', () => {
+  usarStockSintetico()
   test.describe.configure({ mode: 'serial' })
   test.beforeAll(() => {
     resetTestDatabase()
@@ -45,16 +46,11 @@ test.describe('Ciclo Completo Pedido', () => {
     const trabajador = await createTrabajador(page)
     expect(trabajador.trabajador.id).toBeTruthy()
 
-    const embarque = await createEmbarque(page, trabajador.trabajador.id)
+    const embarque = await createEmbarque(page, trabajador.trabajador.id, 2)
     expect(embarque.embarque.id).toBeTruthy()
 
     const enviarRes = await apiPost(page, `/api/pedidos/${pedidoId}/enviar`, { embarqueId: embarque.embarque.id })
-    if (enviarRes.status() !== 201) {
-      const envBody = await enviarRes.json().catch(() => ({}))
-      test.skip(true, `Enviar failed: ${envBody?.error || enviarRes.status()}`)
-      return
-    }
-    expect(enviarRes.status()).toBe(201)
+    expect(enviarRes.status(), await enviarRes.text()).toBe(201)
 
     const checkEnRuta = await apiGet(page, `/api/pedidos/${pedidoId}`)
     const enRutaBody = await checkEnRuta.json()

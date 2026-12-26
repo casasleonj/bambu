@@ -33,6 +33,8 @@ export interface SolicitarCorreccionPrecioInput {
   actorId: string
   actorRol: string
   offlineId?: string
+  /** Vista inline del cierre: comprobar evidencia antes de corregir, nunca sustituye el cálculo del servidor. */
+  esperado?: { embarqueId: string; precio: number; cantidad: number; total: number; totalPagado: number }
 }
 
 export interface CorreccionResultado {
@@ -60,6 +62,13 @@ export class SolicitarCorreccionPrecioUseCase {
       if (input.offlineId) {
         const previa = await tx.pedidoCorreccionPrecio.findUnique({ where: { offlineId: input.offlineId } })
         if (previa) {
+          // La clave es global, el resultado no: un reenvío no puede revelar
+          // ni presentar como aplicado otro comando (incluye clientes legacy).
+          if (previa.pedidoId !== input.pedidoId || previa.solicitadoPorId !== input.actorId ||
+              previa.producto !== input.producto || Number(previa.precioNuevo) !== input.precioNuevo ||
+              previa.motivo !== motivo) {
+            throw new Error('CORRECCION_REFERENCIA_DISTINTA: la referencia corresponde a otra corrección.')
+          }
           return {
             id: previa.id,
             estado: previa.estado as EstadoCorreccion,
@@ -81,6 +90,19 @@ export class SolicitarCorreccionPrecioUseCase {
       }
       const item = pedido.items.find((i) => i.producto === input.producto)
       if (!item) throw new Error('LINEA_NO_ENCONTRADA: el pedido no tiene ese producto.')
+      if (input.esperado) {
+        const e = input.esperado
+        const mision = pedido.embarqueId === e.embarqueId
+          ? await tx.embarque.findUnique({ where: { id: e.embarqueId }, select: { estado: true } })
+          : null
+        // El cierre y la corrección serializan por PEDIDO. Si la misión ya
+        // cambió, no convertir un borrador antiguo en otra acción comercial.
+        if (mision?.estado !== 'EN_RUTA' || Number(item.precio) !== e.precio ||
+            item.cantPedido !== e.cantidad || Number(pedido.total) !== e.total ||
+            Number(pedido.totalPagado) !== e.totalPagado) {
+          throw new Error('CORRECCION_OBSOLETA: el precio, los cobros o el embarque cambiaron. Actualiza los datos antes de corregir.')
+        }
+      }
 
       const pendiente = await tx.pedidoCorreccionPrecio.findFirst({
         where: { pedidoId: pedido.id, producto: input.producto, estado: 'PENDIENTE' },

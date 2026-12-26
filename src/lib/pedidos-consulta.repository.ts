@@ -5,7 +5,7 @@ import { condicionPalabra, palabrasDeBusqueda } from "./clientes-repo";
 import { leerExigibles } from "./entregas-exigibles-db";
 import { isConsumidorFinalCanonical } from "./cliente-canonical";
 import { CANONICAL_CONSUMIDOR_FINAL_ID } from "./constants";
-import { resumirFiadosAnteriores } from "./fiados-anteriores-pedido";
+import { leerAvisosCobroPendiente } from "./fiados-anteriores-db";
 import { importesEntregaPedido } from "./valor-entregado-pedido";
 import { canReadFacturas } from "./permissions";
 import { getAnonymousClientDisplayName } from "./cliente-canonical";
@@ -25,7 +25,7 @@ import { remanentesPorProducto } from "./barrios/remanentes-barrio";
 import { ordenarBarriosFIFO } from "./barrios/fifo-barrio";
 import { claveGestionBarrio } from "./barrios/prioridad-gestion-barrio";
 import { tipoDesdeCanal } from "./pedido-canal";
-import { endOfDayBogota, todayStringBogota } from "./dates";
+import { inicioDiaSiguienteBogota, todayStringBogota } from "./dates";
 import { detalleUnidadesEntregadasDelDia } from "./unidades-entregadas-dia";
 import { mostrarBalanceOperativoHoy, mostrarResumenOperativoDelDia, resumirEntregasOperativasDelDia } from "./pedidos-resumen-operativo-hoy";
 import { leerBalanceOperativoHoy } from "./pedidos-balance-operativo-hoy.repository";
@@ -55,6 +55,7 @@ import {
   rangoConsultaPedidos,
   baseEfectiva,
   entregadoComoUnicoEstado,
+  ESTADOS_ARRASTRADOS,
   type FiltrosConsultaPedidos,
   type GrupoBarrioConsulta,
   type ProductoConsulta,
@@ -125,10 +126,11 @@ export function whereConsultaPedidos(
     });
   if (esFocoCompromiso(f.foco)) {
     // #836 F1: demanda abierta por FECHA PROMETIDA (día de Bogotá). No cambia ni usa Pedido.fecha.
-    const finHoy = endOfDayBogota(todayStringBogota());
+    // #746: límite exclusivo; con `lte 23:59:59.999` una promesa del último ms de hoy caía en «programados».
+    const inicioManana = inicioDiaSiguienteBogota(todayStringBogota());
     and.push({
       estadoEntrega: { in: ["PENDIENTE", "EN_RUTA", "NO_ENTREGADO"] },
-      fechaEntrega: f.foco === "paraHoy" ? { not: null, lte: finHoy } : { gt: finHoy },
+      fechaEntrega: f.foco === "paraHoy" ? { not: null, lt: inicioManana } : { gte: inicioManana },
     });
   }
   const base = baseEfectiva(f);
@@ -405,74 +407,9 @@ export async function consultarPedidos(
     }
   }
   const visibles = [...resultado.pedidos, ...(resultado.arrastrados ?? [])]
-  const clientes = [...new Set(visibles.map(p => p.clienteId))]
-    .filter(id => !isConsumidorFinalCanonical(id))
-  if (!visibles.length || !clientes.length) return resultado
-
+  if (!visibles.length) return resultado
   try {
-    const avisos = await client.$transaction(async (tx) => {
-      // Primero leer solamente IDs; los productos/negocios se consultan
-      // después de establecer la deuda exigible positiva, sin límite temporal.
-      const candidatos = await tx.pedido.findMany({
-        where: {
-          clienteId: { in: clientes },
-          estadoEntrega: { notIn: ["ANULADO", "CANCELADO"] },
-          saldo: { gt: 0 },
-        },
-        select: { id: true, clienteId: true },
-      })
-      const montos = new Map<string, number>()
-      const lote = 500
-      for (let i = 0; i < candidatos.length; i += lote) {
-        const ids = candidatos.slice(i, i + lote).map(p => p.id)
-        const exigibles = await leerExigibles(tx, { id: { in: ids } })
-        for (const [id, monto] of exigibles) montos.set(id, monto)
-      }
-      const conDeuda = candidatos.filter(p => (montos.get(p.id) ?? 0) > 0)
-      const deudas = []
-      for (let i = 0; i < conDeuda.length; i += lote) {
-        const detalles = await tx.pedido.findMany({
-          where: { id: { in: conDeuda.slice(i, i + lote).map(p => p.id) } },
-          select: {
-            id: true, numero: true, clienteId: true, negocioId: true,
-            negocio: { select: { nombre: true } },
-            items: { select: { producto: true, cantEntrega: true, cantRegaloEntrega: true } },
-            cPacaAguaEnt: true, cPacaHieloEnt: true,
-            cBotellonFabEnt: true, cBotellonDomEnt: true,
-            cBolsaAguaEnt: true, cBolsaHieloEnt: true,
-            pagos: { where: { confirmacion: "REPORTADO" }, select: { id: true }, take: 1 },
-          },
-        })
-        for (const p of detalles) {
-          deudas.push({
-            id: p.id, numero: p.numero, clienteId: p.clienteId, negocioId: p.negocioId,
-            exigible: montos.get(p.id) ?? 0,
-            negocioNombre: p.negocio?.nombre ?? null,
-            pagoPorConfirmar: p.pagos.length > 0,
-            productos: p.items.length
-              ? p.items.map(item => ({
-                  producto: item.producto,
-                  cantidadEntregada: item.cantEntrega + (item.cantRegaloEntrega ?? 0),
-                }))
-              : [
-                  { producto: "PACA_AGUA", cantidadEntregada: p.cPacaAguaEnt },
-                  { producto: "PACA_HIELO", cantidadEntregada: p.cPacaHieloEnt },
-                  { producto: "BOTELLON", cantidadEntregada: p.cBotellonFabEnt + p.cBotellonDomEnt },
-                  { producto: "BOLSA_AGUA", cantidadEntregada: p.cBolsaAguaEnt },
-                  { producto: "BOLSA_HIELO", cantidadEntregada: p.cBolsaHieloEnt },
-                ],
-          })
-        }
-      }
-      return resumirFiadosAnteriores(
-        visibles.map(p => ({ id: p.id, clienteId: p.clienteId, negocioId: p.negocioId ?? null })),
-        deudas,
-      )
-    }, {
-      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-      timeout: 15000,
-    })
-
+    const {avisos} = await leerAvisosCobroPendiente(visibles, client)
     const incluir = (pedidos: typeof resultado.pedidos) =>
       pedidos.map(p => avisos.has(p.id)
         ? { ...p, fiadosAnteriores: avisos.get(p.id) }
@@ -533,9 +470,21 @@ async function leerConsultaPedidos(
           { fechaEntrega: { lt: rango.hasta } },
         ] }] }
         : anteriores;
-      let whereLista: Prisma.PedidoWhereInput = anterioresExigibles
-        ? { OR: [where, anterioresExigibles] }
+      // Regla del PO (dic. 23): lo programado para mañana o después cuenta en
+      // su día, también si se creó hoy. Sale solo de la LISTA de Hoy mientras
+      // siga abierto; el resumen comercial (`where`) no cambia. Lo entregado
+      // hoy, aunque sea antes de tiempo o en parte, sí es actividad de hoy
+      // (entra por los hechos de entrega). OR explícito: NOT descarta NULL.
+      const hoyLista: Prisma.PedidoWhereInput = actividadIntegrada
+        ? { AND: [where, { OR: [
+          { estadoEntrega: { notIn: [...ESTADOS_ARRASTRADOS] } },
+          { fechaEntrega: null },
+          { fechaEntrega: { lt: rango.hasta } },
+        ] }] }
         : where;
+      let whereLista: Prisma.PedidoWhereInput = anterioresExigibles
+        ? { OR: [hoyLista, anterioresExigibles] }
+        : hoyLista;
       if (actividadIntegrada) {
         // La evidencia histórica incierta se muestra «Por conciliar», jamás
         // como entrega física confirmada ni como movimiento contable nuevo.
@@ -548,7 +497,8 @@ async function leerConsultaPedidos(
               whereLista,
               { AND: [
                 sinFechaPedido,
-                { fecha: { lt: rango.desde }, id: { in: idsEntregados } },
+                // `hasta`: también lo creado hoy para otro día y entregado hoy.
+                { fecha: { lt: rango.hasta }, id: { in: idsEntregados } },
               ] },
             ],
           };

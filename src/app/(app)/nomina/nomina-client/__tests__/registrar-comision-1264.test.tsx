@@ -15,13 +15,17 @@ describe('#1264 · segunda entrada al pago canónico de comisión', () => {
 
   it('abre el mismo modal, conserva nota/fecha/medio y refresca el mismo pago en vez de generar liquidación', async () => {
     const onPagado = vi.fn()
+    let pagado = false
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-      if (url.startsWith('/api/nomina/dia?')) return responder(200, { fecha: dia, diaCerrado: false, repartidores: [fila] })
+      if (url.startsWith('/api/nomina/dia?')) return responder(200, { fecha: dia, diaCerrado: false, repartidores: [pagado ? { ...fila, pagado: 5000, pendiente: 0 } : fila] })
       if (url.startsWith('/api/nomina/dia/descuento?')) return responder(200, {
         descuento: 0, neto: 5000, vencidoSinCobrar: 0, autorizacion: null, sinAutorizacionConDeuda: false,
         redondeo: { redondea: false, saldoAnterior: 0, objetivo: 5000, entregado: 5000, ajuste: 0, saldoQueda: 0 },
       })
-      if (url === '/api/nomina/dia/pagar' && init?.method === 'POST') return responder(201, { pago: { monto: 5000, entregado: 5000, metodo: 'NEQUI', fechaPagoReal: dia } })
+      if (url === '/api/nomina/dia/pagar' && init?.method === 'POST') {
+        pagado = true
+        return responder(201, { pago: { monto: 5000, entregado: 5000, metodo: 'NEQUI', fechaPagoReal: dia } })
+      }
       throw new Error('Ruta inesperada: ' + url)
     })
     render(<RegistrarComisionNomina onPagado={onPagado} />)
@@ -34,7 +38,11 @@ describe('#1264 · segunda entrada al pago canónico de comisión', () => {
     const confirmar = await screen.findByRole('button', { name: /^Sí, le pagué/ })
     await waitFor(() => expect(confirmar).toBeEnabled())
     fireEvent.click(confirmar)
-    await waitFor(() => expect(onPagado).toHaveBeenCalledTimes(1))
+    // onPagado precede al efecto de React que vuelve a consultar el día.
+    // Esperar el resultado visible prueba la actualización, no el calendario del scheduler.
+    expect(await screen.findByTestId('comision-pagado')).toHaveTextContent(/Pagado/)
+    expect(screen.queryByTestId('pagar-comision-repartidor-qa')).not.toBeInTheDocument()
+    expect(onPagado).toHaveBeenCalledTimes(1)
     const pagos = fetchMock.mock.calls.filter(([url]) => url === '/api/nomina/dia/pagar')
     expect(pagos).toHaveLength(1)
     expect(JSON.parse(pagos[0][1].body)).toMatchObject({

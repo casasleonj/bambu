@@ -12,6 +12,8 @@ export interface Nomina {
   totalComisiones: number
   salario: number
   descuentoDeudas: number
+  /** #1318: descuentos al repartidor restados en esta nómina (la API lo manda como texto decimal). */
+  totalDescuentos?: number | string
   /** #499: comisión ya pagada de la caja día a día; el `total` viene sin ella. */
   comisionPagadaCaja?: number
   total: number

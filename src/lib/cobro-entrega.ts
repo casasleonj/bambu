@@ -28,6 +28,10 @@ export type EstadoCobro = 'PAGADO' | 'PARCIAL' | 'FIADO'
 export interface CobroEntregaInput {
   /** Lo que el cliente debe por lo que se entrega ahora (saldo del pedido). */
   saldo: number
+  /** #429: si hay FIFO, el cupo de aplicación sigue siendo contractual. */
+  saldoContractual?: number
+  /** #429: solo la nueva deuda exigible de esta entrega necesita autorización. */
+  umbralNuevaDeuda?: number
   /** Lo que el repartidor dice haber cobrado. */
   monto: number
   /** La oficina aceptó de antemano que este pedido quede a deber. */
@@ -107,18 +111,20 @@ export function calcularCobroEntrega(input: CobroEntregaInput): CobroEntregaResu
 function conOtrasDeudas(input: CobroEntregaInput, deudas: NonNullable<CobroEntregaInput['deudas']>, otras: DeudaFiado[]): CobroEntregaResultado {
   const saldoC = Math.max(0, centavos(input.saldo))
   const recibidoC = Number.isFinite(input.monto) ? Math.max(0, centavos(input.monto)) : 0
-  const reparto = repartirCobroEntrega(deudas, saldoC / 100, recibidoC / 100)
+  const cupoC = Math.max(saldoC, centavos(input.saldoContractual ?? input.saldo))
+  const reparto = repartirCobroEntrega(deudas, cupoC / 100, recibidoC / 100)
   const alPedidoC = centavos(reparto.alPedido)
-  const restanteC = saldoC - alPedidoC
+  const restanteC = Math.max(0, saldoC - alPedidoC)
   const deudaAntesC = otras.reduce((s, d) => s + deudaDe(d), 0) + saldoC
-  const deudaDespuesC = deudaAntesC - (recibidoC - centavos(reparto.sobrante))
+  const aplicadoOtrosC = [...reparto.anteriores, ...reparto.posteriores].reduce((s, a) => s + centavos(a.montoAplicado), 0)
+  const deudaDespuesC = Math.max(0, deudaAntesC - aplicadoOtrosC - Math.min(alPedidoC, saldoC))
   const ruta: RepartoRuta = { reparto, deudaAntes: deudaAntesC / 100, deudaDespues: deudaDespuesC / 100 }
   const base = { montoAplicado: recibidoC / 100, restante: restanteC / 100, ruta }
 
   if (restanteC === 0) return { ...base, estado: 'PAGADO', permitido: true, mensaje: 'Queda pagado.' }
   const estado: EstadoCobro = alPedidoC > 0 ? 'PARCIAL' : 'FIADO'
   // La deuda total no sube: lo recibido cubre al menos lo que vale hoy (misma regla que el servidor).
-  if (recibidoC >= saldoC) return { ...base, estado, permitido: true, mensaje: 'La deuda no sube. Puedes entregar.' }
+  if (recibidoC >= centavos(input.umbralNuevaDeuda ?? input.saldo)) return { ...base, estado, permitido: true, mensaje: 'La deuda no sube. Puedes entregar.' }
   if (!input.deudaAceptada) {
     return { ...base, estado, permitido: false, motivoBloqueo: 'FIADO_NO_AUTORIZADO',
       mensaje: 'La oficina no autorizó dejarle más deuda. No lo entregues: se devuelve al cerrar el embarque.' }

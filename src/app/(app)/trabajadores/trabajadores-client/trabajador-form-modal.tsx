@@ -4,6 +4,7 @@ import type { TrabajadorFormData, FrecuenciaPago } from './types'
 import { rolOptions, rolLabels, tipoPagoOptions, tipoPagoLabels, frecuenciaLabels, diasSemanaLabels } from './types'
 import { TelefonoInput } from '@/components/telefono-input'
 import { normalizarTelefono } from '@/lib/telefono'
+import { comisionaReparto } from '@/lib/comision-repartidor-eligibilidad'
 import { comisionaProduccion } from '@/lib/roles-produccion'
 import { cambiaTarifa, type ImpactoTarifaHoy, type MotivoSoloManana, type VigenciaTarifa } from '@/lib/tarifa-vigencia-tipos'
 import { ConfirmarVigenciaTarifa, MOTIVO_SOLO_MANANA } from './confirmar-vigencia-tarifa'
@@ -348,9 +349,12 @@ export function TrabajadorFormModal({
           </div>
         )}
 
-        {(formData.rol === 'REPARTIDOR' || formData.rol === 'SELLADOR') && formData.usaMoto && (formData.tipoPago === 'COMISION' || formData.tipoPago === 'MIXTO') && (
+        {(comisionaProduccion(formData.rol) || formData.rol === 'REPARTIDOR') && comisionaReparto(formData.usaMoto, formData.tipoPago) && (
           <div className="border rounded-lg p-3 bg-blue-50 space-y-3">
             <p className="text-xs font-semibold text-blue-600 uppercase tracking-wide">Comisiones reparto</p>
+            {([formData.comRepartAgua, formData.comRepartHielo, formData.comRepartBotellon].some((tarifa) => Number(tarifa) === 0)) && (
+              <p className="text-xs text-slate-600">Un 0 usa la tarifa predeterminada, no una comisión de cero pesos. Agua y hielo usan la tarifa general; botellón usa $200.</p>
+            )}
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <label htmlFor="trabajador-comRepartAgua" className="block text-sm font-medium mb-1">Com. reparto agua</label>

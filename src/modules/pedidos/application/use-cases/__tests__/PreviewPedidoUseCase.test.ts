@@ -596,3 +596,59 @@ describe('#891 — expansión geográfica aislada del cálculo comercial', () =>
     expect(expand).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('#1243 — preview: el pago abona primero los fiados más antiguos', () => {
+  const deuda = (id: string, numero: number, fecha: string, saldo: number, exigible = saldo) =>
+    ({ id, numero, fecha, total: saldo, totalPagado: 0, saldo, exigible, estadoEntrega: 'ENTREGADO', factura: null })
+  const conFiados = (deudas: ReturnType<typeof deuda>[], saldoFavor = 0) => {
+    const deps = makeDeps()
+    ;(deps.clienteRepo as unknown as { getSaldoFavor: unknown }).getSaldoFavor = vi.fn().mockResolvedValue(saldoFavor)
+    deps.leerFiadosReparto = vi.fn().mockResolvedValue({ deudas, version: 'v1' })
+    return deps
+  }
+  const venta = (monto: number) => ({ clienteId: 'c1', canal: 'PUNTO' as const, origen: 'VENTA_RAPIDA' as const,
+    items: [{ producto: 'PACA_AGUA' as const, cantidad: 10 }], pagos: monto > 0 ? [{ metodo: 'EFECTIVO' as const, monto }] : [], actorId: 'u1' })
+
+  it('paga del más antiguo al más nuevo y el resto va a la venta; calculation no cambia', async () => {
+    const deps = conFiados([deuda('p2', 2, '2026-12-03T05:00:00.000Z', 10000), deuda('p1', 1, '2026-12-01T05:00:00.000Z', 5000)])
+    const r = await new PreviewPedidoUseCase(deps).execute(venta(20000))
+    expect(r.repartoFiados).toEqual({
+      anteriores: [
+        { pedidoId: 'p1', numero: 1, fecha: '2026-12-01T05:00:00.000Z', montoAplicado: 5000, saldoRestante: 0 },
+        { pedidoId: 'p2', numero: 2, fecha: '2026-12-03T05:00:00.000Z', montoAplicado: 10000, saldoRestante: 0 },
+      ],
+      alPedido: 5000, saldoPedido: 22000, sobrante: 0, deudaAntes: 15000, deudaDespues: 22000, version: 'v1',
+    })
+    // La promesa, el crédito y el permiso siguen decidiéndose con el pago frente a esta venta.
+    expect(r.calculation.totalPagado).toBe(20000)
+  })
+
+  it('un pedido sin entregar (exigible 0) no recibe dinero; el saldo a favor se aplica antes a la venta', async () => {
+    const deps = conFiados([deuda('p1', 1, '2026-12-01T05:00:00.000Z', 5000, 0), deuda('p3', 3, '2026-12-02T05:00:00.000Z', 4000)], 2000)
+    const r = await new PreviewPedidoUseCase(deps).execute(venta(30000))
+    expect(r.repartoFiados?.anteriores.map(a => a.pedidoId)).toEqual(['p3'])
+    expect(r.repartoFiados?.alPedido).toBe(25000) // 27000 − 2000 de saldo a favor
+    expect(r.repartoFiados?.sobrante).toBe(1000)
+    expect(r.repartoFiados?.saldoPedido).toBe(0)
+  })
+
+  it('sin pago, sin fiados, venta sin cliente o edición: no hay reparto', async () => {
+    const sinPago = await new PreviewPedidoUseCase(conFiados([deuda('p1', 1, '2026-12-01T05:00:00.000Z', 5000)])).execute(venta(0))
+    expect(sinPago.repartoFiados).toBeUndefined()
+    const sinFiados = await new PreviewPedidoUseCase(conFiados([])).execute(venta(27000))
+    expect(sinFiados.repartoFiados).toBeUndefined()
+    const deps = conFiados([deuda('p1', 1, '2026-12-01T05:00:00.000Z', 5000)])
+    ;(deps.clienteRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue({ id: CANONICAL_CONSUMIDOR_FINAL_ID, nombre: 'CF' })
+    const anonimo = await new PreviewPedidoUseCase(deps).execute({ ...venta(27000), clienteId: CANONICAL_CONSUMIDOR_FINAL_ID })
+    expect(anonimo.repartoFiados).toBeUndefined()
+    expect(deps.leerFiadosReparto).not.toHaveBeenCalled()
+  })
+
+  it('si la lectura falla, la vista previa sigue sin reparto', async () => {
+    const deps = conFiados([])
+    deps.leerFiadosReparto = vi.fn().mockRejectedValue(new Error('db'))
+    const r = await new PreviewPedidoUseCase(deps).execute(venta(27000))
+    expect(r.repartoFiados).toBeUndefined()
+    expect(r.permissions.canCreate).toBe(true)
+  })
+})

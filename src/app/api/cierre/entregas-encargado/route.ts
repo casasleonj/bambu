@@ -1,3 +1,4 @@
+import { esConciliacion865Protegida, MENSAJE_CONCILIACION_865_PROTEGIDA, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 // #1222 fase 2 — entrega al encargado del dinero del efectivo cobrado después del cierre.
 //
 // Nadie escribe montos: la pantalla manda QUÉ cobros se entregaron y A QUIÉN; el servidor vuelve a leer
@@ -127,6 +128,7 @@ export async function POST(request: NextRequest) {
     })
     return apiSuccess({ entrega: resultado }, 201)
   } catch (error) {
+    if (esConciliacion865Protegida(error)) return apiError(MENSAJE_CONCILIACION_865_PROTEGIDA, 409, { code: CONCILIACION_865_PROTEGIDA })
     if (error instanceof EntregaError) return apiError(error.message, error.status, { code: error.code })
     // Dos solicitudes a la vez con el mismo cobro: el único de la base deja pasar solo una.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

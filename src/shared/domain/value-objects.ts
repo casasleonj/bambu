@@ -165,6 +165,12 @@ export class DateRange {
 
 export type ProductCode = 'PACA_AGUA' | 'PACA_HIELO' | 'BOTELLON' | 'BOLSA_AGUA' | 'BOLSA_HIELO'
 
+/**
+ * #353: productos que son del cliente y no de la planta (el botellón viaja con su pedido), así que crear o
+ * editar un embarque no revisa su stock en planta. Decisión del PO, 23 dic 2026 (QA de #1313).
+ */
+export const PRODUCTOS_SIN_REVISION_DE_STOCK: readonly ProductCode[] = ['BOTELLON']
+
 export const PRODUCT_LABELS: Record<ProductCode, string> = {
   PACA_AGUA: 'Paca Agua',
   PACA_HIELO: 'Paca Hielo',

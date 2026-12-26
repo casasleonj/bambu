@@ -1,5 +1,6 @@
 import { acquireAdvisoryLockTx, type TransactionClient } from '@/lib/locks'
 import { repartoEnRutaActivo } from '@/lib/cobro-ruta-deudas'
+import { listarPedidosCobro } from '@/lib/cobro-entrega-fifo'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import type { CerrarEmbarqueInput } from '../dto'
 import type { CobroCierreContexto } from '../../domain/services/procesar-pedido.service'
@@ -21,10 +22,13 @@ export async function prepararCobroCierre(
 ): Promise<CobroCierreContexto | undefined> {
   if (!repartoEnRutaActivo()) return undefined
   const conCobro = input.pedidos.filter((c) => c.pagos.some((p) => p.monto > 0)).map((c) => c.pedidoId)
+  let clientes: string[] = []
+  const titularesPorPedido = new Map<string, string>()
   if (conCobro.length) {
-    const filas = await client.pedido.findMany({ where: { id: { in: conCobro } }, select: { clienteId: true } })
-    const clientes = [...new Set(filas.map((f) => f.clienteId))].filter((c) => !isConsumidorFinalCanonical(c)).sort()
+    const filas = await client.pedido.findMany({ where: { id: { in: conCobro } }, select: { id: true, clienteId: true } })
+    for (const fila of filas) titularesPorPedido.set(fila.id, fila.clienteId)
+    clientes = [...new Set(filas.map((f) => f.clienteId))].filter((c) => !isConsumidorFinalCanonical(c)).sort()
     for (const clienteId of clientes) await acquireAdvisoryLockTx(client, 'CARTERA', clienteId)
   }
-  return { embarqueId: input.id, recibidoPorId: trabajadorId ?? null }
+  return { embarqueId: input.id, recibidoPorId: trabajadorId ?? null, pedidosBloqueados: new Set(await listarPedidosCobro(client, clientes)), titularesPorPedido }
 }

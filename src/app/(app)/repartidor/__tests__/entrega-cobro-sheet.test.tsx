@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 
+vi.mock('@/lib/db/comando-ruta',async()=>await import('@/lib/db/__tests__/comando-ruta-mock'))
+import { limpiarPruebasRuta } from '@/lib/db/__tests__/comando-ruta-mock'
 const fetchResilient = vi.fn()
 vi.mock('@/lib/fetch-resilient', () => ({ fetchResilient: (...a: unknown[]) => fetchResilient(...a) }))
 const capturarGps = vi.fn()
@@ -22,8 +24,8 @@ const EMB = { id: 'e1', estado: 'EN_RUTA' }
 function abrir(over: Partial<PedidoParaEntregar> = {}, props: Record<string, unknown> = {}) {
   const onDone = vi.fn()
   const onClose = vi.fn()
-  render(<EntregaCobroSheet pedido={{ ...PEDIDO, ...over }} embarque={EMB} onClose={onClose} onDone={onDone} {...props} />)
-  return { onDone, onClose }
+  const vista=render(<EntregaCobroSheet userId="qa-actor" pedido={{ ...PEDIDO, ...over }} embarque={EMB} onClose={onClose} onDone={onDone} {...props} />)
+  return { onDone, onClose, unmount:vista.unmount }
 }
 
 async function tomarFoto() {
@@ -34,7 +36,7 @@ async function tomarFoto() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  limpiarPruebasRuta(); vi.clearAllMocks()
   capturarGps.mockResolvedValue({ lat: 6.2, lng: -75.5, accuracy: 10 })
   fetchResilient.mockResolvedValue({ status: 'ok', statusCode: 200, data: { success: true } })
   // #1224: la hoja relee las deudas del cliente al abrirse; por defecto, no debe nada más.
@@ -152,6 +154,50 @@ describe('EntregaCobroSheet (#318)', () => {
     expect((fetchResilient.mock.calls[0][1] as { body: Record<string, unknown> }).body.pagos).toEqual([])
   })
 
+  it('#429: sin señal puede entregar el pedido B mientras A está en cola; A conserva su referencia',async()=>{
+    fetchResilient.mockImplementationOnce(async(_u,o)=>({status:'offline',localId:o.body.offlineId,reason:'network'}))
+    const a=abrir()
+    await waitFor(()=>expect(screen.getByTestId('entrega-gps-estado').textContent).toContain('lista'))
+    await tomarFoto();fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(()=>expect(a.onDone).toHaveBeenCalled())
+    const refA=fetchResilient.mock.calls[0][1].body.offlineId
+    a.unmount()
+    const b=abrir({id:'p2',numero:8})
+    await waitFor(()=>expect(screen.getByTestId('entrega-gps-estado').textContent).toContain('lista'))
+    await tomarFoto();fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(()=>expect(b.onDone).toHaveBeenCalled())
+    expect(fetchResilient.mock.calls[1][1].body.offlineId).not.toBe(refA)
+    b.unmount()
+    abrir()
+    await waitFor(()=>expect(screen.getByTestId('entrega-confirmar')).toHaveTextContent('Verificar la misma entrega'))
+    fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(()=>expect(fetchResilient).toHaveBeenCalledTimes(3))
+    expect(fetchResilient.mock.calls[2][1].body.offlineId).toBe(refA)
+  })
+
+  it('#429: salir y recargar tras resultado incierto conserva el comando y lo verifica sin nueva foto', async () => {
+    fetchResilient.mockResolvedValueOnce({status:'error',error:'sin confirmar',statusCode:500})
+    const primero=abrir()
+    await waitFor(()=>expect(screen.getByTestId('entrega-gps-estado').textContent).toContain('lista'))
+    await tomarFoto()
+    fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(()=>expect(screen.getByTestId('entrega-confirmar')).toHaveTextContent('Verificar la misma entrega'))
+    fireEvent.click(screen.getByRole('button',{name:/Salir y verificar después/}))
+    expect(primero.onClose).toHaveBeenCalled()
+    const original=JSON.stringify(fetchResilient.mock.calls[0][1].body)
+    primero.unmount()
+    const segundo=abrir()
+    await waitFor(()=>expect(screen.getByTestId('entrega-confirmar')).toHaveTextContent('Verificar la misma entrega'))
+    fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(()=>expect(segundo.onDone).toHaveBeenCalled())
+    expect(JSON.stringify(fetchResilient.mock.calls[1][1].body)).toBe(original)
+  })
+
+  it('#429: una entrega completa debe mostrar saldo contractual cuando no coincide la suma lineal',async()=>{
+    abrir({saldo:10200,totalPagado:0,items:[{producto:'PACA_AGUA',cantPedido:10,cantEntrega:0,precio:1000}]})
+    expect(screen.getByTestId('cobro-debe').textContent?.replace(/[^0-9]/g,'')).toBe('10200')
+  })
+
   it('un reintento tras un error reutiliza el mismo offlineId (no cobra dos veces)', async () => {
     fetchResilient.mockResolvedValueOnce({ status: 'error', error: 'falló', statusCode: 500 })
     abrir()
@@ -160,10 +206,12 @@ describe('EntregaCobroSheet (#318)', () => {
     fireEvent.click(screen.getByTestId('entrega-confirmar'))
     await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(1))
     await waitFor(() => expect((screen.getByTestId('entrega-confirmar') as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.getByTestId('cobro-monto').closest('fieldset')?.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Cerrar' })).toBeDisabled()
     fireEvent.click(screen.getByTestId('entrega-confirmar'))
     await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(2))
-    const ids = fetchResilient.mock.calls.map((c) => (c[1] as { body: { offlineId: string } }).body.offlineId)
-    expect(ids[0]).toBe(ids[1])
+    const comandos = fetchResilient.mock.calls.map((c) => (c[1] as { body: { offlineId: string } }).body)
+    expect(comandos[0]).toEqual(comandos[1])
   })
 })
 
@@ -254,5 +302,59 @@ describe('EntregaCobroSheet con otras deudas (#1224)', () => {
     abrir({ ...PEDRO }, { embarque: { ...EMB, numero: 45 }, recibidoPor: 'Juan', preciosOcultos: true })
     expect(screen.queryByTestId('cobro-monto')).toBeNull()
     expect(fetchGlobal).not.toHaveBeenCalled()
+  })
+})
+
+describe('#429: cantidades físicas y medios mixtos', () => {
+  const parcial: Partial<PedidoParaEntregar> = {
+    saldo: 17500, totalPagado: 0, items: [{ producto: 'PACA_AGUA', cantPedido: 7, cantEntrega: 0, precio: 2500 }],
+  }
+  it('entrega cinco de siete; $12.500 y dos pendientes, sin inventar un fiado', async () => {
+    abrir(parcial)
+    fireEvent.click(screen.getByTestId('entrega-editar-cantidades'))
+    fireEvent.change(screen.getByTestId('entrega-cantidad-PACA_AGUA'), { target: { value: '5' } })
+    expect((screen.getByTestId('cobro-monto') as HTMLInputElement).value).toBe('12500')
+    expect(screen.getByTestId('entrega-pendiente').textContent).toContain('queda pendiente')
+    await tomarFoto()
+    await waitFor(() => expect((screen.getByTestId('entrega-confirmar') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(1))
+    expect(fetchResilient.mock.calls[0][1].body).toMatchObject({
+      itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 5 }],
+      pagos: [{ metodo: 'EFECTIVO', monto: 12500 }],
+      cantidadesEsperadas: [{ producto: 'PACA_AGUA', cantPedido: 7, cantEntrega: 0 }],
+    })
+  })
+
+  it('preserva los dos medios del cobro sin omitir foto/GPS', async () => {
+    abrir(parcial)
+    fireEvent.click(screen.getByTestId('cobro-mixto'))
+    fireEvent.change(screen.getByTestId('cobro-mixto-EFECTIVO'), { target: { value: '10000' } })
+    fireEvent.change(screen.getByTestId('cobro-mixto-NEQUI'), { target: { value: '7500' } })
+    await tomarFoto()
+    await waitFor(() => expect((screen.getByTestId('entrega-confirmar') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('entrega-confirmar'))
+    await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(1))
+    expect(fetchResilient.mock.calls[0][1].body).toMatchObject({
+      pagos: [{ metodo: 'EFECTIVO', monto: 10000 }, { metodo: 'NEQUI', monto: 7500 }],
+      fotoEntrega: 'data:image/jpeg;base64,AAAA', gpsLat: 6.2,
+    })
+  })
+})
+
+it('#451: si no quiere el resto pide consentimiento, no autoriza una nota de crédito', async () => {
+  abrir({ saldo: 17500, totalPagado: 0, items: [{ producto: 'PACA_AGUA', cantPedido: 7, cantEntrega: 0, precio: 2500 }] })
+  fireEvent.click(screen.getByTestId('entrega-editar-cantidades'))
+  fireEvent.change(screen.getByTestId('entrega-cantidad-PACA_AGUA'), { target: { value: '5' } })
+  fireEvent.click(screen.getByLabelText('El cliente ya no las quiere'))
+  await tomarFoto()
+  expect((screen.getByTestId('entrega-confirmar') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(screen.getByTestId('entrega-reduccion-aceptado'), { target: { value: 'Marta' } })
+  await waitFor(() => expect((screen.getByTestId('entrega-confirmar') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByTestId('entrega-confirmar'))
+  await waitFor(() => expect(fetchResilient).toHaveBeenCalledTimes(1))
+  expect(fetchResilient.mock.calls[0][1].body).toMatchObject({
+    reduccionSolicitada: { aceptadoPor: 'Marta' },
+    itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 5 }],
   })
 })

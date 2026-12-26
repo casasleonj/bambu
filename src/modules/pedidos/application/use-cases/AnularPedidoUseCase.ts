@@ -2,12 +2,16 @@
  * AnularPedidoUseCase.
  */
 
+import { pedidosConConciliacion865, CONCILIACION_865_PROTEGIDA } from '@/lib/fiado-conciliacion-guardas-865'
 import { getNextNumero } from '@/lib/sequence'
 import { revertirCreditoDelPedido } from '../services/saldo-favor-excedente.service'
 import { logAudit } from '@/lib/audit'
 import { evidenciaDemanda } from '@/lib/pedidos-cambios-demanda'
 import { registrarReversionPedido } from '@/lib/receivable-entry'
 import { restituirBonoPedidoAnulado } from '@/lib/bono-saldo-favor'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { startOfDayBogota } from '@/lib/dates'
+import { evaluarAnulacion, exigirReglasAnulacion, registrarDecisionAnulacion } from '@/lib/anulacion-comision'
 import { PedidoId } from '../../domain/value-objects/PedidoId'
 import type { IPedidoRepository } from '../../domain/repositories/IPedidoRepository'
 import type { IFacturaRepository } from '../../domain/repositories/IFacturaRepository'
@@ -25,7 +29,7 @@ export class AnularPedidoUseCase {
     private txManager: ITransactionManager,
   ) {}
 
-  async execute(input: AnularPedidoInput): Promise<{ pedido: import('../dto').PedidoResumenDTO; deduped?: boolean; hijosAnulados: number; hijosIds: string[]; saldoFavorRevertido?: number; saldoFavorYaUsado?: number; saldoFavorCliente?: number; saldoFavorBonoRestituido?: number }> {
+  async execute(input: AnularPedidoInput): Promise<{ pedido: import('../dto').PedidoResumenDTO; deduped?: boolean; hijosAnulados: number; hijosIds: string[]; saldoFavorRevertido?: number; saldoFavorYaUsado?: number; saldoFavorCliente?: number; saldoFavorBonoRestituido?: number; comisionPorRevisar?: number }> {
     // FASE 0 (ADR-CONCURRENCIA-001): lock `SECUENCIA:notaCredito`. La NC se
     // genera con getNextNumero(model:'notaCredito') MAX+1, por lo que exige
     // serialización global de la numeración. Resuelve la colisión histórica
@@ -59,6 +63,13 @@ export class AnularPedidoUseCase {
         }
       }
 
+      // #1029 HU-05: antes de tocar nada, qué afecta esta anulación (días cerrados y comisiones), con el
+      // mismo cálculo que cierre y nómina. El lock del día de hoy la serializa con pagos de comisión y el cierre.
+      await acquireAdvisoryLockTx(tx, 'CIERRE', startOfDayBogota().toISOString())
+      const evaluacion = await evaluarAnulacion(tx, pedido.id.get())
+      if (await pedidosConConciliacion865(tx, evaluacion.pedidoIds)) throw new Error(CONCILIACION_865_PROTEGIDA)
+      exigirReglasAnulacion(evaluacion, { rol: input.actorRol, motivo: input.motivo, token: input.impactoToken, decision: input.decisionComision })
+
       const { updated, revertido: revertidoRaiz, yaUsado: yaUsadoRaiz, bonoRestituido: bonoRaiz } = await this.aplicar(tx, pedido, 'ANULAR', input.motivo, input.offlineId, input.actorId)
       let saldoFavorRevertido = revertidoRaiz
       let saldoFavorYaUsado = yaUsadoRaiz
@@ -91,6 +102,9 @@ export class AnularPedidoUseCase {
         }
       }
 
+      // #1029 HU-05: la decisión y lo pagado que deja de corresponder quedan en la misma transacción.
+      const { porRevisar } = await registrarDecisionAnulacion(tx, evaluacion, { motivo: input.motivo ?? '', decision: input.decisionComision, actorId: input.actorId })
+
       // Lo que el cliente tiene ahora, para que el aviso diga el saldo final sin otra consulta.
       const saldoFavorCliente = saldoFavorRevertido > 0 || saldoFavorYaUsado > 0 || saldoFavorBonoRestituido > 0
         ? Number((await tx.cliente.findUnique({ where: { id: pedido.clienteId }, select: { saldoFavor: true } }))?.saldoFavor ?? 0)
@@ -102,6 +116,7 @@ export class AnularPedidoUseCase {
         ...(saldoFavorYaUsado > 0 ? { saldoFavorYaUsado } : {}),
         ...(saldoFavorBonoRestituido > 0 ? { saldoFavorBonoRestituido } : {}),
         ...(saldoFavorCliente !== undefined ? { saldoFavorCliente } : {}),
+        ...(porRevisar > 0 ? { comisionPorRevisar: porRevisar } : {}),
       }
     })
   }

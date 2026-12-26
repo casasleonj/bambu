@@ -31,6 +31,7 @@ interface PrismaPedido {
   fecha: Date
   fechaEntrega: Date | null
   entregaNoAntesDe?: string | null
+  recogerBotellon?: boolean
   obs: string | null
   idOrigen: string | null
   fotoEntrega: string | null
@@ -134,6 +135,7 @@ export class PedidoMapper {
       fecha: raw.fecha,
       fechaEntrega: raw.fechaEntrega || undefined,
       entregaNoAntesDe: raw.entregaNoAntesDe || undefined,
+      recogerBotellon: typeof raw.recogerBotellon === 'boolean' ? raw.recogerBotellon : undefined,
       obs: raw.obs || undefined,
       idOrigen: raw.idOrigen || undefined,
       fotoEntrega: raw.fotoEntrega || undefined,
@@ -184,6 +186,7 @@ export class PedidoMapper {
       fecha: pedido.fecha,
       fechaEntrega: pedido.fechaEntrega || null,
       entregaNoAntesDe: pedido.entregaNoAntesDe ?? null,
+      recogerBotellon: pedido.recogerBotellon,
       obs: pedido.obs || null,
       idOrigen: pedido.idOrigen || null,
       fotoEntrega: pedido.fotoEntrega || null,
@@ -240,6 +243,8 @@ export class PedidoMapper {
       barrioEntrega: pedido.barrioEntrega || null,
       entregaLat: pedido.entregaLat ?? null,
       entregaLng: pedido.entregaLng ?? null,
+      // #353: solo se escribe si se leyó; una proyección parcial nunca apaga la recogida.
+      ...(pedido.recogerBotellonLeido !== undefined ? { recogerBotellon: pedido.recogerBotellonLeido } : {}),
       adminOverrideNota: pedido.adminOverrideNota || null,
       adminOverrideBy: pedido.adminOverrideBy || null,
       adminOverrideAt: pedido.adminOverrideAt || null,

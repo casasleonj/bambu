@@ -20,7 +20,7 @@ function getTx(tx: unknown): TxOrPrisma {
 export class StockValidator implements IStockEmbarqueRepository {
   async getStockEstimado(_fecha: Date, _tx?: unknown): Promise<Record<string, number> | null> {
     // Delegates to the existing stock library
-    const stockResult = await getStockDisponible()
+    const stockResult = await getStockDisponible(getTx(_tx))
     if (!stockResult.tieneEstimado) return null
 
     // Convert StockSnapshot to Record<string, number>

@@ -32,6 +32,8 @@ export interface Pedido {
   estadoEntrega?: string
   /** ISO string. Usado para marcar/ordenar pedidos atrasados sin asignar. */
   fecha?: string
+  prioridadRecuperacion?: boolean
+  embarqueId?: string | null
   origen?: string
   clienteId?: string
   negocioId?: string | null
@@ -87,6 +89,7 @@ export interface Embarque {
    * Lo provee `GET /api/embarques` y el SSR de `/embarques`. Opcional: payloads
    * legacy o de otras rutas pueden no traerlo.
    */
+  casosPendientes?: import('@/lib/embarques-casos-pendientes').ResumenCasosPendientesEmbarque
   _count?: {
     pedidos?: number
     movimientos?: number

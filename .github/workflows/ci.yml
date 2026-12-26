@@ -24,6 +24,10 @@ on:
         default: false
   workflow_dispatch:
     inputs:
+      reuse_e2e_build:
+        description: 'Piloto #896: un build para 8 shards de esta corrida; Hub compila aparte'
+        type: boolean
+        default: false
       pedidos_v2:
         # F10a-preflight (gate F10-6): permite correr la matriz `e2e` completa
         # (8 shards) con el Hub ON sobre cualquier ref, para comparar contra el
@@ -70,7 +74,7 @@ jobs:
   # extensión SÍ debe forzar E2E):
   #   - docs/**    → cualquier archivo bajo este directorio
   #   - AGENTS.md  → instrucciones del agente, revisado explícitamente
-  # Todo lo demás fuerza e2e_required=true SIN EXCEPCIÓN, incluida
+  # Todo lo demás fuerza e2e_required=true en el clasificador base, incluida
   # cualquier otra ruta .md en la raíz del repo no listada acá a mano
   # (README.md, CLAUDE.md, *_REPORT.md, plan-maestro-*.md, etc. — auditados
   # el 2026-09-13, sin referencias desde src/**/scripts/**/config, pero
@@ -78,7 +82,9 @@ jobs:
   # "clasificar explícitamente antes de incluir", no "incluir por defecto
   # porque parece inofensivo"). Si se agrega una nueva ruta puramente
   # documental, hay que sumarla a mano a ALLOWED_PREFIXES/ALLOWED_FILES más
-  # abajo — nunca reemplazar esto por un patrón `*.md` genérico.
+  # abajo — nunca reemplazar esto por un patrón `*.md` genérico. El piloto
+  # opt-in de encabezados solo ajusta el plan del PR listo a dev con prueba;
+  # no reclasifica como documentación ni se usa para certificar release.
   #
   # Este job SIEMPRE corre (sin `if:` a nivel de job), en todos los eventos
   # — incluido `schedule`. Corrección 2026-09-13: una versión anterior tenía
@@ -133,6 +139,8 @@ jobs:
       e2e_run: ${{ steps.plan.outputs.e2e_run }}
       draft_deferred: ${{ steps.plan.outputs.draft_deferred }}
       diff_ok: ${{ steps.classify.outputs.diff_ok }}
+      cosmetic_proof: ${{ steps.cosmetic.outputs.proof }}
+      shared_build: ${{ steps.shared.outputs.reuse }}
 
     steps:
       - name: Checkout repository
@@ -187,7 +195,41 @@ jobs:
             echo 'diff_ok=false' >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Plan de ejecución (#896; piloto OFF por defecto)
+      # Opt-in separado y solo para PR interno listo que apunta a dev. El
+      # parser existente en package-lock se descarga solo si Git pasa el filtro.
+      - name: Probar encabezado cosmético (#896)
+        id: cosmetic
+        if: >-
+          !inputs.nightly_full && vars.BAMBU_CI_896_COSMETIC_PILOT == 'true' &&
+          github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+          !github.event.pull_request.draft &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          steps.classify.outputs.e2e_required == 'true' && steps.classify.outputs.diff_ok == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          args=("$BASE_SHA" "$HEAD_SHA" "$GITHUB_SHA")
+          if ! node scripts/ci/cambio-cosmetico.mjs preflight "${args[@]}"; then
+            echo 'CI cosmético no aplicable; plan normal.'
+            exit 0
+          fi
+          parser_dir=$(mktemp -d "$RUNNER_TEMP/cosmetic-parser.XXXXXX")
+          trap 'rm -rf "$parser_dir"' EXIT
+          tarball="$parser_dir/typescript.tgz"
+          expected='jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=='
+          if curl --proto '=https' --fail --silent --show-error --max-time 20 \
+              https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz -o "$tarball" &&
+             [ "$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)" = "$expected" ] &&
+             tar -xOf "$tarball" package/lib/typescript.js > "$parser_dir/typescript.cjs" &&
+             BAMBU_COSMETIC_TS="$parser_dir/typescript.cjs" node --test scripts/ci/__tests__/cambio-cosmetico.node.test.mjs &&
+             node scripts/ci/cambio-cosmetico.mjs prove "${args[@]}" "$parser_dir/typescript.cjs"; then
+            echo 'Prueba cosmética aprobada.'
+          else
+            echo 'Prueba cosmética no demostrada; plan normal.'
+          fi
+
+      - name: Plan de ejecución (#896)
         id: plan
         env:
           CI_EVENT: ${{ github.event_name }}
@@ -197,9 +239,27 @@ jobs:
           # El rollout solo debe llegar a main con el gate requerido y protección comprobada.
           CI_FAST_DRAFT: ${{ vars.BAMBU_CI_896_DRAFT_PILOT != 'false' && 'true' || 'false' }}
           CI_DIFF_OK: ${{ steps.classify.outputs.diff_ok }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_COSMETIC_ENABLED: ${{ vars.BAMBU_CI_896_COSMETIC_PILOT }}
+          CI_COSMETIC_PROOF: ${{ steps.cosmetic.outputs.proof }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           E2E_REQUIRED: ${{ steps.classify.outputs.e2e_required }}
           NIGHTLY_FULL: ${{ inputs.nightly_full }}
         run: node scripts/ci/politica-ci.mjs plan
+
+      - name: Plan de build compartido (#896)
+        id: shared
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          CI_REF: ${{ github.ref }}
+          CI_REF_TYPE: ${{ github.ref_type }}
+          CI_SHARE_DEV: ${{ vars.BAMBU_CI_896_SHARED_DEV }}
+          CI_MANUAL_REUSE: ${{ inputs.reuse_e2e_build }}
+          NIGHTLY_FULL: ${{ inputs.nightly_full }}
+          E2E_RUN: ${{ steps.plan.outputs.e2e_run }}
+        run: node scripts/ci/politica-ci.mjs shared
 
   quality:
     name: Type check + Tests
@@ -396,6 +456,75 @@ jobs:
           docker logs --tail 40 redis 2>&1 || true
           echo "::endgroup::"
 
+  # #896: build del perfil real para la matriz en dev, sin secretos de Actions,
+  # credenciales persistidas ni servicios/fixtures. No se comparte con Hub ni main.
+  e2e-shared-build:
+    name: 'Preparar build compartido E2E (piloto #896)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: detect-changes
+    if: >-
+      ${{ needs.detect-changes.outputs.shared_build == 'true' &&
+        needs.detect-changes.outputs.e2e_run == 'true' }}
+    env:
+      NEXT_PUBLIC_PEDIDOS_V2: ${{ inputs.pedidos_v2 && 'true' || '' }}
+    outputs:
+      node: ${{ steps.runtime.outputs.version }}
+      attempt: ${{ steps.provenance.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - name: Fijar versión exacta de Node del productor
+        id: runtime
+        run: echo "version=$(node -p process.version)" >> "$GITHUB_OUTPUT"
+      - name: Probar política del artefacto aislado
+        run: python3 -m unittest discover -s scripts/ci -p 'test_e2e_build_artifact.py'
+      - name: Build sintético sin conexión a datos ni variables de despliegue
+        run: |
+          reject_dotenv() {
+            for file in .env .env.local .env.production .env.production.local; do
+              if [[ -e "$file" || -L "$file" ]]; then
+                echo "::error::Build compartido bloqueado: dotenv presente"
+                return 1
+              fi
+            done
+          }
+          reject_dotenv
+          mkdir -m 700 "$RUNNER_TEMP/bambu-build-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/bambu-build-home" CI=true \
+            npm_config_userconfig=/dev/null npm_config_cache="$HOME/.npm" npm ci
+          reject_dotenv
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/bambu-build-home" CI=true \
+            NODE_ENV=production TZ=America/Bogota NEXT_TELEMETRY_DISABLED=1 \
+            NEXT_PUBLIC_PEDIDOS_V2="$NEXT_PUBLIC_PEDIDOS_V2" \
+            DATABASE_URL='postgresql://bambu-build-only-user:unusable@127.0.0.1:1/empty?connect_timeout=1' \
+            DIRECT_URL='postgresql://bambu-build-only-user:unusable@127.0.0.1:1/empty?connect_timeout=1' \
+            REDIS_URL='redis://127.0.0.1:1' AUTH_TRUST_HOST=true \
+            NEXTAUTH_SECRET='bambu-build-only-auth-not-a-deployment-secret' npm run build
+          cp -a public .next/standalone/
+          mkdir -p .next/standalone/.next
+          cp -a .next/static .next/standalone/.next/
+          python3 scripts/ci/e2e-build-artifact.py pack --artifact "$RUNNER_TEMP/e2e-shared"
+      - name: Identificar el artefacto y el intento del productor
+        id: provenance
+        run: |
+          name="$(python3 scripts/ci/e2e-build-artifact.py artifact-name --producer-attempt "$GITHUB_RUN_ATTEMPT")"
+          printf 'name=%s\nattempt=%s\n' "$name" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.provenance.outputs.name }}
+          path: |
+            ${{ runner.temp }}/e2e-shared/manifest.json
+            ${{ runner.temp }}/e2e-shared/standalone.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   e2e:
     name: E2E (${{ matrix.shard }}/${{ strategy.job-total }})
     # #875: ubuntu-latest ya es Ubuntu 26.04 y Playwright lo soporta desde la 1.61.
@@ -404,10 +533,14 @@ jobs:
     # versión anterior (p. ej. ubuntu-24.04) y revisar la versión de Playwright.
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: detect-changes
+    needs: [detect-changes, e2e-shared-build]
     # Suite legacy (V2 OFF). La regresión nocturna #896 también exige
     # los ocho shards; conservar #778 para PR declarativo.
-    if: (github.event_name != 'schedule' || inputs.nightly_full) && needs.detect-changes.outputs.e2e_run == 'true'
+    if: >-
+      ${{ always() && !cancelled() && needs.detect-changes.result == 'success' &&
+        (github.event_name != 'schedule' || inputs.nightly_full) && needs.detect-changes.outputs.e2e_run == 'true' &&
+        ((needs.detect-changes.outputs.shared_build == 'true' && needs.e2e-shared-build.result == 'success') ||
+         (needs.detect-changes.outputs.shared_build == 'false' && needs.e2e-shared-build.result == 'skipped')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -432,7 +565,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ needs.e2e-shared-build.outputs.node || '22' }}
           cache: 'npm'
 
       - name: Start service containers (PostgreSQL + Redis)
@@ -468,7 +601,12 @@ jobs:
           done
 
       - name: Install dependencies
+        if: needs.detect-changes.outputs.shared_build == 'false'
         run: npm install
+
+      - name: Install dependencies from exact lock (pilot)
+        if: needs.detect-changes.outputs.shared_build == 'true'
+        run: npm ci
 
       - name: Generate NEXTAUTH_SECRET
         run: echo "NEXTAUTH_SECRET=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
@@ -476,7 +614,33 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
+      - name: Resolver el artefacto del productor exitoso (pilot)
+        id: shared-build
+        if: needs.detect-changes.outputs.shared_build == 'true'
+        env:
+          BUILD_PRODUCER_ATTEMPT: ${{ needs.e2e-shared-build.outputs.attempt }}
+        run: |
+          # Rerun de un shard: Actions conserva outputs del productor si no se reejecutó.
+          name="$(python3 scripts/ci/e2e-build-artifact.py artifact-name --producer-attempt "$BUILD_PRODUCER_ATTEMPT")"
+          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+
+      - name: Download this run's standalone build (pilot)
+        if: needs.detect-changes.outputs.shared_build == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.shared-build.outputs.name }}
+          path: ${{ runner.temp }}/e2e-shared
+
+      - name: Validate and unpack build into shard (pilot)
+        if: needs.detect-changes.outputs.shared_build == 'true'
+        env:
+          BUILD_PRODUCER_ATTEMPT: ${{ needs.e2e-shared-build.outputs.attempt }}
+        run: >-
+          python3 scripts/ci/e2e-build-artifact.py unpack
+          --artifact "$RUNNER_TEMP/e2e-shared" --producer-attempt "$BUILD_PRODUCER_ATTEMPT"
+
       - name: Build application (E2E runs against a production build)
+        if: needs.detect-changes.outputs.shared_build == 'false'
         # Next.js's own docs (node_modules/next/dist/docs/01-app/02-guides/testing/playwright.md)
         # recommend testing against `next build && next start`, not `next dev`,
         # to closely resemble real app behavior. This repo's E2E job used
@@ -492,6 +656,7 @@ jobs:
         run: npm run build
 
       - name: Copy static assets into standalone build
+        if: needs.detect-changes.outputs.shared_build == 'false'
         # next.config.ts sets `output: 'standalone'`. With that config,
         # `next start` refuses to run ("next start does not work with
         # output: standalone — use node .next/standalone/server.js instead",
@@ -893,19 +1058,18 @@ jobs:
   # cancelado o ausente NO cuenta como éxito (GitHub reporta `skipped` como
   # verde para checks requeridos; aquí se trata como falla, salvo el E2E de un
   # PR solo de documentación, que `detect-changes` omite a propósito).
-  # Exige: detect-changes, quality (tsc + unit) y e2e-hub en `success`, y el
-  # E2E de 8 turnos en `success` cuando `e2e_required == 'true'`.
-  # Lint sigue informativo en CI ordinario, pero integración se comprueba por
-  # resultado real del step y output suite_ok (no confundir continue-on-error con verde).
-  # NO está marcado como required en `main`: eso es decisión del PO (ver
-  # docs/ci/GATES.md).
+  # El gate aplica la política a cada evento, además de tipo/unit e integración
+  # real (suite_ok). E2E exigible debe terminar en success; el Hub bloquea en
+  # los escenarios definidos por la política (y en el piloto manual explícito).
+  # Lint sigue informativo en CI ordinario. Es el resumen requerido en dev/main
+  # según la configuración verificada en docs/ci/GATES.md.
   # ───────────────────────────────────────────────────────────────────────────
   ci-gate:
     name: CI gate (resumen)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [detect-changes, quality, e2e, e2e-hub, lint, integration]
+    needs: [detect-changes, quality, e2e, e2e-hub, lint, integration, e2e-shared-build]
     steps:
       - name: Checkout policy source
         uses: actions/checkout@v4
@@ -923,6 +1087,10 @@ jobs:
           # El rollout solo debe llegar a main con el gate requerido y protección comprobada.
           CI_FAST_DRAFT: ${{ vars.BAMBU_CI_896_DRAFT_PILOT != 'false' && 'true' || 'false' }}
           CI_DIFF_OK: ${{ needs.detect-changes.outputs.diff_ok }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_COSMETIC_ENABLED: ${{ vars.BAMBU_CI_896_COSMETIC_PILOT }}
+          CI_COSMETIC_PROOF: ${{ needs.detect-changes.outputs.cosmetic_proof }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           NIGHTLY_FULL: ${{ inputs.nightly_full }}
           E2E_REQUIRED: ${{ needs.detect-changes.outputs.e2e_required }}
           E2E_RUN: ${{ needs.detect-changes.outputs.e2e_run }}
@@ -935,6 +1103,24 @@ jobs:
           R_INTEGRATION: ${{ needs.integration.result }}
           INTEGRATION_OK: ${{ needs.integration.outputs.suite_ok }}
         run: node scripts/ci/politica-ci.mjs gate
+
+      - name: Comprobar paridad del build compartido #896
+        if: always()
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          CI_REF: ${{ github.ref }}
+          CI_REF_TYPE: ${{ github.ref_type }}
+          CI_SHARE_DEV: ${{ vars.BAMBU_CI_896_SHARED_DEV }}
+          CI_MANUAL_REUSE: ${{ inputs.reuse_e2e_build }}
+          NIGHTLY_FULL: ${{ inputs.nightly_full }}
+          E2E_RUN: ${{ needs.detect-changes.outputs.e2e_run }}
+          CI_SHARED_PLAN: ${{ needs.detect-changes.outputs.shared_build }}
+          R_SHARED: ${{ needs.e2e-shared-build.result }}
+          R_E2E: ${{ needs.e2e.result }}
+          R_HUB: ${{ needs.e2e-hub.result }}
+        run: node scripts/ci/politica-ci.mjs shared-gate
 
       # Identidad observacional de candidato PR; no es un comprobante de release
       # y no autoriza omisiones. Se verifica el estado real de jobs por API.

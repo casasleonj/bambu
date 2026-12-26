@@ -62,6 +62,17 @@ export function pedidoParaCargaPendiente(p: PedidoCapacidadInput): PedidoCapacid
   }
 }
 
+/** #429/#452: un pedido libre no entregado se puede programar otra vez;
+ * el ya asignado sin entrega pendiente no compromete mercancía del vehículo. */
+export const ESTADOS_ASIGNABLES_EMBARQUE = ['PENDIENTE', 'NO_ENTREGADO'] as const
+export function esEstadoAsignableEmbarque(estado: string): boolean {
+  return (ESTADOS_ASIGNABLES_EMBARQUE as readonly string[]).includes(estado)
+}
+
+export function pedidosParaCompromisoPendiente(pedidos: Array<PedidoCapacidadInput & { estadoEntrega?: string; estado?: string }>): PedidoCapacidadInput[] {
+  return pedidos.filter(p => !['ENTREGADO', 'CANCELADO', 'ANULADO', 'NO_ENTREGADO'].includes(p.estadoEntrega ?? p.estado ?? '')).map(pedidoParaCargaPendiente)
+}
+
 export function cantidadFisicaProductoPedido(pedido: PedidoCapacidadInput, code: ProductCode): number {
   // Preferir items[] si está presente (single source of truth).
   if (pedido.items && pedido.items.length > 0) {
@@ -103,6 +114,15 @@ export function calcularPesoEmbarque(pedidos: PedidoCapacidadInput[]): number {
       cantidadFisicaProductoPedido(p, 'BOLSA_HIELO') * PESOS_KG.BOLSA_HIELO
     )
   }, 0)
+}
+
+/** Proyecta obligaciones, no suma otra vez la carga que ya está a bordo. */
+export function proyectarCompromisosAsignacion(
+  actuales: Array<PedidoCapacidadInput & { estadoEntrega?: string; estado?: string }>,
+  seleccionados: PedidoCapacidadInput[],
+) {
+  const proyectados = [...pedidosParaCompromisoPendiente(actuales), ...seleccionados.map(pedidoParaCargaPendiente)]
+  return { unidades: calcularPacasEmbarque(proyectados), pesoKg: calcularPesoEmbarque(proyectados) }
 }
 
 export type StockSnapshot = {

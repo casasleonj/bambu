@@ -74,6 +74,19 @@ describe('PUT recurrentes: editar fecha', () => {
     expect(db.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { cadaNDias: 3 } }))
   })
 
+  it('rechaza hora inválida reenviada sin escribir; permite editar sin hora', async () => {
+    expect((await guardar({ notas: 'Nota nueva', horaPreferida: '99:99' })).status).toBe(400)
+    expect(db.updateMany).not.toHaveBeenCalled()
+    db.findUnique.mockResolvedValueOnce({ ...base, horaPreferida: '99:99' })
+    expect((await guardar({ notas: 'Nota nueva' })).status).toBe(200)
+    expect(db.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { notas: 'Nota nueva' } }))
+  })
+
+  it.each(['00:00', '23:59', null])('permite actualizar hora válida o quitarla: %s', async (horaPreferida) => {
+    expect((await guardar({ horaPreferida })).status).toBe(200)
+    expect(db.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { horaPreferida } }))
+  })
+
   it('rechaza una fecha ya procesada por adelantado', async () => {
     db.findUnique.mockResolvedValueOnce({ ...base, ultimaGeneracion: new Date('2026-12-19T05:00:00Z') })
     expect((await guardar({ fechaInicio: '2026-12-19' })).status).toBe(400)

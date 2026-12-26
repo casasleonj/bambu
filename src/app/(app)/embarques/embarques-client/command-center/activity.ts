@@ -13,24 +13,28 @@ export interface ActividadItem {
   count: number
   /** true si merece atención (recovery / caso abierto). */
   alerta: boolean
+  monto?: number
 }
 
 export function derivarActividad(embarque: Embarque): ActividadItem[] {
   const c = embarque._count
-  if (!c) return []
+  if (!c && !embarque.casosPendientes) return []
 
   const items: ActividadItem[] = []
-  if ((c.movimientos ?? 0) > 0) {
-    items.push({ label: 'movimientos', count: c.movimientos as number, alerta: false })
+  if ((c?.movimientos ?? 0) > 0) {
+    items.push({ label: 'movimientos', count: c?.movimientos as number, alerta: false })
   }
-  if ((c.sustituciones ?? 0) > 0) {
-    items.push({ label: 'sustituciones', count: c.sustituciones as number, alerta: false })
+  if ((c?.sustituciones ?? 0) > 0) {
+    items.push({ label: 'sustituciones', count: c?.sustituciones as number, alerta: false })
   }
-  if ((c.recoveries ?? 0) > 0) {
-    items.push({ label: 'recovery', count: c.recoveries as number, alerta: true })
+  if ((c?.recoveries ?? 0) > 0) {
+    items.push({ label: 'recovery', count: c?.recoveries as number, alerta: true })
   }
-  if ((c.responsibilityCases ?? 0) > 0) {
-    items.push({ label: 'casos', count: c.responsibilityCases as number, alerta: true })
+  // El count histórico no prueba que un caso siga abierto.
+  const pendientes = embarque.casosPendientes
+  if (pendientes?.otros) items.push({ label: 'casos por revisar', count: pendientes.otros, alerta: true })
+  if (pendientes?.faltanteCaja.cantidad) {
+    items.push({ label: 'Faltante de caja · Por revisar', count: pendientes.faltanteCaja.cantidad, monto: pendientes.faltanteCaja.monto ?? undefined, alerta: true })
   }
   return items
 }

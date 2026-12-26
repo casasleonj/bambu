@@ -16,6 +16,28 @@ export interface ProductoConfig {
   aplicaDomicilio: boolean
   sobreCostoDomicilio: number
   precioBase: number
+  /** #353: precio final «Domicilio con recogida» (botellón). null/0 = el producto no ofrece recogida. */
+  precioRecogidaDomicilio?: number | null
+}
+
+/** #353: único producto que se recoge donde el cliente y vuelve lleno con el mismo pedido. */
+export const PRODUCTO_CON_RECOGIDA = 'BOTELLON'
+
+/**
+ * #353: precio «Domicilio con recogida». Aplica solo a domicilio, al botellón, con la recogida pedida por la
+ * oficina y si el producto la tiene configurada. No pisa un precio escrito a mano ni el especial del cliente.
+ */
+function precioConRecogida(
+  codigo: string,
+  canal: Canal,
+  recogerBotellon: boolean | undefined,
+  origen: ItemPedidoResuelto['origen'],
+  config: ProductoConfig | undefined,
+): number | null {
+  if (!recogerBotellon || canal !== 'DOMICILIO' || codigo !== PRODUCTO_CON_RECOGIDA) return null
+  if (origen === 'manual' || origen === 'cliente') return null
+  const p = config?.precioRecogidaDomicilio
+  return typeof p === 'number' && p > 0 ? p : null
 }
 
 export interface PricingContext {
@@ -24,6 +46,8 @@ export interface PricingContext {
   clienteOverrides: Record<string, number> | null
   tiersByCode: Record<string, PrecioTier[]>
   productosByCode: Record<string, ProductoConfig>
+  /** #353: la oficina pidió recoger el botellón donde el cliente (solo domicilio). */
+  recogerBotellon?: boolean
 }
 
 /**
@@ -77,7 +101,7 @@ export function elegirTramo(tiers: PrecioTier[], cantidad: number, canal: Canal)
  * Resolve prices for all products in a pedido using pre-loaded data.
  */
 export function resolverPreciosPedido(ctx: PricingContext): ItemPedidoResuelto[] {
-  const { items, canal, clienteOverrides, tiersByCode, productosByCode } = ctx
+  const { items, canal, clienteOverrides, tiersByCode, productosByCode, recogerBotellon } = ctx
 
   const results: ItemPedidoResuelto[] = []
 
@@ -131,6 +155,13 @@ export function resolverPreciosPedido(ctx: PricingContext): ItemPedidoResuelto[]
       }
     }
 
+    // 6. #353: domicilio con recogida del botellón (precio final, reemplaza al de domicilio).
+    const conRecogida = precioConRecogida(item.codigo, canal, recogerBotellon, origen, productosByCode[item.codigo])
+    if (conRecogida !== null) {
+      precio = conRecogida
+      origen = 'recogida'
+    }
+
     results.push({
       producto: item.codigo,
       precio,
@@ -154,6 +185,7 @@ export function resolverPrecioUnitario(
   precioManual: number | null | undefined,
   tiers: PrecioTier[],
   productoConfig: ProductoConfig | undefined,
+  recogerBotellon = false,
 ): { precio: number; origen: ItemPedidoResuelto['origen'] } {
   if (precioManual && precioManual > 0) {
     return { precio: precioManual, origen: 'manual' }
@@ -189,5 +221,48 @@ export function resolverPrecioUnitario(
     precio = sumarPreciosUnitarios(precio, productoConfig.sobreCostoDomicilio)
   }
 
+  const conRecogida = precioConRecogida(codigo, canal, recogerBotellon, origen, productoConfig)
+  if (conRecogida !== null) return { precio: conRecogida, origen: 'recogida' }
+
   return { precio, origen }
+}
+
+/**
+ * #1315 — regla de Ernei (22 dic): un faltante de producto se cobra, por unidad, al precio
+ * por unidad más caro del producto, nunca al precio por volumen. Antifraude: el repartidor
+ * puede vender la unidad cara y reportar el precio barato.
+ *
+ * Devuelve el precio unitario más alto que la lista vigente puede cobrar en cualquier canal
+ * (Punto o Domicilio) y para cualquier cantidad, con las mismas reglas de
+ * `resolverPrecioUnitario` (el precio base y su recargo solo cuentan donde ningún tramo
+ * cubre la cantidad). Sin especiales de cliente ni precio manual. 0 si no hay precio.
+ *
+ * En el botellón incluye el precio «Domicilio con recogida» de #353 (Ernei: faltante a 10.000).
+ */
+export function precioUnitarioMasAlto(
+  codigo: ProductCode,
+  tiers: PrecioTier[],
+  productoConfig: ProductoConfig | undefined,
+): number {
+  // Los precios cambian solo en los bordes de los tramos: basta con probar esas cantidades.
+  const cantidades = new Set<number>([1])
+  for (const t of tiers) {
+    cantidades.add(Math.max(1, t.cantMin))
+    if (t.cantMax !== null) cantidades.add(t.cantMax + 1)
+  }
+  let max = 0
+  for (const canal of ['PUNTO', 'DOMICILIO'] as const) {
+    // #353: en domicilio también cuenta el precio con recogida (solo aplica al botellón con precio configurado).
+    const recogidas = canal === 'DOMICILIO' ? [false, true] : [false]
+    for (const cantidad of cantidades) {
+      const tramo = elegirTramo(tiers, cantidad, canal)
+      for (const recoger of recogidas) {
+        const { precio } = resolverPrecioUnitario(
+          codigo, cantidad, canal, null, null, tramo ? [tramo] : [], productoConfig, recoger,
+        )
+        if (precio > max) max = precio
+      }
+    }
+  }
+  return max
 }

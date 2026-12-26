@@ -132,6 +132,7 @@ describe('#745 — Cierre de caja no vuelve a cobrar crédito BONO', () => {
     expect(despues.desgloseCobros.cuadra).toBe(true)
     const cobros = await leerCobrosPeriodo(testPrisma, inicio, fin)
     expect(cobros.creditoAplicado).toBeGreaterThanOrEqual(2000)
+    expect(despues.abonosDelDia.correcciones).toContainEqual(expect.objectContaining({ abonoNumero: abono.numero, metodo: 'BONO', monto: 1000 }))
   })
   it('al cerrar el día, el snapshot guarda BONO informativo sin sumarlo al netoCaja', async () => {
     // La misma fuente de previsualización debe escribir el cierre; jamás

@@ -32,6 +32,8 @@ export interface PedidoProps {
   fecha: Date
   fechaEntrega?: Date
   entregaNoAntesDe?: string
+  /** #353: la oficina pidió recoger el botellón donde el cliente. */
+  recogerBotellon?: boolean
   obs?: string
   idOrigen?: string
   fotoEntrega?: string
@@ -85,6 +87,9 @@ export class Pedido {
   get fecha(): Date { return this.props.fecha }
   get fechaEntrega(): Date | undefined { return this.props.fechaEntrega }
   get entregaNoAntesDe(): string | undefined { return this.props.entregaNoAntesDe }
+  get recogerBotellon(): boolean { return this.props.recogerBotellon === true }
+  /** undefined = el dato no se leyó (proyección parcial): la persistencia no debe tocar la columna. */
+  get recogerBotellonLeido(): boolean | undefined { return this.props.recogerBotellon }
   get obs(): string | undefined { return this.props.obs }
   get idOrigen(): string | undefined { return this.props.idOrigen }
   get fotoEntrega(): string | undefined { return this.props.fotoEntrega }

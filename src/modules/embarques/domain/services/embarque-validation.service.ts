@@ -6,6 +6,7 @@
  */
 
 import { Carga } from '../value-objects/Carga'
+import { PRODUCTOS_SIN_REVISION_DE_STOCK } from '@/shared/domain'
 import { EstadoEmbarque } from '../value-objects/EstadoEmbarque'
 
 /**
@@ -90,8 +91,11 @@ export class EmbarqueValidationService {
   ): ValidationResult {
     const errors: string[] = []
 
-    if (!stockDisponible || Object.values(stockDisponible).every((s) => s === 0)) {
-      // No stock: hard cap
+    // #353: el botellón es del cliente; su stock en planta no se revisa.
+    // #452: null significa sin estimación; cero de una estimación es un dato,
+    // no una autorización nueva para 30 unidades después de agotar la bodega.
+    if (!stockDisponible) {
+      // Sin estimación: tope histórico.
       if (carga.totalUnidades() > STOCK_HARD_CAP) {
         errors.push(
           `Sin stock estimado: maximo ${STOCK_HARD_CAP} unidades permitidas (${carga.totalUnidades()} solicitadas)`,
@@ -100,6 +104,7 @@ export class EmbarqueValidationService {
     } else {
       // Stock available: check per-product with tolerance
       for (const [producto, cantidad] of Object.entries(carga.toJSON())) {
+        if ((PRODUCTOS_SIN_REVISION_DE_STOCK as readonly string[]).includes(producto)) continue
         const stock = stockDisponible[producto] ?? 0
         if (stock > 0) {
           const maxPermitido = Math.floor(stock * (1 + STOCK_OVERRIDE_TOLERANCE))

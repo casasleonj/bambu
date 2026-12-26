@@ -157,7 +157,7 @@ describe('PR-1B/1C — evento físico vivo atribuido + cierre por misión', () =
     clienteId = c.id
   })
 
-  beforeEach(() => { process.env[FLAG] = FLAG_ON })
+  beforeEach(() => { authUser.id = adminId; authUser.role = 'ADMIN'; process.env[FLAG] = FLAG_ON })
   afterEach(() => { delete process.env[FLAG] })
   afterAll(async () => { await disconnect() })
 
@@ -459,11 +459,18 @@ describe('PR-1B/1C — evento físico vivo atribuido + cierre por misión', () =
       authUser.role = 'ASISTENTE'
       expect((await entregar(p1.id, { itemsEntregados: items, offlineId: 'gps-of' })).status).toBe(200)
 
+      // El rol por sí solo no concede custodia: este actor de laboratorio
+      // debe ser realmente dueño del vehículo de la prueba.
+      const rep = await testPrisma.user.create({ data: {
+        username: 'qa-pr1bc-gps', password: 'qa-synthetic-not-a-login', rol: 'REPARTIDOR',
+      } })
+      await testPrisma.trabajador.update({ where: { id: emb.trabajadorId }, data: { userId: rep.id } })
+      authUser.id = rep.id
       authUser.role = 'REPARTIDOR'
       const sinGps = await entregar(p2.id, { itemsEntregados: items, offlineId: 'gps-rep' })
       expect(sinGps.status).toBe(400)
       const conGps = await entregar(p2.id, { itemsEntregados: items, gpsLat: 4.7, gpsLng: -74.07, entregadoConGps: true, offlineId: 'gps-rep2' })
-      expect(conGps.status).toBe(200)
+      expect(conGps.status, JSON.stringify(conGps.body)).toBe(200)
     })
 
     it('foto: ADMIN/ASISTENTE no la necesitan (200 sin foto); REPARTIDOR sí (400 sin foto)', async () => {

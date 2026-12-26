@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { requireRole } from '@/lib/auth-check'
 import { logAudit } from '@/lib/audit'
 import { apiSuccess, apiError } from '@/lib/api-response'
+import { verificarSeleccionCuentas } from '@/lib/factura-cuentas-where'
 import { formatZodError } from '@/lib/utils'
 
 const BodySchema = z.object({
@@ -13,6 +14,10 @@ const BodySchema = z.object({
   desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   facturas: z.number().int().min(0).max(10_000).optional(),
+  seleccion: z.discriminatedUnion('tipo', [
+    z.object({ tipo: z.literal('TODAS') }),
+    z.object({ tipo: z.literal('SELECCION'), negocioIds: z.array(z.string().min(1)), personal: z.boolean() }),
+  ]).optional(),
 })
 
 /**
@@ -42,6 +47,14 @@ export async function POST(
     const clienteId = await clienteIdDeLectura(prisma, solicitado)
     const cliente = await prisma.cliente.findUnique({ where: { id: clienteId }, select: { id: true } })
     if (!cliente) return apiError('Cliente no encontrado', 404)
+    const seleccion = parsed.data.seleccion
+    if (seleccion?.tipo === 'SELECCION') {
+      seleccion.negocioIds = [...new Set(seleccion.negocioIds)]
+      if ((!seleccion.personal && seleccion.negocioIds.length === 0) ||
+        !(await verificarSeleccionCuentas(prisma, clienteId, seleccion))) {
+        return apiError('Selección de cuentas inválida', 400)
+      }
+    }
 
     await logAudit({
       entidad: 'Cliente',
@@ -56,6 +69,7 @@ export async function POST(
         desde: parsed.data.desde ?? null,
         hasta: parsed.data.hasta ?? null,
         facturas: parsed.data.facturas ?? null,
+        ...(seleccion ? { seleccion } : {}),
       },
     })
 

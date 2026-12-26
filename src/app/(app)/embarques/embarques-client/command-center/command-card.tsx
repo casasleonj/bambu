@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { derivarEstadoUI, derivarSiguientePaso, stepParaAccion, toUIEstadoInput } from '@/lib/embarque-ui-estado'
 import type { Embarque, Pedido } from '../types'
 import { derivarActividad } from './activity'
+import { formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
 
 function ClosedPedidosSummary({ pedidos }: { pedidos: Pedido[] }) {
   const normales = pedidos.filter((p) => p.origen !== 'VENTA_LIBRE')
@@ -77,7 +78,7 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
               }`}
             >
               {a.alerta && <span aria-hidden="true">⚠️</span>}
-              {a.count} {a.label}
+              {a.monto === undefined ? `${a.count} ${a.label}` : `${a.label}: ${formatMontoConciliacion(a.monto)}`}
             </span>
           ))}
         </div>
