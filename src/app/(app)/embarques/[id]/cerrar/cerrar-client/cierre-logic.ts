@@ -1,3 +1,4 @@
+import { importeLineaCentavos } from '@/shared/domain/unit-price'
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 /**
  * Lógica pura del cierre de embarque V2 (épica #447, Fase A).
@@ -76,8 +77,8 @@ export function lineasEntrega(pedido: Pedido, ahora: CuadrePedido['productosEntr
   }
   const fabPidio = n(pedido.cBotellonFabPed)
   const domPidio = n(pedido.cBotellonDomPed)
-  if (fabPidio > 0 || domPidio > 0) {
-    const usaFab = fabPidio > 0
+  if (fabPidio > 0 || domPidio > 0 || n(pedido.cBotellonFabEnt) > 0 || n(pedido.cBotellonDomEnt) > 0 || n(ahora.cBotellonFabEnt) > 0 || n(ahora.cBotellonDomEnt) > 0) {
+    const usaFab = fabPidio > 0 || (domPidio === 0 && (n(pedido.cBotellonFabEnt) > 0 || n(ahora.cBotellonFabEnt) > 0))
     filas.push({
       key: usaFab ? 'cBotellonFabEnt' : 'cBotellonDomEnt',
       codigo: 'BOTELLON',
@@ -91,7 +92,7 @@ export function lineasEntrega(pedido: Pedido, ahora: CuadrePedido['productosEntr
   }
 
   return filas
-    .filter((f) => f.pidio > 0)
+    .filter((f) => f.pidio > 0 || f.ya > 0 || n(ahora[f.key]) > 0)
     .map((f) => {
       const pendiente = Math.max(0, f.pidio - f.ya)
       const a = Math.max(0, n(ahora[f.key]))
@@ -130,6 +131,40 @@ export function derivarEntrega(lineas: LineaEntrega[]): ResultadoEntrega {
     hayExceso: totalExceso > 0,
     requiereDecision: estado === 'PARCIAL',
   }
+}
+
+
+/** Gift evidence comes from full PedidoItem, never from paid-unit columns. */
+export function regalosRegistrados(pedido: Pedido) {
+  return (pedido.items ?? []).filter(i => n(i.cantRegaloPedido) > 0 || n(i.cantRegaloEntrega) > 0)
+    .map(i => ({ producto: i.producto, pedido: n(i.cantRegaloPedido), entregado: n(i.cantRegaloEntrega) }))
+}
+
+/** Visible delivery history is distinct from the delta command accepted by the server. */
+export function estadoEntregaVisible(pedido: Pedido, lineas: LineaEntrega[]): EstadoEntrega {
+  const regalos = regalosRegistrados(pedido)
+  const totalAcumulado = lineas.reduce((s, l) => s + l.yaEntregado + l.ahora, 0) + regalos.reduce((s, g) => s + g.entregado, 0)
+  const falta = lineas.some(l => l.falta > 0 || l.exceso > 0 || l.yaEntregado > l.pidio)
+    || regalos.some(g => g.entregado !== g.pedido)
+  if (falta) return totalAcumulado > 0 ? 'PARCIAL' : 'NO_ENTREGADO'
+  return totalAcumulado > 0 ? 'COMPLETO' : 'NO_ENTREGADO'
+}
+
+/** Derive the backend delta command, not the cumulative badge. */
+export function comandoEntregaCierre(pedido: Pedido, lineas: LineaEntrega[]): ResultadoEntrega {
+  const r = derivarEntrega(lineas)
+  const regalos = regalosRegistrados(pedido)
+  const regaloPendiente = regalos.some(g => g.entregado !== g.pedido)
+  if (r.totalAhora === 0 && (regaloPendiente || (!lineas.length && !regalos.some(g=>g.entregado>0)))) {
+    return { ...r, estado: 'NO_ENTREGADO', requiereDecision: false }
+  }
+  if (r.estado === 'COMPLETO' && regaloPendiente) return { ...r, estado: 'PARCIAL', requiereDecision: true }
+  return r
+}
+
+/** Opening a closure is not proof of delivery: new quantities start at zero. */
+export function cantidadesNuevasIniciales(): CuadrePedido['productosEntregados'] {
+  return { cPacaAguaEnt:0, cPacaHieloEnt:0, cBotellonFabEnt:0, cBotellonDomEnt:0, cBolsaAguaEnt:0, cBolsaHieloEnt:0 }
 }
 
 /** «Entregó» por defecto: el pendiente de cada línea (entrega completa). */
@@ -211,7 +246,7 @@ export function resumenDineroPedido(
     pagadoCompleto: queda <= 0.01,
     excede,
     efectivo,
-    digitalPorVerificar: cobrarAhora - efectivo,
+    digitalPorVerificar: validos.filter(p => ['NEQUI','TRANSFERENCIA','DAVIPLATA'].includes(p.metodo)).reduce((sum,p)=>sum+p.monto,0),
     deudaAntes,
     reparto,
     recibidoEnRuta,
@@ -232,6 +267,22 @@ export function entregadoAcumulado(
   const k = ['cPacaAguaEnt', 'cPacaHieloEnt', 'cBotellonFabEnt', 'cBotellonDomEnt', 'cBolsaAguaEnt', 'cBolsaHieloEnt'] as const
   return Object.fromEntries(k.map((c) => [c,
     Math.max(0, (Number(pedido[c]) || 0) - (Number(previas?.[c]) || 0)) + (Number(ahora[c]) || 0)])) as CuadrePedido['productosEntregados']
+}
+
+/** Same accumulated paid units at original and proposed prices; no obligation-total comparison. */
+export function compararPrecioEntregado(pedido: Pedido, cuadre: CuadrePedido) {
+  const cantidades = entregadoAcumulado(pedido, cuadre.productosEntregados)
+  const filas: Array<[number, number, number]> = [
+    [cantidades.cPacaAguaEnt, cuadre.preciosReales.pacaAgua, pedido.precioPacaAgua],
+    [cantidades.cPacaHieloEnt, cuadre.preciosReales.pacaHielo, pedido.precioPacaHielo],
+    [cantidades.cBotellonFabEnt, cuadre.preciosReales.botellonFab, pedido.precioBotellonFab],
+    [cantidades.cBotellonDomEnt, cuadre.preciosReales.botellonDom, pedido.precioBotellonDom],
+    [cantidades.cBolsaAguaEnt, cuadre.preciosReales.bolsaAgua, pedido.precioBolsaAgua],
+    [cantidades.cBolsaHieloEnt, cuadre.preciosReales.bolsaHielo, pedido.precioBolsaHielo],
+  ]
+  const totalActual = filas.reduce((s,[q,c])=>s+importeLineaCentavos(c,q),0)/100
+  const totalOriginal = filas.reduce((s,[q, ,o])=>s+importeLineaCentavos(o,q),0)/100
+  return { totalActual, totalOriginal, porcentaje: totalOriginal > 0 ? Math.abs((totalActual - totalOriginal) * 100 / totalOriginal) : 0 }
 }
 
 /**

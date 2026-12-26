@@ -1,0 +1,77 @@
+// @tests #1332 — una cantidad nueva no es la obligación total. Solo presentación, nunca efectos contables.
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { PedidoCuadre } from '../pedido-cuadre'
+import { PedidoCuadreV2 } from '../pedido-cuadre-v2'
+import type { CuadrePedido, Pedido } from '../types'
+
+vi.mock('@/components/pedido-cliente-display', () => ({ PedidoClienteDisplay: ({ nombreCli }: { nombreCli: string }) => <span>{nombreCli}</span> }))
+vi.mock('@/hooks/use-productos-domicilio', () => ({ useProductosDomicilio: () => ({ productos: ['PACA_AGUA','PACA_HIELO','BOTELLON','BOLSA_AGUA','BOLSA_HIELO'].map(codigo => ({codigo})), loading: false }) }))
+
+const CERO = { cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 }
+const PRECIOS = { pacaAgua: 2500, pacaHielo: 3000, botellonFab: 5000, botellonDom: 6000, bolsaAgua: 500, bolsaHielo: 600 }
+const PEDIDO: Pedido = {
+  id:'p1',numero:1,clienteId:'c1',nombreCli:'Cliente QA',cliente:{id:'c1',nombre:'Cliente QA',telefono:'300'},tipo:'DOMICILIO',
+  cPacaAguaPed:5,cPacaHieloPed:0,cBotellonFabPed:0,cBotellonDomPed:0,cBolsaAguaPed:0,cBolsaHieloPed:0,
+  ...CERO,precioPacaAgua:2500,precioPacaHielo:3000,precioBotellonFab:5000,precioBotellonDom:6000,precioBolsaAgua:500,precioBolsaHielo:600,total:12500,totalPagado:0,saldo:12500,
+}
+const CUADRE: CuadrePedido = {pedidoId:'p1',entregado:'COMPLETO',productosEntregados:CERO,preciosReales:PRECIOS,pagado:'NO_PAGADO',pagos:[]}
+function props(pedido: Partial<Pedido>, cuadre: Partial<CuadrePedido>) {
+ return {pedido:{...PEDIDO,...pedido},cuadre:{...CUADRE,...cuadre},embarquesAbiertos:[],onUpdateCuadre:vi.fn(),onUpdateProductoEntregado:vi.fn(),onUpdatePrecioReal:vi.fn(),onAgregarPago:vi.fn(),onEliminarPago:vi.fn(),onUpdatePago:vi.fn()}
+}
+function v1(pedido: Partial<Pedido>, cuadre: Partial<CuadrePedido>, isAdmin=false) { return render(<PedidoCuadre {...props(pedido,cuadre)} isAdmin={isAdmin}/>) }
+const alerta = () => screen.queryByText(/difiere \d+%/i)
+
+describe('#1332 advertencia de precio compara cantidades homogéneas', () => {
+ it.each([false,true])('entregado 5/5, pago registrado, delta cero (admin=%s): no alerta', (admin) => {
+   v1({cPacaAguaEnt:5,totalPagado:12500,saldo:0},{},admin)
+   expect(alerta()).not.toBeInTheDocument()
+ })
+ it('3 previas y 1 nueva de 5: el faltante no es reducción de precio', () => {
+   v1({cPacaAguaEnt:3},{entregado:'PARCIAL',productosEntregados:{...CERO,cPacaAguaEnt:1}})
+   expect(alerta()).not.toBeInTheDocument()
+ })
+ it('sin previas, 2 de 5: entrega parcial no es una rebaja', () => {
+   v1({},{entregado:'PARCIAL',productosEntregados:{...CERO,cPacaAguaEnt:2}})
+   expect(alerta()).not.toBeInTheDocument()
+ })
+ it('total de obligación ajustado legítimamente no prueba diferencia de precio', () => {
+   v1({total:9000,saldo:9000},{productosEntregados:{...CERO,cPacaAguaEnt:5}})
+   expect(alerta()).not.toBeInTheDocument()
+ })
+ it('multicomponente: 2 aguas ya entregadas, nuevo 1 hielo, cantidades restantes no rebajan precio', () => {
+   v1({cPacaAguaPed:2,cPacaAguaEnt:2,cPacaHieloPed:2,total:11000},{entregado:'PARCIAL',productosEntregados:{...CERO,cPacaHieloEnt:1}})
+   expect(alerta()).not.toBeInTheDocument()
+ })
+ it('precio real que difiere >5% con las mismas unidades todavía avisa', () => {
+   v1({},{productosEntregados:{...CERO,cPacaAguaEnt:5},preciosReales:{...PRECIOS,pacaAgua:2000}})
+   expect(alerta()).toBeInTheDocument()
+ })
+})
+
+describe('#1332 V2 no confunde saldo reportado con dinero confirmado', () => {
+ it('saldo cero con Nequi nuevo no dice Pagado completo', () => {
+   render(<PedidoCuadreV2 {...props({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'EFECTIVO',monto:7500},{metodo:'NEQUI',monto:5000}]})}/> )
+   expect(screen.getByTestId('queda-por-cobrar')).not.toHaveTextContent('Pagado completo')
+   expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/digital por verificar/i)
+ })
+ it('saldo de pedido parcialmente entregado no etiqueta como fiado lo pendiente de entregar', () => {
+   render(<PedidoCuadreV2 {...props({cPacaAguaEnt:2},{entregado:'PARCIAL',productosEntregados:{...CERO,cPacaAguaEnt:1}})}/> )
+   expect(screen.getByTestId('queda-por-cobrar')).not.toHaveTextContent(/fiado/i)
+ })
+})
+
+describe('#795 gift evidence in the close', () => {
+  it('paid units complete but gift pending is visibly partial and read-only', () => {
+    v1({cPacaAguaEnt:5,items:[{producto:'PACA_AGUA',cantRegaloPedido:1,cantRegaloEntrega:0}]},{})
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Parcial')
+    expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('$0')
+    expect(screen.getByLabelText('Entrega ahora Paca de agua')).toBeDisabled()
+  })
+  it('paid and gift delivery complete keeps zero-priced gift and no false warning', () => {
+    v1({cPacaAguaEnt:5,items:[{producto:'PACA_AGUA',cantRegaloPedido:1,cantRegaloEntrega:1}]},{})
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Completo')
+    expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('$0')
+    expect(alerta()).toBeNull()
+  })
+})

@@ -8,7 +8,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { generateUUID } from '@/lib/uuid'
 import { toast } from 'sonner'
 import { DEFAULT_PRICES, PRODUCTO_INFO, getProductosForCanal } from '@/lib/prices'
-import { METODOS_PAGO, METODO_PAGO_ICONS } from '@/lib/metodos-pago'
+import { EditorMontoPago, ChipsMetodosPago, FilasPagosAnotados } from '@/components/pago-metodos-editor'
 import { useClienteSearch } from '@/hooks/use-cliente-search'
 import type { NegocioPreseleccionado } from '@/lib/cliente-coincidencia'
 import { resolveActualizarCliente } from './resolve-actualizar-cliente'
@@ -1168,67 +1168,14 @@ export function PedidoFormUnified({ contexto, clientes, puedeAutorizarRegalos = 
           </div>
 
           {modoPagoActivo ? (
-            <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-lg p-2">
-              <span className="text-lg">{METODO_PAGO_ICONS[modoPagoActivo]}</span>
-              <span className="text-sm font-medium">{METODOS_PAGO.find(m => m.id === modoPagoActivo)?.nombre}</span>
-              <div className="flex-1 flex items-center gap-1 ml-2">
-                <span className="text-xs text-gray-400">$</span>
-                <input
-                  type="number"
-                  min="0"
-                  autoFocus
-                  value={montoInput}
-                  onChange={(e) => setMontoInput(e.target.value)}
-                  onBlur={confirmarMonto}
-                  onKeyDown={(e) => { if (e.key === 'Enter') confirmarMonto(); if (e.key === 'Escape') cancelarMonto() }}
-                  className="flex-1 border border-blue-300 rounded px-2 py-1 text-sm text-right"
-                  placeholder="0"
-                />
-              </div>
-              <button type="button" onClick={cancelarMonto} className="text-gray-400 hover:text-red-500 p-1">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-              </button>
-            </div>
+            <EditorMontoPago metodo={modoPagoActivo} monto={montoInput} onChange={setMontoInput}
+              onBlur={confirmarMonto}
+              onKeyDown={(e) => { if (e.key === 'Enter') confirmarMonto(); if (e.key === 'Escape') cancelarMonto() }}
+              onCancel={cancelarMonto} />
           ) : (
-            <div className="flex flex-wrap gap-2">
-              {METODOS_PAGO.map(m => {
-                const usado = metodosUsados.has(m.id)
-                const pagoExistente = pagos.find(p => p.metodo === m.id)
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => seleccionarChip(m.id)}
-                    disabled={usado}
-                    className={`flex items-center gap-1 px-3 py-1.5 rounded-full border text-sm transition ${usado ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' : 'bg-white hover:bg-gray-50 cursor-pointer'}`}
-                  >
-                    <span>{m.emoji}</span>
-                    <span>{m.nombre}</span>
-                    {usado && pagoExistente && <span className="text-xs ml-1">✅ ${pagoExistente.monto.toLocaleString()}</span>}
-                  </button>
-                )
-              })}
-            </div>
+            <ChipsMetodosPago pagos={pagos} onSelect={seleccionarChip} />
           )}
-
-          {pagos.length > 0 && (
-            <div className="space-y-1.5 mt-3">
-              {pagos.map((pago, idx) => (
-                <div key={idx} className="flex items-center justify-between bg-gray-50 rounded-lg px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg">{METODO_PAGO_ICONS[pago.metodo] || '💳'}</span>
-                    <span className="text-sm text-gray-600">{METODOS_PAGO.find(m => m.id === pago.metodo)?.nombre}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-sm">${pago.monto.toLocaleString()}</span>
-                    <button type="button" onClick={() => eliminarPago(idx)} className="text-gray-400 hover:text-red-500 p-0.5">
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <FilasPagosAnotados pagos={pagos} onRemove={eliminarPago} />
         </div>
 
         {/* ADR-VENTA-RUTA-ENTREGA-POSTERIOR-001: entrega diferida para venta

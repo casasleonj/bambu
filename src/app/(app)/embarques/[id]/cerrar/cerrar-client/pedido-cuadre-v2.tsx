@@ -1,6 +1,7 @@
 import type { Pedido, PagoItem, CuadrePedido, EmbarqueAbierto, DecisionPendiente } from './types'
-import { METODOS_PAGO } from './types'
-import { derivarEntrega, entregaCompleta, lineasEntrega, puedeCobrarSaldo, resumenDineroPedido, type LineaEntrega } from './cierre-logic'
+import { importeLinea } from '@/shared/domain/unit-price'
+import { CobroPedidoEditor } from './cobro-pedido-editor'
+import { comandoEntregaCierre, lineasEntrega, resumenDineroPedido, estadoEntregaVisible, regalosRegistrados, compararPrecioEntregado, type LineaEntrega } from './cierre-logic'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { formatCurrency } from '@/lib/utils'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
@@ -23,13 +24,15 @@ interface PedidoCuadreV2Props {
   recibidoEnRuta?: RecibidoEnRuta | null
   repartidor?: string
   embarqueNumero?: number
+  legacy?: boolean
+  isAdmin?: boolean
 }
 
 function FilaReparto({ a, etiqueta }: { a: AplicacionFiado; etiqueta?: string }) {
   return (
     <li className="flex justify-between gap-2" data-testid={`cuadre-reparto-${a.numero}`}>
       <span>#{a.numero}{etiqueta ? ` · ${etiqueta}` : ''}</span>
-      <span>{a.saldoRestante <= 0.001 ? `Pagado · ${formatCurrency(a.montoAplicado)}` : `Abona ${formatCurrency(a.montoAplicado)} · quedan ${formatCurrency(a.saldoRestante)}`}</span>
+      <span>{`Abono previsto ${formatCurrency(a.montoAplicado)} · saldo previsto ${formatCurrency(a.saldoRestante)}`}</span>
     </li>
   )
 }
@@ -48,65 +51,39 @@ const CODIGO_ICONO: Record<string, string> = {
   BOLSA_HIELO: 'BOLSA_HIELO',
 }
 
-function LineaFila({
-  linea,
-  onCambiar,
-}: {
+const PRECIO_KEY = {
+  cPacaAguaEnt:'pacaAgua', cPacaHieloEnt:'pacaHielo', cBotellonFabEnt:'botellonFab',
+  cBotellonDomEnt:'botellonDom', cBolsaAguaEnt:'bolsaAgua', cBolsaHieloEnt:'bolsaHielo',
+} as const
+const plural: Record<string, string> = { PACA_AGUA:'pacas de agua', PACA_HIELO:'pacas de hielo', BOTELLON:'botellones', BOLSA_AGUA:'bolsas de agua', BOLSA_HIELO:'bolsas de hielo' }
+function cantidadTexto(codigo: string, cantidad: number) {
+  const singular = codigo === 'BOTELLON' ? 'botellón' : (plural[codigo] ?? codigo).replace(/^pacas/, 'paca').replace(/^bolsas/, 'bolsa')
+  return `${cantidad} ${cantidad === 1 ? singular : plural[codigo] ?? codigo}`
+}
+function LineaFila({ linea, onCambiar, precio, regalo }: {
   linea: LineaEntrega
   onCambiar: (valor: number) => void
+  precio: number
+  regalo: boolean
 }) {
   const Icon = getProductoIconConfig(CODIGO_ICONO[linea.codigo]).Icon
   const set = (v: number) => onCambiar(Math.min(linea.pendiente, Math.max(0, Number.isFinite(v) ? Math.trunc(v) : 0)))
   return (
-    <div className="rounded-lg bg-gray-50 p-3" data-testid={`linea-${linea.codigo}`}>
-      <div className="flex items-center gap-2 text-sm font-medium">
-        <Icon size={16} />
-        {linea.label}
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] items-center gap-1 py-2 text-xs sm:text-sm" data-testid={`linea-${linea.codigo}`}>
+      <span className="flex flex-wrap items-center gap-1"><Icon size={14} />{linea.label}</span>
+      <div className="text-center">
+        <span className="block font-medium">{linea.yaEntregado + linea.ahora}/{linea.pidio}</span>
+        {linea.yaEntregado > 0 && <span className="text-gray-500 text-xs">Ya {linea.yaEntregado}</span>}
+        <label className="block">Por registrar
+          <input type="number" inputMode="numeric" min={0} max={linea.pendiente}
+            aria-label={`Entrega ahora ${linea.label}`} value={linea.ahora} disabled={regalo || linea.pendiente === 0}
+            onChange={e => set(parseInt(e.target.value,10))}
+            className="block w-full min-w-0 max-w-24 mx-auto h-10 rounded-lg border bg-white text-center font-bold disabled:bg-gray-100" />
+        </label>
+        {linea.falta > 0 && <span className="text-amber-700" data-testid="linea-falta">Faltan {linea.falta}</span>}
       </div>
-      <div className="mt-1 text-xs text-gray-500">
-        Pidió {linea.pidio}
-        {linea.yaEntregado > 0 && <> · ya entregado {linea.yaEntregado}</>} · pendiente {linea.pendiente}
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          aria-label={`Menos ${linea.label}`}
-          onClick={() => set(linea.ahora - 1)}
-          disabled={linea.ahora <= 0}
-          className="h-11 w-11 rounded-lg border bg-white text-xl disabled:opacity-40"
-        >
-          −
-        </button>
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={linea.pendiente}
-          aria-label={`Entrega ahora ${linea.label}`}
-          value={linea.ahora}
-          onChange={(e) => set(parseInt(e.target.value, 10))}
-          className="h-11 w-16 rounded-lg border-2 border-blue-400 bg-white text-center text-lg font-bold"
-        />
-        <button
-          type="button"
-          aria-label={`Más ${linea.label}`}
-          onClick={() => set(linea.ahora + 1)}
-          disabled={linea.ahora >= linea.pendiente}
-          className="h-11 w-11 rounded-lg border bg-white text-xl disabled:opacity-40"
-        >
-          +
-        </button>
-        <button type="button" onClick={() => set(linea.pendiente)} className="h-11 rounded-lg border bg-white px-3 text-sm">
-          Todo ({linea.pendiente})
-        </button>
-        <button type="button" onClick={() => set(0)} className="h-11 rounded-lg border bg-white px-3 text-sm">
-          No entregué (0)
-        </button>
-        <span className={`ml-auto text-sm font-semibold ${linea.falta > 0 ? 'text-amber-700' : 'text-green-700'}`} data-testid="linea-falta">
-          Falta {linea.falta}
-        </span>
-      </div>
-      <p className="mt-1 text-xs text-gray-400">Este campo no pasa del pendiente. Si el cliente pidió más, regístralo como venta libre.</p>
+      <span className="text-right">{formatCurrency(precio)}</span>
+      <strong className="text-right">{formatCurrency(importeLinea(precio,linea.yaEntregado + linea.ahora))}</strong>
     </div>
   )
 }
@@ -117,49 +94,36 @@ export function PedidoCuadreV2({
   embarquesAbiertos,
   onUpdateCuadre,
   onUpdateProductoEntregado,
-  onAgregarPago,
-  onEliminarPago,
-  onUpdatePago,
   deudas = null,
   recibidoEnRuta = null,
   repartidor = 'el repartidor',
   embarqueNumero,
+  legacy = false,
+  isAdmin = false,
 }: PedidoCuadreV2Props) {
   const lineas = lineasEntrega(pedido, cuadre.productosEntregados)
-  const r = derivarEntrega(lineas)
+  const r = comandoEntregaCierre(pedido, lineas)
   const dinero = resumenDineroPedido(pedido, cuadre.pagos, { deudas, recibidoEnRuta })
   const enRuta = dinero.recibidoEnRuta
   const nombre = `${pedido.nombreCli}${pedido.apellidoCli ? ` ${pedido.apellidoCli}` : ''}`
-  const ui = ESTADO_UI[r.estado]
+  const estadoVisible = estadoEntregaVisible(pedido, lineas)
+  const regalos = regalosRegistrados(pedido)
+  const regalosPendientes = regalos.some(g => g.pedido !== g.entregado)
+  const precioComparado = compararPrecioEntregado(pedido, cuadre)
+  const valorEntregado = precioComparado.totalActual
+  const deudaRealVisible = Math.max(0, Math.min(dinero.saldoPrevio, valorEntregado - dinero.yaPagado))
+  const ui = ESTADO_UI[estadoVisible]
 
   function cambiarLinea(l: LineaEntrega, valor: number) {
     onUpdateProductoEntregado(pedido.id, l.key, valor)
     const proximo = lineas.map((x) => (x.key === l.key ? { ...x, ahora: valor, falta: Math.max(0, x.pendiente - valor) } : x))
-    const estado = derivarEntrega(proximo)
+    const estado = comandoEntregaCierre(pedido, proximo)
     onUpdateCuadre(pedido.id, {
       entregado: estado.estado,
       // La decisión sólo tiene sentido mientras quede pendiente.
       ...(estado.requiereDecision ? {} : { decisionPendiente: undefined }),
+      ...(estado.estado !== 'NO_ENTREGADO' ? { nuevoEmbarqueId: undefined } : {}),
     })
-  }
-
-  function atajo(todo: boolean) {
-    const ent = todo
-      ? entregaCompleta(pedido)
-      : { cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 }
-    onUpdateCuadre(pedido.id, { productosEntregados: ent, entregado: todo ? 'COMPLETO' : 'NO_ENTREGADO', decisionPendiente: undefined })
-  }
-
-  function cobrarSaldo() {
-    if (!puedeCobrarSaldo(dinero)) return
-    const restante = dinero.saldoPrevio - dinero.cobrarAhora
-    if (cuadre.pagos.length === 0) {
-      onAgregarPago(pedido.id)
-      onUpdatePago(pedido.id, 0, 'monto', restante)
-    } else {
-      const ultimo = cuadre.pagos.length - 1
-      onUpdatePago(pedido.id, ultimo, 'monto', (cuadre.pagos[ultimo].monto || 0) + restante)
-    }
   }
 
   const decisiones: Array<{ valor: DecisionPendiente; titulo: string; detalle: string }> = [
@@ -176,7 +140,7 @@ export function PedidoCuadreV2({
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
-            <span className="font-semibold">#{pedido.numero}</span>
+            <span className="font-semibold">Pedido #{pedido.numero}</span>
             <PedidoClienteDisplay
               clienteId={pedido.clienteId}
               nombreCli={nombre}
@@ -199,27 +163,34 @@ export function PedidoCuadreV2({
         </div>
         <span className={`rounded-full px-3 py-1 text-xs font-bold ${ui.clase}`} data-testid="estado-derivado">
           {ui.texto}
-          {r.estado === 'PARCIAL' && ` · faltan ${r.totalFalta}`}
+          {r.totalAhora > 0 && ' (por registrar)'}
         </span>
       </div>
 
-      <div className="mb-3 space-y-2">
-        <div className="flex gap-2">
-          <button type="button" onClick={() => atajo(true)} className="h-11 flex-1 rounded-lg border bg-white text-sm font-medium">
-            Entregué todo
-          </button>
-          <button type="button" onClick={() => atajo(false)} className="h-11 flex-1 rounded-lg border bg-white text-sm font-medium">
-            No entregué nada
-          </button>
+      <div className="mb-3 rounded-lg border divide-y px-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] gap-1 py-2 text-[11px] text-gray-500">
+          <span>Producto</span><span className="text-center">Entregado / Pedido</span><span className="text-right">Precio unidad</span><span className="text-right">Subtotal</span>
         </div>
-        {lineas.map((l) => (
-          <LineaFila key={l.key} linea={l} onCambiar={(v) => cambiarLinea(l, v)} />
-        ))}
+        {lineas.map(l => <LineaFila key={l.key} linea={l} precio={cuadre.preciosReales[PRECIO_KEY[l.key]]}
+          regalo={regalos.some(g => g.producto === l.codigo)}
+          onCambiar={v => cambiarLinea(l,v)} />)}
+        {regalos.map(g => <div key={g.producto} className="flex justify-between gap-2 py-2 text-xs" data-testid="regalo-registrado">
+          <span>Regalo · {cantidadTexto(g.producto,g.pedido)}</span><span>{cantidadTexto(g.producto,g.entregado)} entregadas de {g.pedido}</span><strong>$0</strong>
+        </div>)}
+        <div className="flex flex-wrap justify-between gap-2 py-2 text-xs">
+          <span>{lineas.filter(l => l.ahora > 0).length > 0 ? `Por registrar: ${lineas.filter(l=>l.ahora>0).map(l => cantidadTexto(l.codigo,l.ahora)).join(', ')}` : 'Sin unidades nuevas por registrar'}</span>
+          <strong>Valor de productos: {formatCurrency(valorEntregado)}</strong>
+        </div>
       </div>
+      {(regalosPendientes || regalos.some(g => lineas.some(l=>l.codigo===g.producto && l.pendiente>0))) && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">Este pedido tiene regalos. Para registrar nuevas unidades de ese producto, usa el desglose de Pedidos. <a className="underline" href={`/pedidos?openPedido=${pedido.id}`} target="_blank" rel="noreferrer">Abrir pedido</a>.</p>}
+      {precioComparado.porcentaje > 5 && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">
+        El total ({formatCurrency(precioComparado.totalActual)}) difiere {precioComparado.porcentaje.toFixed(0)}% del original ({formatCurrency(precioComparado.totalOriginal)}) para las mismas unidades entregadas. Revisa el precio unitario.
+        {!isAdmin && ' Contacta a un administrador si necesitas corregirlo.'}
+      </p>}
 
-      {r.requiereDecision && (
+      {!legacy && r.requiereDecision && (
         <fieldset className="mb-3 rounded-lg border-2 border-amber-400 bg-amber-50 p-3" data-testid="decision-pendiente">
-          <legend className="px-1 text-sm font-bold text-amber-900">¿Qué pasa con las {r.totalFalta} que faltan?</legend>
+          <legend className="px-1 text-sm font-bold text-amber-900">¿Qué pasa con lo que falta?</legend>
           <div className="space-y-2">
             {decisiones.map((d) => (
               <label key={d.valor} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border bg-white p-3">
@@ -260,70 +231,39 @@ export function PedidoCuadreV2({
         </div>
       )}
 
-      {r.estado !== 'NO_ENTREGADO' && (
+      {(estadoVisible !== 'NO_ENTREGADO' || cuadre.pagos.some(p=>p.monto>0)) && (
         <div className="rounded-lg bg-gray-50 p-3" data-testid="panel-dinero">
           <div className="text-sm font-semibold text-gray-700">Dinero de este pedido</div>
           <dl className="mt-2 space-y-1 text-sm">
             <div className="flex justify-between"><dt>Valor del pedido</dt><dd>{formatCurrency(dinero.valorPedido)}</dd></div>
             {dinero.deudaAntes > 0 && (
-              <div className="flex justify-between" data-testid="cuadre-debia-antes"><dt>{nombre} debía de antes</dt><dd>{formatCurrency(dinero.deudaAntes)}</dd></div>
+              <div className="flex flex-wrap justify-between gap-2" data-testid="cuadre-debia-antes"><dt><span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900">💰 Cobro pendiente</span><span className="sr-only">{nombre} debía de antes</span></dt><dd>{formatCurrency(dinero.deudaAntes)} en otros pedidos</dd></div>
             )}
-            <div className="flex justify-between"><dt>Ya pagado antes</dt><dd>{formatCurrency(dinero.yaPagado)}</dd></div>
-            <div className="flex justify-between"><dt>{enRuta ? 'Cobro nuevo en el cierre' : 'Cobrar ahora'}</dt><dd className="font-semibold">{formatCurrency(dinero.cobrarAhora)}</dd></div>
+            <div className="flex justify-between"><dt>Pagos registrados antes</dt><dd>{formatCurrency(dinero.yaPagado)}</dd></div>
+            <div className="flex justify-between"><dt>Por cobrar de lo entregado</dt><dd className="font-semibold">{formatCurrency(deudaRealVisible)}</dd></div>
+            <div className="flex justify-between"><dt>{enRuta ? 'Cobro nuevo en el cierre' : 'Recibido (por registrar)'}</dt><dd className="font-semibold">{formatCurrency(dinero.cobrarAhora)}</dd></div>
           </dl>
 
           {enRuta && (
             <div className="mt-2 rounded-lg bg-blue-50 p-2 text-sm text-blue-900" data-testid="cuadre-recibido-ruta">
               🧾 {repartidor} ya recibió {formatCurrency(enRuta.total)} en la calle por esta entrega.
-              {enRuta.abonos.length > 0 && <> Se abonaron a {enRuta.abonos.map((a) => `#${a.numero}`).join(', ')}.</>}
+              {enRuta.abonos.length > 0 && <details className="mt-1">
+                <summary className="cursor-pointer font-semibold">Abono a cartera registrado {formatCurrency(enRuta.abonos.reduce((sum,a)=>sum+a.monto,0))}</summary>
+                <p>Se abonaron a {enRuta.abonos.map((a) => `#${a.numero}: ${formatCurrency(a.monto)}`).join(', ')}.</p>
+                <p>Aplicado a este pedido: {formatCurrency(enRuta.alPedido)}</p>
+              </details>}
               {enRuta.saldoFavor > 0 && <> Quedaron {formatCurrency(enRuta.saldoFavor)} a favor de {nombre}.</>}
               <p className="mt-1 text-xs text-blue-800">Escribe abajo solo dinero que no se registró en la hoja.</p>
             </div>
           )}
 
-          <div className="mt-2 space-y-2">
-            {cuadre.pagos.map((pago, idx) => (
-              <div key={idx} className="flex gap-2">
-                <select
-                  aria-label="Método de pago"
-                  value={pago.metodo}
-                  onChange={(e) => onUpdatePago(pedido.id, idx, 'metodo', e.target.value)}
-                  className="h-11 rounded-lg border px-2 text-sm"
-                >
-                  {METODOS_PAGO.map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  aria-label="Monto cobrado"
-                  value={pago.monto}
-                  onChange={(e) => onUpdatePago(pedido.id, idx, 'monto', parseFloat(e.target.value) || 0)}
-                  className="h-11 flex-1 rounded-lg border px-3 text-sm"
-                  placeholder="Monto"
-                />
-                <button type="button" aria-label="Quitar pago" onClick={() => onEliminarPago(pedido.id, idx)} className="h-11 w-11 rounded-lg text-red-600 hover:bg-red-50">
-                  ✕
-                </button>
-              </div>
-            ))}
-            <div className="flex gap-3">
-              <button type="button" onClick={() => onAgregarPago(pedido.id)} className="min-h-11 text-sm font-medium text-blue-600">
-                + Agregar pago
-              </button>
-              {puedeCobrarSaldo(dinero) && (
-                <button type="button" onClick={cobrarSaldo} className="min-h-11 text-sm font-medium text-blue-600" data-testid="cobrar-saldo">
-                  Cobrar el saldo ({formatCurrency(dinero.saldoPrevio - dinero.cobrarAhora)})
-                </button>
-              )}
-            </div>
-          </div>
+          {r.estado === 'NO_ENTREGADO' && cuadre.pagos.some(p => p.monto > 0) && <p className="text-red-700 text-sm">El servidor no registra cobros en este cierre cuando no hay entrega nueva. Retira el monto anotado y usa el flujo de cobros existente.</p>}
+          {(r.estado !== 'NO_ENTREGADO' && (dinero.saldoPrevio > 0 || dinero.deudaAntes > 0)) || cuadre.pagos.some(p=>p.monto>0) ? <CobroPedidoEditor pagos={cuadre.pagos}
+            disabled={r.estado === 'NO_ENTREGADO'} onChange={pagos => onUpdateCuadre(pedido.id,{pagos})}/> : null}
 
           {dinero.reparto && (
             <div className="mt-2 rounded-lg border bg-white p-2 text-sm" data-testid="cuadre-reparto">
-              <p className="font-medium text-gray-700">Se abona del más antiguo al de hoy</p>
+              <details><summary className="cursor-pointer font-medium text-gray-700">Abono a cartera previsto {formatCurrency(dinero.reparto.anteriores.reduce((sum,a)=>sum+a.montoAplicado,0)+dinero.reparto.posteriores.reduce((sum,a)=>sum+a.montoAplicado,0))} · se abona del más antiguo al de hoy</summary>
               <ul className="mt-1 space-y-1">
                 {dinero.reparto.anteriores.map((a) => <FilaReparto key={a.pedidoId} a={a} />)}
                 <FilaReparto
@@ -331,12 +271,13 @@ export function PedidoCuadreV2({
                   etiqueta="Hoy"
                 />
                 {dinero.reparto.posteriores.map((a) => <FilaReparto key={a.pedidoId} a={a} />)}
-              </ul>
+              </ul></details>
+              <p>Aplicado a este pedido: {formatCurrency(dinero.reparto.alPedido)} (previsto)</p>
               {dinero.reparto.sobrante > 0 && (
-                <p className="mt-1 text-gray-700" data-testid="cuadre-sobrante">Sobran {formatCurrency(dinero.reparto.sobrante)}: quedan a favor de {nombre}.</p>
+                <p className="mt-1 text-gray-700" data-testid="cuadre-sobrante">Sobran {formatCurrency(dinero.reparto.sobrante)} según el reparto previsto; el sistema vuelve a verificar al guardar.</p>
               )}
               <p className="mt-1 text-xs text-gray-600" data-testid="cuadre-recibido-por">
-                🧾 Recibido por {repartidor}{embarqueNumero ? ` · embarque #${embarqueNumero}` : ''}
+                🧾 Recibido por {repartidor}{embarqueNumero ? ` · embarque #${embarqueNumero}` : ''} · reparto provisional hasta guardar
               </p>
             </div>
           )}
@@ -347,10 +288,10 @@ export function PedidoCuadreV2({
             </p>
           )}
 
-          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${dinero.esFiado ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
-            {dinero.esFiado
-              ? `Queda por cobrar ${formatCurrency(dinero.queda)} → fiado de ${nombre}`
-              : 'Pagado completo'}
+          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${dinero.queda > 0 || dinero.digitalPorVerificar > 0 ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
+            Saldo pendiente: {formatCurrency(dinero.queda)}
+            {dinero.digitalPorVerificar > 0 && <> · Pago digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
+            {r.totalFalta > 0 && <p className="text-xs font-normal">Incluye unidades que faltan por entregar.</p>}
           </div>
           <p className="mt-1 text-xs text-gray-600">
             Efectivo que debe entregar {repartidor} por este pedido: {formatCurrency(dinero.efectivoDebeEntregar)}

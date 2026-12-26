@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
 import { PedidoCuadreV2 } from '../pedido-cuadre-v2'
-import { entregaCompleta } from '../cierre-logic'
+import { entregaCompleta, cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega } from '../cierre-logic'
 import type { Pedido, CuadrePedido, PagoItem } from '../types'
 
 vi.mock('@/components/pedido-cliente-display', () => ({
@@ -54,13 +54,14 @@ describe('PedidoCuadreV2', () => {
     render(<Harness />)
     expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Completo')
     expect(screen.queryByTestId('decision-pendiente')).toBeNull()
-    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/fiado de Carlos Gómez/)
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente/)
   })
 
   it('al bajar la cantidad el estado pasa a Parcial y exige decidir qué pasa con lo que falta', () => {
     render(<Harness />)
     fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target: { value: '5' } })
-    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Parcial · faltan 5')
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Parcial (por registrar)')
+    expect(screen.getByTestId('linea-falta')).toHaveTextContent('Faltan 5')
     const decision = screen.getByTestId('decision-pendiente')
     expect(within(decision).getByText('Elige una opción para continuar.')).toBeInTheDocument()
     expect(decision).toHaveTextContent('Pendiente de autorización en oficina')
@@ -72,7 +73,7 @@ describe('PedidoCuadreV2', () => {
     render(<Harness />)
     fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target: { value: '15' } })
     expect(screen.getByLabelText('Entrega ahora Paca de agua')).toHaveValue(10)
-    expect(screen.getByLabelText('Más Paca de agua')).toBeDisabled()
+    expect(screen.getByLabelText('Entrega ahora Paca de agua')).toHaveAttribute('max','10')
   })
 
   it('volver a la cantidad completa limpia la decisión', () => {
@@ -80,25 +81,47 @@ describe('PedidoCuadreV2', () => {
     render(<Harness onCuadre={(c) => vistos.push(c)} />)
     fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target: { value: '5' } })
     fireEvent.click(screen.getByLabelText(/Otra visita/))
-    fireEvent.click(screen.getByText('Entregué todo'))
+    fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target: { value: '10' } })
     expect(vistos.at(-1)?.decisionPendiente).toBeUndefined()
     expect(screen.queryByTestId('decision-pendiente')).toBeNull()
   })
 
-  it('«Cobrar el saldo» llena lo que falta y deja «Pagado completo»; un cobro de más avisa', () => {
+  it('selección explícita y monto editable cubren saldo; un cobro de más avisa', () => {
     render(<Harness />)
-    fireEvent.click(screen.getByTestId('cobrar-saldo'))
+    fireEvent.click(screen.getByRole('button', {name:/Efectivo/}))
+    fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: {value:'20000'} })
     expect(screen.getByLabelText('Monto cobrado')).toHaveValue(20000)
-    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent('Pagado completo')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente:.*0/)
     fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '25000' } })
     expect(screen.getByTestId('cobro-excede')).toBeInTheDocument()
   })
 
   it('«No entregué nada» oculta el panel de dinero', () => {
     render(<Harness />)
-    fireEvent.click(screen.getByText('No entregué nada'))
+    fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target:{value:'0'} })
     expect(screen.getByTestId('estado-derivado')).toHaveTextContent('No entregado')
     expect(screen.queryByTestId('panel-dinero')).toBeNull()
+  })
+
+
+  it('no assumes delivery on opening a new close: zero new units, backend NO_ENTREGADO', () => {
+    const cant = cantidadesNuevasIniciales()
+    expect(comandoEntregaCierre(pedido,lineasEntrega(pedido,cant)).estado).toBe('NO_ENTREGADO')
+    expect(Object.values(cant)).toEqual([0,0,0,0,0,0])
+  })
+
+  it('mixed explicit payment: no auto cash, amounts update, two methods and digital warning', () => {
+    const vistos: CuadrePedido[] = []
+    render(<Harness onCuadre={c=>vistos.push(c)} />)
+    fireEvent.click(screen.getByRole('button',{name:/Efectivo/}))
+    fireEvent.change(screen.getByLabelText('Monto cobrado'),{target:{value:'7500'}})
+    fireEvent.blur(screen.getByLabelText('Monto cobrado'))
+    fireEvent.click(screen.getByText('Detalle / pagos mixtos'))
+    fireEvent.click(screen.getByRole('button',{name:/Nequi/}))
+    fireEvent.change(screen.getByLabelText('Monto cobrado'),{target:{value:'12500'}})
+    expect(vistos.at(-1)?.pagos).toEqual([{metodo:'EFECTIVO',monto:7500},{metodo:'NEQUI',monto:12500}])
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Pago digital por verificar/)
+    expect(screen.getByTestId('queda-por-cobrar')).not.toHaveTextContent('Pagado completo')
   })
 
   describe('#1224: otras deudas y lo recibido en la calle', () => {
@@ -112,20 +135,21 @@ describe('PedidoCuadreV2', () => {
       render(<Harness extra={extra} />)
       expect(screen.getByTestId('cuadre-debia-antes')).toHaveTextContent('Carlos Gómez debía de antes')
       expect(screen.queryByTestId('cobrar-saldo')).toBeNull()
-      fireEvent.click(screen.getByText('+ Agregar pago'))
+      fireEvent.click(screen.getByRole('button',{name:/Efectivo/}))
       fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '15000' } })
-      expect(screen.getByTestId('cuadre-reparto-1001')).toHaveTextContent('Pagado')
+      expect(screen.getByTestId('cuadre-reparto-1001')).toHaveTextContent('Abono previsto')
+      expect(screen.getByTestId('cuadre-reparto-1001')).toHaveTextContent(/saldo previsto.*0/)
       expect(screen.getByTestId('cuadre-reparto')).toHaveTextContent('Hoy')
       expect(screen.getByTestId('cuadre-recibido-por')).toHaveTextContent('Recibido por Juan · embarque #45')
       expect(screen.queryByTestId('cobro-excede')).toBeNull()
-      expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/fiado de Carlos Gómez/)
+      expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente/)
     })
 
     it('lo que sobra queda a favor del cliente y no se marca como cobro de más', () => {
       render(<Harness extra={extra} />)
-      fireEvent.click(screen.getByText('+ Agregar pago'))
+      fireEvent.click(screen.getByRole('button',{name:/Efectivo/}))
       fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '35000' } })
-      expect(screen.getByTestId('cuadre-sobrante')).toHaveTextContent('quedan a favor de Carlos Gómez')
+      expect(screen.getByTestId('cuadre-sobrante')).toHaveTextContent(/Sobran.*5.000/)
       expect(screen.queryByTestId('cobro-excede')).toBeNull()
     })
 
@@ -143,7 +167,8 @@ describe('PedidoCuadreV2', () => {
     it('sin otras deudas, oculta «Cobrar el saldo» si la hoja ya registró dinero por este pedido (no se cobra dos veces)', () => {
       const sinDeudas: Extra = { deudas: { anteriores: [], posteriores: [] }, repartidor: 'Juan', embarqueNumero: 45 }
       const { unmount } = render(<Harness extra={sinDeudas} />)
-      expect(screen.getByTestId('cobrar-saldo')).toBeInTheDocument()
+      expect(screen.getByRole('button',{name:/Efectivo/})).toBeInTheDocument()
+      expect(screen.queryByTestId('cobrar-saldo')).toBeNull()
       unmount()
       const recibidoEnRuta = { total: 12000, efectivo: 12000, alPedido: 0, abonos: [{ pedidoId: 'v1', numero: 1001, monto: 12000 }], saldoFavor: 0 }
       render(<Harness extra={{ ...sinDeudas, recibidoEnRuta }} />)

@@ -19,7 +19,7 @@ import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -257,18 +257,9 @@ export default function CerrarEmbarqueClient() {
             if (!pedidoEntregable(p)) continue
             initialCuadres[p.id] = {
               pedidoId: p.id,
-              entregado: 'COMPLETO',
-              // PR-1: "Entregó" = lo entregado EN ESTE cierre. Default = el
-              // RESTO (pedido − ya entregado). En un pedido fresco eso es el
-              // total pedido; en uno re-planificado, solo el faltante.
-              productosEntregados: {
-                cPacaAguaEnt: Math.max(0, p.cPacaAguaPed - (p.cPacaAguaEnt || 0)),
-                cPacaHieloEnt: Math.max(0, p.cPacaHieloPed - (p.cPacaHieloEnt || 0)),
-                cBotellonFabEnt: Math.max(0, p.cBotellonFabPed - (p.cBotellonFabEnt || 0)),
-                cBotellonDomEnt: Math.max(0, p.cBotellonDomPed - (p.cBotellonDomEnt || 0)),
-                cBolsaAguaEnt: Math.max(0, p.cBolsaAguaPed - (p.cBolsaAguaEnt || 0)),
-                cBolsaHieloEnt: Math.max(0, p.cBolsaHieloPed - (p.cBolsaHieloEnt || 0)),
-              },
+              entregado: comandoEntregaCierre(p, lineasEntrega(p, cantidadesNuevasIniciales())).estado,
+              // New delivery evidence must be recorded by the operator; prior deliveries remain visible.
+              productosEntregados: cantidadesNuevasIniciales(),
               preciosReales: {
                 pacaAgua: p.precioPacaAgua,
                 pacaHielo: p.precioPacaHielo,
@@ -880,6 +871,7 @@ export default function CerrarEmbarqueClient() {
                     recibidoEnRuta={ruta?.recibido.porPedido[pedido.id] ?? null}
                     repartidor={embarque.trabajador?.nombre ?? 'el repartidor'}
                     embarqueNumero={embarque.numero}
+                    isAdmin={isAdmin}
                   />
                 )
               }
@@ -890,6 +882,10 @@ export default function CerrarEmbarqueClient() {
                   cuadre={cuadre}
                   embarquesAbiertos={embarquesAbiertos}
                   isAdmin={isAdmin}
+                  deudas={ruta?.deudas[pedido.id] ?? null}
+                  recibidoEnRuta={ruta?.recibido.porPedido[pedido.id] ?? null}
+                  repartidor={embarque.trabajador?.nombre ?? 'el repartidor'}
+                  embarqueNumero={embarque.numero}
                   onUpdateCuadre={updateCuadre}
                   onUpdateProductoEntregado={updateProductoEntregado}
                   onUpdatePrecioReal={updatePrecioReal}

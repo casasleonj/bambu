@@ -45,6 +45,8 @@ export interface Pedido {
   total: number
   totalPagado: number
   saldo: number
+  /** Full shipment read includes canonical gift lines (#795). */
+  items?: Array<{ producto: string; cantRegaloPedido?: number; cantRegaloEntrega?: number }>
 }
 
 export interface Embarque {
