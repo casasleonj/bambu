@@ -1,6 +1,6 @@
 // @tests #1075 — la venta libre del repartidor no calcula dinero con precios de respaldo.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 
 vi.mock('@/lib/db/comando-ruta',async()=>await import('@/lib/db/__tests__/comando-ruta-mock'))
 import { limpiarPruebasRuta, conservarComandoRuta } from '@/lib/db/__tests__/comando-ruta-mock'
@@ -82,11 +82,19 @@ describe('venta libre incierta #452',()=>{
     const fetch=vi.fn(async()=>({ok:true,json:async()=>({success:true,deduped:true})}))
     vi.stubGlobal('fetch',fetch)
     const otra=render(<RepartidorClient userId="otro-actor" trabajador={{id:'t1',nombre:'Otro'}} embarque={null} userRole="REPARTIDOR"/>)
+    // El listado del actor se hidrata de forma asíncrona. Verificar la ausencia
+    // tras resolver efectos evita un falso verde durante la carga inicial.
+    await act(async () => {})
     expect(screen.queryByText(/Pendientes de viajes anteriores/)).toBeNull()
+    expect(screen.queryByText(/Ref. qa-anterior/)).toBeNull()
+    expect(screen.queryByRole('button',{name:'Verificar operación pendiente'})).toBeNull()
+    expect(fetch).not.toHaveBeenCalledWith('/api/pedidos/venta-libre',expect.anything())
     otra.unmount()
     render(<RepartidorClient userId="qa-actor" trabajador={{id:'t1',nombre:'Juan'}} embarque={null} userRole="REPARTIDOR"/>)
-    await waitFor(()=>expect(screen.getByText(/Pendientes de viajes anteriores/)).toBeTruthy())
-    expect(screen.getByText(/Ref. qa-anterior/)).toBeTruthy()
+    // La lista y la tarjeta leen el comando en efectos distintos: esperar la
+    // referencia del comando real, no asumir que llegó junto con el encabezado.
+    expect(await screen.findByText(/Ref. qa-anterior/)).toBeTruthy()
+    expect(screen.getByText(/Pendientes de viajes anteriores/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:'Verificar operación pendiente'}))
     await waitFor(()=>expect(screen.queryByText(/Ref. qa-anterior/)).toBeNull())
     expect(fetch).toHaveBeenCalledWith('/api/pedidos/venta-libre',expect.objectContaining({body:JSON.stringify(body),headers:expect.objectContaining({'X-Bambu-Owner-Id':'qa-actor'})}))
