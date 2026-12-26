@@ -179,6 +179,15 @@ describe('#1332 C1b revisión adversarial del estado visual', () => {
   it('respeta tolerancia común de un centavo solo en estado visual, no cambia saldo', () => {
     v1({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'EFECTIVO',monto:12499.99}]})
     expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago completo')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveClass('bg-green-100')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Diferencia de redondeo:.*0,01/)
+  })
+  it.each([[12499.98,'0,02'],[12499,'1']])('saldo significativo de %s conserva importe %s y aviso', (recibido, residual)=>{
+    v1({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'EFECTIVO',monto:Number(recibido)}]})
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago parcial')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveClass('bg-amber-100')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(String(residual))
+    expect(screen.getByTestId('queda-por-cobrar')).not.toHaveTextContent('Diferencia de redondeo')
   })
   it('cobra primero deudas anteriores y el pago actual sigue parcial', () => {
     const datos=props({cPacaAguaPed:10,total:23000,saldo:23000,precioPacaAgua:2300},{productosEntregados:{...CERO,cPacaAguaEnt:10},pagos:[{metodo:'EFECTIVO',monto:10000}]})

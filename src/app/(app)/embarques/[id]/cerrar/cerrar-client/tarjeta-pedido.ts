@@ -2,13 +2,16 @@ import type { Pedido, CuadrePedido } from './types'
 import { estadoEntregaVisible, lineasEntrega, comandoEntregaCierre, type ResumenDinero } from './cierre-logic'
 import { calcularEstadoPagoVisual } from '@/modules/pedidos/presentation/visual-states'
 
+/** Tolerancia visual de un centavo, sin modificar el saldo persistido. */
+export const saldoCubiertoVisual = (saldo:number)=>Math.round(saldo*100)<=1
+
 /** Presentation only: do not write estadoPago/estadoEntrega or infer a credit from a draft. */
 export function estadosTarjeta(pedido: Pedido, cuadre: CuadrePedido, dinero: ResumenDinero, repartoVerificado = true) {
   const lineas = lineasEntrega(pedido, cuadre.productosEntregados)
   const entrega = estadoEntregaVisible(pedido, lineas)
   const huboEntrega = entrega !== 'NO_ENTREGADO'
   const cobroNoAplicable = dinero.cobrarAhora > 0 && comandoEntregaCierre(pedido,lineas).estado === 'NO_ENTREGADO'
-  const saldoVisual = cobroNoAplicable ? dinero.saldoPrevio : Math.round(dinero.queda * 100) <= 1 ? 0 : dinero.queda
+  const saldoVisual = cobroNoAplicable ? dinero.saldoPrevio : saldoCubiertoVisual(dinero.queda) ? 0 : dinero.queda
   const cambioEntrega = lineas.some(l => l.ahora > 0)
   const cambio = cambioEntrega || dinero.cobrarAhora > 0 || Boolean(cuadre.nuevoEmbarqueId || cuadre.decisionPendiente)
   // An existing historical report/discrepancy cannot become confirmed merely by

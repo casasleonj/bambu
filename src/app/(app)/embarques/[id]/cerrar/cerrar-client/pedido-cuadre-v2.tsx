@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { estadosTarjeta } from './tarjeta-pedido'
+import { estadosTarjeta, saldoCubiertoVisual } from './tarjeta-pedido'
 import { FiadosAnterioresBadge } from '@/app/(app)/pedidos/pedido-hub/fiados-anteriores-badge'
 import { HoraAcordadaChip } from '@/app/(app)/pedidos/pedido-hub/compromiso-chip'
 import type { Pedido, PagoItem, CuadrePedido, EmbarqueAbierto, DecisionPendiente } from './types'
@@ -8,6 +8,7 @@ import { importeLinea } from '@/shared/domain/unit-price'
 import { CobroPedidoEditor } from './cobro-pedido-editor'
 import { comandoEntregaCierre, lineasEntrega, resumenDineroPedido, regalosRegistrados, compararPrecioEntregado, type LineaEntrega } from './cierre-logic'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
+import { formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
 import { formatCurrency } from '@/lib/utils'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -122,7 +123,8 @@ export function PedidoCuadreV2({
   const nombre = `${pedido.nombreCli}${pedido.apellidoCli ? ` ${pedido.apellidoCli}` : ''}`
   const estados = estadosTarjeta(pedido, cuadre, dinero, repartoVerificado)
   const estadoVisible = estados.entrega
-  const saldoMostrado = estados.cobroNoAplicable ? dinero.saldoPrevio : dinero.queda
+  const saldoMostrado = Math.round((estados.cobroNoAplicable ? dinero.saldoPrevio : dinero.queda) * 100) / 100
+  const saldoCubierto = !estados.cobroNoAplicable && saldoCubiertoVisual(saldoMostrado)
   const regalos = regalosRegistrados(pedido)
   const regalosPendientes = regalos.some(g => g.pedido !== g.entregado)
   const precioComparado = compararPrecioEntregado(pedido, cuadre)
@@ -302,8 +304,8 @@ export function PedidoCuadreV2({
             </p>
           )}
 
-          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${saldoMostrado > 0 || dinero.digitalPorVerificar > 0 || dinero.excede || estados.cobroNoAplicable || pagoReportadoAntes > 0 || pagoDiscrepante || !repartoVerificado ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
-            {repartoVerificado || dinero.cobrarAhora === 0 ? <>Saldo pendiente: {formatCurrency(saldoMostrado)}</> : 'Saldo por verificar: no se pudo consultar el reparto del cobro.'}
+          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${!saldoCubierto || dinero.digitalPorVerificar > 0 || dinero.excede || estados.cobroNoAplicable || pagoReportadoAntes > 0 || pagoDiscrepante || !repartoVerificado ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
+            {repartoVerificado || dinero.cobrarAhora === 0 ? <>Saldo pendiente: {formatMontoConciliacion(saldoCubierto ? 0 : saldoMostrado)}{saldoCubierto && saldoMostrado > 0 && <> · Diferencia de redondeo: {formatMontoConciliacion(saldoMostrado)}</>}</> : 'Saldo por verificar: no se pudo consultar el reparto del cobro.'}
             {!estados.cobroNoAplicable && dinero.digitalPorVerificar > 0 && <> · Pago digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
             {pagoReportadoAntes > 0 && <p className="text-xs font-normal">Pago reportado antes, por verificar: {formatCurrency(pagoReportadoAntes)}</p>}
             {pagoDiscrepante && <p className="text-xs font-normal">Hay un pago discrepante registrado. Revisa la evidencia de cobro.</p>}
