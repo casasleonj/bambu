@@ -37,3 +37,20 @@ export function refrescarCuadresPrecio(anteriores: Pedido[], actuales: Pedido[],
   }
   return {estado:'ok',cuadres:nuevos,revisarCobros}
 }
+
+/** Solo una constancia positiva exacta acredita un resultado. La ausencia
+ * en historial no prueba que una petición anterior no siga en vuelo. */
+export function correccionHistoricaExacta(registro:{ownerId:string;offlineId:string;body:string}, pedidoId:string, filas:unknown):boolean {
+  if(!Array.isArray(filas))return false
+  let cmd: {producto?:unknown;precioNuevo?:unknown;motivo?:unknown;offlineId?:unknown}
+  try { cmd=JSON.parse(registro.body) } catch {return false}
+  if(!cmd || cmd.offlineId!==registro.offlineId || typeof cmd.producto!=='string' || typeof cmd.precioNuevo!=='number'||typeof cmd.motivo!=='string')return false
+  return filas.some((f:unknown)=>{
+    if(!f || typeof f!=='object')return false
+    const c=f as Record<string,unknown>
+    return c.estado==='APLICADA' && c.pedidoId===pedidoId && c.offlineId===registro.offlineId && c.solicitadoPorId===registro.ownerId &&
+      c.producto===cmd.producto && Number(c.precioNuevo)===cmd.precioNuevo && c.motivo===cmd.motivo.trim()
+  })
+}
+
+export const revisionServidorPrecioVigente=(revision:unknown)=>typeof revision==='string' && /^[a-f0-9]{64}$/.test(revision)

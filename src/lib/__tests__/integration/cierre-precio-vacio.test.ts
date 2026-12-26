@@ -211,4 +211,31 @@ describe('#1332 C1 corrección independiente y conciliación',()=>{
   expect(await testPrisma.pago.count({where:{pedidoId:ped.id}})).toBe(2)
   expect(await testPrisma.pago.findUniqueOrThrow({where:{id:pago.id}})).toMatchObject({metodo:'NEQUI',confirmacion:'REPORTADO'})
  })
+ it('cierre que obtiene primero los candados bloquea la corrección en vuelo y esta no cambia un embarque cerrado',async()=>{
+  const emb=await crearEmbarque();const ped=await crearPedido(emb.id)
+  let reached!:()=>void,release!:()=>void
+  const atUpdate=new Promise<void>(resolve=>{reached=resolve})
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  class ControlledRepo extends PrismaEmbarqueRepository{
+    override async update(...args:Parameters<PrismaEmbarqueRepository['update']>){reached();await gate;return super.update(...args)}
+  }
+  const uc=new CerrarEmbarqueUseCase(new ControlledRepo(),new PrismaGastoEmbarqueRepository(),new PrismaEmbarqueProductoRepository(),new PrismaTransactionManager(),adminId,'ADMIN')
+  const input={id:emb.id,pedidos:[{pedidoId:ped.id,entregado:'COMPLETO' as const,productosEntregados:{...CEROS,cPacaAguaEnt:10},pagos:[{metodo:'EFECTIVO',monto:10000}]}],dineroEntregado:10000}
+  const cierre=uc.execute(input)
+  await Promise.race([atUpdate,cierre.then(()=>{throw Error('No alcanzó el punto concurrente')})])
+  let termino=false
+  const corregir=new SolicitarCorreccionPrecioUseCase().execute({pedidoId:ped.id,producto:'PACA_AGUA',precioNuevo:900,motivo:'precio tardío',actorId:adminId,actorRol:'ADMIN',offlineId:'qa-c1-tardio',esperado:{embarqueId:emb.id,precio:1000,cantidad:10,total:10000,totalPagado:0}})
+    .then(()=>{termino=true;return 'APLICADA'},e=>{termino=true;return String(e)})
+  await new Promise(resolve=>setTimeout(resolve,350))
+  const antes=termino
+  release()
+  const [cerrado,res]=await Promise.all([cierre,corregir])
+  expect(antes).toBe(false)
+  expect(res).toContain('CORRECCION_OBSOLETA')
+  expect(cerrado.caja.sobranteFaltante).toBe(0)
+  expect(await testPrisma.pedidoCorreccionPrecio.count({where:{pedidoId:ped.id}})).toBe(0)
+  expect(Number((await testPrisma.pedido.findUniqueOrThrow({where:{id:ped.id}})).total)).toBe(10000)
+  expect(await testPrisma.pago.count({where:{pedidoId:ped.id}})).toBe(1)
+ })
+
 })

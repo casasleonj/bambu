@@ -212,4 +212,11 @@ describe('fetchResilient', () => {
     const enqueuedArg = mockRequestQueueAdd.mock.calls[0]?.[0] as { offlineId: string }
     expect(enqueuedArg.offlineId).toBe(bodyOfflineId)
   })
+
+it('onlineOnly no encola cierre con un resultado de precio pendiente',async()=>{
+ mockFetch.mockRejectedValueOnce(new TypeError('fetch failed'))
+ const resultado=await fetchResilient('/api/embarques/e/cerrar',{method:'POST',body:{offlineId:'online',revisionConciliacion:'a'.repeat(64)},ownerId:'a',localEndpoint:'cerrar-embarque',onlineOnly:true})
+ expect(resultado).toMatchObject({status:'error',statusCode:0})
+ expect(mockRequestQueueAdd).not.toHaveBeenCalled()
+})
 })

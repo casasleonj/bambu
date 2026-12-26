@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { refrescarCuadresPrecio, preciosDePedido, normalizarPedidoCierre } from '../precio-inline'
+import { refrescarCuadresPrecio, preciosDePedido, normalizarPedidoCierre, correccionHistoricaExacta, revisionServidorPrecioVigente } from '../precio-inline'
 import type { CuadrePedido, Pedido } from '../types'
 const base = { id:'p1', numero:21, clienteId:'c1', negocioId:'n1', estado:'EN_RUTA', estadoEntrega:'EN_RUTA', estadoPago:'PARCIAL', total:25000, totalPagado:10000, saldo:15000, cPacaAguaPed:10,cPacaAguaEnt:3, precioPacaAgua:2500, items:[{producto:'PACA_AGUA',cantPedido:10,cantEntrega:3,precio:2500}], pagos:[{id:'g1',metodo:'NEQUI',monto:10000,confirmacion:'REPORTADO'}] } as Pedido
 const cuadre = { pedidoId:'p1', entregado:'PARCIAL', productosEntregados:{cPacaAguaEnt:2}, pagos:[{metodo:'EFECTIVO',monto:4000}], preciosReales:preciosDePedido(base),pagado:'PARCIAL' } as CuadrePedido
@@ -24,5 +24,19 @@ describe('refresco de corrección inline #1332',()=>{
  })
  it('normaliza las cifras Decimal de API',()=>{
   expect(normalizarPedidoCierre({...base,total:'25000' as unknown as number,precioPacaAgua:'2500' as unknown as number})).toMatchObject({total:25000,precioPacaAgua:2500})
+ })
+})
+
+describe('recuperar prueba positiva, sin atribuir a otro ni inferir ausencia',()=>{
+ const registro={ownerId:'u',offlineId:'ref',body:JSON.stringify({producto:'PACA_AGUA',precioNuevo:2300,motivo:'acuerdo',offlineId:'ref'})}
+ const fila={estado:'APLICADA',pedidoId:'p',offlineId:'ref',solicitadoPorId:'u',producto:'PACA_AGUA',precioNuevo:2300,motivo:'acuerdo'}
+ it('solo acredita coincidencia exacta',()=>expect(correccionHistoricaExacta(registro,'p',[fila])).toBe(true))
+ it('no acredita ausencia o registro distinto',()=>{
+  for(const filas of [[],[{...fila,solicitadoPorId:'otro'}],[{...fila,pedidoId:'otro'}],[{...fila,precioNuevo:2200}],[{...fila,motivo:'otro'}],[{...fila,estado:'PENDIENTE'}],[{...fila,offlineId:'otro'}]])
+    expect(correccionHistoricaExacta(registro,'p',filas)).toBe(false)
+ })
+ it('solo habilita un hash real de revisión',()=>{
+  expect(revisionServidorPrecioVigente('a'.repeat(64))).toBe(true)
+  expect([undefined,null,'','abc'].map(revisionServidorPrecioVigente)).toEqual([false,false,false,false])
  })
 })

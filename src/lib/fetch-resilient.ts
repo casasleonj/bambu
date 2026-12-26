@@ -154,7 +154,7 @@ function dispatchAuthExpired(url: string, statusCode: number, endpoint: string):
  */
 export async function fetchResilient<T = unknown>(
   url: string,
-  init: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; localEndpoint: string; timeoutMs?: number; ownerId?: string; localDraft?: unknown }
+  init: { method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; localEndpoint: string; timeoutMs?: number; ownerId?: string; localDraft?: unknown; onlineOnly?: boolean }
 ): Promise<ResilientResult<T>> {
   // Si el body trae offlineId (lo generan los hooks para dedup server-side),
   // lo extraemos y lo usamos también en la cola. Si no, generamos uno nuevo.
@@ -217,6 +217,9 @@ export async function fetchResilient<T = unknown>(
     const isTimeout = err instanceof DOMException && err.name === 'AbortError'
 
     if (isNetworkError || isTimeout) {
+      // Una conciliación con otra mutación todavía incierta necesita
+      // revisión vigente del servidor. No crear una cola con ese contexto.
+      if (init.onlineOnly) return { status:'error', statusCode:0, error:'No se confirmó el guardado. Comprueba el estado del embarque cuando vuelva la conexión.' }
       // Distinguimos la causa del offline para que el caller pueda reaccionar:
       //   - 'network': navigator.onLine=false o sin respuesta del DNS/TCP.
       //     Encolar en IndexedDB es correcto (la request llegará cuando vuelva

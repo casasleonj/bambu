@@ -11,7 +11,7 @@ import { useCierresPorRevisar, leerBorradorCierre, cuadresRestaurables, evidenci
 import { useComandoRuta } from '@/hooks/use-comando-ruta'
 import { conservarComandoRuta, resolverComandoRuta, resultadoInciertoRuta } from '@/lib/db/comando-ruta'
 import { CorreccionPrecioPanel, type ComandoCorreccionPrecio } from '@/components/correccion-precio/correccion-precio-panel'
-import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio } from './precio-inline'
+import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio, correccionHistoricaExacta, revisionServidorPrecioVigente } from './precio-inline'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
 import { formatCurrency } from '@/lib/utils'
@@ -56,8 +56,12 @@ export default function CerrarEmbarqueClient() {
   const [errorPrecio,setErrorPrecio] = useState('')
   const actorPrecioRef = useRef(actorId)
   useEffect(()=>{actorPrecioRef.current=actorId},[actorId])
+  const [precioRevision, setPrecioRevision] = useState<string|null>(null)
   const precioPendiente = comandoPrecio.estado==='propio' || comandoPrecio.estado==='ajeno'
-  const precioBloqueaCierre = precioEnCurso || precioPendiente || revisarPrecio || !!editorPrecio || (!!actorId && comandoPrecio.estado==='cargando')
+  const claveRevisionPrecio=actorId+':'+embarqueId+':'+(comandoPrecio.estado==='propio'?comandoPrecio.comando.offlineId:comandoPrecio.estado)
+  const soloServidorPrecio=precioPendiente && precioRevision===claveRevisionPrecio
+  const precioSinRevisar=precioPendiente && !soloServidorPrecio
+  const precioBloqueaCierre = precioEnCurso || precioSinRevisar || revisarPrecio || !!editorPrecio || (!!actorId && comandoPrecio.estado==='cargando')
   const puedeCorregirPrecio = !!actorId && permisoPrecioActor===actorId && usuario?.role==='ADMIN' && comandoPrecio.estado==='libre' && !precioEnCurso
 
 
@@ -619,7 +623,7 @@ export default function CerrarEmbarqueClient() {
   // el cuerpo sea idéntico. Solo el error de la petición vigente admite el
   // fallback offline-first existente.
   const payloadPreview = JSON.stringify(buildCierrePayload())
-  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, payloadPreview])
+  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, soloServidorPrecio, payloadPreview])
   const { preview, previewLoading, previewError, previewRechazo } = previewVigente(previewResult, clavePreview)
   const puedePedirPreview = activeSection === 3 && !!embarque && !precioBloqueaCierre
   useEffect(() => {
@@ -665,64 +669,96 @@ export default function CerrarEmbarqueClient() {
     }
   }
 
-  // Reenvío explícito del mismo comando. Nunca convertir la corrección en
-  // precio manual del cierre ni reenviar un cobro/entrega con otro importe.
-  async function verificarCorreccionPrecio(registro: ComandoRutaPendiente) {
+  // Tras una corrección, la fuente sigue siendo el pedido y los cobros
+  // registrados por el servidor. Nunca reconstruir pagos o stock en el cliente.
+  async function refrescarDatosPrecio(objetivoId:string, resolver?:ComandoRutaPendiente, revisarSiempre=false) {
+    if(!actorId||!embarque)return false
+    const [misionRes,rutaRes]=await Promise.all([
+      fetch(`/api/embarques/${embarqueId}?full=true`,{credentials:'include'}),
+      fetch(`/api/embarques/${embarqueId}/cerrar/recibido`,{credentials:'include'}),
+    ])
+    if(!misionRes.ok||!rutaRes.ok)throw new Error('Actualiza las cifras antes de continuar. La corrección sigue pendiente de verificar.')
+    const mision=(await misionRes.json()).embarque as Embarque | undefined
+    const recibido=await rutaRes.json() as {recibido?:RecibidoMision;deudas?:Record<string,DeudasRuta>;previas?:Record<string,Partial<CuadrePedido['productosEntregados']>>;soltados?:Partial<CuadrePedido['productosEntregados']>}
+    if(!mision || !recibido.recibido || !Array.isArray(mision.pedidos))throw new Error('No se pudo verificar la información del embarque.')
+    if(actorPrecioRef.current!==actorId)return false
+    mision.pedidos=mision.pedidos.map(normalizarPedidoCierre)
+    if(mision.trabajador) {
+      mision.trabajador.comPacaAgua=Number(mision.trabajador.comPacaAgua||0)
+      mision.trabajador.comPacaHielo=Number(mision.trabajador.comPacaHielo||0)
+      mision.trabajador.comBotellon=Number(mision.trabajador.comBotellon||0)
+    }
+    const actual=refrescarCuadresPrecio(embarque.pedidos,mision.pedidos,cuadres,objetivoId)
+    if(actual.estado==='cambio-contexto'||mision.estado!=='EN_RUTA'){
+      const borrador=borradorActualCierre()
+      const id=generateUUID()
+      await guardarCierreObsoleto({ownerId:actorId,url:`/api/embarques/${embarqueId}/cerrar`,method:'POST',body:JSON.stringify({...buildCierrePayload(),offlineId:id}),offlineId:id,localEndpoint:'cerrar-embarque',localDraft:borrador,attempts:0,lastError:'Cambió la información de entregas mientras corregías el precio. Revisa las anotaciones antes de continuar.',errorCode:'PRECIO_CIERRE_CAMBIO_CONTEXTO',firstAttemptAt:new Date(),failedAt:new Date()},borradorRestaurado?.id)
+      if(resolver)await resolverComandoRuta(resolver)
+      window.location.reload()
+      return false
+    }
+    setEmbarque(mision);setCuadres(actual.cuadres)
+    setRuta({recibido:recibido.recibido,deudas:recibido.deudas??{},previas:recibido.previas??{},soltados:recibido.soltados??null});setRutaEstado('ok')
+    setRevisarPrecio(actual.revisarCobros||revisarSiempre)
+    setEditorPrecio(null);setPreviewEpoch(n=>n+1);setConfirmKey(null)
+    if(resolver)await resolverComandoRuta(resolver)
+    return true
+  }
+
+  // Reenvío explícito del mismo comando, nunca un nuevo precio con la misma
+  // referencia. Si se revocó permiso, una constancia histórica exacta sí
+  // permite reconocer el resultado, sin volver a autorizar la escritura.
+  async function verificarCorreccionPrecio(registro: ComandoRutaPendiente, inicial=false) {
     if(!actorId || registro.ownerId!==actorId || !embarque || precioEnCursoRef.current) return
     const destino=/^\/api\/pedidos\/([^/]+)\/corregir-precio$/.exec(registro.url)
     if(!destino || registro.localEndpoint!=='corregir-precio')return
     precioEnCursoRef.current=true
-    setPrecioEnCurso(true);setErrorPrecio('');setConfirmKey(null);setPreviewEpoch(n=>n+1)
+    setPrecioEnCurso(true);setErrorPrecio('');setConfirmKey(null);setPreviewEpoch(n=>n+1);setPrecioRevision(null)
     try {
-      const r=await fetch(registro.url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-Bambu-Owner-Id':actorId},body:registro.body,signal:AbortSignal.timeout(15000)})
-      const j=await r.json()
-      const aplicada=r.ok && (j.data?.estado ?? j.estado)==='APLICADA'
-      const codigo=j.error?.code
-      // Una respuesta económica aceptada tiene constancia. Para una negativa
-      // de precondición, el mismo ID se habría deduplicado ANTES de validarla.
-      const rechazoDefinitivo=!r.ok && !resultadoInciertoRuta(r.status) &&
-        ['CORRECCION_OBSOLETA','PEDIDO_NO_CORREGIBLE','LINEA_NO_ENCONTRADA','CORRECCION_PENDIENTE','PRECIO_INVALIDO','PRECIO_SIN_CAMBIO','MOTIVO_REQUERIDO','LINEA_SIN_CANTIDAD','PRECIO_GENERARIA_SOBREPAGO','EXCEDENTE_SIN_CLIENTE','EXCEDENTE_SIN_CONFIRMAR','PEDIDO_NOT_FOUND'].includes(codigo)
-      if(!aplicada && !rechazoDefinitivo)throw new Error('No se pudo verificar la corrección. Conservamos la misma referencia; no repitas el cambio.')
+      let aplicada=false, rechazoDefinitivo=false, mensaje=''
+      try {
+        const r=await fetch(registro.url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-Bambu-Owner-Id':actorId},body:registro.body,signal:AbortSignal.timeout(15000)})
+        const j=await r.json()
+        aplicada=r.ok && (j.data?.estado ?? j.estado)==='APLICADA'
+        const codigo=j.error?.code
+        mensaje=j.error?.message??''
+        // Solo en el primer envío conocido, una negativa de dominio es
+        // definitiva. Tras un resultado incierto, no inferir no-aplicación.
+        rechazoDefinitivo=inicial && !r.ok && !resultadoInciertoRuta(r.status) &&
+          ['CORRECCION_OBSOLETA','PEDIDO_NO_CORREGIBLE','LINEA_NO_ENCONTRADA','CORRECCION_PENDIENTE','PRECIO_INVALIDO','PRECIO_SIN_CAMBIO','MOTIVO_REQUERIDO','LINEA_SIN_CANTIDAD','PRECIO_GENERARIA_SOBREPAGO','EXCEDENTE_SIN_CLIENTE','EXCEDENTE_SIN_CONFIRMAR','PEDIDO_NOT_FOUND'].includes(codigo)
+      }catch { /* Resultado de transporte no acredita ni rechazo ni éxito. */ }
       if(actorPrecioRef.current!==actorId)return
-      const [misionRes,rutaRes]=await Promise.all([
-        fetch(`/api/embarques/${embarqueId}?full=true`,{credentials:'include'}),
-        fetch(`/api/embarques/${embarqueId}/cerrar/recibido`,{credentials:'include'}),
-      ])
-      if(!misionRes.ok||!rutaRes.ok)throw new Error('Actualiza las cifras antes de continuar. La corrección sigue pendiente de verificar.')
-      const mision=(await misionRes.json()).embarque as Embarque | undefined
-      const recibido=await rutaRes.json() as {recibido?:RecibidoMision;deudas?:Record<string,DeudasRuta>;previas?:Record<string,Partial<CuadrePedido['productosEntregados']>>;soltados?:Partial<CuadrePedido['productosEntregados']>}
-      if(!mision || !recibido.recibido || !Array.isArray(mision.pedidos))throw new Error('No se pudo verificar la información del embarque.')
-      if(actorPrecioRef.current!==actorId)return
-      mision.pedidos=mision.pedidos.map(normalizarPedidoCierre)
-      if(mision.trabajador) {
-        mision.trabajador.comPacaAgua=Number(mision.trabajador.comPacaAgua||0)
-        mision.trabajador.comPacaHielo=Number(mision.trabajador.comPacaHielo||0)
-        mision.trabajador.comBotellon=Number(mision.trabajador.comBotellon||0)
+      if(!aplicada && !rechazoDefinitivo){
+        const h=await fetch(`/api/pedidos/${destino[1]}/correcciones-precio`,{credentials:'include',signal:AbortSignal.timeout(10000)})
+        if(h.ok)aplicada=correccionHistoricaExacta(registro,destino[1],(await h.json()).correcciones)
       }
-      const actual=refrescarCuadresPrecio(embarque.pedidos,mision.pedidos,cuadres,destino[1])
-      if(actual.estado==='cambio-contexto'||mision.estado!=='EN_RUTA'){
-        // Mantener las anotaciones del operador para revisión manual; no
-        // restaurar entregas si el pedido o la misión cambiaron.
-        const borrador=borradorActualCierre()
-        const id=generateUUID()
-        await guardarCierreObsoleto({ownerId:actorId,url:`/api/embarques/${embarqueId}/cerrar`,method:'POST',body:JSON.stringify({...buildCierrePayload(),offlineId:id}),offlineId:id,localEndpoint:'cerrar-embarque',localDraft:borrador,attempts:0,lastError:'Cambió la información de entregas mientras corregías el precio. Revisa las anotaciones antes de continuar.',errorCode:'PRECIO_CIERRE_CAMBIO_CONTEXTO',firstAttemptAt:new Date(),failedAt:new Date()},borradorRestaurado?.id)
-        await resolverComandoRuta(registro)
-        window.location.reload()
-        return
+      if(!aplicada && !rechazoDefinitivo)throw new Error(mensaje||'Todavía no se confirmó la corrección. Puedes revisar los datos antes de continuar.')
+      if(await refrescarDatosPrecio(destino[1],registro)){
+        if(aplicada)toast.success('Precio corregido. Se actualizaron el pedido y sus cobros registrados.')
+        else toast.error(mensaje||'No se aplicó la corrección. Revisa el precio actual.')
       }
-      setEmbarque(mision);setCuadres(actual.cuadres)
-      setRuta({recibido:recibido.recibido,deudas:recibido.deudas??{},previas:recibido.previas??{},soltados:recibido.soltados??null});setRutaEstado('ok')
-      setRevisarPrecio(actual.revisarCobros)
-      setEditorPrecio(null);setPreviewEpoch(n=>n+1)
-      await resolverComandoRuta(registro)
-      if(aplicada)toast.success('Precio corregido. Se actualizaron el pedido y sus cobros registrados.')
-      else toast.error(j.error?.message??'No se aplicó la corrección. Revisa el precio actual.')
     } catch(e) {
       setErrorPrecio(e instanceof Error?e.message:'No se pudo verificar la corrección.')
       setEditorPrecio(null)
     } finally {
       precioEnCursoRef.current=false;setPrecioEnCurso(false)
     }
+  }
+
+  // El operador de oficina puede continuar otra sesión sin conocer el
+  // comando ajeno. Conserva el registro y exige servidor+revisión de cierre;
+  // si el precio llega tarde, el cierre rechaza el hash previo atómicamente.
+  async function revisarPrecioPendiente(){
+    if(!actorId||!precioPendiente||precioEnCursoRef.current)return
+    precioEnCursoRef.current=true
+    setPrecioEnCurso(true);setErrorPrecio('');setConfirmKey(null);setPrecioRevision(null)
+    try {
+      if(await refrescarDatosPrecio('',undefined,true)){
+        setPrecioRevision(claveRevisionPrecio)
+        irPaso(0)
+      }
+    }catch(e){setErrorPrecio(e instanceof Error?e.message:'No se pudieron actualizar las cifras.')}
+    finally{precioEnCursoRef.current=false;setPrecioEnCurso(false)}
   }
 
   async function enviarPrecio(pedidoId:string,comando:ComandoCorreccionPrecio) {
@@ -734,9 +770,10 @@ export default function CerrarEmbarqueClient() {
     const body={...comando,esperado:{embarqueId,precio:Number(item.precio),cantidad:item.cantPedido,total:p.total,totalPagado:p.totalPagado}}
     const registro=await conservarComandoRuta({ownerId:actorId,embarqueId,accion:'corregir-precio',url:`/api/pedidos/${pedidoId}/corregir-precio`,body,offlineId:comando.offlineId,etiqueta:`Pedido #${p.numero}`})
     setEditorPrecio(null)
-    await verificarCorreccionPrecio(registro)
+    await verificarCorreccionPrecio(registro,true)
   }
   async function handleCerrar() {
+    if (soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return
     if (precioBloqueaCierre || conflictoDirecto || !embarque || !calculos || confirmKey !== clavePreview || activeSection !== 3 || !pasoValidez[3].valido || submitting) return
     setSubmitting(true)
     try {
@@ -753,7 +790,7 @@ export default function CerrarEmbarqueClient() {
       const borradorActual = borradorActualCierre()
       const result = await fetchResilient<{ responsibilityCases?: Array<{ id: string; tipo: string; montoEstimado: number }> }>(
         url,
-        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque', ownerId: actorId, localDraft:borradorActual }
+        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque', ownerId: actorId, localDraft:borradorActual, onlineOnly:soloServidorPrecio }
       )
 
       if ((result.status === 'ok' || result.status === 'offline') && borradorRestaurado !== null) {
@@ -783,12 +820,12 @@ export default function CerrarEmbarqueClient() {
         router.push('/embarques')
       } else {
         toast.error(result.error || 'Error al cerrar')
-        if (result.statusCode === 409) {
+        if (result.statusCode === 409 || (soloServidorPrecio && (result.statusCode===0 || result.statusCode>=500))) {
           // No reconfirmar cantidades/cobros con hechos previos desactualizados.
           // Guardar primero el borrador exacto y recargar los datos reales.
           const item: Omit<FailedItem,'id'> = {ownerId:actorId,url,method:'POST',body:JSON.stringify(payload),offlineId:payload.offlineId,
             localEndpoint:'cerrar-embarque',localDraft:borradorActual,attempts:1,lastError:result.error || 'El cuadre cambió.',
-            errorCode:result.code || 'CIERRE_CONFLICTO_409',firstAttemptAt:new Date(),failedAt:new Date()}
+            errorCode:result.code || (result.statusCode===409?'CIERRE_CONFLICTO_409':'CIERRE_RESULTADO_INCIERTO'),firstAttemptAt:new Date(),failedAt:new Date()}
           try { await guardarCierreObsoleto(item,borradorRestaurado?.id); window.location.reload() }
           catch { setConflictoDirecto(item); toast.error('No se pudo guardar el borrador en este dispositivo. Las anotaciones siguen en la pantalla.') }
 
@@ -867,6 +904,7 @@ export default function CerrarEmbarqueClient() {
     { valido: true, motivos: [] },
     (() => {
       const fisico = pasoFisicoValido(authoritative.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok')
+      if(soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return {valido:false,motivos:['Con esta corrección pendiente, el cierre necesita una nueva revisión del servidor y no se guarda sin conexión.']}
       if (precioBloqueaCierre) return {valido:false,motivos:['Verifica la corrección del precio antes de cerrar.']}
       if (conflictoDirecto) return { valido:false, motivos:['El cuadre cambió. Guarda las anotaciones y vuelve a verificar los datos.'] }
       const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
@@ -971,11 +1009,13 @@ export default function CerrarEmbarqueClient() {
           {comandoPrecio.estado==='propio' && <><p>Corrección pendiente de verificar · {comandoPrecio.comando.etiqueta}. No repitas el cambio.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" disabled={precioEnCurso} onClick={()=>void verificarCorreccionPrecio(comandoPrecio.comando)}>{precioEnCurso?'Verificando…':'Verificar corrección'}</button></>}
           {precioEnCurso && comandoPrecio.estado!=='propio' && <p>Actualizando el precio y los cobros…</p>}
           {errorPrecio && <p className="text-red-700">{errorPrecio}</p>}
-          {revisarPrecio && <><p>Cambiaron precios o cobros registrados. Revisa las cifras y dinero anotado del pedido antes de continuar.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" onClick={()=>setRevisarPrecio(false)}>Ya revisé las anotaciones</button></>}
+          {precioSinRevisar && !precioEnCurso && <button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" data-testid="precio-revisar-continuar" onClick={()=>void revisarPrecioPendiente()}>Revisar datos y continuar</button>}
+          {soloServidorPrecio && <p>La corrección sigue pendiente. El cierre solo podrá guardarse después de verificar las cifras en línea.</p>}
+          {revisarPrecio && <><p>Revisa los precios, cantidades y cobros anotados con los datos actualizados antes de continuar.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" onClick={()=>setRevisarPrecio(false)}>Ya revisé las anotaciones</button></>}
         </section>}
         {/* Section 0: Pedidos */}
         {activeSection === 0 && (
-          <fieldset disabled={precioPendiente || precioEnCurso} className="min-w-0 space-y-4">
+          <fieldset disabled={precioSinRevisar || precioEnCurso} className="min-w-0 space-y-4">
             <h2 className="text-lg font-semibold">Pedidos Asignados ({embarque.pedidos.length})</h2>
             {embarque.pedidos.map((pedido) => {
               const cuadre = cuadres[pedido.id]
