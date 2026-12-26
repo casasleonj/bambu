@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it, beforeAll, afterAll, vi } from 'vitest'
 import { testPrisma as db, resetAndSeed, disconnect, getAdminUser, getSeededCliente } from './setup'
 import { CerrarEmbarqueUseCase } from '@/modules/embarques/application/use-cases/CerrarEmbarqueUseCase'
@@ -72,6 +73,25 @@ describe('#1332 B conciliación unificada real',()=>{
       expect((await leer(true)).find((x:{id:string})=>x.id===orden.id).fiadosAnteriores).toBeUndefined()
       expect((await leer(true)).find((x:{id:string})=>x.id===orden.id).entregaNoAntesDe).toBeUndefined()
     } finally {actorRole='ADMIN'}
+  })
+  it('C1b: la deuda propia sin otros pedidos es fiado solo cuando #796 verifica el corte', async()=>{
+    const e=await mision()
+    const crear=async(nombre:string,entregadoAt:Date|null)=>{
+      const c=await db.cliente.create({data:{nombre,telefono:randomUUID()}})
+      return db.pedido.create({data:{clienteId:c.id,embarqueId:e.id,fecha:entregadoAt??new Date(),entregadoAt,estadoEntrega:'ENTREGADO',estado:'ENTREGADO',estadoPago:'PARCIAL',total:23000,totalPagado:10000,saldo:13000,cPacaAguaPed:10,cPacaAguaEnt:10,precioPacaAgua:2300}})
+    }
+    const anterior=await crear('QA anterior',new Date('2026-11-05T17:00:00Z'))
+    const actual=await crear('QA hoy',new Date())
+    const desconocido=await crear('QA fecha desconocida',null)
+    const respuesta=await DETALLE(new NextRequest('http://localhost/api/embarques/'+e.id+'?full=true'),{params:Promise.resolve({id:e.id})})
+    expect(respuesta.status).toBe(200)
+    const filas=(await respuesta.json()).embarque.pedidos
+    const leer=(id:string)=>filas.find((p:{id:string})=>p.id===id)
+    expect(leer(anterior.id).fiadoVigente).toBe(13000)
+    expect(leer(anterior.id).fiadosAnteriores).toBeUndefined()
+    expect(leer(actual.id).fiadoVigente).toBeUndefined()
+    expect(leer(desconocido.id).fiadoVigente).toBeUndefined()
+    expect(leer(actual.id).saldo).toBe(13000)
   })
   it('gasto previamente registrado de ruta más gastos nuevos: no omite ni duplica; digital no reduce efectivo',async()=>{
     const e=await mision()

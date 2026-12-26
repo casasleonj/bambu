@@ -111,9 +111,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!embarqueRaw) return apiError('Not found', 404)
     const pedidosEnriquecidos = await enrichPedidosWithNegocio(embarqueRaw.pedidos)
     const consultaAvisos = gastosParaCierre
-      ? leerAvisosCobroPendiente(pedidosEnriquecidos).then(map => ({ map, error:false })).catch(error => {
+      ? leerAvisosCobroPendiente(pedidosEnriquecidos, prisma, true).then(snapshot => ({ snapshot, error:false })).catch(error => {
         logger.warn({err:error}, 'No se pudieron verificar cobros pendientes del embarque (#1332)')
-        return {map:null,error:true}
+        return {snapshot:null,error:true}
       })
       : Promise.resolve(null)
     const [deudas, casos, avisos] = await Promise.all([
@@ -144,7 +144,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           ...(gastosParaCierre ? {
             barrioCli:direccion.barrio,
             ubicacionEntregaUrl:mapa,
-            fiadosAnteriores:avisos?.map?.get(p.id),
+            fiadosAnteriores:avisos?.snapshot?.avisos.get(p.id),
+            fiadoVigente:avisos?.snapshot?.fiadosPropios.get(p.id),
             fiadosConsultaError:avisos?.error && !isConsumidorFinalCanonical(p.clienteId),
           } : {}),
           precioPacaAgua: Number(p.precioPacaAgua),

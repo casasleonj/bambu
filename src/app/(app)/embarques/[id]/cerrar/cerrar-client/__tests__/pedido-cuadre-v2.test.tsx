@@ -94,6 +94,8 @@ describe('PedidoCuadreV2', () => {
     expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente:.*0/)
     fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '25000' } })
     expect(screen.getByTestId('cobro-excede')).toBeInTheDocument()
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Revisar cobro')
+    expect(screen.getByTestId('queda-por-cobrar')).not.toHaveClass('bg-green-100')
   })
 
   it('«No entregué nada» conserva anticipo registrado sin ofrecer cobro nuevo', () => {

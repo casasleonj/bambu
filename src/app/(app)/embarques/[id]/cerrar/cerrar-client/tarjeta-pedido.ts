@@ -1,5 +1,5 @@
 import type { Pedido, CuadrePedido } from './types'
-import { estadoEntregaVisible, lineasEntrega, type ResumenDinero } from './cierre-logic'
+import { estadoEntregaVisible, lineasEntrega, comandoEntregaCierre, type ResumenDinero } from './cierre-logic'
 import { calcularEstadoPagoVisual } from '@/modules/pedidos/presentation/visual-states'
 
 /** Presentation only: do not write estadoPago/estadoEntrega or infer a credit from a draft. */
@@ -7,6 +7,8 @@ export function estadosTarjeta(pedido: Pedido, cuadre: CuadrePedido, dinero: Res
   const lineas = lineasEntrega(pedido, cuadre.productosEntregados)
   const entrega = estadoEntregaVisible(pedido, lineas)
   const huboEntrega = entrega !== 'NO_ENTREGADO'
+  const cobroNoAplicable = dinero.cobrarAhora > 0 && comandoEntregaCierre(pedido,lineas).estado === 'NO_ENTREGADO'
+  const saldoVisual = cobroNoAplicable ? dinero.saldoPrevio : Math.round(dinero.queda * 100) <= 1 ? 0 : dinero.queda
   const cambioEntrega = lineas.some(l => l.ahora > 0)
   const cambio = cambioEntrega || dinero.cobrarAhora > 0 || Boolean(cuadre.nuevoEmbarqueId || cuadre.decisionPendiente)
   // An existing historical report/discrepancy cannot become confirmed merely by
@@ -17,21 +19,25 @@ export function estadosTarjeta(pedido: Pedido, cuadre: CuadrePedido, dinero: Res
   const pagoCanonico = calcularEstadoPagoVisual({
     estadoPago: cambio ? '' : pedido.estadoPago ?? '',
     estadoEntrega: cambio ? (huboEntrega ? 'PARCIAL' : 'PENDIENTE') : estadoGuardado,
-    total: dinero.valorPedido, saldo: dinero.queda,
-    totalPagado: Math.max(0, dinero.valorPedido - dinero.queda),
+    total: dinero.valorPedido, saldo: saldoVisual,
+    totalPagado: Math.max(0, dinero.valorPedido - saldoVisual),
     pagoReportado: reportado || dinero.digitalPorVerificar > 0,
     pagoDiscrepante: discrepante,
   })
-  const parcial = dinero.queda > 0 && dinero.valorPedido - dinero.queda > 0
-  const pago: {texto:string;color:'gray'|'green'|'red'|'amber'} = dinero.cobrarAhora > 0 && !repartoVerificado ? {texto:'Cobro por verificar',color:'amber'} :
+  const parcial = saldoVisual > 0 && dinero.valorPedido - saldoVisual > 0
+  const fiadoVerificado = !cambio && pagoCanonico.key === 'FIADO' && !pedido.fiadosConsultaError && (pedido.fiadoVigente ?? 0)>0
+  const pago: {texto:string;color:'gray'|'green'|'red'|'amber'} = cobroNoAplicable ? {texto:'Cobro no aplicable',color:'amber'} :
+    dinero.excede ? {texto:'Revisar cobro',color:'amber'} :
+    dinero.cobrarAhora > 0 && !repartoVerificado ? {texto:'Cobro por verificar',color:'amber'} :
     pagoCanonico.key === 'ANULADO' ? {texto:'Anulado', color:'gray'} :
+    fiadoVerificado ? {texto: discrepante ? 'Fiado · pago discrepante' : reportado ? 'Fiado · pago por verificar' : 'Fiado',color:'red'} :
     discrepante ? {texto:'Pago discrepante', color:'red'} :
     reportado || dinero.digitalPorVerificar > 0 ? {texto: parcial ? 'Pago parcial · por verificar' : 'Pago por verificar', color:'amber'} :
     dinero.valorPedido === 0 ? {texto:'Sin cobro',color:'gray'} :
-    pagoCanonico.key === 'PAGADO' && dinero.queda === 0 ? {texto: huboEntrega ? (dinero.cobrarAhora > 0 ? 'Pago completo' : 'Pago registrado') : 'Pago adelantado', color:'green'} :
+    pagoCanonico.key === 'PAGADO' && saldoVisual === 0 ? {texto: huboEntrega ? (dinero.cobrarAhora > 0 ? 'Pago completo' : 'Pago registrado') : 'Pago adelantado', color:'green'} :
     parcial ? {texto:'Pago parcial', color:'amber'} :
     {texto:'Sin pago registrado', color:'gray'}
-  return {entrega, pago, cambio}
+  return {entrega, pago, cambio, cobroNoAplicable}
 }
 
 /** Visual grouping only; keep first appearance and original order inside each group. */

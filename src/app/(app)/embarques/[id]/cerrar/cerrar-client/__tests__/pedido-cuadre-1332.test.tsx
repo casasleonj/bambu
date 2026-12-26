@@ -5,7 +5,6 @@ import { PedidoCuadre } from '../pedido-cuadre'
 import { PedidoCuadreV2 } from '../pedido-cuadre-v2'
 import type { CuadrePedido, Pedido } from '../types'
 
-vi.mock('@/components/pedido-cliente-display', () => ({ PedidoClienteDisplay: ({ nombreCli }: { nombreCli: string }) => <span>{nombreCli}</span> }))
 vi.mock('@/hooks/use-productos-domicilio', () => ({ useProductosDomicilio: () => ({ productos: ['PACA_AGUA','PACA_HIELO','BOTELLON','BOLSA_AGUA','BOLSA_HIELO'].map(codigo => ({codigo})), loading: false }) }))
 
 const CERO = { cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 }
@@ -155,5 +154,61 @@ describe('#1332 C1b enlaces, deuda y programación', () => {
     render(<PedidoCuadreV2 {...props({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'EFECTIVO',monto:12500}]})} repartoVerificado={false} />)
     expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Cobro por verificar')
     expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent('Saldo por verificar')
+  })
+})
+
+describe('#1332 C1b revisión adversarial del estado visual', () => {
+  it('un cobro nuevo sin entrega es no aplicable, nunca adelanto', () => {
+    const datos=props({}, {productosEntregados:CERO,pagos:[{metodo:'EFECTIVO',monto:12500}]})
+    render(<PedidoCuadreV2 {...datos}/>)
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Cobro no aplicable')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent('12.500')
+    fireEvent.click(screen.getByRole('button',{name:'Quitar pago EFECTIVO'}))
+    expect(datos.onUpdateCuadre).toHaveBeenCalledWith('p1',{pagos:[]})
+    expect(screen.queryByRole('button',{name:/Editar importe/})).toBeNull()
+  })
+  it('un saldo persistido solo es fiado si el corte real lo clasifica', () => {
+    const base={cPacaAguaEnt:5,totalPagado:5000,saldo:7500,estadoEntrega:'ENTREGADO',estadoPago:'PARCIAL'}
+    const {rerender}=v1(base,{})
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago parcial')
+    rerender(<PedidoCuadre {...props({...base,fiadoVigente:7500},{})} isAdmin />)
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Fiado')
+    rerender(<PedidoCuadre {...props({...base,fiadoVigente:7500},{pagos:[{metodo:'EFECTIVO',monto:7500}]})} isAdmin />)
+    expect(screen.getByTestId('estado-pago-cuadre')).not.toHaveTextContent('Fiado')
+  })
+  it('respeta tolerancia común de un centavo solo en estado visual, no cambia saldo', () => {
+    v1({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'EFECTIVO',monto:12499.99}]})
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago completo')
+  })
+  it('cobra primero deudas anteriores y el pago actual sigue parcial', () => {
+    const datos=props({cPacaAguaPed:10,total:23000,saldo:23000,precioPacaAgua:2300},{productosEntregados:{...CERO,cPacaAguaEnt:10},pagos:[{metodo:'EFECTIVO',monto:10000}]})
+    render(<PedidoCuadreV2 {...datos} deudas={{anteriores:[{id:'a',numero:4328,fecha:'2026-11-05',total:8000,totalPagado:0,saldo:8000,factura:null}],posteriores:[]}}/>)
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago parcial')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent('21.000')
+    expect(screen.getByTestId('cuadre-reparto')).toHaveTextContent('8.000')
+  })
+})
+
+describe('#1332 C1b nombre y enlaces reales, no mocks', () => {
+  it('negocio y titular con igual nombre conservan destinos identificados por ID', () => {
+    const {rerender}=render(<PedidoCuadreV2 {...props({nombreCli:'QA Tienda',negocioId:'n1',nombreNegocioCli:'QA Tienda'}, {})} enlacesPermitidos />)
+    const negocio=screen.getByTestId('pedido-ficha-cliente')
+    expect(negocio).toHaveAttribute('href','/clientes?openCliente=c1&openNegocio=n1')
+    expect(negocio).toHaveAttribute('target','_blank')
+    expect(negocio).toHaveAttribute('rel','noopener noreferrer')
+    rerender(<PedidoCuadreV2 {...props({nombreCli:'QA Tienda',negocioId:null}, {})} enlacesPermitidos/>)
+    expect(screen.getByTestId('pedido-ficha-cliente')).toHaveAttribute('href','/clientes?openCliente=c1')
+  })
+  it.each(['offline-c1','CONSUMIDOR_FINAL'])('destino %s no abre una ficha inexistente o anónima',clienteId=>{
+    render(<PedidoCuadreV2 {...props({clienteId}, {})} enlacesPermitidos />)
+    expect(screen.queryByTestId('pedido-ficha-cliente')).toBeNull()
+  })
+  it.each(['false','true'])('confirmación OFF/ON=%s no oculta un pago digital reportado registrado', flag=>{
+    vi.stubEnv('NEXT_PUBLIC_PAGO_CONFIRMACION',flag)
+    try{
+      v1({cPacaAguaEnt:5,totalPagado:12500,saldo:0,estadoPago:'PAGADO',pagos:[{id:'pg1',metodo:'DAVIPLATA',monto:12500,confirmacion:'REPORTADO'}]}, {})
+      expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago por verificar')
+      expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent('Pago reportado antes, por verificar')
+    } finally {vi.unstubAllEnvs()}
   })
 })

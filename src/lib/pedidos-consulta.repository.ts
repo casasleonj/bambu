@@ -409,7 +409,7 @@ export async function consultarPedidos(
   const visibles = [...resultado.pedidos, ...(resultado.arrastrados ?? [])]
   if (!visibles.length) return resultado
   try {
-    const avisos = await leerAvisosCobroPendiente(visibles, client)
+    const {avisos} = await leerAvisosCobroPendiente(visibles, client)
     const incluir = (pedidos: typeof resultado.pedidos) =>
       pedidos.map(p => avisos.has(p.id)
         ? { ...p, fiadosAnteriores: avisos.get(p.id) }

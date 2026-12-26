@@ -122,6 +122,7 @@ export function PedidoCuadreV2({
   const nombre = `${pedido.nombreCli}${pedido.apellidoCli ? ` ${pedido.apellidoCli}` : ''}`
   const estados = estadosTarjeta(pedido, cuadre, dinero, repartoVerificado)
   const estadoVisible = estados.entrega
+  const saldoMostrado = estados.cobroNoAplicable ? dinero.saldoPrevio : dinero.queda
   const regalos = regalosRegistrados(pedido)
   const regalosPendientes = regalos.some(g => g.pedido !== g.entregado)
   const precioComparado = compararPrecioEntregado(pedido, cuadre)
@@ -274,7 +275,7 @@ export function PedidoCuadreV2({
           {(r.estado !== 'NO_ENTREGADO' && (dinero.saldoPrevio > 0 || dinero.deudaAntes > 0)) || cuadre.pagos.some(p=>p.monto>0) ? <CobroPedidoEditor pagos={cuadre.pagos}
             disabled={r.estado === 'NO_ENTREGADO'} onChange={pagos => onUpdateCuadre(pedido.id,{pagos})}/> : null}
 
-          {dinero.reparto && (
+          {dinero.reparto && !estados.cobroNoAplicable && (
             <div className="mt-2 rounded-lg border bg-white p-2 text-sm" data-testid="cuadre-reparto">
               <details><summary className="cursor-pointer font-medium text-gray-700">Abono a cartera previsto {formatCurrency(dinero.reparto.anteriores.reduce((sum,a)=>sum+a.montoAplicado,0)+dinero.reparto.posteriores.reduce((sum,a)=>sum+a.montoAplicado,0))} · se abona del más antiguo al de hoy</summary>
               <ul className="mt-1 space-y-1">
@@ -301,17 +302,17 @@ export function PedidoCuadreV2({
             </p>
           )}
 
-          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${dinero.queda > 0 || dinero.digitalPorVerificar > 0 || pagoReportadoAntes > 0 || pagoDiscrepante || !repartoVerificado ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
-            {repartoVerificado || dinero.cobrarAhora === 0 ? <>Saldo pendiente: {formatCurrency(dinero.queda)}</> : 'Saldo por verificar: no se pudo consultar el reparto del cobro.'}
-            {dinero.digitalPorVerificar > 0 && <> · Pago digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
+          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${saldoMostrado > 0 || dinero.digitalPorVerificar > 0 || dinero.excede || estados.cobroNoAplicable || pagoReportadoAntes > 0 || pagoDiscrepante || !repartoVerificado ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
+            {repartoVerificado || dinero.cobrarAhora === 0 ? <>Saldo pendiente: {formatCurrency(saldoMostrado)}</> : 'Saldo por verificar: no se pudo consultar el reparto del cobro.'}
+            {!estados.cobroNoAplicable && dinero.digitalPorVerificar > 0 && <> · Pago digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
             {pagoReportadoAntes > 0 && <p className="text-xs font-normal">Pago reportado antes, por verificar: {formatCurrency(pagoReportadoAntes)}</p>}
             {pagoDiscrepante && <p className="text-xs font-normal">Hay un pago discrepante registrado. Revisa la evidencia de cobro.</p>}
-            {r.totalFalta > 0 && dinero.queda > 0 && <p className="text-xs font-normal">Incluye unidades que faltan por entregar.</p>}
-            {r.totalFalta > 0 && dinero.queda === 0 && dinero.cobrarAhora === 0 && dinero.yaPagado >= dinero.valorPedido && <p className="text-xs font-normal">Pago registrado antes. Faltan unidades por entregar; no hay cobro nuevo.</p>}
+            {r.totalFalta > 0 && saldoMostrado > 0 && <p className="text-xs font-normal">Incluye unidades que faltan por entregar.</p>}
+            {r.totalFalta > 0 && saldoMostrado === 0 && dinero.cobrarAhora === 0 && dinero.yaPagado >= dinero.valorPedido && <p className="text-xs font-normal">Pago registrado antes. Faltan unidades por entregar; no hay cobro nuevo.</p>}
           </div>
           <p className="mt-1 text-xs text-gray-600">
-            Efectivo que debe entregar {repartidor} por este pedido: {formatCurrency(dinero.efectivoDebeEntregar)}
-            {dinero.digitalPorVerificar > 0 && <> · cobro digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
+            Efectivo que debe entregar {repartidor} por este pedido: {formatCurrency(estados.cobroNoAplicable ? enRuta?.efectivo ?? 0 : dinero.efectivoDebeEntregar)}
+            {!estados.cobroNoAplicable && dinero.digitalPorVerificar > 0 && <> · cobro digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
           </p>
         </div>
       )}

@@ -1,13 +1,14 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { isConsumidorFinalCanonical } from './cliente-canonical'
+import { leerFiadosVigentes } from './fiados-vigentes-db'
 import { leerExigibles } from './entregas-exigibles-db'
 import { resumirFiadosAnteriores, type PedidoVisibleFiados } from './fiados-anteriores-pedido'
 
 /** #932/#1037 canonical batch snapshot for Pedidos and Embarques. */
-export async function leerAvisosCobroPendiente(visibles: readonly PedidoVisibleFiados[], client = prisma) {
+export async function leerAvisosCobroPendiente(visibles: readonly PedidoVisibleFiados[], client = prisma, incluirCortePropio = false) {
   const clientes = [...new Set(visibles.map(p => p.clienteId))].filter(id => !isConsumidorFinalCanonical(id))
-  if (!visibles.length || !clientes.length) return resumirFiadosAnteriores([], [])
+  if (!visibles.length || !clientes.length) return {avisos:resumirFiadosAnteriores([], []), fiadosPropios:new Map<string, number>()}
   return await client.$transaction(async (tx) => {
     // Primero leer solamente IDs; los productos/negocios se consultan
     // después de establecer la deuda exigible positiva, sin límite temporal.
@@ -62,10 +63,21 @@ export async function leerAvisosCobroPendiente(visibles: readonly PedidoVisibleF
         })
       }
     }
-    return resumirFiadosAnteriores(
+    const avisos = resumirFiadosAnteriores(
       visibles.map(p => ({ id: p.id, clienteId: p.clienteId, negocioId: p.negocioId ?? null })),
       deudas,
     )
+    const propios = incluirCortePropio ? visibles.filter(p => (montos.get(p.id) ?? 0) > 0).map(p=>p.id) : []
+    // #796: exigible no implica fiado. Clasificar solo los pedidos visibles,
+    // en el mismo corte y con la proyección ya leída; sin repetirla ni inventar fecha.
+    const fiadosPropios = new Map<string,number>()
+    if (propios.length) {
+      const clasificados = await leerFiadosVigentes(tx, {id:{in:propios}}, new Date(), montos)
+      for (const [id, desglose] of clasificados.porPedido) {
+        if (desglose.fiado > 0) fiadosPropios.set(id, desglose.fiado)
+      }
+    }
+    return {avisos,fiadosPropios}
   }, {
     isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
     timeout: 15000,

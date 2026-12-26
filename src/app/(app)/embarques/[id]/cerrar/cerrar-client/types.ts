@@ -24,6 +24,8 @@ export interface Pedido {
   entregaNoAntesDe?: string | null
   fiadosAnteriores?: import('@/lib/fiados-anteriores-pedido').ResumenFiadosAnteriores
   fiadosConsultaError?: boolean
+  /** #796: sólo deuda consolidada verificable del pedido, no su saldo contractual. */
+  fiadoVigente?: number
   nombreCli: string
   apellidoCli?: string | null
   nombreNegocioCli?: string | null
