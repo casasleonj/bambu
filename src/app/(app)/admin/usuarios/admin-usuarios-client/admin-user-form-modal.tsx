@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Modal } from '@/components/modal'
-import type { AdminUser } from './types'
+import type { AdminUser, CatalogoVinculo } from './types'
+import { rolLabels } from '@/app/(app)/trabajadores/trabajadores-client/types'
 import { rolPuedeAutorizar, MENSAJES_AUTORIZADOR } from '@/lib/autorizador-credito'
 import { rolPuedeConfirmarPagos } from '@/lib/confirmador-roles'
 import { useConfirm } from '@/components/confirm-modal'
@@ -21,6 +22,8 @@ export function AdminUserFormModal({
   onSaved,
   user,
   otrosAutorizadores,
+  catalogoVinculo,
+  onActualizarCatalogo,
 }: {
   open: boolean
   onClose: () => void
@@ -28,6 +31,8 @@ export function AdminUserFormModal({
   user: AdminUser | null
   /** otras personas activas con el permiso de autorizar excepciones de crédito (sin contar a esta). */
   otrosAutorizadores: number
+  catalogoVinculo?: CatalogoVinculo
+  onActualizarCatalogo?: () => void
 }) {
   const [isCreate, setIsCreate] = useState(false)
   const [nombre, setNombre] = useState('')
@@ -43,6 +48,8 @@ export function AdminUserFormModal({
   const quienMiraPuede = usePuedeModificarPrecios()
   const { confirm, modal: confirmModal } = useConfirm()
   const [password, setPassword] = useState('')
+  const [trabajadorId, setTrabajadorId] = useState('')
+  const [vinculoBloqueado, setVinculoBloqueado] = useState(false)
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [prevUser, setPrevUser] = useState(user)
@@ -80,6 +87,20 @@ export function AdminUserFormModal({
       setPassword('')
     }
     setFormError('')
+    setTrabajadorId('')
+    setVinculoBloqueado(false)
+  }
+
+  const opcionesVinculo = (catalogoVinculo?.datos ?? []).filter(t => t.activo && t.userId === null && (rol !== 'REPARTIDOR' || t.usaMoto))
+  const seleccionado = opcionesVinculo.find(t => t.id === trabajadorId)
+  const vinculoInvalido = Boolean(trabajadorId && (!seleccionado || !activo))
+
+  function tratarErrorVinculo(code: string | undefined) {
+    if (code && ['TRABAJADOR_OCUPADO', 'USUARIO_OCUPADO', 'TRABAJADOR_INACTIVO', 'VINCULO_CONFLICTO', 'TRABAJADOR_NO_ENCONTRADO', 'EMBARQUE_ACTIVO', 'REPARTIDOR_SIN_MOTO'].includes(code)) {
+      setTrabajadorId('')
+      if (code === 'USUARIO_OCUPADO') setVinculoBloqueado(true)
+      onActualizarCatalogo?.()
+    }
   }
 
   const esUltimoAutorizador =
@@ -91,6 +112,7 @@ export function AdminUserFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (vinculoInvalido || submitting) return
     setFormError('')
     setSubmitting(true)
 
@@ -104,7 +126,7 @@ export function AdminUserFormModal({
         const res = await fetch('/api/users', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, rol, password, nombre, apellido }),
+          body: JSON.stringify({ username, rol, password, nombre, apellido, ...(trabajadorId ? { trabajadorId } : {}) }),
         })
         if (res.ok) {
           onSaved()
@@ -112,6 +134,7 @@ export function AdminUserFormModal({
         } else {
           const data = await res.json().catch(() => ({}))
           setFormError(data.error?.formErrors?.[0] || data.error?.message || 'Error al crear usuario')
+          tratarErrorVinculo(data.error?.code)
         }
       } else {
         const body: Record<string, unknown> = {}
@@ -149,6 +172,7 @@ export function AdminUserFormModal({
           body.puedeModificarPrecios = preciosFinal
         }
         if (password) body.password = password
+        if (trabajadorId && !user?.trabajador) body.trabajadorId = trabajadorId
 
         if (Object.keys(body).length === 0) {
           setFormError('No hay cambios para guardar')
@@ -167,6 +191,7 @@ export function AdminUserFormModal({
         } else {
           const data = await res.json().catch(() => ({}))
           setFormError(data.error?.formErrors?.[0] || data.error?.message || 'Error al actualizar usuario')
+          tratarErrorVinculo(data.error?.code)
         }
       }
     } catch {
@@ -228,13 +253,40 @@ export function AdminUserFormModal({
             id="user-rol"
             required
             value={rol}
-            onChange={(e) => setRol(e.target.value)}
+            onChange={(e) => { setRol(e.target.value); setTrabajadorId('') }}
             className="w-full px-3 py-2 border border-gray-300 rounded-lg"
           >
             {ROL_OPTIONS.map(r => (
               <option key={r} value={r}>{ROL_LABELS[r]}</option>
             ))}
           </select>
+        </div>
+
+        <div className="space-y-1" data-testid="vinculo-trabajador-usuario">
+          {user?.trabajador ? (
+            <>
+              <p className="text-sm font-medium">Trabajador vinculado</p>
+              <p className="text-sm font-semibold">{user.trabajador.nombre} · {rolLabels[user.trabajador.rol] ?? user.trabajador.rol}</p>
+              <p className="text-xs text-gray-500">{user.trabajador.activo ? 'Activo' : 'Inactivo'}{user.trabajador.usaMoto ? ' · Usa moto' : ''} · Vinculado</p>
+              <p className="text-xs text-gray-500">Este vínculo no se puede cambiar desde aquí.</p>
+              {rol === 'REPARTIDOR' && (!user.trabajador.activo || !user.trabajador.usaMoto) && <p className="text-xs text-amber-700">El trabajador no está habilitado para reparto.</p>}
+            </>
+          ) : (
+            <>
+              <label htmlFor="user-trabajador" className="block text-sm font-medium">Trabajador vinculado</label>
+              <select id="user-trabajador" className="min-h-11 w-full px-3 py-2 border border-gray-300 rounded-lg"
+                value={trabajadorId} disabled={!activo || catalogoVinculo?.estado !== 'listo' || submitting || vinculoBloqueado}
+                onChange={(e) => setTrabajadorId(e.target.value)}>
+                <option value="">{catalogoVinculo?.estado === 'cargando' ? 'Cargando trabajadores…' : 'Seleccionar trabajador…'}</option>
+                {opcionesVinculo.map(t => <option key={t.id} value={t.id}>{t.nombre} · {rolLabels[t.rol] ?? t.rol}</option>)}
+              </select>
+              {seleccionado && <p className="text-xs text-gray-500">Activo{seleccionado.usaMoto ? ' · Usa moto' : ''}. Se vincula al guardar.</p>}
+              {!seleccionado && !vinculoBloqueado && rol === 'REPARTIDOR' && <p className="text-xs text-amber-700">Sin vínculo: no podrá acceder a Mi Ruta.</p>}
+              {!activo && <p className="text-xs text-gray-500">Solo se vinculan cuentas activas.</p>}
+              {catalogoVinculo?.estado === 'listo' && opcionesVinculo.length === 0 && <p className="text-xs text-gray-500">No hay trabajadores disponibles para vincular.</p>}
+              {catalogoVinculo?.estado === 'error' && <p className="text-xs text-red-700">No se pudo cargar la lista. <button type="button" onClick={onActualizarCatalogo} className="underline">Actualizar</button></p>}
+            </>
+          )}
         </div>
 
         {!isCreate && rolPuedeAutorizar(rol) && (
@@ -344,7 +396,7 @@ export function AdminUserFormModal({
               id="user-activo"
               type="checkbox"
               checked={activo}
-              onChange={(e) => setActivo(e.target.checked)}
+              onChange={(e) => { setActivo(e.target.checked); if (!e.target.checked) setTrabajadorId('') }}
               className="h-4 w-4 text-blue-600 border-gray-300 rounded"
             />
             <label htmlFor="user-activo" className="text-sm font-medium text-gray-700">
@@ -382,7 +434,7 @@ export function AdminUserFormModal({
           </button>
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || vinculoInvalido}
             className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
           >
             {submitting ? 'Guardando...' : (isCreate ? 'Crear Usuario' : 'Guardar')}

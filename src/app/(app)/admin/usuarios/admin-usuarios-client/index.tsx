@@ -1,11 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { buscarDifuso } from '@/lib/busqueda-fuzzy'
 import { toast } from 'sonner'
 import { useConfirm } from '@/components/confirm-modal'
 import { EmptyState } from '@/components/empty-state'
-import type { AdminUser } from './types'
+import type { AdminUser, CatalogoVinculo } from './types'
 import { rolPuedeAutorizar } from '@/lib/autorizador-credito'
 import { AdminUserCard } from './admin-user-card'
 import { AdminUserFormModal } from './admin-user-form-modal'
@@ -17,6 +17,21 @@ export default function AdminUsuariosClient({ users: initialUsers }: { users: Ad
   const [search, setSearch] = useState('')
   const [showModal, setShowModal] = useState(false)
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null)
+  const solicitudCatalogo = useRef(0)
+  const [catalogoVinculo, setCatalogoVinculo] = useState<CatalogoVinculo>({ estado: 'cargando', datos: [] })
+
+  async function actualizarCatalogoVinculo() {
+    const solicitud = ++solicitudCatalogo.current
+    setCatalogoVinculo({ estado: 'cargando', datos: [] })
+    try {
+      const res = await fetch('/api/trabajadores?activo=true', { cache: 'no-store' })
+      const data = await res.json()
+      if (!res.ok || !Array.isArray(data.trabajadores)) throw new Error('Catálogo incompleto')
+      if (solicitud === solicitudCatalogo.current) setCatalogoVinculo({ estado: 'listo', datos: data.trabajadores })
+    } catch {
+      if (solicitud === solicitudCatalogo.current) setCatalogoVinculo({ estado: 'error', datos: [] })
+    }
+  }
   const [resetResult, setResetResult] = useState<{ open: boolean; password: string; userName: string }>({
     open: false,
     password: '',
@@ -43,11 +58,13 @@ export default function AdminUsuariosClient({ users: initialUsers }: { users: Ad
   function openCreate() {
     setEditingUser(null)
     setShowModal(true)
+    void actualizarCatalogoVinculo()
   }
 
   function openEdit(user: AdminUser) {
     setEditingUser(user)
     setShowModal(true)
+    if (!user.trabajador) void actualizarCatalogoVinculo()
   }
 
   async function handleToggleStatus(user: AdminUser) {
@@ -166,6 +183,8 @@ export default function AdminUsuariosClient({ users: initialUsers }: { users: Ad
         onClose={() => { setShowModal(false); setEditingUser(null) }}
         onSaved={fetchUsers}
         user={editingUser}
+        catalogoVinculo={catalogoVinculo}
+        onActualizarCatalogo={actualizarCatalogoVinculo}
         otrosAutorizadores={users.filter(
           (u) =>
             u.id !== editingUser?.id &&

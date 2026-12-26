@@ -2,6 +2,7 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { redirect } from 'next/navigation'
 import AdminUsuariosClient from './admin-usuarios-client'
+import { TRABAJADOR_VINCULO_SELECT } from '@/lib/vinculo-usuario-trabajador'
 
 export default async function AdminUsuariosPage() {
   const session = await auth()
@@ -27,7 +28,7 @@ export default async function AdminUsuariosPage() {
       puedeConfirmarPagos: true,
       puedeModificarPrecios: true,
       createdAt: true,
-      trabajador: { select: { nombre: true } },
+      trabajador: { select: TRABAJADOR_VINCULO_SELECT },
     },
   })
 

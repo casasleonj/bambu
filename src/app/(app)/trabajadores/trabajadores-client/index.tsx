@@ -9,6 +9,7 @@ import type { Trabajador, TrabajadorFormData, TrabajadoresClientProps } from './
 import { rolLabels } from './types'
 import { TrabajadorCard } from './trabajador-card'
 import { TrabajadorFormModal } from './trabajador-form-modal'
+import { VincularUsuarioModal } from './vincular-usuario-modal'
 import { EquiposProduccion } from './equipos-produccion'
 import { buscarDifuso } from '@/lib/busqueda-fuzzy'
 import { DeudaDetalleDialog } from '@/components/deudas-trabajador/deuda-detalle-dialog'
@@ -53,6 +54,7 @@ export default function TrabajadoresClient({ initialTrabajadores, soloLectura = 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [formData, setFormData] = useState<TrabajadorFormData>(EMPTY_FORM)
   const [fetchError, setFetchError] = useState<string | null>(null)
+  const [trabajadorVinculo, setTrabajadorVinculo] = useState<Trabajador | null>(null)
   const [deudaAbierta, setDeudaAbierta] = useState<Trabajador | null>(null)
   const [abonando, setAbonando] = useState<{ deudaId: string; trabajador: Trabajador } | null>(null)
 
@@ -233,6 +235,7 @@ export default function TrabajadoresClient({ initialTrabajadores, soloLectura = 
               onDelete={handleDelete}
               onRetryDeuda={fetchTrabajadores}
               onVerDeuda={setDeudaAbierta}
+              onVincularUsuario={soloLectura ? undefined : setTrabajadorVinculo}
               soloLectura={soloLectura}
             />
           ))
@@ -250,6 +253,7 @@ export default function TrabajadoresClient({ initialTrabajadores, soloLectura = 
         editingId={editingId}
         initialData={formData}
       />
+      {!soloLectura && trabajadorVinculo && <VincularUsuarioModal trabajador={trabajadorVinculo} onClose={() => setTrabajadorVinculo(null)} onSaved={fetchTrabajadores} />}
       {deudaAbierta && (
         <DeudaDetalleDialog
           trabajadorId={deudaAbierta.id}
