@@ -12,7 +12,10 @@ import { errorDeclaracionFechaVentaLibre, metadataDeclaracionFechaVentaLibre } f
  * backward compat con default = new instance.
  */
 
-import { resolverPreciosPedido, type ProductCode } from '@/lib/pricing'
+import { resolverPreciosPedido, validarPreciosMinimos, type ProductCode } from '@/lib/pricing'
+import { productosSinPrecio } from '@/modules/pedidos/domain/services/precio-no-resuelto.service'
+import { importeLinea } from '@/shared/domain/unit-price'
+import { cotejarPreciosAdicional } from './adicionales-cierre.service'
 import { calcularEstadoPago, puedeFiar } from '@/lib/pedido-utils'
 import { CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 import type { VentaLibreResumen } from './senales-cierre.service'
@@ -132,6 +135,11 @@ export class CrearVentasLibresService {
         venta.negocioId ?? null,
         client as unknown as PrismaClient,
       )
+      if (venta.preciosAdicionalEsperados) {
+        if (productosSinPrecio(resueltos).length || (await validarPreciosMinimos(resueltos, 'DOMICILIO', client as unknown as PrismaClient)).length)
+          throw new Error('ADICIONAL_PRECIO_CAMBIO: Revisa los precios vigentes del adicional.')
+        cotejarPreciosAdicional(venta.preciosAdicionalEsperados, resueltos)
+      }
       const precioDe = (codigo: ProductCode) => ({ precio: resueltos.find((r) => r.codigo === codigo)?.precio ?? 0 })
       const precioAgua = precioDe('PACA_AGUA')
       const precioHielo = precioDe('PACA_HIELO')
@@ -139,7 +147,9 @@ export class CrearVentasLibresService {
       const precioBolAgua = precioDe('BOLSA_AGUA')
       const precioBolHielo = precioDe('BOLSA_HIELO')
 
-      const totalVenta =
+      const totalVenta = venta.preciosAdicionalEsperados
+        ? resueltos.reduce((s,l)=>s+Math.round(l.subtotal*100),0)/100
+        :
         (venta.cPacaAgua || 0) * precioAgua.precio +
         (venta.cPacaHielo || 0) * precioHielo.precio +
         botellonCant * precioBot.precio +
@@ -175,6 +185,7 @@ export class CrearVentasLibresService {
       const numeroVenta = await getNextNumero(client, { model: 'pedido' })
       const estadoPago = calcularEstadoPago(totalVenta, totalPagado)
 
+      const subtotalLinea = (precio:number,cantidad:number)=>venta.preciosAdicionalEsperados?importeLinea(precio,cantidad):precio*cantidad
       const ahoraVenta = new Date()
       // Defensa también en dominio para clientes que no pasen por el HTTP adapter.
       const errorFecha = errorDeclaracionFechaVentaLibre(venta.fechaDeclaradaVenta, ahoraVenta)
@@ -222,11 +233,11 @@ export class CrearVentasLibresService {
           createdById: userId,
           items: {
             create: [
-              ...((venta.cPacaAgua || 0) > 0 ? [{ producto: 'PACA_AGUA', cantPedido: venta.cPacaAgua, cantEntrega: venta.cPacaAgua, precio: precioAgua.precio, subtotal: precioAgua.precio * venta.cPacaAgua }] : []),
-              ...((venta.cPacaHielo || 0) > 0 ? [{ producto: 'PACA_HIELO', cantPedido: venta.cPacaHielo, cantEntrega: venta.cPacaHielo, precio: precioHielo.precio, subtotal: precioHielo.precio * venta.cPacaHielo }] : []),
-              ...(botellonCant > 0 ? [{ producto: 'BOTELLON', cantPedido: botellonCant, cantEntrega: botellonCant, precio: precioBot.precio, subtotal: precioBot.precio * botellonCant }] : []),
-              ...((venta.cBolsaAgua || 0) > 0 ? [{ producto: 'BOLSA_AGUA', cantPedido: venta.cBolsaAgua, cantEntrega: venta.cBolsaAgua, precio: precioBolAgua.precio, subtotal: precioBolAgua.precio * venta.cBolsaAgua }] : []),
-              ...((venta.cBolsaHielo || 0) > 0 ? [{ producto: 'BOLSA_HIELO', cantPedido: venta.cBolsaHielo, cantEntrega: venta.cBolsaHielo, precio: precioBolHielo.precio, subtotal: precioBolHielo.precio * venta.cBolsaHielo }] : []),
+              ...((venta.cPacaAgua || 0) > 0 ? [{ producto: 'PACA_AGUA', cantPedido: venta.cPacaAgua, cantEntrega: venta.cPacaAgua, precio: precioAgua.precio, subtotal: subtotalLinea(precioAgua.precio, venta.cPacaAgua) }] : []),
+              ...((venta.cPacaHielo || 0) > 0 ? [{ producto: 'PACA_HIELO', cantPedido: venta.cPacaHielo, cantEntrega: venta.cPacaHielo, precio: precioHielo.precio, subtotal: subtotalLinea(precioHielo.precio, venta.cPacaHielo) }] : []),
+              ...(botellonCant > 0 ? [{ producto: 'BOTELLON', cantPedido: botellonCant, cantEntrega: botellonCant, precio: precioBot.precio, subtotal: subtotalLinea(precioBot.precio, botellonCant) }] : []),
+              ...((venta.cBolsaAgua || 0) > 0 ? [{ producto: 'BOLSA_AGUA', cantPedido: venta.cBolsaAgua, cantEntrega: venta.cBolsaAgua, precio: precioBolAgua.precio, subtotal: subtotalLinea(precioBolAgua.precio, venta.cBolsaAgua) }] : []),
+              ...((venta.cBolsaHielo || 0) > 0 ? [{ producto: 'BOLSA_HIELO', cantPedido: venta.cBolsaHielo, cantEntrega: venta.cBolsaHielo, precio: precioBolHielo.precio, subtotal: subtotalLinea(precioBolHielo.precio, venta.cBolsaHielo) }] : []),
             ],
           },
         },

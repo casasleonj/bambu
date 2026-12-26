@@ -34,6 +34,7 @@ interface PedidoCuadreV2Props {
   isAdmin?: boolean
   onEditarPrecio?: (producto: string) => void
   editorPrecio?: ReactNode
+  editorAdicional?: ReactNode
   enlacesPermitidos?: boolean
   repartoVerificado?: boolean
 }
@@ -113,6 +114,7 @@ export function PedidoCuadreV2({
   isAdmin = false,
   onEditarPrecio,
   editorPrecio,
+  editorAdicional,
   enlacesPermitidos = false,
   repartoVerificado = true,
 }: PedidoCuadreV2Props) {
@@ -198,6 +200,7 @@ export function PedidoCuadreV2({
         </div>
       </div>
       {editorPrecio}
+      {editorAdicional}
       {(regalosPendientes || regalos.some(g => lineas.some(l=>l.codigo===g.producto && l.pendiente>0))) && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">Este pedido tiene regalos. Para registrar nuevas unidades de ese producto, usa el desglose de Pedidos. <a className="underline" href={`/pedidos?openPedido=${pedido.id}`} target="_blank" rel="noreferrer">Abrir pedido</a>.</p>}
       {precioComparado.porcentaje > 5 && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">
         El total ({formatCurrency(precioComparado.totalActual)}) difiere {precioComparado.porcentaje.toFixed(0)}% del original ({formatCurrency(precioComparado.totalOriginal)}) para las mismas unidades entregadas. Revisa el precio unitario.

@@ -63,6 +63,8 @@ export interface CerrarEmbarqueInput {
     /** ADR-CIERRE-002 §4: tienda de la venta y pedido del que nace la compra adicional. */
     negocioId?: string
     pedidoOrigenId?: string
+    /** #1332 C2: cotización por línea del adicional en la fila, no precio manual. */
+    preciosAdicionalEsperados?: Array<{ producto: string; precio: number }>
     /** F2: excepción de crédito ya autorizada para esta venta. */
     excepcionId?: string
     /** #630 F1-B1b: declaración del usuario, sin efecto contable. */

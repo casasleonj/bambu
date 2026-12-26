@@ -60,6 +60,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         libre: faltantes.length === 0,
         negocioId: origen.negocioId,
         faltantes,
+        precios: ocultar ? null : precios.map(p => ({ producto:p.codigo, precio:p.precio })),
+        disponible: capacidad.disponible,
         total: ocultar ? null : precios.reduce((t, p) => t + Math.round(p.subtotal * 100), 0) / 100,
       })
     })

@@ -1103,6 +1103,7 @@ export const CerrarEmbarqueSchema = z.object({
     // ADR-CIERRE-002 §4: vínculos opcionales de la venta libre del cierre.
     negocioId: z.string().min(1).optional(),
     pedidoOrigenId: z.string().min(1).optional(),
+    preciosAdicionalEsperados: z.array(z.object({ producto: z.enum(['PACA_AGUA', 'PACA_HIELO', 'BOTELLON', 'BOLSA_AGUA', 'BOLSA_HIELO']), precio: PrecioUnitarioSchema.positive().max(MAX_MONTO_CIERRE) })).min(1).max(5).optional(),
     excepcionId: z.string().min(1).optional(),
     // #630 F1-B1b: declaración opcional; NO se usa como fecha contable ni entrega verificada.
     fechaDeclaradaVenta: z.object({

@@ -3,10 +3,11 @@ import { ChipsMetodosPago, EditorMontoPago, FilasPagosAnotados } from '@/compone
 import type { PagoItem } from './types'
 
 /** A chosen method and amount are local drafts, not a saved payment. */
-export function CobroPedidoEditor({ pagos, onChange, disabled = false }: {
+export function CobroPedidoEditor({ pagos, onChange, disabled = false, titulo = 'Cobro nuevo' }: {
   pagos: PagoItem[]
   onChange: (pagos: PagoItem[]) => void
   disabled?: boolean
+  titulo?: string
 }) {
   const [activo, setActivo] = useState<{ metodo: string; anterior: number | null } | null>(null)
   const [texto, setTexto] = useState('')
@@ -29,7 +30,7 @@ export function CobroPedidoEditor({ pagos, onChange, disabled = false }: {
   }
   return (
     <div className="bg-white border rounded-xl p-3 shadow-sm">
-      <h3 className="font-semibold text-gray-700 text-sm mb-2">💳 Cobro nuevo</h3>
+      <h3 className="font-semibold text-gray-700 text-sm mb-2">💳 {titulo}</h3>
       {!disabled && !positivos.length && !activo && <ChipsMetodosPago pagos={positivos} onSelect={editar} bloqueados={['BONO']} />}
       {!disabled && activo && <EditorMontoPago metodo={activo.metodo} monto={texto} onChange={valor => {
         setTexto(valor)
