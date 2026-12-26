@@ -10,6 +10,7 @@
  * Pure domain logic — no infrastructure dependencies.
  */
 
+import { Money } from '@/shared/domain/value-objects'
 import { Carga, ProductCode } from '../value-objects/Carga'
 
 export interface ProductoConciliacion {
@@ -146,25 +147,20 @@ export class CierreEmbarqueService {
     baseDinero: number,
     gastos: number,
   ): CajaResult {
-    const efectivoEsperado = pagosRecibidos
-      .filter((p) => p.metodo === 'EFECTIVO')
-      .reduce((sum, p) => sum + p.monto, 0)
-
-    const otrosPagos = pagosRecibidos
-      .filter((p) => p.metodo !== 'EFECTIVO')
-      .reduce((sum, p) => sum + p.monto, 0)
-
-    // FIX C-4: incluir baseDinero en efectivoReal.
-    // El repartidor sale con base + cobra ventas en efectivo - paga gastos.
-    // Los pagos no-efectivo (transferencias) no son efectivo físico que retorna,
-    // y las ventas a crédito/fiado tampoco. Por eso usamos efectivoEsperado.
-    const efectivoReal = baseDinero + efectivoEsperado - gastos
-
+    let efectivo = 0
+    let otros = 0
+    for (const pago of pagosRecibidos) {
+      const monto = Money.fromDecimal(pago.monto).cents
+      if (pago.metodo === 'EFECTIVO') efectivo += monto
+      else otros += monto
+    }
+    // Base + cobros efectivos - gastos; otros pagos nunca son efectivo físico.
+    const real = Money.fromDecimal(baseDinero).cents + efectivo - Money.fromDecimal(gastos).cents
     return {
-      efectivoEsperado,
-      efectivoReal,
-      diferencia: efectivoEsperado - efectivoReal,
-      otrosPagos,
+      efectivoEsperado: efectivo / 100,
+      efectivoReal: real / 100,
+      diferencia: (efectivo - real) / 100,
+      otrosPagos: otros / 100,
     }
   }
 

@@ -11,7 +11,7 @@ const source = readFileSync(useCasePath, 'utf-8')
 
 describe('F4.10-c: delegación a CierreEmbarqueService', () => {
   it('FIX: el use case importa CierreEmbarqueService', () => {
-    expect(source).toMatch(/import\s*\{\s*CierreEmbarqueService\s*\}\s*from\s*['"]\.\.\/\.\.\/domain\/services\/cierre-embarque\.service['"]/)
+    expect(source).toMatch(/import\s*\{\s*CierreEmbarqueService(?:,\s*type ProductoConciliacion)?\s*\}\s*from\s*['"]\.\.\/\.\.\/domain\/services\/cierre-embarque\.service['"]/)
   })
 
   it('FIX: el use case importa Carga VO', () => {
@@ -88,7 +88,7 @@ describe('PR3: integración de CrearDeudaFaltanteCajaService', () => {
 
   it('FIX: calcula caja (sobranteFaltante) antes de cerrar', () => {
     expect(source).toMatch(/sobranteFaltante/)
-    expect(source).toMatch(/calcularCajaFinal\(/)
+    expect(source).toMatch(/reunirCajaCierre\(/)
   })
 
   it('FIX: llama al servicio con justificacionFaltante del input', () => {

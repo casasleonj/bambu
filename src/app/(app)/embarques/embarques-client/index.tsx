@@ -1,6 +1,8 @@
 'use client'
 
 import Link from 'next/link'
+import { useSession } from 'next-auth/react'
+import { useCierresPorRevisar, leerBorradorCierre } from '../[id]/cerrar/cerrar-client/borrador-cierre'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
@@ -40,6 +42,8 @@ interface EmbarquesClientProps {
 }
 
 export default function EmbarquesClient({ initialData, isAdmin = false, verBotellonesEnPlanta = false, puedeRevisarCasos = false }: EmbarquesClientProps) {
+  const actorId = useSession().data?.user?.id ?? undefined
+  const cierresRevisables = useCierresPorRevisar(puedeRevisarCasos ? actorId : undefined)
   const [embarques, setEmbarques] = useState<Embarque[]>(initialData?.embarques || [])
   const router = useRouter()
   const shallowParams = useShallowSearchParams()
@@ -448,6 +452,10 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
 
       {verBotellonesEnPlanta && <BotellonesEnPlantaCard />}
 
+      {cierresRevisables.length>0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 mb-3 text-sm" data-testid="cierres-por-revisar">
+        <p className="font-semibold">Cierres por revisar en este dispositivo</p>
+        {cierresRevisables.map(item=><Link key={item.id} className="block min-h-11 py-2 underline" href={item.url.replace(/^\/api/,'')}>Revisar cierre{leerBorradorCierre(item)?.numero ? ` del embarque #${leerBorradorCierre(item)?.numero}` : ''}</Link>)}
+      </div>}
       <CommandCenter
         embarques={embarques}
         onNuevo={() => setShowWizard(true)}

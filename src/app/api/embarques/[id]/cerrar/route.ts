@@ -43,6 +43,8 @@ export async function POST(
 
   const { id } = await params
   const session = authResult as { user?: { id?: string; role?: string } }
+  const ownerId = request.headers?.get('X-Bambu-Owner-Id')
+  if (ownerId && ownerId !== session.user?.id) return apiError('Inicia sesión como el autor de este cierre pendiente.', 403)
   const hasAccess = await requireOwnership('embarque', id, { id: session.user?.id || '', role: session.user?.role })
   if (!hasAccess) return apiError('Forbidden', 403)
 

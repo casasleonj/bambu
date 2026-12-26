@@ -34,6 +34,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const { searchParams } = new URL(request.url)
     const full = searchParams.get('full') === 'true'
+    const gastosParaCierre = full && (session.user?.role === 'ADMIN' || session.user?.role === 'ASISTENTE')
     const embarqueRaw = await prisma.embarque.findUnique({
       where: { id },
       include: {
@@ -90,11 +91,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                   },
                 }
               : {}),
+            ...(gastosParaCierre ? { pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } } } : {}),
             cliente: { select: { id: true, nombre: true, apellido: true, barrio: true, telefono: true, direccion: true, lat: true, lng: true, linkUbicacion: true } },
           },
           orderBy: { numero: 'asc' },
         },
         productos: true,
+        ...(gastosParaCierre ? { gastos: { where: { anuladoAt: null }, select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true }, orderBy: { createdAt: 'asc' } } } : {}),
       },
     })
     if (!embarqueRaw) return apiError('Not found', 404)

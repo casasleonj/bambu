@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import type { EmbarqueDeudaResumen, EmbarqueResponsibilityCaseResumen, EmbarqueDetalle } from '../types'
 import { textoCaso } from '@/lib/casos-revision'
+import { formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
 
 /**
  * Estado operativo (Fase 5) — panel de excepciones abiertas del embarque.
@@ -30,7 +31,7 @@ export interface ExcepcionUI {
   titulo: string
   descripcion: string
   ctaLabel: string
-  cta: 'fisico' | 'trabajador'
+  cta: 'fisico' | 'trabajador' | 'revisar'
 }
 
 export interface RecoveryResumen {
@@ -45,6 +46,7 @@ export interface DerivarExcepcionesInput {
   responsibilityCases?: EmbarqueResponsibilityCaseResumen[]
   productos?: EmbarqueDetalle['productos']
   recovery?: RecoveryResumen[]
+  puedeRevisarCasos?: boolean
 }
 
 const RESPONSABILIDAD_LABEL: Record<string, string> = {
@@ -60,19 +62,20 @@ export function derivarExcepciones(input: DerivarExcepcionesInput): ExcepcionUI[
   // MONEY_MISMATCH y de la discrepancia de inventario elevada a caso.
   for (const c of input.responsibilityCases ?? []) {
     const esFisico = c.tipo === 'DISCREPANCIA_INVENTARIO'
+    const revisar = input.puedeRevisarCasos && c.revisionEmbarque === true
     // #1315: el caso de inventario ya trae su cálculo («2 PACA_AGUA × $3.000 = $6.000»);
     // se muestra legible y sin repetir el estimado.
     const texto = esFisico && c.descripcion ? textoCaso(c.descripcion) : c.descripcion
     const traeCalculo = esFisico && !!c.descripcion?.includes(' × $')
     const monto = !traeCalculo && c.montoEstimado != null && c.montoEstimado > 0
-      ? ` · estimado ${c.montoEstimado.toLocaleString('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })}`
+      ? ` · estimado ${formatMontoConciliacion(c.montoEstimado)}`
       : ''
     excepciones.push({
       tipo: esFisico ? 'PHYSICAL_MISMATCH' : 'MONEY_MISMATCH',
       titulo: RESPONSABILIDAD_LABEL[c.tipo] ?? 'Responsabilidad pendiente',
       descripcion: `${texto || c.tipo}${monto} — pendiente de resolución autorizada`,
-      ctaLabel: esFisico ? 'Resolver en Físico' : 'Ver trabajador',
-      cta: esFisico ? 'fisico' : 'trabajador',
+      ctaLabel: esFisico ? 'Resolver en Físico' : revisar ? 'Casos por revisar' : 'Ver trabajador',
+      cta: esFisico ? 'fisico' : revisar ? 'revisar' : 'trabajador',
     })
   }
 
@@ -116,6 +119,7 @@ export function EstadoOperativo({
   productos,
   trabajadorId,
   onGoFisico,
+  puedeRevisarCasos,
 }: {
   embarqueId: string
   deudas?: EmbarqueDeudaResumen[]
@@ -123,6 +127,7 @@ export function EstadoOperativo({
   productos?: EmbarqueDetalle['productos']
   trabajadorId: string
   onGoFisico?: () => void
+  puedeRevisarCasos?: boolean
 }) {
   const [recovery, setRecovery] = useState<RecoveryResumen[]>([])
 
@@ -150,7 +155,7 @@ export function EstadoOperativo({
     }
   }, [embarqueId])
 
-  const excepciones = derivarExcepciones({ deudas, responsibilityCases, productos, recovery })
+  const excepciones = derivarExcepciones({ deudas, responsibilityCases, productos, recovery, puedeRevisarCasos })
 
   if (excepciones.length === 0) return null
 
@@ -180,6 +185,9 @@ export function EstadoOperativo({
               >
                 {e.ctaLabel}
               </button>
+            )}
+            {e.cta === 'revisar' && (
+              <Link href={`/embarques/revisar?embarqueId=${encodeURIComponent(embarqueId)}`} data-testid="estado-operativo-cta-revisar" className="min-h-[44px] shrink-0 inline-flex items-center px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100">{e.ctaLabel}</Link>
             )}
             {e.cta === 'trabajador' && (
               <Link

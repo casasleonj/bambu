@@ -10,9 +10,10 @@ const routePath = join(process.cwd(), 'src/app/api/embarques/[id]/gastos/route.t
 const source = readFileSync(routePath, 'utf-8')
 
 describe('F-N2: race condition fix en embarques/[id]/gastos POST', () => {
-  it('FIX F-N2: el POST usa executeSerializableWithRetry', () => {
-    expect(source).toMatch(/import\s*\{\s*executeSerializableWithRetry\s*\}\s*from\s*['"]@\/lib\/serializable['"]/)
-    expect(source).toMatch(/executeSerializableWithRetry</)
+  it('FIX F-N2: el POST comparte los locks de cierre y carga en orden canónico', () => {
+    expect(source).toMatch(/withAdvisoryLock<CrearGastoResult>\(\s*'CIERRE', id/)
+    expect(source).toMatch(/await acquireAdvisoryLockTx\(tx, 'EMBARQUE_CARGA', id\)/)
+    expect(source.indexOf("await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA'")).toBeLessThan(source.indexOf('await tx.embarque.findUnique'))
   })
 
   it('FIX F-N2: el findUnique del embarque usa tx (no prisma)', () => {
@@ -50,24 +51,23 @@ describe('F-N2: validación temprana del body (fuera de tx)', () => {
   it('parsea el body ANTES de la tx (fail fast con 400)', () => {
     // El request.json() y safeParse deben estar antes del executeSerializableWithRetry
     const jsonPos = source.search(/request\.json\(\)/)
-    const txPos = source.search(/executeSerializableWithRetry</)
+    const txPos = source.search(/withAdvisoryLock</)
     expect(jsonPos).toBeGreaterThan(-1)
     expect(txPos).toBeGreaterThan(jsonPos)
   })
 })
 
-describe('F-N2: DELETE se mantiene simple (no necesita Serializable)', () => {
-  it('el DELETE usa prisma directamente (decisión documentada)', () => {
-    // El DELETE sí usa prisma.gasto.delete — está bien, no es un race
-    expect(source).toMatch(/prisma\.gasto\.delete/)
+describe('#1332 B: DELETE serializa sin cambiar la corrección histórica', () => {
+  const del = source.slice(source.indexOf('export async function DELETE'))
+  it('adquiere los candados en orden y ejecuta la eliminación dentro de la transacción', () => {
+    expect(del).toMatch(/withAdvisoryLock\('CIERRE', id/)
+    expect(del).toMatch(/acquireAdvisoryLockTx\(tx, 'EMBARQUE_CARGA', id\)/)
+    expect(del).toMatch(/tx\.gasto\.delete/)
   })
-
-  it('hay un comentario explicando por qué DELETE no usa Serializable', () => {
-    // Acepta variantes: "NOTA: este ... NO usa Serializable" o "NO usa Serializable"
-    expect(source.toLowerCase()).toMatch(/no usa serializable/)
+  it('conserva el permiso histórico y no limita a embarques abiertos', () => {
+    expect(del).not.toMatch(/EstadoEmbarque\.CERRADO|estado ===/)
   })
-
-  it('el DELETE mantiene el where compuesto (defensa parcial)', () => {
-    expect(source).toMatch(/where:\s*\{\s*id:\s*gastoId,\s*embarqueId:\s*id\s*\}/)
+  it('mantiene el where compuesto', () => {
+    expect(del).toMatch(/where:\s*\{\s*id:\s*gastoId,\s*embarqueId:\s*id\s*\}/)
   })
 })

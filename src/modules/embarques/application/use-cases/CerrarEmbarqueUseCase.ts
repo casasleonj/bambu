@@ -18,6 +18,7 @@
  * kept intentionally compact by delegating responsibilities to domain services.
  */
 
+import { revisionDelCuadre } from './cerrar-embarque-revision.helper'
 import { comisionDeEmbarque } from '@/lib/comision-repartidor'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
@@ -29,7 +30,7 @@ import type { IEmbarqueRepository } from '../../domain/repositories/IEmbarqueRep
 import type { IGastoEmbarqueRepository } from '../../domain/repositories/IGastoEmbarqueRepository'
 import type { IEmbarqueProductoRepository } from '../../domain/repositories/IEmbarqueProductoRepository'
 import { EmbarqueTransitionsService } from '../../domain/services/embarque-transitions.service'
-import { CierreEmbarqueService } from '../../domain/services/cierre-embarque.service'
+import { CierreEmbarqueService, type ProductoConciliacion } from '../../domain/services/cierre-embarque.service'
 import { ProcesarPedidoService } from '../../domain/services/procesar-pedido.service'
 import { CrearVentasLibresService } from '../../domain/services/crear-ventas-libres.service'
 import { CrearDescuentoDiscrepanciaService } from '../../domain/services/crear-descuento-discrepancia.service'
@@ -51,7 +52,7 @@ import { Carga, type ProductCode } from '../../domain/value-objects/Carga'
 import { EstadoEmbarque as EstadoEmbarqueVO } from '../../domain/value-objects/EstadoEmbarque'
 import type { CerrarEmbarqueInput, CierreResultadoDTO } from '../dto'
 import type { ITransactionManager } from '../../infrastructure/transactions/PrismaTransactionManager'
-import { coleccionarPagosDeMision, calcularCajaFinal, prepararCobroCierre } from './cerrar-embarque-caja.helper'
+import { reunirCajaCierre, prepararCobroCierre } from './cerrar-embarque-caja.helper'
 
 type TxOrPrisma = Parameters<Parameters<typeof prisma.$transaction>[0]>[0]
 
@@ -222,7 +223,7 @@ export class CerrarEmbarqueUseCase {
       const entregadasLegadas = !modoVivo
         ? await this.salidasMision.entregadasLegadas(client, input.id, pedidosRaw, input.ventasLibres ?? [], entregasDelCierre) : undefined
       // 5. Reconcile products
-      const { totalDiscrepancia, discrepanciasPorProducto } = await this.conciliarProductos(
+      const { totalDiscrepancia, discrepanciasPorProducto, productosConciliados } = await this.conciliarProductos(
         client, input.id, embarque,
         vivo?.entregadas ?? entregadasLegadas!,
         productosRetorno,
@@ -274,14 +275,8 @@ export class CerrarEmbarqueUseCase {
       // 3-4 + los previos de entregas parciales / ventas libres de esta misión).
       // Se excluyen los `Pago` de pedidos ANULADO/CANCELADO (dinero devuelto →
       // efecto neto $0 — regla A1). `embarqueOrigenId` YA NO participa.
-      const pagosColeccionados = await coleccionarPagosDeMision(client, input.id)
-      const gastosTotal = (input.gastos ?? []).reduce((sum, g) => sum + (g.monto || 0), 0)
-      const caja = calcularCajaFinal(
-        this.cierreService,
-        embarque.baseDinero ?? 0,
-        pagosColeccionados,
-        gastosTotal,
-        input.dineroEntregado ?? 0,
+      const { pagosColeccionados, gastosPersistidos, caja } = await reunirCajaCierre(
+        client, input.id, this.cierreService, embarque.baseDinero ?? 0, input.dineroEntregado ?? 0,
       )
 
       // 10. Create worker debt for unexplained cash shortfall (PR3).
@@ -334,6 +329,7 @@ export class CerrarEmbarqueUseCase {
         pedidosActualizados,
         ventasLibresCreadas: ventasLibresCount,
         discrepanciaTotal: totalDiscrepancia,
+        productosConciliados,
         // ADR-CIERRE-002 §5: señales para revisar (no bloquean).
         senales: calcularSenales({
           discrepanciasPorProducto,
@@ -361,6 +357,11 @@ export class CerrarEmbarqueUseCase {
         // FIX HIGH (C-BIZ-2): Calcular caja con la función de dominio.
         // Reutilizamos el objeto `caja` calculado en el paso 9.
         caja,
+      }
+
+      finalResult.revisionConciliacion = revisionDelCuadre(finalResult, pagosColeccionados, gastosPersistidos, pedidosRaw)
+      if (!input.dryRun && input.revisionConciliacion && input.revisionConciliacion !== finalResult.revisionConciliacion) {
+        throw new Error('PREVIEW_CIERRE_OBSOLETO: Los datos del embarque cambiaron. Revisa el nuevo cuadre antes de confirmar; no se guardó el cierre.')
       }
 
       // A.3.4: en dry-run, todo lo de arriba (pedidos hijos, ventas libres,
@@ -406,7 +407,7 @@ export class CerrarEmbarqueUseCase {
     // (camino anterior). La fuente la decide `SalidasMisionService`.
     entregadas: Record<ProductCode, number>,
     productosRetorno: CerrarEmbarqueInput['productosRetorno'],
-  ): Promise<{ totalDiscrepancia: number; discrepanciasPorProducto: Array<{ producto: string; discrepancia: number }> }> {
+  ): Promise<{ totalDiscrepancia: number; discrepanciasPorProducto: Array<{ producto: string; discrepancia: number }>; productosConciliados: ProductoConciliacion[] }> {
     // 1. Construir Carga VO desde embarque.productos
     const cargaMap: Record<string, number> = {
       PACA_AGUA: 0, PACA_HIELO: 0, BOTELLON: 0, BOLSA_AGUA: 0, BOLSA_HIELO: 0,
@@ -470,6 +471,7 @@ export class CerrarEmbarqueUseCase {
     // 5. Proyectar al shape esperado por el call site
     return {
       totalDiscrepancia: result.totalDiscrepancia,
+      productosConciliados: result.discrepanciasPorProducto,
       discrepanciasPorProducto: result.discrepanciasPorProducto.map((d) => ({
         producto: d.producto,
         discrepancia: d.discrepancia,

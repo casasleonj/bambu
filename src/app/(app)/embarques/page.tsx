@@ -1,3 +1,4 @@
+import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth-check'
 import EmbarquesClient from './embarques-client'
@@ -70,6 +71,8 @@ export default async function EmbarquesPage() {
     getStockDisponible(),
   ])
 
+  const casosPendientes = await cargarResumenCasosPendientesEmbarques(prisma, embarques.map(e => e.id), session.user?.role)
+
   const totalStockAguaHielo = (stockDisponible.stock.PACA_AGUA || 0) + (stockDisponible.stock.PACA_HIELO || 0)
   const stockBajo = totalStockAguaHielo < 50
 
@@ -90,6 +93,7 @@ export default async function EmbarquesPage() {
 
       return {
         ...e,
+        casosPendientes: casosPendientes.get(e.id),
         totalPacas,
         pesoKg,
         capacidadKg,

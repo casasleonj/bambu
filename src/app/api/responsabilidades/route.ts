@@ -23,6 +23,7 @@ export async function GET(_request: NextRequest) {
   if (role instanceof Response) return role
 
   try {
+    const embarqueId = _request?.nextUrl?.searchParams.get('embarqueId') || undefined
     const desde = new Date(Date.now() - DIAS_RESUMEN * 86_400_000)
     const select = {
       id: true, tipo: true, descripcion: true, montoEstimado: true, estado: true, createdAt: true, trabajadorId: true,
@@ -31,7 +32,7 @@ export async function GET(_request: NextRequest) {
     } as const
     const [abiertos, recientes, autorizadores] = await Promise.all([
       prisma.responsibilityCase.findMany({
-        where: { fiadoConciliacion: { is: null }, tipo: { in: [...TIPOS_CASO_REVISION] }, estado: { in: ['ABIERTA', 'EN_INVESTIGACION'] } },
+        where: { fiadoConciliacion: { is: null }, tipo: { in: [...TIPOS_CASO_REVISION] }, estado: { in: ['ABIERTA', 'EN_INVESTIGACION'] }, ...(embarqueId ? { embarqueId } : {}) },
         select, orderBy: { createdAt: 'desc' }, take: 200,
       }),
       prisma.responsibilityCase.findMany({

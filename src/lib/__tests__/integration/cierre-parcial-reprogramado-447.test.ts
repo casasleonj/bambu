@@ -89,13 +89,19 @@ describe('#447 — pedido parcial reprogramado a otra misión (sin entrega viva)
   it('5 en A y 5 en B (cargadas 6, devuelve 1): B concilia 5, sin sobrante ni caso, y su ledger escribe 5', async () => {
     const a = await crearEmbarque(10)
     const p = await crearPedido(a.id)
-    const ra = await cerrarUC().execute({ id: a.id, pedidos: [linea(p.id, 5, 'PARCIAL')], productosRetorno: retorno(5), dineroEntregado: 0 })
+    const inputA = { id: a.id, pedidos: [linea(p.id, 5, 'PARCIAL')], productosRetorno: retorno(5), dineroEntregado: 0 }
+    const previewA = await cerrarUC().execute({...inputA,dryRun:true})
+    const ra = await cerrarUC().execute({...inputA,revisionConciliacion:previewA.revisionConciliacion})
+    expect(ra.revisionConciliacion).toBe(previewA.revisionConciliacion)
     expect(ra.discrepanciaTotal).toBe(0)
     expect(await entregaLedger(a.id)).toBe(5)
 
     const b = await crearEmbarque(6)
     await pasarA(p.id, b.id)
-    const rb = await cerrarUC().execute({ id: b.id, pedidos: [linea(p.id, 5, 'COMPLETO')], productosRetorno: retorno(1), dineroEntregado: 0 })
+    const inputB = { id: b.id, pedidos: [linea(p.id, 5, 'COMPLETO')], productosRetorno: retorno(1), dineroEntregado: 0 }
+    const previewB = await cerrarUC().execute({...inputB,dryRun:true})
+    const rb = await cerrarUC().execute({...inputB,revisionConciliacion:previewB.revisionConciliacion})
+    expect(rb.revisionConciliacion).toBe(previewB.revisionConciliacion)
     expect(rb.discrepanciaTotal).toBe(0)
     expect(await casos(b.id)).toBe(0)
     expect(await entregaLedger(b.id)).toBe(5)

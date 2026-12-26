@@ -9,8 +9,7 @@ import type { DeudasRuta } from '@/lib/cobro-entrega'
  * incompletos. Cada paso expone `{ valido, motivos }`; la UI deshabilita
  * "Siguiente" y muestra los motivos cuando `valido === false`.
  *
- * Pasos (0-index): 0 Pedidos · 1 Ventas Libres · 2 Físico/Conciliación ·
- * 3 Gastos · 4 Cuadre y Confirmar.
+ * Pasos (0-index): 0 Pedidos · 1 Ventas Libres · 2 Gastos · 3 Conciliación física y de dinero.
  */
 
 export interface PasoValidez {
@@ -82,7 +81,7 @@ export function pasoVentasLibresValido(ventas: VentaLibre[], totales: number[]):
 }
 
 /**
- * Paso 2 — Físico/Conciliación: si hay unidades sin conciliar, exigen
+ * Paso final — Físico/Conciliación: si hay unidades sin conciliar, exigen
  * justificación (o ajustar devueltas/cambios/rotas).
  */
 export function pasoFisicoValido(
@@ -104,7 +103,7 @@ export function pasoFisicoValido(
 }
 
 /**
- * Paso 4 — Cuadre y Confirmar.
+ * Paso final — Cuadre y Confirmar.
  *
  * El preview autoritativo (`POST /cerrar/preview`, dry-run del mismo
  * `CerrarEmbarqueUseCase` con rollback) es **best-effort**: sirve para mostrar
@@ -151,4 +150,11 @@ export function pasoConfirmarValido(
     return { valido: false, motivos: ['Cargando verificación del cuadre…'] }
   }
   return { valido: true, motivos: [] }
+}
+
+/** No convertir un campo vacío en una constatación de faltante. $0 explícito es válido. */
+export function pasoConteoEfectivoValido(esperado: number, anotado: boolean): PasoValidez {
+  return esperado > 0 && !anotado
+    ? { valido: false, motivos: ['Anota el efectivo que realmente entregó el repartidor; si no entregó dinero, escribe 0.'] }
+    : { valido: true, motivos: [] }
 }

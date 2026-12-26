@@ -78,16 +78,20 @@ describe('Cierre — el preview no consume secuencias (#438)', () => {
       dineroEntregado: 5600,
       dryRun: true,
     }
+    let revision: string | undefined
     for (let i = 0; i < 10; i++) {
       const r = await cerrarUC().execute(input)
       expect(r.ventasLibresCreadas).toBe(1)
+      expect(r.revisionConciliacion).toMatch(/^[a-f0-9]{64}$/)
+      revision ??= r.revisionConciliacion
+      expect(r.revisionConciliacion).toBe(revision)
     }
 
     expect(await estadoSecuencia('pedido_numero_seq')).toEqual(antesPedido)
     expect(await estadoSecuencia('factura_numero_seq')).toEqual(antesFactura)
 
     // ...y el cierre real SÍ avanza la numeración con números reales y consecutivos.
-    const real = await cerrarUC().execute({ ...input, dryRun: false })
+    const real = await cerrarUC().execute({ ...input, dryRun: false, revisionConciliacion: revision })
     expect(real.ventasLibresCreadas).toBe(1)
     const despuesPedido = await estadoSecuencia('pedido_numero_seq')
     expect(despuesPedido.last).toBeGreaterThan(antesPedido.last)

@@ -6,7 +6,7 @@ import { ROLES } from '@/lib/constants'
 import { EstadoEmbarque } from '@prisma/client'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
-import { executeSerializableWithRetry } from '@/lib/serializable'
+import { withAdvisoryLock, acquireAdvisoryLockTx } from '@/lib/locks'
 import { GastoEmbarqueSchema } from '@/lib/validators'
 // GastoEmbarqueSchema vive en @/lib/validators (fuente única). Antes había una
 // copia local idéntica — deuda de Zod fragmentado señalada por la auditoría
@@ -27,9 +27,9 @@ type CrearGastoResult =
  * create (línea 48) el embarque pasaba a CERRADO/CANCELADO, se podía
  * agregar un gasto a un embarque cerrado.
  *
- * Ahora: el check de estado y el create corren dentro de una
- * transacción Serializable. PostgreSQL SSI detecta el write-write
- * conflict si otro proceso modifica el embarque concurrentemente.
+ * #1332: Serializable sólo en este writer no protege el cierre ReadCommitted.
+ * CIERRE → EMBARQUE_CARGA comparte candados con cierre/cancelación;
+ * releer la misión bajo ambos antes de insertar el gasto.
  */
 export async function POST(
   request: NextRequest,
@@ -59,8 +59,9 @@ export async function POST(
   }
 
   try {
-    const result = await executeSerializableWithRetry<CrearGastoResult>(
-      async (tx) => {
+    const result = await withAdvisoryLock<CrearGastoResult>(
+      'CIERRE', id, async (tx) => {
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
         // 1. findUnique embarque (dentro de tx)
         const embarque = await tx.embarque.findUnique({
           where: { id },
@@ -86,7 +87,6 @@ export async function POST(
 
         return { kind: 'created', gasto }
       },
-      `embarques/gastos:create:${id}`,
     )
 
     if (result.kind === 'not_found') {
@@ -120,16 +120,10 @@ export async function POST(
 /**
  * DELETE /api/embarques/[id]/gastos
  *
- * NOTA: este endpoint NO usa Serializable porque:
- * 1. El where compuesto { id: gastoId, embarqueId: id } ya garantiza
- *    que solo se borra un gasto que pertenece al embarque correcto.
- * 2. La eliminación de gastos en embarques cerrados es una operación
- *    contable legítima (corrección de errores), no una violación de
- *    invariante de negocio.
- * 3. No hay race que pueda resultar en estado inconsistente.
- *
- * Si en el futuro se necesita validar el estado del embarque antes de
- * eliminar, agregar Serializable aquí siguiendo el patrón del POST.
+ * #1332: comparte CIERRE → EMBARQUE_CARGA para que una corrección no se
+ * intercale entre la lectura de gastos y el commit del cierre. La regla
+ * histórica permite eliminar un gasto de ese embarque incluso cerrado;
+ * no se altera esa autorización ni se recalcula el cierre histórico.
  */
 export async function DELETE(
   request: NextRequest,
@@ -146,8 +140,9 @@ export async function DELETE(
   if (!gastoId) return apiError('gastoId requerido', 400)
 
   try {
-    await prisma.gasto.delete({
-      where: { id: gastoId, embarqueId: id },
+    await withAdvisoryLock('CIERRE', id, async tx => {
+      await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
+      await tx.gasto.delete({ where: { id: gastoId, embarqueId: id } })
     })
 
     return apiSuccess({ message: 'Gasto eliminado' })

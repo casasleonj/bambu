@@ -16,6 +16,8 @@ export interface Pedido {
   /** Estado del pedido tal como lo devuelve la API (cancelado/anulado no se entrega). */
   estado?: string
   estadoEntrega?: string
+  estadoPago?: string
+  pagos?: Array<{id:string; metodo:string; monto:number|string; confirmacion:string}>
   nombreCli: string
   apellidoCli?: string | null
   nombreNegocioCli?: string | null
@@ -46,7 +48,7 @@ export interface Pedido {
   totalPagado: number
   saldo: number
   /** Full shipment read includes canonical gift lines (#795). */
-  items?: Array<{ producto: string; cantRegaloPedido?: number; cantRegaloEntrega?: number }>
+  items?: Array<{ producto: string; cantRegaloPedido?: number; cantRegaloEntrega?: number; cantPedido?:number; cantEntrega?:number; precio?:number|string; subtotal?:number|string }>
 }
 
 export interface Embarque {
@@ -56,6 +58,7 @@ export interface Embarque {
   trabajador: { nombre: string; comPacaAgua?: number; comPacaHielo?: number; comBotellon?: number; comRepartAgua?: number; comRepartHielo?: number; comRepartBotellon?: number }
   ruta?: { nombre: string } | null
   pedidos: Pedido[]
+  gastos?: Array<{ id: string; categoria: string; descripcion: string; monto: number | string; metodoPago: string | null }>
   productos?: Array<{ producto: string; cargadas: number; devueltas: number; cambios: number; rotas: number }>
   totalPacas?: number
   pesoKg?: number

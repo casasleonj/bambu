@@ -583,6 +583,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
           productos={embarque.productos}
           trabajadorId={embarque.trabajador.id}
           onGoFisico={() => setActiveTab('fisico')}
+          puedeRevisarCasos={canManage}
         />
 
         {/* #1319: casos ya resueltos, de solo lectura (decisión del dueño: «Mostrar historial»). */}

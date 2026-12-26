@@ -51,6 +51,7 @@ export interface EmbarqueResponsibilityCaseResumen {
   montoEstimado: number | null
   // ABIERTA | EN_INVESTIGACION (solo se serializan los abiertos)
   estado: string
+  revisionEmbarque?: boolean
 }
 
 /** #1319: caso ya resuelto, para el historial de solo lectura del detalle del embarque. */

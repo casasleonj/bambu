@@ -29,17 +29,11 @@ export interface CierreLegacyResponse {
     discrepancias: Record<string, number>
     totalDiscrepancy: number
     justificacionDiscrepancia: string | null
+    productos?: CierreResultadoDTO['productosConciliados']
   }
   descuento: { id: string; monto: number } | null
   // PR3: exponer resumen de caja para la UI de cierre.
-  caja: {
-    efectivoEsperado: number
-    efectivoReal: number
-    diferencia: number
-    otrosPagos: number
-    dineroEntregadoReportado: number
-    sobranteFaltante: number
-  }
+  caja: CierreResultadoDTO['caja']
   deudaCreada: { id: string; monto: number } | null
   // FASE 6 (§13): casos de responsabilidad detectados, pendientes de resolución.
   responsibilityCases: Array<{ id: string; tipo: string; montoEstimado: number }>
@@ -47,6 +41,7 @@ export interface CierreLegacyResponse {
   senales: Array<{ codigo: string; mensaje: string }>
   comisionDetalle?: CierreResultadoDTO['comisionDetalle']
   deduped?: boolean
+  revisionConciliacion?: string
 }
 
 export class CierrePresenter {
@@ -75,6 +70,7 @@ export class CierrePresenter {
         ),
         totalDiscrepancy: result.discrepanciaTotal,
         justificacionDiscrepancia: null,
+        productos: result.productosConciliados,
       },
       // FASE 6 (§13): sin cargo automático.
       descuento: null,
@@ -84,6 +80,7 @@ export class CierrePresenter {
       senales: result.senales ?? [],
       comisionDetalle: result.comisionDetalle,
       deduped: result.deduped,
+      revisionConciliacion: result.revisionConciliacion,
     }
   }
 }

@@ -89,6 +89,7 @@ export interface Embarque {
    * Lo provee `GET /api/embarques` y el SSR de `/embarques`. Opcional: payloads
    * legacy o de otras rutas pueden no traerlo.
    */
+  casosPendientes?: import('@/lib/embarques-casos-pendientes').ResumenCasosPendientesEmbarque
   _count?: {
     pedidos?: number
     movimientos?: number
