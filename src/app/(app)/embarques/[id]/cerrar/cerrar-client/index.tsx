@@ -39,7 +39,7 @@ export default function CerrarEmbarqueClient() {
   const embarqueId = params.id as string
   const v2 = cierreV2Enabled()
   const usuario = useSession().data?.user
-  const actorId = usuario?.role === 'ADMIN' || usuario?.role === 'ASISTENTE' ? usuario.id : undefined
+  const actorId = usuario?.role === 'ADMIN' || usuario?.role === 'ASISTENTE' ? (usuario.id ?? undefined) : undefined
   const cierresRevisables = useCierresPorRevisar(actorId, embarqueId)
   const [borradorRestaurado, setBorradorRestaurado] = useState<{id:number;ownerId:string} | null>(null)
   const [conflictoDirecto, setConflictoDirecto] = useState<Omit<FailedItem,'id'> | null>(null)
