@@ -52,7 +52,7 @@ function Harness({ onCuadre, extra = {} }: { onCuadre?: (c: CuadrePedido) => voi
 describe('PedidoCuadreV2', () => {
   it('arranca completo, sin decisión pendiente y con el dinero explicado', () => {
     render(<Harness />)
-    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Completo')
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega completa')
     expect(screen.queryByTestId('decision-pendiente')).toBeNull()
     expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente/)
   })
@@ -60,7 +60,7 @@ describe('PedidoCuadreV2', () => {
   it('al bajar la cantidad el estado pasa a Parcial y exige decidir qué pasa con lo que falta', () => {
     render(<Harness />)
     fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target: { value: '5' } })
-    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Parcial (por registrar)')
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
     expect(screen.getByTestId('linea-falta')).toHaveTextContent('Faltan 5')
     const decision = screen.getByTestId('decision-pendiente')
     expect(within(decision).getByText('Elige una opción para continuar.')).toBeInTheDocument()
@@ -94,13 +94,16 @@ describe('PedidoCuadreV2', () => {
     expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente:.*0/)
     fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '25000' } })
     expect(screen.getByTestId('cobro-excede')).toBeInTheDocument()
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Revisar cobro')
+    expect(screen.getByTestId('queda-por-cobrar')).not.toHaveClass('bg-green-100')
   })
 
-  it('«No entregué nada» oculta el panel de dinero', () => {
+  it('«No entregué nada» conserva anticipo registrado sin ofrecer cobro nuevo', () => {
     render(<Harness />)
     fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target:{value:'0'} })
-    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('No entregado')
-    expect(screen.queryByTestId('panel-dinero')).toBeNull()
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Por entregar')
+    expect(screen.getByTestId('panel-dinero')).toHaveTextContent('Pagos registrados antes')
+    expect(screen.queryByRole('button',{name:/Efectivo/})).toBeNull()
   })
 
 

@@ -23,6 +23,7 @@ import { getCapacidadInfo, calcularPesoDesdeCarga, type CargaSnapshot, emptyStoc
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import type { Cliente, PagoItem, Embarque, EmbarqueAbierto, CuadrePedido, VentaLibre, ProductoRetorno, GastoItem } from './types'
 import { calcularMontoPagado } from './types'
+import { agruparPedidosCierre } from './tarjeta-pedido'
 import { PedidoCuadre } from './pedido-cuadre'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { VentaLibreRow } from './venta-libre-row'
@@ -1021,7 +1022,9 @@ export default function CerrarEmbarqueClient() {
         {activeSection === 0 && (
           <fieldset disabled={precioSinRevisar || precioEnCurso} className="min-w-0 space-y-4">
             <h2 className="text-lg font-semibold">Pedidos Asignados ({embarque.pedidos.length})</h2>
-            {embarque.pedidos.map((pedido) => {
+            {agruparPedidosCierre(embarque.pedidos).map(grupo => <section key={grupo.clave} className="space-y-3" data-testid="grupo-pedidos-cierre">
+              <h3 className="text-sm font-semibold text-gray-700">{grupo.nombre} · {grupo.pedidos.length} {grupo.pedidos.length === 1 ? 'pedido' : 'pedidos'}</h3>
+              {grupo.pedidos.map((pedido) => {
               const cuadre = cuadres[pedido.id]
               if (!cuadre && !pedidoEntregable(pedido)) {
                 return (
@@ -1056,6 +1059,8 @@ export default function CerrarEmbarqueClient() {
                     repartidor={embarque.trabajador?.nombre ?? 'el repartidor'}
                     embarqueNumero={embarque.numero}
                     isAdmin={isAdmin}
+                    enlacesPermitidos={!!actorId}
+                    repartoVerificado={rutaEstado==='ok' && !!ruta}
                   />
                 )
               }
@@ -1067,6 +1072,8 @@ export default function CerrarEmbarqueClient() {
                   cuadre={cuadre}
                   embarquesAbiertos={embarquesAbiertos}
                   isAdmin={isAdmin}
+                  enlacesPermitidos={!!actorId}
+                    repartoVerificado={rutaEstado==='ok' && !!ruta}
                   deudas={ruta?.deudas[pedido.id] ?? null}
                   recibidoEnRuta={ruta?.recibido.porPedido[pedido.id] ?? null}
                   repartidor={embarque.trabajador?.nombre ?? 'el repartidor'}
@@ -1079,7 +1086,7 @@ export default function CerrarEmbarqueClient() {
                   onUpdatePago={updatePagoPedido}
                 />
               )
-            })}
+            })}</section>)}
           </fieldset>
         )}
 

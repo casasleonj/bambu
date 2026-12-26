@@ -19,6 +19,10 @@ import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { sendPushToUser } from '@/lib/push'
+import { leerAvisosCobroPendiente } from '@/lib/fiados-anteriores-db'
+import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
+import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { mapsLinkParaCompartirPedido } from '@/lib/geo/pedido-coords'
 import { enrichPedidosWithNegocio } from '@/lib/embarque-pedido-enrich'
 import { getConfigInt } from '@/lib/config'
 import { horaDelDiaBogota } from '@/lib/dates'
@@ -91,7 +95,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                   },
                 }
               : {}),
-            ...(gastosParaCierre ? { pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } } } : {}),
+            ...(gastosParaCierre ? {
+              fechaEntrega: true, entregaNoAntesDe: true,
+              direccionEntrega: true, barrioEntrega: true, entregaLat: true, entregaLng: true,
+              negocio: { select: { direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true } },
+              pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } } } : {}),
             cliente: { select: { id: true, nombre: true, apellido: true, barrio: true, telefono: true, direccion: true, lat: true, lng: true, linkUbicacion: true } },
           },
           orderBy: { numero: 'asc' },
@@ -102,7 +110,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     })
     if (!embarqueRaw) return apiError('Not found', 404)
     const pedidosEnriquecidos = await enrichPedidosWithNegocio(embarqueRaw.pedidos)
-    const [deudas, casos] = await Promise.all([
+    const consultaAvisos = gastosParaCierre
+      ? leerAvisosCobroPendiente(pedidosEnriquecidos, prisma, true).then(snapshot => ({ snapshot, error:false })).catch(error => {
+        logger.warn({err:error}, 'No se pudieron verificar cobros pendientes del embarque (#1332)')
+        return {snapshot:null,error:true}
+      })
+      : Promise.resolve(null)
+    const [deudas, casos, avisos] = await Promise.all([
       prisma.deudaTrabajador.findMany({
         where: { embarqueId: id },
         select: { id: true, montoOriginal: true, montoPendiente: true, tipo: true, descripcion: true },
@@ -110,21 +124,41 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       }),
       // #1319: sin esto, el refresco del detalle borraba los casos abiertos y el historial.
       cargarCasosEmbarque(prisma, id),
+      consultaAvisos,
     ])
     const embarque = {
       ...embarqueRaw,
-      pedidos: pedidosEnriquecidos.map((p) => ({
-        ...p,
-        precioPacaAgua: Number(p.precioPacaAgua),
-        precioPacaHielo: Number(p.precioPacaHielo),
-        precioBotellonFab: Number(p.precioBotellonFab),
-        precioBotellonDom: Number(p.precioBotellonDom),
-        precioBolsaAgua: Number(p.precioBolsaAgua),
-        precioBolsaHielo: Number(p.precioBolsaHielo),
-        total: Number(p.total),
-        totalPagado: Number(p.totalPagado),
-        saldo: Number(p.saldo),
-      })),
+      pedidos: pedidosEnriquecidos.map((p) => {
+        const { negocio, direccionEntrega, barrioEntrega, entregaLat, entregaLng, ...resto } = p
+        const direccion = pickDireccionTexto({ cliente:p.cliente, negocio, overrideDireccion:direccionEntrega, overrideBarrio:barrioEntrega })
+        const guardada = pickDireccionTexto({ cliente:p.cliente, negocio })
+        const normalizar = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
+        const mapa = mapsLinkParaCompartirPedido({
+          pedido:{lat:entregaLat,lng:entregaLng}, cliente:p.cliente, negocio,
+          destinoDistintoSinPin: (Boolean(p.negocioId) && !negocio) ||
+            normalizar(direccion.direccion)!==normalizar(guardada.direccion) ||
+            normalizar(direccion.barrio)!==normalizar(guardada.barrio),
+        })
+        return {
+          ...resto,
+          ...(gastosParaCierre ? {
+            barrioCli:direccion.barrio,
+            ubicacionEntregaUrl:mapa,
+            fiadosAnteriores:avisos?.snapshot?.avisos.get(p.id),
+            fiadoVigente:avisos?.snapshot?.fiadosPropios.get(p.id),
+            fiadosConsultaError:avisos?.error && !isConsumidorFinalCanonical(p.clienteId),
+          } : {}),
+          precioPacaAgua: Number(p.precioPacaAgua),
+          precioPacaHielo: Number(p.precioPacaHielo),
+          precioBotellonFab: Number(p.precioBotellonFab),
+          precioBotellonDom: Number(p.precioBotellonDom),
+          precioBolsaAgua: Number(p.precioBolsaAgua),
+          precioBolsaHielo: Number(p.precioBolsaHielo),
+          total: Number(p.total),
+          totalPagado: Number(p.totalPagado),
+          saldo: Number(p.saldo),
+        }
+      }),
       deudas: deudas.map((d) => ({
         id: d.id,
         montoOriginal: Number(d.montoOriginal),

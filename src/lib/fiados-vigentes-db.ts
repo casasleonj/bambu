@@ -6,9 +6,9 @@ import { desglosarPedidoConFIFO } from './fiados-corte-operativo'
 import { dayInBogota } from './date-helpers'
 
 /** Lectura compartida; el llamador controla la transacción y el ámbito. */
-export async function leerFiadosVigentes(tx: Pick<Prisma.TransactionClient, 'pedido' | 'cierreDia'>, where: Prisma.PedidoWhereInput, ahora = new Date()) {
+export async function leerFiadosVigentes(tx: Pick<Prisma.TransactionClient, 'pedido' | 'cierreDia'>, where: Prisma.PedidoWhereInput, ahora = new Date(), exigiblesPrevios?: ReadonlyMap<string, number>) {
       const [exigibles, titulares] = await Promise.all([
-        leerExigibles(tx, where),
+        exigiblesPrevios ? Promise.resolve(exigiblesPrevios) : leerExigibles(tx, where),
         tx.pedido.findMany({ where, select: { id: true, clienteId: true, total: true, totalPagado: true,
           estadoEntrega: true, entregadoAt: true,
           ...(exigiblesActivos() ? { entregasExigibles: { select: { id: true, entregadoAt: true, valorEntregado: true } } } : {}),
