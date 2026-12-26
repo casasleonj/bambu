@@ -9,6 +9,7 @@ export interface RutaFormData {
 
 export interface RutaFormProps {
   initialData?: RutaFormData
+  repartidoresActuales?: Array<{ id: string; nombre: string }>
   rutaId?: string
   onSuccess?: () => void
 }

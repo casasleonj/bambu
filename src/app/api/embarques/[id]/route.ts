@@ -10,7 +10,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { EmbarqueUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
-import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
+import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, mismaCargaFisica, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { withAdvisoryLock } from '@/lib/locks'
 import { emptyStock, bloquearStockBodegaTx, getStockDisponible, evaluarStock } from '@/lib/stock'
 import { Carga } from '@/modules/embarques/domain/value-objects/Carga'
@@ -192,7 +192,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    const { pedidoIds, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga, offlineId, ...rest } = parsed.data
+    const { pedidoIds, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga: cargaSolicitada, offlineId, ...rest } = parsed.data
 
     // Prevent closing via PUT — must use cierre flow (validación estática, no necesita lock)
     if (estado === 'CERRADO') {
@@ -259,6 +259,14 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           throw new Error(`FORBIDDEN_FIELDS_EN_RUTA:${forbiddenFields.join(',')}`)
         }
       }
+
+      // El formulario antiguo reenvía toda la carga incluso al editar una nota.
+      // No registrar un movimiento ni exigir nueva habilitación si no hay cambio físico.
+      const cargaActualLineas = currentEmbarque.productos.length ? currentEmbarque.productos : [
+        { producto: 'PACA_AGUA', cargadas: currentEmbarque.pacasAgua },
+        { producto: 'PACA_HIELO', cargadas: currentEmbarque.pacasHielo },
+      ]
+      const carga = cargaSolicitada && mismaCargaFisica(cargaActualLineas, cargaSolicitada) ? undefined : cargaSolicitada
 
       // #474: validar el conductor nuevo bajo el mismo lock de la asignación.
       // No invalidar un histórico ni impedir cerrar una misión ya despachada.
@@ -381,7 +389,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // Handle carga update: preservar la carga inicial y registrar su ajuste.
       if (carga && currentEmbarque.estado === 'ABIERTO') {
         const actorId=(authResult.user as {id?:string}|undefined)?.id ?? ''
-        cambioCarga=await ajustarCargaAbierta(tx,id,currentEmbarque.productos,carga,actorId,currentEmbarque.trabajador.capacidadKg||500)
+        cambioCarga=await ajustarCargaAbierta(tx,id,currentEmbarque.productos,carga,actorId,targetTrabajador.capacidadKg)
         await tx.embarqueProducto.deleteMany({ where: { embarqueId: id } })
         if (carga.length > 0) {
           await tx.embarqueProducto.createMany({

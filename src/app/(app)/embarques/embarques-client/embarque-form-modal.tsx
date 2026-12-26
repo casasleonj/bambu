@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Modal } from '@/components/modal'
-import { PESOS_KG, calcularPesoDesdeCarga, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
+import { PESOS_KG, calcularPesoDesdeCarga, getCapacidadInfo, mismaCargaFisica, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
@@ -140,8 +140,18 @@ export function EmbarqueFormModal({
     emoji: getProductoEmoji(p.codigo),
   }))
 
-  const selectedTrabajador = trabajadores.find(t => t.id === selectedTrabajadorId)
-  const capacidadKg = selectedTrabajador?.capacidadKg || 500
+  const selectedApto = trabajadores.find(t => t.id === selectedTrabajadorId)
+  const esTrabajadorActual = isEdit && embarque?.trabajador.id === selectedTrabajadorId
+  const selectedTrabajador = selectedApto ?? (esTrabajadorActual ? embarque?.trabajador : undefined)
+  const capacidadKg = selectedTrabajador?.capacidadKg ?? 0
+  const cargaArr = Object.entries(carga).filter(([, v]) => v > 0).map(([producto, cargadas]) => ({ producto, cargadas }))
+  const cargaOriginal = embarque?.productos.length ? embarque.productos : [
+    { producto: 'PACA_AGUA', cargadas: embarque?.pacasAgua ?? 0 },
+    { producto: 'PACA_HIELO', cargadas: embarque?.pacasHielo ?? 0 },
+  ]
+  const cambiaCarga = !isEdit || !mismaCargaFisica(cargaOriginal, cargaArr)
+  const editaSoloDatos = !!esTrabajadorActual && !cambiaCarga
+  const trabajadorNoDisponible = !!esTrabajadorActual && !selectedApto
 
   const cargaSnapshot: CargaSnapshot = {
     PACA_AGUA: carga.PACA_AGUA || 0,
@@ -152,13 +162,13 @@ export function EmbarqueFormModal({
   }
   const pesoKg = calcularPesoDesdeCarga(cargaSnapshot)
   const totalUnidades = Object.values(carga).reduce((s, v) => s + v, 0)
-  const capacidadInfo = getCapacidadInfo(totalUnidades, pesoKg, capacidadKg)
+  const capacidadInfo = capacidadKg > 0 ? getCapacidadInfo(totalUnidades, pesoKg, capacidadKg) : null
 
-  const excedeUnidades = totalUnidades > maxUnidades
+  const excedeUnidades = !editaSoloDatos && totalUnidades > maxUnidades
 
   // #353: misma evaluación que «Nuevo Embarque»; el botellón es del cliente y su stock no se revisa.
   const stockEval = evaluarStockCarga(stockDisponible, carga)
-  const hayStockInsuficiente = stockEval.hayStockInsuficiente
+  const hayStockInsuficiente = !editaSoloDatos && stockEval.hayStockInsuficiente
   const stockStatus = stockEval.status
   const productosConDeficit = PRODUCTOS.filter(({ key }) => stockEval.productosConDeficit.includes(key))
   const requiereMotivo = stockEval.requiereMotivo
@@ -169,10 +179,8 @@ export function EmbarqueFormModal({
       toast.error('Hora de salida requerida')
       return
     }
-    const cargaArr = Object.entries(carga)
-      .filter(([, v]) => v > 0)
-      .map(([producto, cargadas]) => ({ producto, cargadas }))
-    if (cargaArr.length === 0) {
+    if (trabajadorNoDisponible && !editaSoloDatos) return
+    if (cambiaCarga && cargaArr.length === 0) {
       toast.error('Agrega al menos un producto a la carga')
       return
     }
@@ -191,7 +199,7 @@ export function EmbarqueFormModal({
           horaSalida,
           baseDinero,
           obs,
-          carga: cargaArr,
+          ...(cambiaCarga ? { carga: cargaArr } : {}),
           overrideMotivo: overrideMotivo || undefined,
           offlineId: generateUUID(),
         },
@@ -251,15 +259,17 @@ export function EmbarqueFormModal({
             className="w-full p-2 border rounded-lg"
           >
             <option value="">Seleccionar...</option>
+            {trabajadorNoDisponible && <option value={selectedTrabajadorId} disabled>{selectedTrabajador?.nombre} · No disponible para nueva asignación</option>}
             {trabajadores.map((t) => (
               <option key={t.id} value={t.id}>{t.nombre}</option>
             ))}
           </select>
         </div>
 
-        {selectedTrabajador && (
+        {selectedTrabajador && capacidadKg > 0 && (
           <p className="text-xs text-gray-500">Capacidad: {capacidadKg}kg</p>
         )}
+        {trabajadorNoDisponible && <p className="text-xs text-amber-700">Puedes editar los datos sin modificar la carga. Para cargar o despachar, revisa el trabajador en Trabajadores.</p>}
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Ruta (opcional)</label>
@@ -355,7 +365,7 @@ export function EmbarqueFormModal({
           </div>
         </div>
 
-        {totalUnidades > 0 && (
+        {totalUnidades > 0 && capacidadInfo && (
           <div className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${capacidadInfo.color}`}>
             <span className="text-lg">{capacidadInfo.icon}</span>
             <div className="flex-1">
@@ -417,7 +427,7 @@ export function EmbarqueFormModal({
         {excedeUnidades && (
           <p className="text-xs text-red-600 font-medium">⛔ Máximo {maxUnidades} unidades ({totalUnidades})</p>
         )}
-        {capacidadInfo.nivel === 'excedido' && !excedeUnidades && (
+        {capacidadInfo?.nivel === 'excedido' && !excedeUnidades && (
           <p className="text-xs text-yellow-600">⚠️ Excede peso recomendado ({capacidadKg}kg) — proceder con precaución</p>
         )}
 
@@ -463,7 +473,7 @@ export function EmbarqueFormModal({
         <button onClick={handleClose} className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50">Cancelar</button>
         <button
           onClick={handleSubmit}
-          disabled={!selectedTrabajadorId || submitting || excedeUnidades || (!tieneStockEstimado && hayStockInsuficiente && !confirmOverride)}
+          disabled={!selectedTrabajadorId || submitting || (!editaSoloDatos && (trabajadorNoDisponible || excedeUnidades || (!tieneStockEstimado && hayStockInsuficiente && !confirmOverride)))}
           className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {submitting ? (isEdit ? 'Actualizando...' : 'Creando...') : (isEdit ? 'Guardar Cambios' : 'Crear')}

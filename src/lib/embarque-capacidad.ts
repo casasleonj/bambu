@@ -234,3 +234,23 @@ export function getCapacidadInfo(totalPacas: number, pesoKg: number, capacidadKg
     icon: '🟢',
   }
 }
+
+/** Igualdad de cantidades físicas, no de orden ni de filas de valor cero.
+ * Un producto duplicado jamás se considera un envío equivalente. */
+export function mismaCargaFisica(
+  a: ReadonlyArray<{ producto: string; cargadas: number }>,
+  b: ReadonlyArray<{ producto: string; cargadas: number }>,
+): boolean {
+  const normalizar = (items: typeof a) => {
+    const seen = new Set<string>()
+    const cantidades = new Map<string, number>()
+    for (const item of items) {
+      if (seen.has(item.producto)) return null
+      seen.add(item.producto)
+      if (item.cargadas !== 0) cantidades.set(item.producto, item.cargadas)
+    }
+    return cantidades
+  }
+  const x = normalizar(a), y = normalizar(b)
+  return !!x && !!y && x.size === y.size && [...x].every(([producto, n]) => y.get(producto) === n)
+}
