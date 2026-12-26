@@ -90,6 +90,7 @@ export interface FailedItem {
   localEndpoint: string
   attempts: number
   lastError: string
+  errorCode?: string
   firstAttemptAt: Date
   failedAt: Date
 }

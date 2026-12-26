@@ -57,18 +57,17 @@ describe('F-N2: validación temprana del body (fuera de tx)', () => {
   })
 })
 
-describe('F-N2: DELETE se mantiene simple (no necesita Serializable)', () => {
-  it('el DELETE usa prisma directamente (decisión documentada)', () => {
-    // El DELETE sí usa prisma.gasto.delete — está bien, no es un race
-    expect(source).toMatch(/prisma\.gasto\.delete/)
+describe('#1332 B: DELETE serializa sin cambiar la corrección histórica', () => {
+  const del = source.slice(source.indexOf('export async function DELETE'))
+  it('adquiere los candados en orden y ejecuta la eliminación dentro de la transacción', () => {
+    expect(del).toMatch(/withAdvisoryLock\('CIERRE', id/)
+    expect(del).toMatch(/acquireAdvisoryLockTx\(tx, 'EMBARQUE_CARGA', id\)/)
+    expect(del).toMatch(/tx\.gasto\.delete/)
   })
-
-  it('hay un comentario explicando por qué DELETE no usa Serializable', () => {
-    // Acepta variantes: "NOTA: este ... NO usa Serializable" o "NO usa Serializable"
-    expect(source.toLowerCase()).toMatch(/no usa serializable/)
+  it('conserva el permiso histórico y no limita a embarques abiertos', () => {
+    expect(del).not.toMatch(/EstadoEmbarque\.CERRADO|estado ===/)
   })
-
-  it('el DELETE mantiene el where compuesto (defensa parcial)', () => {
-    expect(source).toMatch(/where:\s*\{\s*id:\s*gastoId,\s*embarqueId:\s*id\s*\}/)
+  it('mantiene el where compuesto', () => {
+    expect(del).toMatch(/where:\s*\{\s*id:\s*gastoId,\s*embarqueId:\s*id\s*\}/)
   })
 })

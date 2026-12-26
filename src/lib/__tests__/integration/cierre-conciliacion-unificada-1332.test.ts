@@ -8,13 +8,16 @@ import { PrismaTransactionManager } from '@/modules/embarques/infrastructure/tra
 import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 
 import { NextRequest } from 'next/server'
-import { POST } from '@/app/api/embarques/[id]/gastos/route'
+import { POST, DELETE } from '@/app/api/embarques/[id]/gastos/route'
+import { POST as CERRAR } from '@/app/api/embarques/[id]/cerrar/route'
+import { GET as DETALLE } from '@/app/api/embarques/[id]/route'
 vi.mock('@/lib/auth-check', () => ({
-  requireAuth: async () => ({ user: { id: adminId, role: 'ADMIN' } }),
+  requireAuth: async () => ({ user: { id: adminId, role: actorRole } }),
   requireRole: async () => null,
   requireOwnership: async () => true,
 }))
 let adminId:string
+let actorRole = 'ADMIN'
 function cierre(repo=new PrismaEmbarqueRepository()) { return new CerrarEmbarqueUseCase(repo,new PrismaGastoEmbarqueRepository(),new PrismaEmbarqueProductoRepository(),new PrismaTransactionManager(),adminId,'ADMIN') }
 async function mision(baseDinero=30000) {
   const t=await db.trabajador.create({data:{nombre:'QA1332 B',rol:'REPARTIDOR',usaMoto:true}})
@@ -24,6 +27,26 @@ async function mision(baseDinero=30000) {
 describe('#1332 B conciliación unificada real',()=>{
   beforeAll(async()=>{ await resetAndSeed(); adminId=(await getAdminUser()).id })
   afterAll(disconnect)
+  it('el cierre pendiente no se ejecuta con una cookie de un actor distinto',async()=>{
+    const e=await mision()
+    const response=await CERRAR(new NextRequest('http://localhost/api/embarques/'+e.id+'/cerrar',{method:'POST',headers:{'X-Bambu-Owner-Id':'otro-actor'},body:JSON.stringify({pedidos:[],dineroEntregado:30000})}),{params:Promise.resolve({id:e.id})})
+    expect(response.status).toBe(403)
+    expect((await db.embarque.findUniqueOrThrow({where:{id:e.id}})).estado).toBe('EN_RUTA')
+    expect(await db.responsibilityCase.count({where:{embarqueId:e.id}})).toBe(0)
+  })
+  it('lectura de evidencia de cobros por pedido sólo en full oficina, no a repartidor',async()=>{
+    const e=await mision()
+    const cliente=await getSeededCliente()
+    const p=await db.pedido.create({data:{clienteId:cliente.id,embarqueId:e.id,canal:'DOMICILIO',origen:'PEDIDO',estadoEntrega:'EN_RUTA',estado:'EN_RUTA',estadoPago:'PARCIAL',total:23000,totalPagado:5000,saldo:18000,cPacaAguaPed:10,precioPacaAgua:2300,items:{create:[{producto:'PACA_AGUA',cantPedido:10,cantEntrega:0,precio:2300,subtotal:23000}]}}})
+    const pg=await db.pago.create({data:{pedidoId:p.id,metodo:'NEQUI',monto:5000,confirmacion:'REPORTADO'}})
+    const leer=async(full:boolean)=> (await (await DETALLE(new NextRequest('http://localhost/api/embarques/'+e.id+(full?'?full=true':'')),{params:Promise.resolve({id:e.id})})).json()).embarque.pedidos.find((x:{id:string})=>x.id===p.id)
+    try {
+      expect((await leer(true)).pagos).toEqual([expect.objectContaining({id:pg.id,metodo:'NEQUI',confirmacion:'REPORTADO',monto:'5000'})])
+      expect((await leer(false)).pagos).toBeUndefined()
+      actorRole='ASISTENTE';expect((await leer(true)).pagos).toHaveLength(1)
+      actorRole='REPARTIDOR';expect((await leer(true)).pagos).toBeUndefined()
+    } finally { actorRole='ADMIN' }
+  })
   it('gasto previamente registrado de ruta más gastos nuevos: no omite ni duplica; digital no reduce efectivo',async()=>{
     const e=await mision()
     await db.gasto.create({data:{embarqueId:e.id,categoria:'Gasolina',descripcion:'Gasto previo de ruta',monto:5000,responsable:e.trabajadorId}})
@@ -69,6 +92,39 @@ describe('#1332 B conciliación unificada real',()=>{
     expect(response.status).toBe(400)
     expect(actual.caja.sobranteFaltante).toBe(0)
     expect(await db.gasto.count({where:{embarqueId:e.id}})).toBe(0)
+  })
+  it('DELETE histórico espera el cierre en curso, sin prohibir corrección contable posterior',async()=>{
+    const e=await mision()
+    const gasto=await db.gasto.create({data:{embarqueId:e.id,categoria:'Gasolina',descripcion:'Gasto QA',monto:2000,responsable:e.trabajadorId}})
+    let reached!:()=>void,release!:()=>void
+    const atUpdate=new Promise<void>(resolve=>{reached=resolve})
+    const gate=new Promise<void>(resolve=>{release=resolve})
+    class ControlledRepo extends PrismaEmbarqueRepository {
+      override async update(...args:Parameters<PrismaEmbarqueRepository['update']>){reached();await gate;return super.update(...args)}
+    }
+    const closing=cierre(new ControlledRepo()).execute({id:e.id,pedidos:[],dineroEntregado:28000})
+    await Promise.race([atUpdate,closing.then(()=>{throw new Error('No se alcanzó la carrera')})])
+    let eliminado=false
+    const deletion=DELETE(new NextRequest('http://localhost/api/embarques/'+e.id+'/gastos?gastoId='+gasto.id,{method:'DELETE'}),{params:Promise.resolve({id:e.id})}).then(r=>{eliminado=true;return r})
+    await new Promise(resolve=>setTimeout(resolve,350))
+    const antesDelCierre=eliminado
+    release()
+    const [actual,res]=await Promise.all([closing,deletion])
+    expect(antesDelCierre).toBe(false)
+    expect(actual.caja.sobranteFaltante).toBe(0)
+    expect(res.status).toBe(200) // Política histórica: sigue permitida la corrección posterior.
+    expect(await db.gasto.count({where:{id:gasto.id}})).toBe(0)
+  })
+  it('DELETE anterior al cierre invalida el cuadre y no guarda un faltante/sobrante obsoleto', async()=>{
+    const e=await mision()
+    const gasto=await db.gasto.create({data:{embarqueId:e.id,categoria:'Gasolina',descripcion:'QA',monto:2000,responsable:e.trabajadorId}})
+    const input={id:e.id,pedidos:[],dineroEntregado:28000}
+    const previo=await cierre().execute({...input,dryRun:true})
+    const response=await DELETE(new NextRequest('http://localhost/api/embarques/'+e.id+'/gastos?gastoId='+gasto.id,{method:'DELETE'}),{params:Promise.resolve({id:e.id})})
+    expect(response.status).toBe(200)
+    await expect(cierre().execute({...input,revisionConciliacion:previo.revisionConciliacion})).rejects.toThrow(/PREVIEW_CIERRE_OBSOLETO/)
+    expect(await db.responsibilityCase.count({where:{embarqueId:e.id}})).toBe(0)
+    expect((await db.embarque.findUniqueOrThrow({where:{id:e.id}})).estado).toBe('EN_RUTA')
   })
   it('la revisión distingue métodos y estado digital aunque el total de caja no cambie', async () => {
     const e=await mision()

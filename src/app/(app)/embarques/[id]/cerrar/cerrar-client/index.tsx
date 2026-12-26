@@ -5,6 +5,9 @@ import { ComisionRepartidorDetalle } from '@/components/comision-repartidor-deta
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { toast } from 'sonner'
+import { useSession } from 'next-auth/react'
+import { offlineDb, type FailedItem } from '@/lib/db/offline'
+import { useCierresPorRevisar, leerBorradorCierre, cuadresRestaurables, evidenciaPedidoCierre, guardarCierreObsoleto, type BorradorCierre } from './borrador-cierre'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
 import { formatCurrency } from '@/lib/utils'
@@ -35,6 +38,11 @@ export default function CerrarEmbarqueClient() {
   const params = useParams()
   const embarqueId = params.id as string
   const v2 = cierreV2Enabled()
+  const usuario = useSession().data?.user
+  const actorId = usuario?.role === 'ADMIN' || usuario?.role === 'ASISTENTE' ? usuario.id : undefined
+  const cierresRevisables = useCierresPorRevisar(actorId, embarqueId)
+  const [borradorRestaurado, setBorradorRestaurado] = useState<{id:number;ownerId:string} | null>(null)
+  const [conflictoDirecto, setConflictoDirecto] = useState<Omit<FailedItem,'id'> | null>(null)
 
   const { productos: productosDomicilio } = useProductosDomicilio()
   const PRODUCTOS = productosDomicilio.map(p => ({
@@ -647,7 +655,7 @@ export default function CerrarEmbarqueClient() {
   }, [puedePedirPreview, embarqueId, payloadPreview, clavePreview])
 
   async function handleCerrar() {
-    if (!embarque || !calculos || confirmKey !== clavePreview || activeSection !== 3 || !pasoValidez[3].valido || submitting) return
+    if (conflictoDirecto || !embarque || !calculos || confirmKey !== clavePreview || activeSection !== 3 || !pasoValidez[3].valido || submitting) return
     setSubmitting(true)
     try {
       const payload = {
@@ -658,10 +666,28 @@ export default function CerrarEmbarqueClient() {
         offlineId: generateUUID(),
       }
 
+      if (!actorId || (borradorRestaurado && borradorRestaurado.ownerId !== actorId)) { toast.error('Espera a que se confirme tu sesión antes de cerrar.'); return }
+      const url = `/api/embarques/${embarqueId}/cerrar`
+      const borradorActual: BorradorCierre = {
+        version:1, numero:embarque.numero,
+        pedidoNumeros:Object.fromEntries(embarque.pedidos.map(p=>[p.id,p.numero])),
+        evidenciaPedidos:Object.fromEntries(embarque.pedidos.flatMap(p=>{
+          const evidencia=evidenciaPedidoCierre(p); return evidencia===null ? [] : [[p.id,evidencia]]
+        })),
+        cuadres, ventasLibres, retornos:retornosEditables, gastos, dineroEntregado, efectivoAnotado, justificacion, justificacionFaltante, obsGeneral,
+      }
       const result = await fetchResilient<{ responsibilityCases?: Array<{ id: string; tipo: string; montoEstimado: number }> }>(
-        `/api/embarques/${embarqueId}/cerrar`,
-        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque' }
+        url,
+        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque', ownerId: actorId, localDraft:borradorActual }
       )
+
+      if ((result.status === 'ok' || result.status === 'offline') && borradorRestaurado !== null) {
+        const idRecuperado = borradorRestaurado.id
+        await offlineDb.failedItems.get(idRecuperado).then(previo=>{
+          if (previo?.ownerId === actorId && previo?.localEndpoint === 'cerrar-embarque' && previo.url === `/api/embarques/${embarqueId}/cerrar`) return offlineDb.failedItems.delete(idRecuperado)
+        }).catch(()=>{})
+
+      }
 
       if (result.status === 'ok') {
         const casos = result.data.responsibilityCases || []
@@ -683,15 +709,14 @@ export default function CerrarEmbarqueClient() {
       } else {
         toast.error(result.error || 'Error al cerrar')
         if (result.code === 'PREVIEW_CIERRE_OBSOLETO') {
-          // Nuevo cálculo, sin perder cantidades, cobros o notas anotadas.
-          setPreviewEpoch(n => n + 1)
-          reintentarRuta()
-          if (v2) reintentarSustituciones()
-          void fetch(`/api/embarques/${embarqueId}?full=true`, { credentials: 'include' })
-            .then(r => r.ok ? r.json() : null)
-            .then((d: { embarque?: Embarque } | null) => {
-              if (Array.isArray(d?.embarque?.gastos)) setEmbarque(e => e ? { ...e, gastos: d.embarque!.gastos } : e)
-            }).catch(() => {})
+          // No reconfirmar cantidades/cobros con hechos previos desactualizados.
+          // Guardar primero el borrador exacto y recargar los datos reales.
+          const item: Omit<FailedItem,'id'> = {ownerId:actorId,url,method:'POST',body:JSON.stringify(payload),offlineId:payload.offlineId,
+            localEndpoint:'cerrar-embarque',localDraft:borradorActual,attempts:1,lastError:result.error || 'El cuadre cambió.',
+            errorCode:'PREVIEW_CIERRE_OBSOLETO',firstAttemptAt:new Date(),failedAt:new Date()}
+          try { await guardarCierreObsoleto(item,borradorRestaurado?.id); window.location.reload() }
+          catch { setConflictoDirecto(item); toast.error('No se pudo guardar el borrador en este dispositivo. Las anotaciones siguen en la pantalla.') }
+
         }
       }
     } catch {
@@ -709,6 +734,8 @@ export default function CerrarEmbarqueClient() {
       </div>
     )
   }
+
+  if ((borradorRestaurado && borradorRestaurado.ownerId !== actorId) || (conflictoDirecto && conflictoDirecto.ownerId !== actorId)) return <p className="p-4 text-sm">Inicia sesión como el autor del cierre pendiente.</p>
 
   if (!embarque || !calculos) {
     return <div className="text-center py-12 text-gray-500">Embarque no encontrado</div>
@@ -764,6 +791,7 @@ export default function CerrarEmbarqueClient() {
     { valido: true, motivos: [] },
     (() => {
       const fisico = pasoFisicoValido(authoritative.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok')
+      if (conflictoDirecto) return { valido:false, motivos:['El cuadre cambió. Guarda las anotaciones y vuelve a verificar los datos.'] }
       const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
       if (!fisico.valido || !conteoEfectivo.valido) return { valido: false, motivos: [...fisico.motivos, ...conteoEfectivo.motivos, ...base.motivos], advertencias: base.advertencias }
 
@@ -840,6 +868,27 @@ export default function CerrarEmbarqueClient() {
       </div>
 
       <div className="min-w-0 px-3 py-6 space-y-6 sm:px-4">
+        {conflictoDirecto && <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm" role="alert">
+          <p className="font-semibold">El cuadre cambió. Conserva las anotaciones antes de actualizar.</p>
+          <button type="button" className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-3" onClick={()=>void guardarCierreObsoleto(conflictoDirecto,borradorRestaurado?.id).then(()=>window.location.reload()).catch(()=>toast.error('Aún no se pudo guardar; las anotaciones siguen aquí.'))}>Guardar anotaciones y actualizar</button>
+        </div>}
+        {cierresRevisables.filter(item=>item.id!==borradorRestaurado?.id).map(item=>{
+          const d = leerBorradorCierre(item)
+          return <div key={item.id} role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="cierre-por-revisar">
+            <p className="font-semibold">Este cierre quedó sin guardar porque el cuadre cambió.</p>
+            {d && <p className="mt-1">{d.efectivoAnotado ? `Anotaste ${formatMontoConciliacion(d.dineroEntregado)} de efectivo,` : 'Sin efectivo anotado,'} {Object.keys(d.cuadres).length} pedidos y {d.gastos.length} gastos.</p>}
+            {d && actorId && cuadresRestaurables(d,cuadres,embarque.pedidos) && item.id!==undefined
+              ? <button type="button" className="mt-2 min-h-11 rounded-lg border border-amber-300 bg-white px-3 font-medium" onClick={()=>{
+                setCuadres(actual=>({...actual,...d.cuadres}));setVentasLibres(d.ventasLibres);setRetornos(d.retornos);setGastos(d.gastos)
+                setDineroEntregado(d.dineroEntregado);setEfectivoAnotado(d.efectivoAnotado);setJustificacion(d.justificacion)
+                setJustificacionFaltante(d.justificacionFaltante);setObsGeneral(d.obsGeneral);setBorradorRestaurado({id:item.id!,ownerId:actorId})
+                irPaso(0);setPreviewEpoch(n=>n+1)
+              }}>Recuperar lo anotado y revisar</button>
+              : <p className="mt-1">Cambiaron los pedidos o sus cobros, o falta evidencia anterior. La anotación se conserva; revísala antes de registrar un cierre nuevo.</p>}
+            {d && !cuadresRestaurables(d,cuadres,embarque.pedidos) && <details className="mt-2"><summary className="cursor-pointer font-medium">Ver cobros y cantidades anotados</summary><ul className="mt-2 space-y-1">{Object.entries(d.cuadres).map(([id,c])=><li key={id}>Pedido #{d.pedidoNumeros[id]}: {c.productosEntregados.cPacaAguaEnt} pacas de agua, {c.productosEntregados.cPacaHieloEnt} pacas de hielo, {c.productosEntregados.cBotellonFabEnt+c.productosEntregados.cBotellonDomEnt} botellones, {c.productosEntregados.cBolsaAguaEnt} bolsas de agua, {c.productosEntregados.cBolsaHieloEnt} bolsas de hielo; cobro {formatMontoConciliacion(calcularMontoPagado(c.pagos))}</li>)}</ul></details>}
+          </div>
+        })}
+        {borradorRestaurado!==null && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">Anotaciones recuperadas. Comprueba cantidades y cobros; el cuadre se verificará de nuevo antes de cerrar.</div>}
         {/* Section 0: Pedidos */}
         {activeSection === 0 && (
           <div className="space-y-4">

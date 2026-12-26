@@ -91,6 +91,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                   },
                 }
               : {}),
+            ...(gastosParaCierre ? { pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } } } : {}),
             cliente: { select: { id: true, nombre: true, apellido: true, barrio: true, telefono: true, direccion: true, lat: true, lng: true, linkUbicacion: true } },
           },
           orderBy: { numero: 'asc' },

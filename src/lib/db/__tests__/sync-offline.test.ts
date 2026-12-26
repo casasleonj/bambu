@@ -431,6 +431,46 @@ describe('syncWithServer', () => {
     } finally { window.removeEventListener('bambu:sync-item-done', listener) }
   })
 
+  it('#1332 B cierre obsoleto no se da por aplicado: conserva cuerpo, dueño y borrador para revisión', async () => {
+    const req = { id:1332,url:'/api/embarques/e1/cerrar',method:'POST', ownerId:'autor',
+      body:JSON.stringify({offlineId:'qa-cierre',revisionConciliacion:'a'.repeat(64),pedidos:[{pedidoId:'p1'}],dineroEntregado:120000}),
+      localDraft:{cuadres:{p1:{decisionPendiente:'OTRA_VISITA'}}},
+      offlineId:'qa-cierre',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0 }
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code:'PREVIEW_CIERRE_OBSOLETO',message:'Revisa el nuevo cuadre.'}})})
+    const events:unknown[]=[]
+    const listener=(event:Event)=>events.push((event as CustomEvent).detail)
+    window.addEventListener('bambu:sync-item-done',listener)
+    try {
+      const result=await syncWithServer('autor')
+      expect(result.synced).toBe(0);expect(result.conflicts).toBe(0);expect(result.failedPermanently).toBe(1)
+      expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({body:req.body,ownerId:req.ownerId,offlineId:req.offlineId,localDraft:req.localDraft,errorCode:'PREVIEW_CIERRE_OBSOLETO'}))
+      expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(req.id)
+      expect(events).toContainEqual(expect.objectContaining({offlineId:req.offlineId,status:'dlq'}))
+    }finally{window.removeEventListener('bambu:sync-item-done',listener)}
+  })
+
+  it('#1332 B cierre sólo se reenvía por su dueño y 403 conserva intento original',async()=>{
+    const req={id:1333,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre2"}',offlineId:'qa-cierre2',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    await syncWithServer('otro')
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({})})
+    await syncWithServer('autor')
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.update).toHaveBeenCalledWith(req.id,expect.objectContaining({attempts:0}))
+  })
+  it('#1332 B replay 200 exacto de cierre sí se sincroniza sin DLQ',async()=>{
+    const req={id:1334,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre3"}',offlineId:'qa-cierre3',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const r=await syncWithServer('autor')
+    expect(r.synced).toBe(1)
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(req.id)
+  })
   it.each(['BODEGA_CAMBIO_CONCURRENTE', 'BODEGA_SIN_EVIDENCIA', 'BODEGA_PRODUCCION_INCIERTA', 'DIA_CERRADO', 'OFFLINE_ID_CONFLICTO'])('#630: %s conserva íntegra la producción offline para revisar', async code => {
     const req = { id: 630, url: '/api/produccion', method: 'POST',
       body: JSON.stringify({ offlineId: 'prod-630', huellaBodegaEsperada: { agua: 'antes' }, items: [{ producto: 'PACA_AGUA', producido: 50, stockFinFisico: 130 }] }),

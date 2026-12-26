@@ -120,16 +120,10 @@ export async function POST(
 /**
  * DELETE /api/embarques/[id]/gastos
  *
- * NOTA: este endpoint NO usa Serializable porque:
- * 1. El where compuesto { id: gastoId, embarqueId: id } ya garantiza
- *    que solo se borra un gasto que pertenece al embarque correcto.
- * 2. La eliminación de gastos en embarques cerrados es una operación
- *    contable legítima (corrección de errores), no una violación de
- *    invariante de negocio.
- * 3. No hay race que pueda resultar en estado inconsistente.
- *
- * Si en el futuro se necesita validar el estado del embarque antes de
- * eliminar, agregar Serializable aquí siguiendo el patrón del POST.
+ * #1332: comparte CIERRE → EMBARQUE_CARGA para que una corrección no se
+ * intercale entre la lectura de gastos y el commit del cierre. La regla
+ * histórica permite eliminar un gasto de ese embarque incluso cerrado;
+ * no se altera esa autorización ni se recalcula el cierre histórico.
  */
 export async function DELETE(
   request: NextRequest,
@@ -146,8 +140,9 @@ export async function DELETE(
   if (!gastoId) return apiError('gastoId requerido', 400)
 
   try {
-    await prisma.gasto.delete({
-      where: { id: gastoId, embarqueId: id },
+    await withAdvisoryLock('CIERRE', id, async tx => {
+      await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
+      await tx.gasto.delete({ where: { id: gastoId, embarqueId: id } })
     })
 
     return apiSuccess({ message: 'Gasto eliminado' })
