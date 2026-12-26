@@ -168,7 +168,7 @@ export function CasosPorRevisarClient({ embarqueId }: { embarqueId?: string } = 
         <div className="flex flex-col gap-1">
           <Link href="/embarques" className="text-sm text-blue-700 hover:text-blue-900">← Embarques</Link>
           <h1 className="text-2xl font-bold text-gray-800">Casos por revisar</h1>
-          {embarqueId && <p className="text-sm text-gray-600">Solo este embarque · <a className="text-blue-700 underline" href="/embarques/revisar">Ver todos</a></p>}
+          {embarqueId && <p className="text-sm text-gray-600">Solo este embarque · <Link className="text-blue-700 underline" href="/embarques/revisar">Ver todos</Link></p>}
           <p className="text-sm text-gray-600">Lo que los cierres dejaron marcado. Cada caso sigue aquí hasta que alguien lo revise.</p>
         </div>
         <div className="flex flex-wrap gap-2">
