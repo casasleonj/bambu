@@ -1,8 +1,12 @@
 import type { ReactNode } from 'react'
+import Link from 'next/link'
+import { estadosTarjeta } from './tarjeta-pedido'
+import { FiadosAnterioresBadge } from '@/app/(app)/pedidos/pedido-hub/fiados-anteriores-badge'
+import { HoraAcordadaChip } from '@/app/(app)/pedidos/pedido-hub/compromiso-chip'
 import type { Pedido, PagoItem, CuadrePedido, EmbarqueAbierto, DecisionPendiente } from './types'
 import { importeLinea } from '@/shared/domain/unit-price'
 import { CobroPedidoEditor } from './cobro-pedido-editor'
-import { comandoEntregaCierre, lineasEntrega, resumenDineroPedido, estadoEntregaVisible, regalosRegistrados, compararPrecioEntregado, type LineaEntrega } from './cierre-logic'
+import { comandoEntregaCierre, lineasEntrega, resumenDineroPedido, regalosRegistrados, compararPrecioEntregado, type LineaEntrega } from './cierre-logic'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { formatCurrency } from '@/lib/utils'
 import { PedidoClienteDisplay } from '@/components/pedido-cliente-display'
@@ -29,6 +33,8 @@ interface PedidoCuadreV2Props {
   isAdmin?: boolean
   onEditarPrecio?: (producto: string) => void
   editorPrecio?: ReactNode
+  enlacesPermitidos?: boolean
+  repartoVerificado?: boolean
 }
 
 function FilaReparto({ a, etiqueta }: { a: AplicacionFiado; etiqueta?: string }) {
@@ -41,9 +47,9 @@ function FilaReparto({ a, etiqueta }: { a: AplicacionFiado; etiqueta?: string })
 }
 
 const ESTADO_UI = {
-  COMPLETO: { texto: 'Completo', clase: 'bg-green-100 text-green-800' },
-  PARCIAL: { texto: 'Parcial', clase: 'bg-amber-100 text-amber-800' },
-  NO_ENTREGADO: { texto: 'No entregado', clase: 'bg-red-100 text-red-800' },
+  COMPLETO: { texto: 'Entrega completa', clase: 'bg-green-100 text-green-800' },
+  PARCIAL: { texto: 'Entrega parcial', clase: 'bg-amber-100 text-amber-800' },
+  NO_ENTREGADO: { texto: 'Por entregar', clase: 'bg-amber-100 text-amber-800' },
 } as const
 
 const CODIGO_ICONO: Record<string, string> = {
@@ -106,19 +112,26 @@ export function PedidoCuadreV2({
   isAdmin = false,
   onEditarPrecio,
   editorPrecio,
+  enlacesPermitidos = false,
+  repartoVerificado = true,
 }: PedidoCuadreV2Props) {
   const lineas = lineasEntrega(pedido, cuadre.productosEntregados)
   const r = comandoEntregaCierre(pedido, lineas)
   const dinero = resumenDineroPedido(pedido, cuadre.pagos, { deudas, recibidoEnRuta })
   const enRuta = dinero.recibidoEnRuta
   const nombre = `${pedido.nombreCli}${pedido.apellidoCli ? ` ${pedido.apellidoCli}` : ''}`
-  const estadoVisible = estadoEntregaVisible(pedido, lineas)
+  const estados = estadosTarjeta(pedido, cuadre, dinero, repartoVerificado)
+  const estadoVisible = estados.entrega
   const regalos = regalosRegistrados(pedido)
   const regalosPendientes = regalos.some(g => g.pedido !== g.entregado)
   const precioComparado = compararPrecioEntregado(pedido, cuadre)
   const valorEntregado = precioComparado.totalActual
   const deudaRealVisible = Math.max(0, Math.min(dinero.saldoPrevio, valorEntregado - dinero.yaPagado))
   const ui = ESTADO_UI[estadoVisible]
+  const pagoClase = {green:'bg-green-100 text-green-800', amber:'bg-amber-100 text-amber-800',red:'bg-red-100 text-red-800',gray:'bg-gray-100 text-gray-700'}[estados.pago.color]
+  const folio = 'Pedido #'+pedido.numero
+  const pagoReportadoAntes = (pedido.pagos ?? []).filter(p=>p.confirmacion==='REPORTADO').reduce((sum,p)=>sum+(Number(p.monto)||0),0)
+  const pagoDiscrepante = (pedido.pagos ?? []).some(p=>p.confirmacion==='DISCREPANTE')
 
   function cambiarLinea(l: LineaEntrega, valor: number) {
     onUpdateProductoEntregado(pedido.id, l.key, valor)
@@ -143,25 +156,26 @@ export function PedidoCuadreV2({
 
   return (
     <div className="rounded-lg border bg-white p-4 shadow-sm" data-testid={`cuadre-v2-${pedido.numero}`}>
-      <div className="mb-3 flex items-start justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="font-semibold">Pedido #{pedido.numero}</span>
-            <PedidoClienteDisplay
-              clienteId={pedido.clienteId}
-              nombreCli={nombre}
-              apellidoCli={null}
-              negocioId={pedido.negocioId}
-              nombreNegocioCli={pedido.nombreNegocioCli}
-              variant="row"
-            />
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2">
+            {enlacesPermitidos ? <Link href={`/pedidos?openPedido=${encodeURIComponent(pedido.id)}`} prefetch={false} target="_blank" rel="noopener noreferrer" aria-label={folio+' (abre otra pestaña)'} className="font-semibold text-blue-700 underline underline-offset-2">{folio}</Link> : <span className="font-semibold">{folio}</span>}
+            <PedidoClienteDisplay clienteId={pedido.clienteId} nombreCli={pedido.nombreCli} apellidoCli={pedido.apellidoCli}
+              negocioId={pedido.negocioId} nombreNegocioCli={pedido.nombreNegocioCli} variant="row" linkToClient={enlacesPermitidos} openClientNewTab />
           </div>
+          <div className="flex flex-wrap items-center gap-1 text-xs text-gray-600">
+            {pedido.barrioCli && <span>{pedido.barrioCli}</span>}
+            {pedido.ubicacionEntregaUrl && <a href={pedido.ubicacionEntregaUrl} target="_blank" rel="noopener noreferrer" title="Cómo llegar" aria-label="Cómo llegar" className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-full border border-gray-300">📍</a>}
+            {pedido.entregaNoAntesDe && <HoraAcordadaChip id={pedido.id} pedido={{estadoEntrega:pedido.estadoEntrega ?? 'PENDIENTE',fechaEntrega:pedido.fechaEntrega,entregaNoAntesDe:pedido.entregaNoAntesDe}}/>}
+          </div>
+          {enlacesPermitidos && <FiadosAnterioresBadge resumen={pedido.fiadosAnteriores} pedidoId={pedido.id} clienteId={pedido.clienteId} negocioId={pedido.negocioId ?? null} titular={nombre} consultaError={pedido.fiadosConsultaError} nuevaPestana />}
           <div className="mt-1 text-sm text-gray-500">Valor del pedido {formatCurrency(dinero.valorPedido)}</div>
         </div>
-        <span className={`rounded-full px-3 py-1 text-xs font-bold ${ui.clase}`} data-testid="estado-derivado">
-          {ui.texto}
-          {r.totalAhora > 0 && ' (por registrar)'}
-        </span>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className={`rounded px-2 py-0.5 text-xs font-semibold ${ui.clase}`} data-testid="estado-derivado">{estadoVisible==='NO_ENTREGADO' && pedido.estadoEntrega==='NO_ENTREGADO' ? 'No entregado' : ui.texto}</span>
+          <span className={`rounded px-2 py-0.5 text-xs font-semibold ${pagoClase}`} data-testid="estado-pago-cuadre">{estados.pago.texto}</span>
+          {estados.cambio && <span className="text-xs text-gray-600" data-testid="cambios-por-confirmar">Cambios por confirmar</span>}
+        </div>
       </div>
 
       <div className="mb-3 rounded-lg border divide-y px-2">
@@ -230,13 +244,13 @@ export function PedidoCuadreV2({
         </div>
       )}
 
-      {(estadoVisible !== 'NO_ENTREGADO' || cuadre.pagos.some(p=>p.monto>0)) && (
+      {(estadoVisible !== 'NO_ENTREGADO' || dinero.yaPagado > 0 || cuadre.pagos.some(p=>p.monto>0)) && (
         <div className="rounded-lg bg-gray-50 p-3" data-testid="panel-dinero">
           <div className="text-sm font-semibold text-gray-700">Dinero de este pedido</div>
           <dl className="mt-2 space-y-1 text-sm">
             <div className="flex justify-between"><dt>Valor del pedido</dt><dd>{formatCurrency(dinero.valorPedido)}</dd></div>
             {dinero.deudaAntes > 0 && (
-              <div className="flex flex-wrap justify-between gap-2" data-testid="cuadre-debia-antes"><dt><span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900">💰 Cobro pendiente</span><span className="sr-only">{nombre} debía de antes</span></dt><dd>{formatCurrency(dinero.deudaAntes)} en otros pedidos</dd></div>
+              <div className="flex flex-wrap justify-between gap-2" data-testid="cuadre-debia-antes"><dt><span>Deuda anterior para el reparto</span><span className="sr-only">{nombre} debía de antes</span></dt><dd>{formatCurrency(dinero.deudaAntes)} en otros pedidos</dd></div>
             )}
             <div className="flex justify-between"><dt>Pagos registrados antes</dt><dd>{formatCurrency(dinero.yaPagado)}</dd></div>
             <div className="flex justify-between"><dt>Por cobrar de lo entregado</dt><dd className="font-semibold">{formatCurrency(deudaRealVisible)}</dd></div>
@@ -287,10 +301,13 @@ export function PedidoCuadreV2({
             </p>
           )}
 
-          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${dinero.queda > 0 || dinero.digitalPorVerificar > 0 ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
-            Saldo pendiente: {formatCurrency(dinero.queda)}
+          <div className={`mt-2 rounded-lg p-2 text-sm font-semibold ${dinero.queda > 0 || dinero.digitalPorVerificar > 0 || pagoReportadoAntes > 0 || pagoDiscrepante || !repartoVerificado ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="queda-por-cobrar">
+            {repartoVerificado || dinero.cobrarAhora === 0 ? <>Saldo pendiente: {formatCurrency(dinero.queda)}</> : 'Saldo por verificar: no se pudo consultar el reparto del cobro.'}
             {dinero.digitalPorVerificar > 0 && <> · Pago digital por verificar: {formatCurrency(dinero.digitalPorVerificar)}</>}
-            {r.totalFalta > 0 && <p className="text-xs font-normal">Incluye unidades que faltan por entregar.</p>}
+            {pagoReportadoAntes > 0 && <p className="text-xs font-normal">Pago reportado antes, por verificar: {formatCurrency(pagoReportadoAntes)}</p>}
+            {pagoDiscrepante && <p className="text-xs font-normal">Hay un pago discrepante registrado. Revisa la evidencia de cobro.</p>}
+            {r.totalFalta > 0 && dinero.queda > 0 && <p className="text-xs font-normal">Incluye unidades que faltan por entregar.</p>}
+            {r.totalFalta > 0 && dinero.queda === 0 && dinero.cobrarAhora === 0 && dinero.yaPagado >= dinero.valorPedido && <p className="text-xs font-normal">Pago registrado antes. Faltan unidades por entregar; no hay cobro nuevo.</p>}
           </div>
           <p className="mt-1 text-xs text-gray-600">
             Efectivo que debe entregar {repartidor} por este pedido: {formatCurrency(dinero.efectivoDebeEntregar)}

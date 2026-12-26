@@ -18,6 +18,12 @@ export interface Pedido {
   estadoEntrega?: string
   estadoPago?: string
   pagos?: Array<{id:string; metodo:string; monto:number|string; confirmacion:string}>
+  barrioCli?: string | null
+  ubicacionEntregaUrl?: string | null
+  fechaEntrega?: string | null
+  entregaNoAntesDe?: string | null
+  fiadosAnteriores?: import('@/lib/fiados-anteriores-pedido').ResumenFiadosAnteriores
+  fiadosConsultaError?: boolean
   nombreCli: string
   apellidoCli?: string | null
   nombreNegocioCli?: string | null

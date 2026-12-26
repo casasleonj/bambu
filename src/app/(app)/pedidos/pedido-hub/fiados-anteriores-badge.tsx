@@ -24,6 +24,7 @@ export function FiadosAnterioresBadge({
   negocioId,
   titular,
   consultaError = false,
+  nuevaPestana = false,
 }: {
   resumen: ResumenFiadosAnteriores | undefined
   pedidoId: string
@@ -33,6 +34,7 @@ export function FiadosAnterioresBadge({
   /** Nombre de la persona titular; solo se usa para nombrar los pedidos sin negocio. */
   titular?: string
   consultaError?: boolean
+  nuevaPestana?: boolean
 }) {
   const contenedor = useRef<HTMLDivElement>(null)
   const desplegable = useRef<HTMLDetailsElement>(null)
@@ -142,6 +144,7 @@ export function FiadosAnterioresBadge({
         </p>
         <a
           href={linkFiados}
+          {...(nuevaPestana ? {target:'_blank',rel:'noopener noreferrer'} : {})}
           className="mt-2 inline-flex min-h-9 items-center rounded-md border border-amber-300 px-2 text-xs font-semibold text-amber-900 underline underline-offset-2 hover:bg-amber-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
         >
           {negocioId === undefined ? 'Ver fiados del cliente' : 'Ver fiados de ' + grupo}

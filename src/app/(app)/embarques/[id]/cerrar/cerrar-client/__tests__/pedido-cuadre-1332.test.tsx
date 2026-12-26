@@ -64,13 +64,13 @@ describe('#1332 V2 no confunde saldo reportado con dinero confirmado', () => {
 describe('#795 gift evidence in the close', () => {
   it('paid units complete but gift pending is visibly partial and read-only', () => {
     v1({cPacaAguaEnt:5,items:[{producto:'PACA_AGUA',cantRegaloPedido:1,cantRegaloEntrega:0}]},{})
-    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Parcial')
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
     expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('$0')
     expect(screen.getByLabelText('Entrega ahora Paca de agua')).toBeDisabled()
   })
   it('paid and gift delivery complete keeps zero-priced gift and no false warning', () => {
     v1({cPacaAguaEnt:5,items:[{producto:'PACA_AGUA',cantRegaloPedido:1,cantRegaloEntrega:1}]},{})
-    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Completo')
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega completa')
     expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('$0')
     expect(alerta()).toBeNull()
   })
@@ -90,4 +90,70 @@ describe('#1332 inline reutiliza permiso y línea canónica',()=>{
    rerender(<Wrapper {...props({}, {})} isAdmin={true} onEditarPrecio={abrir}/>)
    expect(screen.queryByTestId('cuadre-precio-PACA_AGUA')).toBeNull()
  })
+})
+
+describe('#1332 C1b estados de entrega y cobro separados', () => {
+  it.each([false,true])('las cantidades y el pago del borrador tienen badges distintos (V2=%s)', v2 => {
+    const Wrapper = v2 ? PedidoCuadreV2 : PedidoCuadre
+    render(<Wrapper {...props({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'EFECTIVO',monto:5000}]})} isAdmin={true}/>)
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega completa')
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago parcial')
+    expect(screen.getByTestId('cambios-por-confirmar')).toHaveTextContent('Cambios por confirmar')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent('7.500')
+  })
+  it('anticipo registrado sin entrega no es dinero nuevo ni borrador', () => {
+    v1({totalPagado:12500,saldo:0,estadoPago:'ANTICIPADO',estadoEntrega:'EN_RUTA'},{})
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago adelantado')
+    expect(screen.queryByTestId('cambios-por-confirmar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('panel-dinero')).toHaveTextContent('Pagos registrados antes')
+    expect(screen.queryByLabelText('Monto cobrado')).not.toBeInTheDocument()
+  })
+  it('pago registrado con entrega parcial no lo cobra otra vez', () => {
+    v1({cPacaAguaEnt:2,totalPagado:12500,saldo:0,estadoPago:'PAGADO'},{})
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago registrado')
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+    expect(screen.queryByTestId('cambios-por-confirmar')).not.toBeInTheDocument()
+  })
+  it('digital anotado completo queda por verificar', () => {
+    v1({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'NEQUI',monto:12500}]})
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent(/por verificar/i)
+    expect(screen.getByTestId('cambios-por-confirmar')).toBeInTheDocument()
+  })
+})
+
+describe('#1332 C1b enlaces, deuda y programación', () => {
+  it('usa folio, no índice, y un destino exacto sin quitar el borrador', () => {
+    render(<PedidoCuadreV2 {...props({numero:4519,barrioCli:'San José',ubicacionEntregaUrl:'https://www.google.com/maps/search/?api=1&query=10.1,-73.1',entregaNoAntesDe:'10:30',estadoEntrega:'EN_RUTA'}, {})} enlacesPermitidos />)
+    expect(screen.getByRole('link',{name:/Pedido #4519/})).toHaveAttribute('href','/pedidos?openPedido=p1')
+    expect(screen.getByRole('link',{name:/Pedido #4519/})).toHaveAttribute('target','_blank')
+    expect(screen.getByRole('link',{name:'Cómo llegar'})).toHaveAttribute('target','_blank')
+    expect(screen.getByTestId('operacion-hora-p1')).toHaveTextContent('Hora 10:30')
+    expect(screen.queryByText('Cambios por confirmar')).not.toBeInTheDocument()
+  })
+  it('no fabrica pin ni enlaces de oficina si no están disponibles', () => {
+    render(<PedidoCuadreV2 {...props({barrioCli:'San José'}, {})} />)
+    expect(screen.queryByRole('link',{name:/Pedido #/})).toBeNull()
+    expect(screen.queryByRole('link',{name:'Cómo llegar'})).toBeNull()
+  })
+  it('la consulta de deuda fallida muestra el error y no cero falso', () => {
+    render(<PedidoCuadreV2 {...props({fiadosConsultaError:true}, {})} enlacesPermitidos />)
+    expect(screen.getByRole('status')).toHaveTextContent('Cobros sin verificar')
+  })
+  it('la deuda del badge excluye el mismo pedido y el link conserva el borrador', () => {
+    render(<PedidoCuadreV2 {...props({negocioId:'n1',fiadosAnteriores:{total:8000,propio:0,totalCliente:8000,pedidos:2,productos:[{producto:'PACA_AGUA',cantidad:3}],negocio:'Tienda QA',origenes:[{id:'d1',numero:4328,importe:5000},{id:'d2',numero:4362,importe:3000}],pagoPorConfirmar:true}}, {})} enlacesPermitidos />)
+    fireEvent.click(screen.getByText('Cobro pendiente'))
+    expect(screen.getByRole('region',{name:'Detalle de otros cobros pendientes'})).toHaveTextContent('Pedido #4328')
+    expect(screen.getByRole('region',{name:'Detalle de otros cobros pendientes'})).toHaveTextContent('Pedido #4362')
+    expect(screen.getByRole('link',{name:/Ver fiados/})).toHaveAttribute('href','/pedidos?tab=fiados&fiadosCliente=c1&fiadosNegocio=n1')
+    expect(screen.getByRole('link',{name:/Ver fiados/})).toHaveAttribute('target','_blank')
+  })
+  it('la evidencia digital histórica discrepante gana incluso con saldo cero', () => {
+    v1({cPacaAguaEnt:5,totalPagado:12500,saldo:0,estadoPago:'PAGADO',pagos:[{id:'pg1',metodo:'NEQUI',monto:12500,confirmacion:'DISCREPANTE'}]}, {})
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago discrepante')
+  })
+  it('no afirma pago completo si la lectura de reparto no está verificada', () => {
+    render(<PedidoCuadreV2 {...props({}, {productosEntregados:{...CERO,cPacaAguaEnt:5},pagos:[{metodo:'EFECTIVO',monto:12500}]})} repartoVerificado={false} />)
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Cobro por verificar')
+    expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent('Saldo por verificar')
+  })
 })

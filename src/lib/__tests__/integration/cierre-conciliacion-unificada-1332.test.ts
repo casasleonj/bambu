@@ -47,6 +47,32 @@ describe('#1332 B conciliación unificada real',()=>{
       actorRole='REPARTIDOR';expect((await leer(true)).pagos).toBeUndefined()
     } finally { actorRole='ADMIN' }
   })
+  it('C1b: lectura de oficina respeta negocio, override, hora y deuda exigible de su propia cuenta', async()=>{
+    const e=await mision()
+    const cliente=await db.cliente.create({data:{nombre:'Titular QA C1b',telefono:'qa-c1b-'+e.id,barrio:'Titular',direccion:'Calle titular',lat:10,lng:-73}})
+    const negocio=await db.negocio.create({data:{clienteId:cliente.id,nombre:'Negocio QA',barrio:'San José',direccion:'Calle negocio',lat:10.1,lng:-73.1}})
+    const dia=new Date('2026-11-05T17:00:00Z')
+    const base={clienteId:cliente.id,negocioId:negocio.id,fecha:dia,canal:'DOMICILIO' as const,origen:'PEDIDO' as const,estadoEntrega:'ENTREGADO' as const,estado:'ENTREGADO' as const,estadoPago:'PENDIENTE' as const,total:8000,totalPagado:0,saldo:8000,cPacaAguaPed:4,cPacaAguaEnt:4,precioPacaAgua:2000}
+    const deuda=await db.pedido.create({data:base})
+    await db.pedido.create({data:{...base,negocioId:null,total:9000,saldo:9000}})
+    const orden=await db.pedido.create({data:{...base,embarqueId:e.id,estadoEntrega:'EN_RUTA',estado:'EN_RUTA',total:23000,saldo:23000,cPacaAguaPed:10,cPacaAguaEnt:0,precioPacaAgua:2300,entregaNoAntesDe:'10:30',fechaEntrega:dia}})
+    const override=await db.pedido.create({data:{...base,embarqueId:e.id,estadoEntrega:'EN_RUTA',estado:'EN_RUTA',total:23000,saldo:23000,cPacaAguaPed:10,cPacaAguaEnt:0,precioPacaAgua:2300,direccionEntrega:'Otro sitio',barrioEntrega:'Otro barrio'}})
+    const leer=async(full:boolean)=> (await (await DETALLE(new NextRequest('http://localhost/api/embarques/'+e.id+(full?'?full=true':'')),{params:Promise.resolve({id:e.id})})).json()).embarque.pedidos
+    try{
+      for(const rol of ['ADMIN','ASISTENTE']){
+        actorRole=rol
+        const filas=await leer(true)
+        const p=filas.find((x:{id:string})=>x.id===orden.id)
+        expect(p).toMatchObject({barrioCli:'San José',entregaNoAntesDe:'10:30',fiadosAnteriores:{total:8000,propio:0,pedidos:1,origenes:[{id:deuda.id,numero:deuda.numero,importe:8000}]}})
+        expect(p.ubicacionEntregaUrl).toContain('10.100000,-73.100000')
+        expect(filas.find((x:{id:string})=>x.id===override.id)).toMatchObject({barrioCli:'Otro barrio',ubicacionEntregaUrl:null})
+        expect((await leer(false)).find((x:{id:string})=>x.id===orden.id).fiadosAnteriores).toBeUndefined()
+      }
+      actorRole='REPARTIDOR'
+      expect((await leer(true)).find((x:{id:string})=>x.id===orden.id).fiadosAnteriores).toBeUndefined()
+      expect((await leer(true)).find((x:{id:string})=>x.id===orden.id).entregaNoAntesDe).toBeUndefined()
+    } finally {actorRole='ADMIN'}
+  })
   it('gasto previamente registrado de ruta más gastos nuevos: no omite ni duplica; digital no reduce efectivo',async()=>{
     const e=await mision()
     await db.gasto.create({data:{embarqueId:e.id,categoria:'Gasolina',descripcion:'Gasto previo de ruta',monto:5000,responsable:e.trabajadorId}})

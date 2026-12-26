@@ -5,7 +5,7 @@ import { condicionPalabra, palabrasDeBusqueda } from "./clientes-repo";
 import { leerExigibles } from "./entregas-exigibles-db";
 import { isConsumidorFinalCanonical } from "./cliente-canonical";
 import { CANONICAL_CONSUMIDOR_FINAL_ID } from "./constants";
-import { resumirFiadosAnteriores } from "./fiados-anteriores-pedido";
+import { leerAvisosCobroPendiente } from "./fiados-anteriores-db";
 import { importesEntregaPedido } from "./valor-entregado-pedido";
 import { canReadFacturas } from "./permissions";
 import { getAnonymousClientDisplayName } from "./cliente-canonical";
@@ -407,74 +407,9 @@ export async function consultarPedidos(
     }
   }
   const visibles = [...resultado.pedidos, ...(resultado.arrastrados ?? [])]
-  const clientes = [...new Set(visibles.map(p => p.clienteId))]
-    .filter(id => !isConsumidorFinalCanonical(id))
-  if (!visibles.length || !clientes.length) return resultado
-
+  if (!visibles.length) return resultado
   try {
-    const avisos = await client.$transaction(async (tx) => {
-      // Primero leer solamente IDs; los productos/negocios se consultan
-      // después de establecer la deuda exigible positiva, sin límite temporal.
-      const candidatos = await tx.pedido.findMany({
-        where: {
-          clienteId: { in: clientes },
-          estadoEntrega: { notIn: ["ANULADO", "CANCELADO"] },
-          saldo: { gt: 0 },
-        },
-        select: { id: true, clienteId: true },
-      })
-      const montos = new Map<string, number>()
-      const lote = 500
-      for (let i = 0; i < candidatos.length; i += lote) {
-        const ids = candidatos.slice(i, i + lote).map(p => p.id)
-        const exigibles = await leerExigibles(tx, { id: { in: ids } })
-        for (const [id, monto] of exigibles) montos.set(id, monto)
-      }
-      const conDeuda = candidatos.filter(p => (montos.get(p.id) ?? 0) > 0)
-      const deudas = []
-      for (let i = 0; i < conDeuda.length; i += lote) {
-        const detalles = await tx.pedido.findMany({
-          where: { id: { in: conDeuda.slice(i, i + lote).map(p => p.id) } },
-          select: {
-            id: true, numero: true, clienteId: true, negocioId: true,
-            negocio: { select: { nombre: true } },
-            items: { select: { producto: true, cantEntrega: true, cantRegaloEntrega: true } },
-            cPacaAguaEnt: true, cPacaHieloEnt: true,
-            cBotellonFabEnt: true, cBotellonDomEnt: true,
-            cBolsaAguaEnt: true, cBolsaHieloEnt: true,
-            pagos: { where: { confirmacion: "REPORTADO" }, select: { id: true }, take: 1 },
-          },
-        })
-        for (const p of detalles) {
-          deudas.push({
-            id: p.id, numero: p.numero, clienteId: p.clienteId, negocioId: p.negocioId,
-            exigible: montos.get(p.id) ?? 0,
-            negocioNombre: p.negocio?.nombre ?? null,
-            pagoPorConfirmar: p.pagos.length > 0,
-            productos: p.items.length
-              ? p.items.map(item => ({
-                  producto: item.producto,
-                  cantidadEntregada: item.cantEntrega + (item.cantRegaloEntrega ?? 0),
-                }))
-              : [
-                  { producto: "PACA_AGUA", cantidadEntregada: p.cPacaAguaEnt },
-                  { producto: "PACA_HIELO", cantidadEntregada: p.cPacaHieloEnt },
-                  { producto: "BOTELLON", cantidadEntregada: p.cBotellonFabEnt + p.cBotellonDomEnt },
-                  { producto: "BOLSA_AGUA", cantidadEntregada: p.cBolsaAguaEnt },
-                  { producto: "BOLSA_HIELO", cantidadEntregada: p.cBolsaHieloEnt },
-                ],
-          })
-        }
-      }
-      return resumirFiadosAnteriores(
-        visibles.map(p => ({ id: p.id, clienteId: p.clienteId, negocioId: p.negocioId ?? null })),
-        deudas,
-      )
-    }, {
-      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-      timeout: 15000,
-    })
-
+    const avisos = await leerAvisosCobroPendiente(visibles, client)
     const incluir = (pedidos: typeof resultado.pedidos) =>
       pedidos.map(p => avisos.has(p.id)
         ? { ...p, fiadosAnteriores: avisos.get(p.id) }
