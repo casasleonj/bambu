@@ -40,9 +40,9 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, onAgrega
     const t=setTimeout(async()=>{
       try{
         const r=await fetch(`/api/pedidos/${encodeURIComponent(pedido.id)}/extra-ruta/preview`,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({embarqueId,items:JSON.parse(clave)}),signal:abort.signal})
-        const data=await r.json() as Cotizacion & {error?:string}
+        const data=await r.json() as Cotizacion & {error?:string|{message?:string}}
         if(abort.signal.aborted)return
-        if(!r.ok || !data.libre || !data.precios?.length || data.negocioId!==(pedido.negocioId??null)) throw new Error(r.ok?'No hay mercancía libre suficiente.':data.error||'No se pudo verificar el adicional.')
+        if(!r.ok || !data.libre || !data.precios?.length || data.negocioId!==(pedido.negocioId??null)) throw new Error(r.ok?'No hay mercancía libre suficiente.':(typeof data.error==='string'?data.error:data.error?.message)||'No se pudo verificar el adicional.')
         onCotizar(pedido.id,clave,{preciosAdicionalEsperados:data.precios,disponibleAdicional:data.disponible});setError('')
       }catch(e){if(!abort.signal.aborted){onCotizar(pedido.id,clave,{preciosAdicionalEsperados:[],disponibleAdicional:undefined});setError(e instanceof Error?e.message:'No se pudo verificar el adicional.')}}
     },250)
@@ -54,6 +54,8 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, onAgrega
   const precios=preciosAdicionales(venta)
   const total=totalVentaLibre(venta,precios)
   const verificado=!!venta.preciosAdicionalEsperados?.length
+  const recibido=calcularMontoPagado(venta.pagos)
+  const excede=verificado && recibido>total+0.01
   function cambiar(producto:ProductCode,cantidad:number){
     if(!Number.isFinite(cantidad))return
     setError('');onCambiar({[CAMPOS[producto]]:Math.max(0,Math.min(10000,Math.trunc(cantidad))),preciosAdicionalEsperados:[],disponibleAdicional:undefined})
@@ -68,6 +70,6 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, onAgrega
     {verificado && <div className="rounded bg-gray-50 p-2 text-sm flex justify-between"><span>Venta adicional</span><strong>{formatCurrency(total)}</strong></div>}
     {lineas.length>0 && <p className="text-xs text-gray-600">Solo dinero no registrado antes; no repitas el cobro del pedido original.</p>}
     {lineas.length>0 && <CobroPedidoEditor titulo="Cobro del adicional" pagos={venta.pagos} onChange={pagos=>onCambiar({pagos})} disabled={!verificado}/>}
-    {verificado && <div className="text-sm flex justify-between"><span>Saldo pendiente del adicional</span><strong>{formatCurrency(Math.max(0,total-calcularMontoPagado(venta.pagos)))}</strong></div>}
+    {excede ? <p role="alert" className="rounded bg-amber-50 p-2 text-sm text-amber-900">El cobro del adicional supera su valor en {formatCurrency(recibido-total)}. Revisa el monto anotado.</p> : verificado && <div className="text-sm flex justify-between"><span>Saldo pendiente del adicional</span><strong>{formatCurrency(Math.max(0,total-recibido))}</strong></div>}
   </section>
 }

@@ -1,6 +1,14 @@
 // #1332 C2: extra vendido en la misma fila, sin mutar pedido ni compromisos.
 import { randomUUID } from 'node:crypto'
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { NextRequest } from 'next/server'
+const auth=vi.hoisted(()=>({user:{id:'',role:'ADMIN'}}))
+vi.mock('@/lib/auth',()=>({auth:vi.fn(async()=>({...auth,expires:'2099-01-01T00:00:00Z'}))}))
+vi.mock('next/cache',()=>({unstable_cache:<A extends unknown[],R>(fn:(...a:A)=>R)=>fn,revalidateTag:vi.fn()}))
+vi.mock('@/lib/realtime',()=>({publishRealtimeEvent:vi.fn().mockResolvedValue(undefined)}))
+vi.mock('@/lib/notifications/notify-event',()=>({notifyEvent:vi.fn().mockResolvedValue(undefined)}))
+import {POST as cerrarHttp} from '@/app/api/embarques/[id]/cerrar/route'
+import {POST as previewHttp} from '@/app/api/embarques/[id]/cerrar/preview/route'
 import { testPrisma as db, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { CerrarEmbarqueUseCase } from '@/modules/embarques/application/use-cases/CerrarEmbarqueUseCase'
 import { PrismaEmbarqueRepository } from '@/modules/embarques/infrastructure/repositories/PrismaEmbarqueRepository'
@@ -81,6 +89,23 @@ describe('#1332 C2 adicional de cierre', () => {
   it('producto no habilitado en domicilio no se vende aunque exista precio',async()=>{
     const x=await fixture();await db.producto.update({where:{codigo:'PACA_HIELO'},data:{aplicaDomicilio:false}})
     try{await rechazar(x.input,'ADICIONAL_ORIGEN_INVALIDO')}finally{await db.producto.update({where:{codigo:'PACA_HIELO'},data:{aplicaDomicilio:true}})}
+  })
+  it('HTTP: preview, dos cierres concurrentes exactos, replay JSON tras respuesta perdida y otro actor',async()=>{
+    const x=await fixture(); const a=await db.user.findUniqueOrThrow({where:{username:'asistente'}})
+    auth.user.id=a.id;auth.user.role='ASISTENTE'
+    const body={...x.input,pedidos:x.input.pedidos.map(p=>({...p,pagado:'COMPLETO'})),productos:x.input.productosRetorno}
+    const request=(data:unknown,owner?:string)=>new NextRequest('http://localhost/api/embarques/'+x.e.id+'/cerrar',{method:'POST',headers:{'Content-Type':'application/json',...(owner?{'X-Bambu-Owner-Id':owner}:{})},body:JSON.stringify(data)})
+    const params={params:Promise.resolve({id:x.e.id})}
+    const prev=await previewHttp(request(body),params);expect(prev.status,JSON.stringify(await prev.clone().json())).toBe(200)
+    const previo=await prev.json();expect(await db.pedido.count({where:{pedidoOrigenId:x.p.id}})).toBe(0)
+    const exacto={...body,revisionConciliacion:previo.revisionConciliacion}
+    const paralelo=await Promise.all([cerrarHttp(request(exacto,a.id),params),cerrarHttp(request(exacto,a.id),params)])
+    expect(paralelo.map(r=>r.status)).toEqual([200,200]);const respuestas=await Promise.all(paralelo.map(r=>r.json()));expect(respuestas.filter(r=>r.deduped===true)).toHaveLength(1)
+    const recuperado=await cerrarHttp(request(JSON.parse(JSON.stringify(exacto)),a.id),params);expect(recuperado.status).toBe(200);expect(await recuperado.json()).toMatchObject({deduped:true})
+    auth.user.id=actor;auth.user.role='ADMIN';expect((await cerrarHttp(request(exacto,a.id),params)).status).toBe(403)
+    const otroActor=await cerrarHttp(request(exacto),params);expect(otroActor.status).toBe(409);expect(await otroActor.json()).toMatchObject({error:{code:'ADICIONAL_REPLAY_DISTINTO'}})
+    auth.user.id=(await db.user.findUniqueOrThrow({where:{username:'repartidor'}})).id;auth.user.role='REPARTIDOR';expect((await cerrarHttp(request(exacto),params)).status).toBe(403)
+    expect(await db.pedido.count({where:{pedidoOrigenId:x.p.id}})).toBe(1)
   })
   it('preview no escribe; cierre crea hija y factura en cuenta correcta, replay sin duplicar', async () => {
     const x=await fixture()

@@ -30,6 +30,14 @@ describe('C2 adicional sin mutar pedido',()=>{
    await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('No hay mercancía libre suficiente.'))
    expect(screen.queryByText('Venta adicional',{exact:true})).toBeNull();expect(screen.queryByRole('button',{name:'Efectivo'})).toBeNull()
  })
+ it('conserva el monto anotado y advierte sobrepago sin mostrar falso saldo cero',()=>{
+   const venta={...cotizado,pagos:[{metodo:'EFECTIVO',monto:8000}]}
+   const onCambiar=vi.fn()
+   render(<AdicionalCierre pedido={pedido} embarqueId="e" venta={venta} productos={productos} onAgregar={vi.fn()} onCambiar={onCambiar} onCotizar={vi.fn()} onQuitar={vi.fn()}/>)
+   expect(screen.getByRole('alert')).toHaveTextContent('El cobro del adicional supera su valor')
+   expect(screen.queryByText('Saldo pendiente del adicional')).toBeNull()
+   expect(onCambiar).not.toHaveBeenCalled()
+ })
  it('gate agregado y precio exacto, no duplicar la carga de distintas ventas',()=>{
    expect(motivosAdicionales([base])).not.toHaveLength(0)
    expect(motivosAdicionales([cotizado])).toEqual([])
