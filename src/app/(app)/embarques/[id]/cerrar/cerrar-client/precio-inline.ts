@@ -55,3 +55,12 @@ export function correccionHistoricaExacta(registro:{ownerId:string;offlineId:str
 }
 
 export const revisionServidorPrecioVigente=(revision:unknown)=>typeof revision==='string' && /^[a-f0-9]{64}$/.test(revision)
+
+/** Permiso vigente del perfil (no asumirlo por el rol de la sesión ni por un 403). */
+export function actorAutorizadoPrecio(perfil:unknown):string|null {
+  if(!perfil || typeof perfil!=='object' || !('user' in perfil))return null
+  const u=perfil.user
+  if(!u || typeof u!=='object')return null
+  const d=u as Record<string,unknown>
+  return d.rol==='ADMIN' && d.activo===true && d.puedeModificarPrecios===true && typeof d.id==='string' ? d.id : null
+}

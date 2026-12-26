@@ -11,7 +11,7 @@ import { useCierresPorRevisar, leerBorradorCierre, cuadresRestaurables, evidenci
 import { useComandoRuta } from '@/hooks/use-comando-ruta'
 import { conservarComandoRuta, resolverComandoRuta, resultadoInciertoRuta } from '@/lib/db/comando-ruta'
 import { CorreccionPrecioPanel, type ComandoCorreccionPrecio } from '@/components/correccion-precio/correccion-precio-panel'
-import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio, correccionHistoricaExacta, revisionServidorPrecioVigente } from './precio-inline'
+import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio, correccionHistoricaExacta, revisionServidorPrecioVigente, actorAutorizadoPrecio } from './precio-inline'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
 import { formatCurrency } from '@/lib/utils'
@@ -247,7 +247,7 @@ export default function CerrarEmbarqueClient() {
         const embarquesData = await embarquesRes.json()
         const profileData = await profileRes.json()
         setIsAdmin(profileData.user?.rol === 'ADMIN')
-        setPermisoPrecioActor(profileData.user?.rol==='ADMIN' && profileData.user?.activo && profileData.user?.puedeModificarPrecios ? profileData.user.id : null)
+        setPermisoPrecioActor(actorAutorizadoPrecio(profileData))
 
         if (embarqueData.embarque) {
           const emb = embarqueData.embarque
@@ -673,15 +673,19 @@ export default function CerrarEmbarqueClient() {
   // registrados por el servidor. Nunca reconstruir pagos o stock en el cliente.
   async function refrescarDatosPrecio(objetivoId:string, resolver?:ComandoRutaPendiente, revisarSiempre=false) {
     if(!actorId||!embarque)return false
-    const [misionRes,rutaRes]=await Promise.all([
+    const [misionRes,rutaRes,perfil]=await Promise.all([
       fetch(`/api/embarques/${embarqueId}?full=true`,{credentials:'include'}),
       fetch(`/api/embarques/${embarqueId}/cerrar/recibido`,{credentials:'include'}),
+      // Mismo perfil canónico de Pedidos. Si no se puede leer, no ofrecer
+      // modificar precios, pero no descartar un resultado económico verificado.
+      fetch('/api/auth/profile',{credentials:'include'}).then(r=>r.ok?r.json():null).catch(()=>null),
     ])
     if(!misionRes.ok||!rutaRes.ok)throw new Error('Actualiza las cifras antes de continuar. La corrección sigue pendiente de verificar.')
     const mision=(await misionRes.json()).embarque as Embarque | undefined
     const recibido=await rutaRes.json() as {recibido?:RecibidoMision;deudas?:Record<string,DeudasRuta>;previas?:Record<string,Partial<CuadrePedido['productosEntregados']>>;soltados?:Partial<CuadrePedido['productosEntregados']>}
     if(!mision || !recibido.recibido || !Array.isArray(mision.pedidos))throw new Error('No se pudo verificar la información del embarque.')
     if(actorPrecioRef.current!==actorId)return false
+    setPermisoPrecioActor(actorAutorizadoPrecio(perfil))
     mision.pedidos=mision.pedidos.map(normalizarPedidoCierre)
     if(mision.trabajador) {
       mision.trabajador.comPacaAgua=Number(mision.trabajador.comPacaAgua||0)

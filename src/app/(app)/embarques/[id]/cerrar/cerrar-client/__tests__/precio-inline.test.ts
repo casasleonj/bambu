@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { refrescarCuadresPrecio, preciosDePedido, normalizarPedidoCierre, correccionHistoricaExacta, revisionServidorPrecioVigente } from '../precio-inline'
+import { refrescarCuadresPrecio, preciosDePedido, normalizarPedidoCierre, correccionHistoricaExacta, revisionServidorPrecioVigente, actorAutorizadoPrecio } from '../precio-inline'
 import type { CuadrePedido, Pedido } from '../types'
 const base = { id:'p1', numero:21, clienteId:'c1', negocioId:'n1', estado:'EN_RUTA', estadoEntrega:'EN_RUTA', estadoPago:'PARCIAL', total:25000, totalPagado:10000, saldo:15000, cPacaAguaPed:10,cPacaAguaEnt:3, precioPacaAgua:2500, items:[{producto:'PACA_AGUA',cantPedido:10,cantEntrega:3,precio:2500}], pagos:[{id:'g1',metodo:'NEQUI',monto:10000,confirmacion:'REPORTADO'}] } as Pedido
 const cuadre = { pedidoId:'p1', entregado:'PARCIAL', productosEntregados:{cPacaAguaEnt:2}, pagos:[{metodo:'EFECTIVO',monto:4000}], preciosReales:preciosDePedido(base),pagado:'PARCIAL' } as CuadrePedido
@@ -38,5 +38,13 @@ describe('recuperar prueba positiva, sin atribuir a otro ni inferir ausencia',()
  it('solo habilita un hash real de revisión',()=>{
   expect(revisionServidorPrecioVigente('a'.repeat(64))).toBe(true)
   expect([undefined,null,'','abc'].map(revisionServidorPrecioVigente)).toEqual([false,false,false,false])
+ })
+})
+
+describe('permiso de precio confirmado por perfil actual',()=>{
+ const admin={id:'a',rol:'ADMIN',activo:true,puedeModificarPrecios:true}
+ it('solo ofrece precio a ADMIN activo con permiso',()=>{
+  expect(actorAutorizadoPrecio({user:admin})).toBe('a')
+  expect([null,{user:{...admin,puedeModificarPrecios:false}},{user:{...admin,activo:false}},{user:{...admin,rol:'ASISTENTE'}},{user:{...admin,id:null}}].map(actorAutorizadoPrecio)).toEqual([null,null,null,null,null])
  })
 })
