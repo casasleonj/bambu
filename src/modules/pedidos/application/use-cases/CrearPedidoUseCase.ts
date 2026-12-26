@@ -1,3 +1,4 @@
+import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * CrearPedidoUseCase.
@@ -704,12 +705,12 @@ export class CrearPedidoUseCase {
     }
     const t = await tx.trabajador.findUnique({
       where: { id: v.vendidoPorId },
-      select: { activo: true, usaMoto: true },
+      select: { activo: true, usaMoto: true, capacidadKg: true },
     })
-    if (!t || !t.activo || !t.usaMoto) {
+    if (!trabajadorAptoReparto(t)) {
       throw new EntregaOficinaError(
         'REPARTIDOR_INVALIDO',
-        'Ese trabajador no aparece en la lista: solo se pueden elegir trabajadores activos con moto.',
+        'Ese trabajador no aparece en la lista: solo se pueden elegir trabajadores activos con moto y capacidad válida.',
       )
     }
     if (await nominaQueCubre(tx, v.vendidoPorId, new Date())) {

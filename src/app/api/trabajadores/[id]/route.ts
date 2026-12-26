@@ -186,10 +186,10 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
     //   T1: Admin A update trabajdor (activo=false)
     //   Estado final: trabajdor inactivo con embarque abierto
     //
-    // Ahora: prisma.$transaction con row lock implícito. Si B hace
-    // un INSERT en embarque entre el count y el update, A espera
-    // el row lock del trabajdor (re-lee) y ve count>0 → rechaza.
+    // #474: la alta/reasignación física comparte la fila con FOR SHARE.
+    // Bloquear ANTES del count serializa ambos órdenes sin impedir cierres.
     const result = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Trabajador" WHERE id = ${id} FOR UPDATE`
       const trabajador = await tx.trabajador.findUnique({ where: { id } })
       if (!trabajador) {
         throw new Error('TRABAJADOR_NOT_FOUND')

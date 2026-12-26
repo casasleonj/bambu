@@ -1,3 +1,5 @@
+import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
+import type { Prisma } from '@prisma/client'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -19,6 +21,15 @@ const RutaCreateSchema = z.object({
 })
 
 const RutaUpdateSchema = RutaCreateSchema.partial()
+
+async function validarRepartidoresRuta(tx: Prisma.TransactionClient, ids: Array<string | null | undefined>) {
+  const unicos = [...new Set(ids.filter((id): id is string => !!id))]
+  if (!unicos.length) return
+  await bloquearTrabajadoresRepartoTx(tx, unicos)
+  const trabajadores = await tx.trabajador.findMany({ where: { id: { in: unicos } }, select: { id: true, activo: true, usaMoto: true, capacidadKg: true } })
+  if (trabajadores.length !== unicos.length) throw new Error('TRABAJADOR_NOT_FOUND')
+  trabajadores.forEach(exigirTrabajadorAptoReparto)
+}
 
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
@@ -76,6 +87,7 @@ export async function POST(request: NextRequest) {
     // Dos admins creando ruta con el mismo nombre casi simultáneo
     // → P2002 → 500. Ahora: 409 con mensaje específico.
     const ruta = await prisma.$transaction(async (tx) => {
+      await validarRepartidoresRuta(tx, [repartidorId, repartidorRespaldoId])
       return tx.ruta.create({
         data: {
           nombre,
@@ -103,6 +115,8 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ ruta }, 201)
   } catch (error) {
+    if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
+    if (error instanceof Error && error.message === 'TRABAJADOR_NOT_FOUND') return apiError('Trabajador no encontrado', 400)
     // FIX F-33a: mapear P2002 → 409 limpio
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
       return apiError('Ya existe una ruta con ese nombre', 409)
@@ -143,9 +157,13 @@ export async function PUT(request: NextRequest) {
     const updated = await prisma.$transaction(async (tx) => {
       const existing = await tx.ruta.findUnique({
         where: { id },
-        select: { updatedAt: true },
+        select: { updatedAt: true, repartidorId: true, repartidorRespaldoId: true },
       })
       if (!existing) throw new Error('RUTA_NOT_FOUND')
+      await validarRepartidoresRuta(tx, [
+        parsed.data.repartidorId !== existing.repartidorId ? parsed.data.repartidorId : null,
+        parsed.data.repartidorRespaldoId !== existing.repartidorRespaldoId ? parsed.data.repartidorRespaldoId : null,
+      ])
 
       const updateResult = await tx.ruta.updateMany({
         where: { id, updatedAt: existing.updatedAt },
@@ -183,6 +201,8 @@ export async function PUT(request: NextRequest) {
 
     return apiSuccess({ ruta })
   } catch (error) {
+    if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
+    if (error instanceof Error && error.message === 'TRABAJADOR_NOT_FOUND') return apiError('Trabajador no encontrado', 400)
     // FIX F-33b: mapear errores thrown desde la tx
     if (error instanceof Error) {
       if (error.message === 'RUTA_NOT_FOUND') {

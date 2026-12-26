@@ -1,3 +1,4 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth-check'
@@ -64,7 +65,7 @@ export default async function EmbarquesPage() {
       },
     }),
     prisma.trabajador.findMany({
-      where: { rol: 'REPARTIDOR', activo: true, usaMoto: true },
+      where: WHERE_TRABAJADOR_REPARTO,
     }),
     prisma.ruta.findMany(),
     getStockEstimadoHoy(),

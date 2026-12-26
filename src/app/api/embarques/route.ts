@@ -1,3 +1,4 @@
+import { TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 /**
  * Embarques API Route — Thin Controller.
@@ -252,6 +253,7 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ embarque: result }, 201)
   } catch (error) {
+    if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
     const message = error instanceof Error ? error.message : 'Unknown'
     if (message === 'TRABAJADOR_NOT_FOUND') {
       return apiError('Trabajador no encontrado', 400)

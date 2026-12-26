@@ -24,7 +24,7 @@ export default function RutaForm({ initialData, rutaId, onSuccess }: RutaFormPro
   useEffect(() => {
     async function fetchRepartidores() {
       try {
-        const res = await fetch('/api/trabajadores?rol=REPARTIDOR&activo=true')
+        const res = await fetch('/api/trabajadores?paraReparto=true')
         const data = await res.json()
         setRepartidores(data.trabajadores || [])
       } catch (error) {

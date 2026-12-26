@@ -37,16 +37,6 @@ export interface ValidationResult {
 
 export class EmbarqueValidationService {
   /**
-   * Validates that a worker can have an embarque (must have usaMoto = true).
-   */
-  validarTrabajadorMoto(usaMoto: boolean): ValidationResult {
-    if (!usaMoto) {
-      return { valid: false, errors: ['El trabajador no tiene moto asignada'] }
-    }
-    return { valid: true, errors: [] }
-  }
-
-  /**
    * Validates that the carga does not exceed the max units allowed.
    * Defaults to MAX_UNIDADES but callers may pass a configurable override
    * (see Config.MAX_UNIDADES_EMBARQUE, read via getConfigInt in the API layer).

@@ -1,3 +1,4 @@
+import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { ajustarCargaAbierta, CargaBodegaError } from '@/modules/embarques/domain/services/carga-bodega.service'
 import { conPedidosYEmbarque, CompromisoFisicoError, exigirCompromisoFisico, exigirDespachoFisico, leerCapacidadComprometida } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
@@ -259,6 +260,32 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
+      // #474: validar el conductor nuevo bajo el mismo lock de la asignación.
+      // No invalidar un histórico ni impedir cerrar una misión ya despachada.
+      const cambiaTrabajador = !!trabajadorId && trabajadorId !== currentEmbarque.trabajadorId
+      const requiereTrabajadorApto = cambiaTrabajador || (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO') ||
+        (!!carga?.length && currentEmbarque.estado === 'ABIERTO')
+      const targetId = trabajadorId || currentEmbarque.trabajadorId
+      if (requiereTrabajadorApto) await bloquearTrabajadoresRepartoTx(tx, [targetId])
+      const targetTrabajador = requiereTrabajadorApto
+        ? await tx.trabajador.findUnique({ where: { id: targetId } })
+        : currentEmbarque.trabajador
+      if (!targetTrabajador) throw new Error('TRABAJADOR_NOT_FOUND')
+      if (cambiaTrabajador || (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO'))
+        exigirTrabajadorAptoReparto(targetTrabajador)
+      // Al cambiar el vehículo sin editar carga, la capacidad real también debe alcanzar.
+      if (cambiaTrabajador && !carga?.length) {
+        const cargaActual = emptyStock()
+        for (const p of currentEmbarque.productos) if (p.producto in cargaActual)
+          cargaActual[p.producto as keyof typeof cargaActual] = p.cargadas
+        if (!currentEmbarque.productos.length) {
+          cargaActual.PACA_AGUA = currentEmbarque.pacasAgua
+          cargaActual.PACA_HIELO = currentEmbarque.pacasHielo
+        }
+        const peso = calcularPesoDesdeCarga(cargaActual)
+        if (peso > targetTrabajador.capacidadKg * 1.1) throw new Error(`PESO_EXCEDIDO:${peso.toFixed(0)}:${targetTrabajador.capacidadKg}`)
+      }
+
       // Validate carga if it's being updated (only for ABIERTO)
       if (carga && currentEmbarque.estado === 'ABIERTO' && carga.length > 0) {
         const cargaSnapshot: CargaSnapshot = emptyStock() as CargaSnapshot
@@ -274,15 +301,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           throw new Error(`MAX_UNIDADES:${totalUnidades}:${maxUnidades}`)
         }
 
-        // Check weight capacity with current or new trabajador
-        const targetTrabajadorId = trabajadorId || currentEmbarque.trabajadorId
-        let targetTrabajador = currentEmbarque.trabajador
-        if (targetTrabajadorId !== currentEmbarque.trabajadorId) {
-          const fetched = await tx.trabajador.findUnique({ where: { id: targetTrabajadorId } })
-          if (!fetched) throw new Error('TRABAJADOR_NOT_FOUND')
-          targetTrabajador = fetched
-        }
-        const capacidadKg = targetTrabajador.capacidadKg || 500
+        // No inventar una capacidad de 500 kg cuando la configuración es inválida.
+        exigirTrabajadorAptoReparto(targetTrabajador)
+        const capacidadKg = targetTrabajador.capacidadKg
         const pesoKg = calcularPesoDesdeCarga(cargaSnapshot)
         if (pesoKg > capacidadKg * 1.1) {
           throw new Error(`PESO_EXCEDIDO:${pesoKg.toFixed(0)}:${capacidadKg}`)
@@ -320,20 +341,6 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
               throw new Error(`STOCK_EXCEDIDO:${key}:${maxAllowed}`)
             }
           }
-        }
-      }
-
-      // Validate trabajadorId if changing
-      if (trabajadorId && trabajadorId !== currentEmbarque.trabajadorId) {
-        const newTrabajador = await tx.trabajador.findUnique({
-          where: { id: trabajadorId },
-          select: { id: true, nombre: true, capacidadKg: true, usaMoto: true },
-        })
-        if (!newTrabajador) {
-          throw new Error('TRABAJADOR_NOT_FOUND')
-        }
-        if (!newTrabajador.usaMoto) {
-          throw new Error('TRABAJADOR_SIN_MOTO')
         }
       }
 
@@ -558,8 +565,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         )
       }
       if (msg === 'EMBARQUE_NOT_FOUND') return apiError('Embarque no encontrado', 404)
+      if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
       if (msg === 'TRABAJADOR_NOT_FOUND') return apiError('Trabajador no encontrado', 400)
-      if (msg === 'TRABAJADOR_SIN_MOTO') return apiError('Este trabajador no tiene moto asignada', 400)
       if (msg.startsWith('MAX_UNIDADES:')) {
         const [, totalUnidades, limite] = msg.split(':')
         return apiError(`Excede máximo de ${limite} unidades: ${totalUnidades}`, 400)

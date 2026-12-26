@@ -26,6 +26,14 @@ describe('F-N18: trabajadores DELETE envuelve read+check+update en tx', () => {
     expect(deleteSource).not.toMatch(/prisma\.trabajador\.findUnique/)
   })
 
+  it('#474: bloquea la fila antes de contar embarques, no solo al update', () => {
+    const txStart = deleteSource.indexOf('prisma.$transaction(')
+    const rowLock = deleteSource.indexOf('FOR UPDATE', txStart)
+    const count = deleteSource.indexOf('tx.embarque.count', txStart)
+    expect(rowLock).toBeGreaterThan(txStart)
+    expect(rowLock).toBeLessThan(count)
+  })
+
   it('FIX: el count de embarques activos está DENTRO de la tx', () => {
     expect(deleteSource).toMatch(/tx\.embarque\.count/)
     expect(deleteSource).not.toMatch(/prisma\.embarque\.count/)

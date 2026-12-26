@@ -1,3 +1,4 @@
+import { TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -38,6 +39,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!resultado.deduped) publishRealtimeEvent('embarque.updated', id).catch(() => {})
     return apiSuccess(resultado, resultado.deduped ? 200 : 201)
   } catch (error) {
+    if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof RecargaEmbarqueError) return apiError(error.message, error.code === 'EMBARQUE_NO_ENCONTRADO' ? 404 : 409, { code: error.code })
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error registrando recarga')

@@ -25,7 +25,7 @@ export function useRepartidoresYRutas(seed?: Seed) {
     ;(async () => {
       try {
         const [tRes, rRes] = await Promise.all([
-          fetch('/api/trabajadores?rol=REPARTIDOR&activo=true&usaMoto=true', { credentials: 'include' }),
+          fetch('/api/trabajadores?paraReparto=true', { credentials: 'include' }),
           fetch('/api/rutas?all=true', { credentials: 'include' }),
         ])
         const [tJson, rJson] = await Promise.all([tRes.json(), rRes.json()])

@@ -1,3 +1,4 @@
+import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import { Prisma } from '@prisma/client'
 import { withAdvisoryLock, acquireAdvisoryLockTx } from '@/lib/locks'
 import { bloquearStockBodegaTx } from '@/lib/stock'
@@ -49,6 +50,9 @@ export class RegistrarRecargaEmbarqueUseCase {
         if (!embarque) throw new RecargaEmbarqueError('EMBARQUE_NO_ENCONTRADO', 'Embarque no encontrado.')
         if (embarque.estado !== 'ABIERTO' && embarque.estado !== 'EN_RUTA')
           throw new RecargaEmbarqueError('EMBARQUE_NO_ACTIVO', 'El embarque ya terminó; no admite recargas.')
+        await bloquearTrabajadoresRepartoTx(tx, [embarque.trabajadorId])
+        const trabajador = await tx.trabajador.findUniqueOrThrow({ where: { id: embarque.trabajadorId } })
+        exigirTrabajadorAptoReparto(trabajador)
         const fisica = await leerCapacidadComprometida(tx, input.embarqueId)
         if (!fisica || Object.values(fisica.custodia).some(n => n < 0))
           throw new CompromisoFisicoError('CARGA_NO_VERIFICADA', 'No hay una custodia física verificable. Revisa la carga y entregas antes de recargar.')
@@ -61,7 +65,7 @@ export class RegistrarRecargaEmbarqueUseCase {
           BOLSA_AGUA: fisica.custodia.BOLSA_AGUA + input.carga.BOLSA_AGUA,
           BOLSA_HIELO: fisica.custodia.BOLSA_HIELO + input.carga.BOLSA_HIELO,
         })
-        const capacidadKg = embarque.trabajador.capacidadKg ?? 500
+        const capacidadKg = trabajador.capacidadKg
         const errores = [...this.validacion.validarMaxUnidades(neta, input.maxUnidades).errors, ...this.validacion.validarCapacidadPeso(neta, capacidadKg).errors]
         if (errores.length) throw new RecargaEmbarqueError('CAPACIDAD_INSUFICIENTE', errores.join('; '))
         await bloquearStockBodegaTx(tx)

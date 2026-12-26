@@ -1,3 +1,4 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 // TEMPORAL-SIN-EMBARQUE(#472): ¿está activa la gestión temporal y quiénes pueden
 // ser el repartidor? Solo responde con datos al ADMIN; a cualquier otro rol le
 // dice «apagada» para que la pantalla no muestre nada.
@@ -14,10 +15,9 @@ export async function GET() {
   if (rol !== 'ADMIN' || !(await gestionAdminSinEmbarqueActiva())) {
     return apiSuccess({ activa: false, repartidores: [] as Array<{ id: string; nombre: string }> })
   }
-  // «Quién puede repartir» = trabajadores activos con moto (mismo criterio que la
-  // comisión de la nómina). Ver #474 sobre unificar el criterio con embarques.
+  // #474: elegibilidad física compartida; nómina conserva su propio criterio de compensación.
   const repartidores = await prisma.trabajador.findMany({
-    where: { activo: true, usaMoto: true },
+    where: WHERE_TRABAJADOR_REPARTO,
     select: { id: true, nombre: true },
     orderBy: { nombre: 'asc' },
   })

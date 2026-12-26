@@ -1,3 +1,4 @@
+import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { CompromisoFisicoError, exigirDespachoFisico } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { NextRequest } from 'next/server'
@@ -84,6 +85,10 @@ export async function POST(
         if (embarque.estado !== EstadoEmbarque.ABIERTO) {
           return { kind: 'not_abierto', estado: embarque.estado }
         }
+
+        await bloquearTrabajadoresRepartoTx(tx, [embarque.trabajadorId])
+        const trabajador = await tx.trabajador.findUniqueOrThrow({ where: { id: embarque.trabajadorId } })
+        exigirTrabajadorAptoReparto(trabajador)
 
         // 2. count pedidos (dentro de tx)
         const pedidosCount = await tx.pedido.count({
@@ -197,6 +202,7 @@ export async function POST(
 
     return apiSuccess({ embarque })
   } catch (error) {
+    if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
     if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
     const msg = error instanceof Error ? error.message : 'Unknown'
     logger.error({ err: msg }, 'Error enviando embarque:')
