@@ -219,4 +219,11 @@ it('onlineOnly no encola cierre con un resultado de precio pendiente',async()=>{
  expect(resultado).toMatchObject({status:'error',statusCode:0})
  expect(mockRequestQueueAdd).not.toHaveBeenCalled()
 })
+it('onlineOnly tampoco encola tras AbortError con guardado incierto',async()=>{
+ mockFetch.mockRejectedValueOnce(new DOMException('timeout','AbortError'))
+ const resultado=await fetchResilient('/api/embarques/e/cerrar',{method:'POST',body:{offlineId:'online-timeout',revisionConciliacion:'a'.repeat(64)},ownerId:'a',localEndpoint:'cerrar-embarque',onlineOnly:true})
+ expect(resultado).toMatchObject({status:'error',statusCode:0})
+ expect(mockRequestQueueAdd).not.toHaveBeenCalled()
+})
+
 })
