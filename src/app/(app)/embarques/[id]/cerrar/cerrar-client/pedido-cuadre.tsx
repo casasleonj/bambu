@@ -6,6 +6,8 @@ interface PedidoCuadreProps {
   cuadre: CuadrePedido
   embarquesAbiertos: EmbarqueAbierto[]
   isAdmin: boolean
+  onEditarPrecio?: (producto:string)=>void
+  editorPrecio?: import('react').ReactNode
   deudas?: import('@/lib/cobro-entrega').DeudasRuta | null
   recibidoEnRuta?: import('@/lib/cierre-recibido-ruta').RecibidoEnRuta | null
   repartidor?: string

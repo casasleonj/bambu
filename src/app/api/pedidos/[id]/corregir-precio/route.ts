@@ -15,6 +15,13 @@ const CorregirPrecioSchema = z.object({
   precioNuevo: PrecioUnitarioSchema.positive().max(99_999_999),
   motivo: z.string().max(500),
   offlineId: z.string().optional(),
+  esperado: z.object({
+    embarqueId: z.string().min(1),
+    precio: PrecioUnitarioSchema,
+    cantidad: z.number().int().positive(),
+    total: z.number().nonnegative().finite(),
+    totalPagado: z.number().nonnegative().finite(),
+  }).optional(),
 })
 
 /**
@@ -29,6 +36,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (role instanceof Response) return role
   // #1057: además del rol ADMIN, hace falta el permiso por usuario (se lee de la base).
   if (!(await usuarioPuedeModificarPrecios(auth.user?.id))) return respuestaSinPermisoPrecio()
+  const ownerId = request.headers.get('X-Bambu-Owner-Id')
+  if (ownerId && ownerId !== auth.user?.id) return apiError('Inicia sesión como el autor de esta corrección.', 403)
   const { id } = await params
 
   try {
@@ -36,6 +45,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const parsed = CorregirPrecioSchema.safeParse(body)
     if (!parsed.success) return apiError(formatZodError(parsed.error), 400)
 
+    if (parsed.data.esperado && !parsed.data.offlineId?.trim()) return apiError('La referencia de la corrección es obligatoria.', 400)
     const result = await new SolicitarCorreccionPrecioUseCase().execute({
       pedidoId: id,
       producto: parsed.data.producto,
@@ -44,6 +54,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       actorId: auth.user?.id ?? '',
       actorRol: auth.user?.role ?? '',
       offlineId: parsed.data.offlineId,
+      esperado: parsed.data.esperado,
     })
     return apiSuccess(result, result.deduped ? 200 : 201)
   } catch (error) {
