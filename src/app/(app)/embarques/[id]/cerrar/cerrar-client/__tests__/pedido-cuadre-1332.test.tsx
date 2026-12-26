@@ -1,6 +1,6 @@
 // @tests #1332 — una cantidad nueva no es la obligación total. Solo presentación, nunca efectos contables.
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { PedidoCuadre } from '../pedido-cuadre'
 import { PedidoCuadreV2 } from '../pedido-cuadre-v2'
 import type { CuadrePedido, Pedido } from '../types'
@@ -74,4 +74,20 @@ describe('#795 gift evidence in the close', () => {
     expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('$0')
     expect(alerta()).toBeNull()
   })
+})
+
+describe('#1332 inline reutiliza permiso y línea canónica',()=>{
+ it.each([false,true])('fila operable solo si autorizado (V2=%s)',v2=>{
+   const Wrapper=v2?PedidoCuadreV2:PedidoCuadre
+   const abrir=vi.fn()
+   const datos=props({items:[{producto:'PACA_AGUA',cantPedido:5,precio:2500}]},{})
+   const {rerender}=render(<Wrapper {...datos} isAdmin={true}/>)
+   expect(screen.queryByTestId('cuadre-precio-PACA_AGUA')).toBeNull()
+   rerender(<Wrapper {...datos} isAdmin={true} onEditarPrecio={abrir}/>)
+   fireEvent.click(screen.getByTestId('cuadre-precio-PACA_AGUA'))
+   expect(abrir).toHaveBeenCalledWith('PACA_AGUA')
+   expect(screen.queryByTestId('cuadre-precio-PACA_HIELO')).toBeNull()
+   rerender(<Wrapper {...props({}, {})} isAdmin={true} onEditarPrecio={abrir}/>)
+   expect(screen.queryByTestId('cuadre-precio-PACA_AGUA')).toBeNull()
+ })
 })

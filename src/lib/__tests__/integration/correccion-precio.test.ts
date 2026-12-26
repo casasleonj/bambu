@@ -232,6 +232,32 @@ describe('Corrección de precio (ADR-MONETARIO-002 §1)', () => {
     expect(otra).toMatch(/^CORRECCION_PENDIENTE/)
   })
 
+  it('#1332 inline: el mismo comando reintenta tras aplicar, pero no devuelve éxito de otro actor/pedido/precio/motivo', async () => {
+    const trabajador = await testPrisma.trabajador.findFirstOrThrow({ where: { rol: 'REPARTIDOR' } })
+    const viaje = await testPrisma.embarque.create({ data: { trabajadorId: trabajador.id, estado: 'EN_RUTA' } })
+    const p = await crearPedido(10000, { embarqueId: viaje.id })
+    const q = await crearPedido()
+    const cmd = { pedidoId: p.id, producto: 'PACA_AGUA', precioNuevo: 2300, motivo: 'acuerdo cliente', actorId: adminId, actorRol: 'ADMIN', offlineId: uniqueId('cp'), esperado: { embarqueId: viaje.id, precio: 2500, cantidad: 10, total: 25000, totalPagado: 10000 } }
+    const aplicado = await solicitar.execute(cmd)
+    expect(await solicitar.execute(cmd)).toMatchObject({ id: aplicado.id, deduped: true })
+    for (const otro of [{ ...cmd, pedidoId: q.id }, { ...cmd, actorId: asistenteId }, { ...cmd, precioNuevo: 2200 }, { ...cmd, motivo: 'otro motivo' }]) {
+      expect(await mensajeDe(solicitar.execute(otro))).toMatch(/^CORRECCION_REFERENCIA_DISTINTA/)
+    }
+    expect(await testPrisma.pedidoCorreccionPrecio.count({ where: { offlineId: cmd.offlineId } })).toBe(1)
+    expect(await estado(p.id)).toMatchObject({ total: 23000, totalPagado: 10000, saldo: 13000 })
+    expect(await estado(q.id)).toMatchObject({ total: 25000 })
+  })
+
+  it.each(['precio', 'pago', 'cantidad', 'misión cerrada', 'misión ajena'])('#1332 inline rechaza evidencia obsoleta: %s, sin mutar', async (cambio) => {
+    const trabajador = await testPrisma.trabajador.findFirstOrThrow({ where: { rol: 'REPARTIDOR' } })
+    const viaje = await testPrisma.embarque.create({ data: { trabajadorId: trabajador.id, estado: cambio === 'misión cerrada' ? 'CERRADO' : 'EN_RUTA' } })
+    const p = await crearPedido(10000, { embarqueId: viaje.id })
+    const cmd = { pedidoId: p.id, producto: 'PACA_AGUA', precioNuevo: 2300, motivo: 'acuerdo cliente', actorId: adminId, actorRol: 'ADMIN', offlineId: uniqueId('cp'), esperado: { embarqueId: cambio === 'misión ajena' ? 'otro' : viaje.id, precio: cambio === 'precio' ? 2400 : 2500, cantidad: cambio === 'cantidad' ? 9 : 10, total: 25000, totalPagado: cambio === 'pago' ? 9000 : 10000 } }
+    expect(await mensajeDe(solicitar.execute(cmd))).toMatch(/^CORRECCION_OBSOLETA/)
+    expect(await estado(p.id)).toMatchObject({ total: 25000, totalPagado: 10000, saldo: 15000 })
+    expect(await testPrisma.pedidoCorreccionPrecio.count({ where: { pedidoId: p.id } })).toBe(0)
+  })
+
   it('solicitud obsoleta: si el precio de la línea cambió antes de autorizar, no se aplica', async () => {
     const p = await crearPedido()
     const s = await sembrarSolicitudPendiente(p.id, { precioNuevo: 2300, motivo: 'reclamo', solicitadoPorId: asistenteId })

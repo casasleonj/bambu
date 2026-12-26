@@ -1,6 +1,6 @@
 import { offlineDb, type ComandoRutaPendiente } from './offline'
 
-export type AccionRuta = 'venta-libre' | 'entregar-pedido' | 'recarga'
+export type AccionRuta = 'venta-libre' | 'entregar-pedido' | 'recarga' | 'corregir-precio'
 const scope = (embarqueId: string, accion: AccionRuta,targetId?:string) => embarqueId + ':' + accion + (targetId?':'+targetId:'')
 export const EVENTO_COMANDO_RUTA = 'bambu:comando-ruta'
 const avisar = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event(EVENTO_COMANDO_RUTA)) }
@@ -20,7 +20,7 @@ export async function leerComandoRuta(ownerId: string, embarqueId: string, accio
 export async function listarComandosRuta(ownerId:string):Promise<{embarqueId:string;accion:AccionRuta;targetId?:string;scopeExacto:string}[]>{
   if(!ownerId)return []
   const registros=await offlineDb.comandosRuta.where('ownerId').equals(ownerId).toArray()
-  return registros.sort((a,b)=>+a.createdAt-+b.createdAt).map(c=>({
+  return registros.filter(c=>c.localEndpoint!=='corregir-precio').sort((a,b)=>+a.createdAt-+b.createdAt).map(c=>({
     embarqueId:c.embarqueId??c.scope.split(':')[0],
     accion:c.localEndpoint as AccionRuta,targetId:c.targetId,scopeExacto:c.scope,
   }))

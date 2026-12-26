@@ -6,8 +6,12 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { useSession } from 'next-auth/react'
-import { offlineDb, type FailedItem } from '@/lib/db/offline'
+import { offlineDb, type FailedItem, type ComandoRutaPendiente } from '@/lib/db/offline'
 import { useCierresPorRevisar, leerBorradorCierre, cuadresRestaurables, evidenciaPedidoCierre, guardarCierreObsoleto, type BorradorCierre } from './borrador-cierre'
+import { useComandoRuta } from '@/hooks/use-comando-ruta'
+import { conservarComandoRuta, resolverComandoRuta, resultadoInciertoRuta } from '@/lib/db/comando-ruta'
+import { CorreccionPrecioPanel, type ComandoCorreccionPrecio } from '@/components/correccion-precio/correccion-precio-panel'
+import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio, correccionHistoricaExacta, revisionServidorPrecioVigente, actorAutorizadoPrecio } from './precio-inline'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
 import { formatCurrency } from '@/lib/utils'
@@ -43,6 +47,23 @@ export default function CerrarEmbarqueClient() {
   const cierresRevisables = useCierresPorRevisar(actorId, embarqueId)
   const [borradorRestaurado, setBorradorRestaurado] = useState<{id:number;ownerId:string} | null>(null)
   const [conflictoDirecto, setConflictoDirecto] = useState<Omit<FailedItem,'id'> | null>(null)
+  const { lectura: comandoPrecio } = useComandoRuta(actorId??'', embarqueId, 'corregir-precio', !!actorId)
+  const [permisoPrecioActor, setPermisoPrecioActor] = useState<string|null>(null)
+  const [editorPrecio, setEditorPrecio] = useState<{pedidoId:string;producto:string}|null>(null)
+  const [precioEnCurso,setPrecioEnCurso] = useState(false)
+  const precioEnCursoRef = useRef(false)
+  const [revisarPrecio,setRevisarPrecio] = useState(false)
+  const [errorPrecio,setErrorPrecio] = useState('')
+  const actorPrecioRef = useRef(actorId)
+  useEffect(()=>{actorPrecioRef.current=actorId},[actorId])
+  const [precioRevision, setPrecioRevision] = useState<string|null>(null)
+  const precioPendiente = comandoPrecio.estado==='propio' || comandoPrecio.estado==='ajeno'
+  const claveRevisionPrecio=actorId+':'+embarqueId+':'+(comandoPrecio.estado==='propio'?comandoPrecio.comando.offlineId:comandoPrecio.estado)
+  const soloServidorPrecio=precioPendiente && precioRevision===claveRevisionPrecio
+  const precioSinRevisar=precioPendiente && !soloServidorPrecio
+  const precioBloqueaCierre = precioEnCurso || precioSinRevisar || revisarPrecio || !!editorPrecio || (!!actorId && comandoPrecio.estado==='cargando')
+  const puedeCorregirPrecio = !!actorId && permisoPrecioActor===actorId && usuario?.role==='ADMIN' && comandoPrecio.estado==='libre' && !precioEnCurso
+
 
   const { productos: productosDomicilio } = useProductosDomicilio()
   const PRODUCTOS = productosDomicilio.map(p => ({
@@ -226,21 +247,11 @@ export default function CerrarEmbarqueClient() {
         const embarquesData = await embarquesRes.json()
         const profileData = await profileRes.json()
         setIsAdmin(profileData.user?.rol === 'ADMIN')
+        setPermisoPrecioActor(actorAutorizadoPrecio(profileData))
 
         if (embarqueData.embarque) {
           const emb = embarqueData.embarque
-          emb.pedidos = emb.pedidos.map((p: Record<string, unknown>) => ({
-            ...p,
-            precioPacaAgua: Number(p.precioPacaAgua || 0),
-            precioPacaHielo: Number(p.precioPacaHielo || 0),
-            precioBotellonFab: Number(p.precioBotellonFab || 0),
-            precioBotellonDom: Number(p.precioBotellonDom || 0),
-            precioBolsaAgua: Number(p.precioBolsaAgua || 0),
-            precioBolsaHielo: Number(p.precioBolsaHielo || 0),
-            total: Number(p.total || 0),
-            totalPagado: Number(p.totalPagado || 0),
-            saldo: Number(p.saldo || 0),
-          }))
+          emb.pedidos = emb.pedidos.map(normalizarPedidoCierre)
           if (emb.trabajador) {
             emb.trabajador.comPacaAgua = Number(emb.trabajador.comPacaAgua || 0)
             emb.trabajador.comPacaHielo = Number(emb.trabajador.comPacaHielo || 0)
@@ -264,14 +275,7 @@ export default function CerrarEmbarqueClient() {
               entregado: comandoEntregaCierre(p, lineasEntrega(p, cantidadesNuevasIniciales())).estado,
               // New delivery evidence must be recorded by the operator; prior deliveries remain visible.
               productosEntregados: cantidadesNuevasIniciales(),
-              preciosReales: {
-                pacaAgua: p.precioPacaAgua,
-                pacaHielo: p.precioPacaHielo,
-                botellonFab: p.precioBotellonFab,
-                botellonDom: p.precioBotellonDom,
-                bolsaAgua: p.precioBolsaAgua,
-                bolsaHielo: p.precioBolsaHielo,
-              },
+              preciosReales: preciosDePedido(p),
               pagado: p.totalPagado >= p.total ? 'COMPLETO' : p.totalPagado > 0 ? 'PARCIAL' : 'NO_PAGADO',
               // PR-2 (ADR-PAGO-EMBARQUE-CAPTURA-001 §6): se retira el prellenado
               // histórico. `cuadre.pagos` representa SOLO el dinero NUEVO cobrado
@@ -619,9 +623,9 @@ export default function CerrarEmbarqueClient() {
   // el cuerpo sea idéntico. Solo el error de la petición vigente admite el
   // fallback offline-first existente.
   const payloadPreview = JSON.stringify(buildCierrePayload())
-  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, payloadPreview])
+  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, soloServidorPrecio, payloadPreview])
   const { preview, previewLoading, previewError, previewRechazo } = previewVigente(previewResult, clavePreview)
-  const puedePedirPreview = activeSection === 3 && !!embarque
+  const puedePedirPreview = activeSection === 3 && !!embarque && !precioBloqueaCierre
   useEffect(() => {
     if (!puedePedirPreview) return
     const controller = new AbortController()
@@ -654,8 +658,127 @@ export default function CerrarEmbarqueClient() {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [puedePedirPreview, embarqueId, payloadPreview, clavePreview])
 
+  function borradorActualCierre(): BorradorCierre {
+    return {
+      version:1, numero:embarque!.numero,
+      pedidoNumeros:Object.fromEntries(embarque!.pedidos.map(p=>[p.id,p.numero])),
+      evidenciaPedidos:Object.fromEntries(embarque!.pedidos.flatMap(p=>{
+        const evidencia=evidenciaPedidoCierre(p); return evidencia===null ? [] : [[p.id,evidencia]]
+      })),
+      cuadres, ventasLibres, retornos:retornosEditables, gastos, dineroEntregado, efectivoAnotado, justificacion, justificacionFaltante, obsGeneral,
+    }
+  }
+
+  // Tras una corrección, la fuente sigue siendo el pedido y los cobros
+  // registrados por el servidor. Nunca reconstruir pagos o stock en el cliente.
+  async function refrescarDatosPrecio(objetivoId:string, resolver?:ComandoRutaPendiente, revisarSiempre=false) {
+    if(!actorId||!embarque)return false
+    const [misionRes,rutaRes,perfil]=await Promise.all([
+      fetch(`/api/embarques/${embarqueId}?full=true`,{credentials:'include'}),
+      fetch(`/api/embarques/${embarqueId}/cerrar/recibido`,{credentials:'include'}),
+      // Mismo perfil canónico de Pedidos. Si no se puede leer, no ofrecer
+      // modificar precios, pero no descartar un resultado económico verificado.
+      fetch('/api/auth/profile',{credentials:'include'}).then(r=>r.ok?r.json():null).catch(()=>null),
+    ])
+    if(!misionRes.ok||!rutaRes.ok)throw new Error('Actualiza las cifras antes de continuar. La corrección sigue pendiente de verificar.')
+    const mision=(await misionRes.json()).embarque as Embarque | undefined
+    const recibido=await rutaRes.json() as {recibido?:RecibidoMision;deudas?:Record<string,DeudasRuta>;previas?:Record<string,Partial<CuadrePedido['productosEntregados']>>;soltados?:Partial<CuadrePedido['productosEntregados']>}
+    if(!mision || !recibido.recibido || !Array.isArray(mision.pedidos))throw new Error('No se pudo verificar la información del embarque.')
+    if(actorPrecioRef.current!==actorId)return false
+    setPermisoPrecioActor(actorAutorizadoPrecio(perfil))
+    mision.pedidos=mision.pedidos.map(normalizarPedidoCierre)
+    if(mision.trabajador) {
+      mision.trabajador.comPacaAgua=Number(mision.trabajador.comPacaAgua||0)
+      mision.trabajador.comPacaHielo=Number(mision.trabajador.comPacaHielo||0)
+      mision.trabajador.comBotellon=Number(mision.trabajador.comBotellon||0)
+    }
+    const actual=refrescarCuadresPrecio(embarque.pedidos,mision.pedidos,cuadres,objetivoId)
+    if(actual.estado==='cambio-contexto'||mision.estado!=='EN_RUTA'){
+      const borrador=borradorActualCierre()
+      const id=generateUUID()
+      await guardarCierreObsoleto({ownerId:actorId,url:`/api/embarques/${embarqueId}/cerrar`,method:'POST',body:JSON.stringify({...buildCierrePayload(),offlineId:id}),offlineId:id,localEndpoint:'cerrar-embarque',localDraft:borrador,attempts:0,lastError:'Cambió la información de entregas mientras corregías el precio. Revisa las anotaciones antes de continuar.',errorCode:'PRECIO_CIERRE_CAMBIO_CONTEXTO',firstAttemptAt:new Date(),failedAt:new Date()},borradorRestaurado?.id)
+      if(resolver)await resolverComandoRuta(resolver)
+      window.location.reload()
+      return false
+    }
+    setEmbarque(mision);setCuadres(actual.cuadres)
+    setRuta({recibido:recibido.recibido,deudas:recibido.deudas??{},previas:recibido.previas??{},soltados:recibido.soltados??null});setRutaEstado('ok')
+    setRevisarPrecio(actual.revisarCobros||revisarSiempre)
+    setEditorPrecio(null);setPreviewEpoch(n=>n+1);setConfirmKey(null)
+    if(resolver)await resolverComandoRuta(resolver)
+    return true
+  }
+
+  // Reenvío explícito del mismo comando, nunca un nuevo precio con la misma
+  // referencia. Si se revocó permiso, una constancia histórica exacta sí
+  // permite reconocer el resultado, sin volver a autorizar la escritura.
+  async function verificarCorreccionPrecio(registro: ComandoRutaPendiente, inicial=false) {
+    if(!actorId || registro.ownerId!==actorId || !embarque || precioEnCursoRef.current) return
+    const destino=/^\/api\/pedidos\/([^/]+)\/corregir-precio$/.exec(registro.url)
+    if(!destino || registro.localEndpoint!=='corregir-precio')return
+    precioEnCursoRef.current=true
+    setPrecioEnCurso(true);setErrorPrecio('');setConfirmKey(null);setPreviewEpoch(n=>n+1);setPrecioRevision(null)
+    try {
+      let aplicada=false, rechazoDefinitivo=false, mensaje=''
+      try {
+        const r=await fetch(registro.url,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-Bambu-Owner-Id':actorId},body:registro.body,signal:AbortSignal.timeout(15000)})
+        const j=await r.json()
+        aplicada=r.ok && (j.data?.estado ?? j.estado)==='APLICADA'
+        const codigo=j.error?.code
+        mensaje=j.error?.message??''
+        // Solo en el primer envío conocido, una negativa de dominio es
+        // definitiva. Tras un resultado incierto, no inferir no-aplicación.
+        rechazoDefinitivo=inicial && !r.ok && !resultadoInciertoRuta(r.status) &&
+          ['CORRECCION_OBSOLETA','PEDIDO_NO_CORREGIBLE','LINEA_NO_ENCONTRADA','CORRECCION_PENDIENTE','PRECIO_INVALIDO','PRECIO_SIN_CAMBIO','MOTIVO_REQUERIDO','LINEA_SIN_CANTIDAD','PRECIO_GENERARIA_SOBREPAGO','EXCEDENTE_SIN_CLIENTE','EXCEDENTE_SIN_CONFIRMAR','PEDIDO_NOT_FOUND'].includes(codigo)
+      }catch { /* Resultado de transporte no acredita ni rechazo ni éxito. */ }
+      if(actorPrecioRef.current!==actorId)return
+      if(!aplicada && !rechazoDefinitivo){
+        const h=await fetch(`/api/pedidos/${destino[1]}/correcciones-precio`,{credentials:'include',signal:AbortSignal.timeout(10000)})
+        if(h.ok)aplicada=correccionHistoricaExacta(registro,destino[1],(await h.json()).correcciones)
+      }
+      if(!aplicada && !rechazoDefinitivo)throw new Error(mensaje||'Todavía no se confirmó la corrección. Puedes revisar los datos antes de continuar.')
+      if(await refrescarDatosPrecio(destino[1],registro)){
+        if(aplicada)toast.success('Precio corregido. Se actualizaron el pedido y sus cobros registrados.')
+        else toast.error(mensaje||'No se aplicó la corrección. Revisa el precio actual.')
+      }
+    } catch(e) {
+      setErrorPrecio(e instanceof Error?e.message:'No se pudo verificar la corrección.')
+      setEditorPrecio(null)
+    } finally {
+      precioEnCursoRef.current=false;setPrecioEnCurso(false)
+    }
+  }
+
+  // El operador de oficina puede continuar otra sesión sin conocer el
+  // comando ajeno. Conserva el registro y exige servidor+revisión de cierre;
+  // si el precio llega tarde, el cierre rechaza el hash previo atómicamente.
+  async function revisarPrecioPendiente(){
+    if(!actorId||!precioPendiente||precioEnCursoRef.current)return
+    precioEnCursoRef.current=true
+    setPrecioEnCurso(true);setErrorPrecio('');setConfirmKey(null);setPrecioRevision(null)
+    try {
+      if(await refrescarDatosPrecio('',undefined,true)){
+        setPrecioRevision(claveRevisionPrecio)
+        irPaso(0)
+      }
+    }catch(e){setErrorPrecio(e instanceof Error?e.message:'No se pudieron actualizar las cifras.')}
+    finally{precioEnCursoRef.current=false;setPrecioEnCurso(false)}
+  }
+
+  async function enviarPrecio(pedidoId:string,comando:ComandoCorreccionPrecio) {
+    const p=embarque?.pedidos.find(x=>x.id===pedidoId)
+    const item=p?.items?.find(x=>x.producto===comando.producto)
+    if(!puedeCorregirPrecio || !actorId || !p || !item || !item.cantPedido)return
+    // Persistir antes de enviar; el ámbito único evita dos correcciones
+    // concurrentes desde pestañas de la misma sesión en este embarque.
+    const body={...comando,esperado:{embarqueId,precio:Number(item.precio),cantidad:item.cantPedido,total:p.total,totalPagado:p.totalPagado}}
+    const registro=await conservarComandoRuta({ownerId:actorId,embarqueId,accion:'corregir-precio',url:`/api/pedidos/${pedidoId}/corregir-precio`,body,offlineId:comando.offlineId,etiqueta:`Pedido #${p.numero}`})
+    setEditorPrecio(null)
+    await verificarCorreccionPrecio(registro,true)
+  }
   async function handleCerrar() {
-    if (conflictoDirecto || !embarque || !calculos || confirmKey !== clavePreview || activeSection !== 3 || !pasoValidez[3].valido || submitting) return
+    if (soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return
+    if (precioBloqueaCierre || conflictoDirecto || !embarque || !calculos || confirmKey !== clavePreview || activeSection !== 3 || !pasoValidez[3].valido || submitting) return
     setSubmitting(true)
     try {
       const payload = {
@@ -668,17 +791,10 @@ export default function CerrarEmbarqueClient() {
 
       if (!actorId || (borradorRestaurado && borradorRestaurado.ownerId !== actorId)) { toast.error('Espera a que se confirme tu sesión antes de cerrar.'); return }
       const url = `/api/embarques/${embarqueId}/cerrar`
-      const borradorActual: BorradorCierre = {
-        version:1, numero:embarque.numero,
-        pedidoNumeros:Object.fromEntries(embarque.pedidos.map(p=>[p.id,p.numero])),
-        evidenciaPedidos:Object.fromEntries(embarque.pedidos.flatMap(p=>{
-          const evidencia=evidenciaPedidoCierre(p); return evidencia===null ? [] : [[p.id,evidencia]]
-        })),
-        cuadres, ventasLibres, retornos:retornosEditables, gastos, dineroEntregado, efectivoAnotado, justificacion, justificacionFaltante, obsGeneral,
-      }
+      const borradorActual = borradorActualCierre()
       const result = await fetchResilient<{ responsibilityCases?: Array<{ id: string; tipo: string; montoEstimado: number }> }>(
         url,
-        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque', ownerId: actorId, localDraft:borradorActual }
+        { method: 'POST', body: payload, localEndpoint: 'cerrar-embarque', ownerId: actorId, localDraft:borradorActual, onlineOnly:soloServidorPrecio }
       )
 
       if ((result.status === 'ok' || result.status === 'offline') && borradorRestaurado !== null) {
@@ -708,12 +824,12 @@ export default function CerrarEmbarqueClient() {
         router.push('/embarques')
       } else {
         toast.error(result.error || 'Error al cerrar')
-        if (result.statusCode === 409) {
+        if (result.statusCode === 409 || (soloServidorPrecio && (result.statusCode===0 || result.statusCode>=500))) {
           // No reconfirmar cantidades/cobros con hechos previos desactualizados.
           // Guardar primero el borrador exacto y recargar los datos reales.
           const item: Omit<FailedItem,'id'> = {ownerId:actorId,url,method:'POST',body:JSON.stringify(payload),offlineId:payload.offlineId,
             localEndpoint:'cerrar-embarque',localDraft:borradorActual,attempts:1,lastError:result.error || 'El cuadre cambió.',
-            errorCode:result.code || 'CIERRE_CONFLICTO_409',firstAttemptAt:new Date(),failedAt:new Date()}
+            errorCode:result.code || (result.statusCode===409?'CIERRE_CONFLICTO_409':'CIERRE_RESULTADO_INCIERTO'),firstAttemptAt:new Date(),failedAt:new Date()}
           try { await guardarCierreObsoleto(item,borradorRestaurado?.id); window.location.reload() }
           catch { setConflictoDirecto(item); toast.error('No se pudo guardar el borrador en este dispositivo. Las anotaciones siguen en la pantalla.') }
 
@@ -782,7 +898,8 @@ export default function CerrarEmbarqueClient() {
     return error ? [`Venta ${i + 1}: ${error}`] : []
   })
   const pasoValidez: PasoValidez[] = [
-    v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
+    precioBloqueaCierre ? {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']} :
+      v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
     v2
       ? (ventasLibres.some(precioPendienteDe)
         ? { valido: false, motivos: ['Calculando el precio de la venta libre…'] }
@@ -791,6 +908,8 @@ export default function CerrarEmbarqueClient() {
     { valido: true, motivos: [] },
     (() => {
       const fisico = pasoFisicoValido(authoritative.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok')
+      if(soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return {valido:false,motivos:['Con esta corrección pendiente, el cierre necesita una nueva revisión del servidor y no se guarda sin conexión.']}
+      if (precioBloqueaCierre) return {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']}
       if (conflictoDirecto) return { valido:false, motivos:['El cuadre cambió. Guarda las anotaciones y vuelve a verificar los datos.'] }
       const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
       if (!fisico.valido || !conteoEfectivo.valido) return { valido: false, motivos: [...fisico.motivos, ...conteoEfectivo.motivos, ...base.motivos], advertencias: base.advertencias }
@@ -889,9 +1008,18 @@ export default function CerrarEmbarqueClient() {
           </div>
         })}
         {borradorRestaurado!==null && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">Anotaciones recuperadas. Comprueba cantidades y cobros; el cuadre se verificará de nuevo antes de cerrar.</div>}
+        {(precioPendiente || precioEnCurso || errorPrecio || revisarPrecio) && <section role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="precio-pendiente-cierre">
+          {comandoPrecio.estado==='ajeno' && <p>Hay una corrección pendiente de otra sesión. Puedes revisar los datos actuales y continuar; solo su autor puede verificarla.</p>}
+          {comandoPrecio.estado==='propio' && <><p>Corrección pendiente de verificar · {comandoPrecio.comando.etiqueta}. No repitas el cambio.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" disabled={precioEnCurso} onClick={()=>void verificarCorreccionPrecio(comandoPrecio.comando)}>{precioEnCurso?'Verificando…':'Verificar corrección'}</button></>}
+          {precioEnCurso && comandoPrecio.estado!=='propio' && <p>Actualizando el precio y los cobros…</p>}
+          {errorPrecio && <p className="text-red-700">{errorPrecio}</p>}
+          {precioSinRevisar && !precioEnCurso && <button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" data-testid="precio-revisar-continuar" onClick={()=>void revisarPrecioPendiente()}>Revisar datos y continuar</button>}
+          {soloServidorPrecio && <p>La corrección sigue pendiente. El cierre solo podrá guardarse después de verificar las cifras en línea.</p>}
+          {revisarPrecio && <><p>Revisa los precios, cantidades y cobros anotados con los datos actualizados antes de continuar.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" onClick={()=>setRevisarPrecio(false)}>Ya revisé las anotaciones</button></>}
+        </section>}
         {/* Section 0: Pedidos */}
         {activeSection === 0 && (
-          <div className="space-y-4">
+          <fieldset disabled={precioSinRevisar || precioEnCurso} className="min-w-0 space-y-4">
             <h2 className="text-lg font-semibold">Pedidos Asignados ({embarque.pedidos.length})</h2>
             {embarque.pedidos.map((pedido) => {
               const cuadre = cuadres[pedido.id]
@@ -903,10 +1031,18 @@ export default function CerrarEmbarqueClient() {
                 )
               }
               if (!cuadre) return null
+              const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? <CorreccionPrecioPanel
+                pedidoId={pedido.id} lineas={(pedido.items??[]).filter(i=>(i.cantPedido??0)>0).map(i=>({producto:i.producto,cantPedido:i.cantPedido??0,precio:Number(i.precio)}))}
+                userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> : null
+              const propsPrecio={
+                onEditarPrecio:puedeCorregirPrecio && !editorPrecio ? (producto:string)=>setEditorPrecio({pedidoId:pedido.id,producto}) : undefined,
+                editorPrecio:edicion,
+              }
               if (v2) {
                 return (
                   <PedidoCuadreV2
                     key={pedido.id}
+                    {...propsPrecio}
                     pedido={pedido}
                     cuadre={cuadre}
                     embarquesAbiertos={embarquesAbiertos}
@@ -926,6 +1062,7 @@ export default function CerrarEmbarqueClient() {
               return (
                 <PedidoCuadre
                   key={pedido.id}
+                  {...propsPrecio}
                   pedido={pedido}
                   cuadre={cuadre}
                   embarquesAbiertos={embarquesAbiertos}
@@ -943,7 +1080,7 @@ export default function CerrarEmbarqueClient() {
                 />
               )
             })}
-          </div>
+          </fieldset>
         )}
 
         {/* Section 1: Ventas Libres */}

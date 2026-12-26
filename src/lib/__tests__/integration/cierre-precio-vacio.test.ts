@@ -21,6 +21,7 @@ import { PrismaEmbarqueRepository } from '@/modules/embarques/infrastructure/rep
 import { PrismaGastoEmbarqueRepository } from '@/modules/embarques/infrastructure/repositories/PrismaGastoEmbarqueRepository'
 import { PrismaEmbarqueProductoRepository } from '@/modules/embarques/infrastructure/repositories/PrismaEmbarqueProductoRepository'
 import { PrismaTransactionManager } from '@/modules/embarques/infrastructure/transactions/PrismaTransactionManager'
+import { SolicitarCorreccionPrecioUseCase } from '@/modules/pedidos/application/use-cases/CorreccionPrecioUseCases'
 import { calcularEstadoPago } from '@/modules/pedidos/domain/services/pagos-calculator.service'
 
 const CANT = 10
@@ -94,6 +95,7 @@ type Opciones = {
   preciosReales?: Record<string, number>
   pagos?: Array<{ metodo: string; monto: number }>
   dryRun?: boolean
+  revisionConciliacion?: string
   role?: 'ADMIN' | 'ASISTENTE'
 }
 
@@ -112,6 +114,7 @@ function cerrar(embarqueId: string, pedidoId: string, o: Opciones = {}) {
     gastos: [],
     dineroEntregado: pagoTotal,
     dryRun: o.dryRun,
+    revisionConciliacion:o.revisionConciliacion,
   })
 }
 
@@ -182,4 +185,57 @@ describe('#487 — precio vacío/0 no sobrescribe el precio del pedido en el cie
     expect(Number(item.precio)).toBe(1_000)
     expect(hist).toHaveLength(0) // ya no hay PRECIO_CIERRE: no hay cambio de precio en el cierre
   })
+})
+
+describe('#1332 C1 corrección independiente y conciliación',()=>{
+ beforeAll(async()=>{await resetAndSeed();adminId=(await getAdminUser()).id;clienteId=(await testPrisma.cliente.findFirstOrThrow({where:{activo:true,id:{not:'CONSUMIDOR_FINAL'}}})).id})
+ afterAll(disconnect)
+ it('precio corregido luego del preview invalida revisión previa, nuevo cierre no sobrescribe precio ni duplica pagos',async()=>{
+  const emb=await crearEmbarque(); const ped=await crearPedido(emb.id,2000)
+  const pago=await testPrisma.pago.findFirstOrThrow({where:{pedidoId:ped.id}})
+  await testPrisma.pago.update({where:{id:pago.id},data:{metodo:'NEQUI',confirmacion:'REPORTADO'}})
+  const o={pagos:[{metodo:'EFECTIVO',monto:7000}]}
+  const previo=await cerrar(emb.id,ped.id,{...o,dryRun:true})
+  const cmd={pedidoId:ped.id,producto:'PACA_AGUA',precioNuevo:900,motivo:'precio acordado',actorRol:'ADMIN',actorId:adminId,offlineId:'c1-qa-revision',esperado:{embarqueId:emb.id,precio:1000,cantidad:10,total:10000,totalPagado:2000}}
+  const corregir=new SolicitarCorreccionPrecioUseCase()
+  expect((await corregir.execute(cmd)).estado).toBe('APLICADA')
+  await expect(cerrar(emb.id,ped.id,{...o,revisionConciliacion:previo.revisionConciliacion})).rejects.toThrow(/PREVIEW_CIERRE_OBSOLETO/)
+  expect(await testPrisma.pago.count({where:{pedidoId:ped.id}})).toBe(1)
+  expect((await testPrisma.embarque.findUniqueOrThrow({where:{id:emb.id}})).estado).toBe('EN_RUTA')
+  const nuevo=await cerrar(emb.id,ped.id,{...o,dryRun:true})
+  expect(nuevo.revisionConciliacion).not.toBe(previo.revisionConciliacion)
+  await cerrar(emb.id,ped.id,{...o,revisionConciliacion:nuevo.revisionConciliacion})
+  expect((await corregir.execute(cmd)).deduped).toBe(true)
+  const {p,item,factura}=await estado(ped.id)
+  expect([Number(p.total),Number(p.totalPagado),Number(p.saldo),Number(item.precio),Number(factura.total)]).toEqual([9000,9000,0,900,9000])
+  expect(await testPrisma.pago.count({where:{pedidoId:ped.id}})).toBe(2)
+  expect(await testPrisma.pago.findUniqueOrThrow({where:{id:pago.id}})).toMatchObject({metodo:'NEQUI',confirmacion:'REPORTADO'})
+ })
+ it('cierre que obtiene primero los candados bloquea la corrección en vuelo y esta no cambia un embarque cerrado',async()=>{
+  const emb=await crearEmbarque();const ped=await crearPedido(emb.id)
+  let reached!:()=>void,release!:()=>void
+  const atUpdate=new Promise<void>(resolve=>{reached=resolve})
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  class ControlledRepo extends PrismaEmbarqueRepository{
+    override async update(...args:Parameters<PrismaEmbarqueRepository['update']>){reached();await gate;return super.update(...args)}
+  }
+  const uc=new CerrarEmbarqueUseCase(new ControlledRepo(),new PrismaGastoEmbarqueRepository(),new PrismaEmbarqueProductoRepository(),new PrismaTransactionManager(),adminId,'ADMIN')
+  const input={id:emb.id,pedidos:[{pedidoId:ped.id,entregado:'COMPLETO' as const,productosEntregados:{...CEROS,cPacaAguaEnt:10},pagos:[{metodo:'EFECTIVO',monto:10000}]}],dineroEntregado:10000}
+  const cierre=uc.execute(input)
+  await Promise.race([atUpdate,cierre.then(()=>{throw Error('No alcanzó el punto concurrente')})])
+  let termino=false
+  const corregir=new SolicitarCorreccionPrecioUseCase().execute({pedidoId:ped.id,producto:'PACA_AGUA',precioNuevo:900,motivo:'precio tardío',actorId:adminId,actorRol:'ADMIN',offlineId:'qa-c1-tardio',esperado:{embarqueId:emb.id,precio:1000,cantidad:10,total:10000,totalPagado:0}})
+    .then(()=>{termino=true;return 'APLICADA'},e=>{termino=true;return String(e)})
+  await new Promise(resolve=>setTimeout(resolve,350))
+  const antes=termino
+  release()
+  const [cerrado,res]=await Promise.all([cierre,corregir])
+  expect(antes).toBe(false)
+  expect(res).toContain('CORRECCION_OBSOLETA')
+  expect(cerrado.caja.sobranteFaltante).toBe(0)
+  expect(await testPrisma.pedidoCorreccionPrecio.count({where:{pedidoId:ped.id}})).toBe(0)
+  expect(Number((await testPrisma.pedido.findUniqueOrThrow({where:{id:ped.id}})).total)).toBe(10000)
+  expect(await testPrisma.pago.count({where:{pedidoId:ped.id}})).toBe(1)
+ })
+
 })

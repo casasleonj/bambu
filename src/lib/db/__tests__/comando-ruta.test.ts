@@ -54,3 +54,14 @@ it('recarga incierta o en revisión bloquea otra recarga, sin bloquear entrega i
  await expect(conservarComandoRuta({ownerId:'admin',embarqueId:'m',accion:'recarga',url:c.url,offlineId:'otra',body:{offlineId:'otra'}})).rejects.toThrow()
  expect(await leerComandoRuta('rep','m','entregar-pedido','p')).toEqual({estado:'libre'})
 })
+
+it('corrección de oficina conserva referencia y no aparece en operaciones de reparto',async()=>{
+ const cmd={ownerId:'admin',embarqueId:'m',accion:'corregir-precio' as const,url:'/api/pedidos/p1/corregir-precio',offlineId:'precio',body:{offlineId:'precio',precioNuevo:2300}}
+ const c=await conservarComandoRuta(cmd)
+ expect(await leerComandoRuta('asis','m','corregir-precio')).toEqual({estado:'ajeno'})
+ expect(await listarComandosRuta('admin')).toEqual([])
+ expect(await conservarComandoRuta(cmd)).toEqual(c)
+ await expect(conservarComandoRuta({...cmd,body:{...cmd.body,precioNuevo:2500}})).rejects.toThrow()
+ await resolverComandoRuta(c)
+ expect(await leerComandoRuta('admin','m','corregir-precio')).toEqual({estado:'libre'})
+})

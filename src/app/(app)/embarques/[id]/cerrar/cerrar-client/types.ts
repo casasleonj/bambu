@@ -53,6 +53,7 @@ export interface Pedido {
 
 export interface Embarque {
   id: string
+  estado?: string
   numero: number
   numeroDia: number
   trabajador: { nombre: string; comPacaAgua?: number; comPacaHielo?: number; comBotellon?: number; comRepartAgua?: number; comRepartHielo?: number; comRepartBotellon?: number }
