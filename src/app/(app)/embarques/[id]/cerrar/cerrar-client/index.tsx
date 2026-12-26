@@ -898,7 +898,7 @@ export default function CerrarEmbarqueClient() {
     return error ? [`Venta ${i + 1}: ${error}`] : []
   })
   const pasoValidez: PasoValidez[] = [
-    precioBloqueaCierre ? {valido:false,motivos:['Termina de verificar la corrección del precio y revisa las anotaciones antes de continuar.']} :
+    precioBloqueaCierre ? {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']} :
       v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
     v2
       ? (ventasLibres.some(precioPendienteDe)
@@ -909,7 +909,7 @@ export default function CerrarEmbarqueClient() {
     (() => {
       const fisico = pasoFisicoValido(authoritative.totalDiscrepancia, justificacion, !v2 || sustEstado === 'ok')
       if(soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return {valido:false,motivos:['Con esta corrección pendiente, el cierre necesita una nueva revisión del servidor y no se guarda sin conexión.']}
-      if (precioBloqueaCierre) return {valido:false,motivos:['Verifica la corrección del precio antes de cerrar.']}
+      if (precioBloqueaCierre) return {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']}
       if (conflictoDirecto) return { valido:false, motivos:['El cuadre cambió. Guarda las anotaciones y vuelve a verificar los datos.'] }
       const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
       if (!fisico.valido || !conteoEfectivo.valido) return { valido: false, motivos: [...fisico.motivos, ...conteoEfectivo.motivos, ...base.motivos], advertencias: base.advertencias }
@@ -1009,7 +1009,7 @@ export default function CerrarEmbarqueClient() {
         })}
         {borradorRestaurado!==null && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">Anotaciones recuperadas. Comprueba cantidades y cobros; el cuadre se verificará de nuevo antes de cerrar.</div>}
         {(precioPendiente || precioEnCurso || errorPrecio || revisarPrecio) && <section role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="precio-pendiente-cierre">
-          {comandoPrecio.estado==='ajeno' && <p>Hay una corrección pendiente de otra sesión. Debe verificarla su autor.</p>}
+          {comandoPrecio.estado==='ajeno' && <p>Hay una corrección pendiente de otra sesión. Puedes revisar los datos actuales y continuar; solo su autor puede verificarla.</p>}
           {comandoPrecio.estado==='propio' && <><p>Corrección pendiente de verificar · {comandoPrecio.comando.etiqueta}. No repitas el cambio.</p><button type="button" className="mt-2 min-h-11 rounded-lg border bg-white px-3" disabled={precioEnCurso} onClick={()=>void verificarCorreccionPrecio(comandoPrecio.comando)}>{precioEnCurso?'Verificando…':'Verificar corrección'}</button></>}
           {precioEnCurso && comandoPrecio.estado!=='propio' && <p>Actualizando el precio y los cobros…</p>}
           {errorPrecio && <p className="text-red-700">{errorPrecio}</p>}
