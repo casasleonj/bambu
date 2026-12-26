@@ -708,12 +708,12 @@ export default function CerrarEmbarqueClient() {
         router.push('/embarques')
       } else {
         toast.error(result.error || 'Error al cerrar')
-        if (result.code === 'PREVIEW_CIERRE_OBSOLETO') {
+        if (result.statusCode === 409) {
           // No reconfirmar cantidades/cobros con hechos previos desactualizados.
           // Guardar primero el borrador exacto y recargar los datos reales.
           const item: Omit<FailedItem,'id'> = {ownerId:actorId,url,method:'POST',body:JSON.stringify(payload),offlineId:payload.offlineId,
             localEndpoint:'cerrar-embarque',localDraft:borradorActual,attempts:1,lastError:result.error || 'El cuadre cambió.',
-            errorCode:'PREVIEW_CIERRE_OBSOLETO',firstAttemptAt:new Date(),failedAt:new Date()}
+            errorCode:result.code || 'CIERRE_CONFLICTO_409',firstAttemptAt:new Date(),failedAt:new Date()}
           try { await guardarCierreObsoleto(item,borradorRestaurado?.id); window.location.reload() }
           catch { setConflictoDirecto(item); toast.error('No se pudo guardar el borrador en este dispositivo. Las anotaciones siguen en la pantalla.') }
 
@@ -875,17 +875,17 @@ export default function CerrarEmbarqueClient() {
         {cierresRevisables.filter(item=>item.id!==borradorRestaurado?.id).map(item=>{
           const d = leerBorradorCierre(item)
           return <div key={item.id} role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-testid="cierre-por-revisar">
-            <p className="font-semibold">Este cierre quedó sin guardar porque el cuadre cambió.</p>
+            <p className="font-semibold">Este cierre quedó por revisar, no está confirmado.</p><p className="mt-1">{item.lastError}</p>
             {d && <p className="mt-1">{d.efectivoAnotado ? `Anotaste ${formatMontoConciliacion(d.dineroEntregado)} de efectivo,` : 'Sin efectivo anotado,'} {Object.keys(d.cuadres).length} pedidos y {d.gastos.length} gastos.</p>}
-            {d && actorId && cuadresRestaurables(d,cuadres,embarque.pedidos) && item.id!==undefined
+            {d && actorId && cuadresRestaurables(d,cuadres,embarque.pedidos,item.errorCode) && item.id!==undefined
               ? <button type="button" className="mt-2 min-h-11 rounded-lg border border-amber-300 bg-white px-3 font-medium" onClick={()=>{
                 setCuadres(actual=>({...actual,...d.cuadres}));setVentasLibres(d.ventasLibres);setRetornos(d.retornos);setGastos(d.gastos)
                 setDineroEntregado(d.dineroEntregado);setEfectivoAnotado(d.efectivoAnotado);setJustificacion(d.justificacion)
                 setJustificacionFaltante(d.justificacionFaltante);setObsGeneral(d.obsGeneral);setBorradorRestaurado({id:item.id!,ownerId:actorId})
                 irPaso(0);setPreviewEpoch(n=>n+1)
               }}>Recuperar lo anotado y revisar</button>
-              : <p className="mt-1">Cambiaron los pedidos o sus cobros, o falta evidencia anterior. La anotación se conserva; revísala antes de registrar un cierre nuevo.</p>}
-            {d && !cuadresRestaurables(d,cuadres,embarque.pedidos) && <details className="mt-2"><summary className="cursor-pointer font-medium">Ver cobros y cantidades anotados</summary><ul className="mt-2 space-y-1">{Object.entries(d.cuadres).map(([id,c])=><li key={id}>Pedido #{d.pedidoNumeros[id]}: {c.productosEntregados.cPacaAguaEnt} pacas de agua, {c.productosEntregados.cPacaHieloEnt} pacas de hielo, {c.productosEntregados.cBotellonFabEnt+c.productosEntregados.cBotellonDomEnt} botellones, {c.productosEntregados.cBolsaAguaEnt} bolsas de agua, {c.productosEntregados.cBolsaHieloEnt} bolsas de hielo; cobro {formatMontoConciliacion(calcularMontoPagado(c.pagos))}</li>)}</ul></details>}
+              : <p className="mt-1">Se necesita revisión manual; no se puede recuperar automáticamente. La anotación se conserva; revísala antes de registrar un cierre nuevo.</p>}
+            {d && !cuadresRestaurables(d,cuadres,embarque.pedidos,item.errorCode) && <details className="mt-2"><summary className="cursor-pointer font-medium">Ver cobros y cantidades anotados</summary><ul className="mt-2 space-y-1">{Object.entries(d.cuadres).map(([id,c])=><li key={id}>Pedido #{d.pedidoNumeros[id]}: {c.productosEntregados.cPacaAguaEnt} pacas de agua, {c.productosEntregados.cPacaHieloEnt} pacas de hielo, {c.productosEntregados.cBotellonFabEnt+c.productosEntregados.cBotellonDomEnt} botellones, {c.productosEntregados.cBolsaAguaEnt} bolsas de agua, {c.productosEntregados.cBolsaHieloEnt} bolsas de hielo; cobro {formatMontoConciliacion(calcularMontoPagado(c.pagos))}</li>)}</ul></details>}
           </div>
         })}
         {borradorRestaurado!==null && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">Anotaciones recuperadas. Comprueba cantidades y cobros; el cuadre se verificará de nuevo antes de cerrar.</div>}

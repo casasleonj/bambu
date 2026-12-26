@@ -374,12 +374,13 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
         // 409 sin esa evidencia (incluidos los nuevos BODEGA_*) no guardó
         // el turno: preservar el cuerpo íntegro, no darlo por sincronizado.
         const esProduccion = req.url.split('?')[0].endsWith('/api/produccion')
-        const cierreObsoleto = req.localEndpoint === 'cerrar-embarque' && data.error?.code === 'PREVIEW_CIERRE_OBSOLETO'
-        if ((cierreObsoleto || esComandoRuta || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
+        // Un 409 de cierre sin dedup explícito NO prueba que se haya aplicado.
+        const cierreRechazado = req.localEndpoint === 'cerrar-embarque' && /^\/api\/embarques\/[^/]+\/cerrar$/.test(req.url)
+        if ((cierreRechazado || esComandoRuta || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
-          const reason = data.error?.message || (cierreObsoleto ? 'El cuadre cambió. Revisa el cierre antes de confirmarlo de nuevo.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
+          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
           await revisarRuta(reason)
-          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreObsoleto ? 'PREVIEW_CIERRE_OBSOLETO' : undefined)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : undefined)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++
         } else {

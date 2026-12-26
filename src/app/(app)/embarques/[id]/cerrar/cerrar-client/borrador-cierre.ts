@@ -24,7 +24,7 @@ export interface BorradorCierre {
 export function cierresRevisables(items: FailedItem[], actorId?: string, embarqueId?: string) {
   if (!actorId) return []
   return items.filter(item => item.ownerId === actorId && item.localEndpoint === 'cerrar-embarque'
-    && item.errorCode === 'PREVIEW_CIERRE_OBSOLETO'
+    && !!item.errorCode
     && /^\/api\/embarques\/[^/]+\/cerrar$/.test(item.url)
     && (!embarqueId || item.url === `/api/embarques/${embarqueId}/cerrar`))
     .sort((a,b) => new Date(b.failedAt).getTime() - new Date(a.failedAt).getTime())
@@ -51,8 +51,8 @@ export function evidenciaPedidoCierre(p: Pedido): string | null {
   ])
 }
 
-export function cuadresRestaurables(original: BorradorCierre, actuales: Record<string, CuadrePedido>, pedidos: Pedido[]) {
-  return !!original.evidenciaPedidos && Object.keys(original.cuadres).length === Object.keys(actuales).length
+export function cuadresRestaurables(original: BorradorCierre, actuales: Record<string, CuadrePedido>, pedidos: Pedido[], errorCode: string | undefined) {
+  return errorCode === 'PREVIEW_CIERRE_OBSOLETO' && !!original.evidenciaPedidos && Object.keys(original.cuadres).length === Object.keys(actuales).length
     && Object.keys(original.cuadres).every(id => {
       const pedido=pedidos.find(p=>p.id===id)
       return id in actuales && !!original.evidenciaPedidos[id] && !!pedido && evidenciaPedidoCierre(pedido)===original.evidenciaPedidos[id]
@@ -67,7 +67,7 @@ export async function guardarCierreObsoleto(item: Omit<FailedItem,'id'>, reempla
     }
     if (reemplazarId!==undefined) {
       const anterior=await offlineDb.failedItems.get(reemplazarId)
-      if (anterior?.ownerId===item.ownerId && anterior?.url===item.url && anterior?.errorCode==='PREVIEW_CIERRE_OBSOLETO' && anterior?.offlineId!==item.offlineId) await offlineDb.failedItems.delete(reemplazarId)
+      if (anterior?.ownerId===item.ownerId && anterior?.url===item.url && !!anterior?.errorCode && anterior.localEndpoint==='cerrar-embarque' && anterior?.offlineId!==item.offlineId) await offlineDb.failedItems.delete(reemplazarId)
     }
   })
 }

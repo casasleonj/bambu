@@ -450,6 +450,22 @@ describe('syncWithServer', () => {
     }finally{window.removeEventListener('bambu:sync-item-done',listener)}
   })
 
+  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
+    const req={id:1335,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre4"}',offlineId:'qa-cierre4',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code,message:'Revisar antes de cerrar'}})})
+    const r=await syncWithServer('autor')
+    expect(r.conflicts).toBe(0);expect(r.synced).toBe(0);expect(r.failedPermanently).toBe(1)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:req.ownerId,body:req.body,errorCode:code??'CIERRE_CONFLICTO_409',lastError:'Revisar antes de cerrar'}))
+  })
+  it('#1332 B un verdadero dedup 409 con evidencia explícita conserva compatibilidad',async()=>{
+    const req={id:1336,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre5"}',offlineId:'qa-cierre5',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({deduped:true})})
+    const r=await syncWithServer('autor')
+    expect(r.conflicts).toBe(1);expect(r.failedPermanently).toBe(0)
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+  })
   it('#1332 B cierre sólo se reenvía por su dueño y 403 conserva intento original',async()=>{
     const req={id:1333,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre2"}',offlineId:'qa-cierre2',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
