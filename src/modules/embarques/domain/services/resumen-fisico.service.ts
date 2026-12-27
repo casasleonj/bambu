@@ -157,7 +157,7 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
       const fisica = proyectarDisponibilidadFisica({ embarque: e, cargas, movimientos, atribuidos: atribuidos(ms), pedidos, legadoAtribuido })
       // Una salida sin evidencia no se convierte en disponibilidad cero.
       const resumen = resumirDisponibilidad(e.id, e.estado, salidaVerificada ? fisica : null, declarado,
-        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined, entregasAtribuidas.get(e.id))
+        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined, entregasAtribuidas.resumenes.get(e.id))
       resultado.set(e.id, resumen)
     }
   }

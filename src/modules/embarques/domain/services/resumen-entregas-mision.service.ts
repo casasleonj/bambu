@@ -54,6 +54,25 @@ function identidadAuditoria(accion: string, datos: string): string | undefined {
 }
 const tieneAcumulado = (p: PedidoConOrigenEntrega) => p.items.some(i=>i.cantEntrega > 0 || i.cantRegaloEntrega > 0) || (!p.items.length && !['CANCELADO','ANULADO'].includes(p.estadoEntrega))
 
+/** La misma atribución para cantidades físicas y para valorar el pedido.
+ * Un origen físico explícitamente nulo se conserva; nunca se reemplaza por el
+ * vínculo comercial, ni por el trabajador o la fecha. */
+export function resolverOrigenEntrega(h: EntregaConsulta, p: PedidoConOrigenEntrega,
+  nacidasEntregadas: ReadonlyMap<string,string>): string | null | undefined {
+  const explicito=origenFisico(h)
+  if (explicito !== undefined) {
+    if (h.regalosPedido && h.embarqueId && h.embarqueSalidaId !== undefined &&
+        h.embarqueSalidaId !== h.embarqueId && h.embarqueSalidaId !== null) return undefined
+    return explicito
+  }
+  // El lector canónico solo emite histórico con cantidades para la venta
+  // completamente entregada al nacer, sin ajustes ni otro evento.
+  if (p.origen === 'VENTA_LIBRE' && p.embarqueOrigenId &&
+      h.fuente === 'HISTORICO' && h.id === `historico:${p.id}` && h.cantidades?.length && !h.incompleto &&
+      (p.embarqueId === p.embarqueOrigenId || nacidasEntregadas.get(p.id) === p.embarqueOrigenId)) return p.embarqueOrigenId
+  return undefined
+}
+
 /** Solo los hechos canónicos atribuidos a esta misión. El origen comercial de
  * una venta libre NO demuestra de cuál embarque se despachó. Para un pedido
  * que se vendió en A y se entrega en B, B registra entrega de pedido. */
@@ -77,18 +96,7 @@ export function proyectarEntregasAtribuidas({ embarqueId, candidatos, explicitos
   for (const id of candidatos) {
     const p=pedidos.get(id), filas=porPedido.get(id) ?? []
     if (!p) return sinVerificar
-    const origen = (h: EntregaConsulta) => {
-      const explicito = origenFisico(h)
-      if (explicito !== undefined) return explicito
-      // El lector canónico solo emite este histórico con cantidades para una
-      // venta que nació completamente entregada, sin ajustes y sin otro evento.
-      // Una venta libre diferida NO cumple ese contrato. Confirmar la misión
-      // por el origen inmutable y el vínculo actual o el CREATE entregado:true.
-      if (p.origen === 'VENTA_LIBRE' && p.embarqueOrigenId &&
-          h.fuente === 'HISTORICO' && h.id === `historico:${p.id}` && h.cantidades?.length && !h.incompleto &&
-          (p.embarqueId === p.embarqueOrigenId || nacidasEntregadas.get(p.id) === p.embarqueOrigenId)) return p.embarqueOrigenId
-      return undefined
-    }
+    const origen = (h: EntregaConsulta) => resolverOrigenEntrega(h,p,nacidasEntregadas)
     const propias=filas.filter(h=>origen(h) === embarqueId)
     // Una parte no atribuida podría pertenecer a esta misión. No repartirla
     // por la fecha, la asignación actual ni por el origen comercial.
@@ -167,5 +175,8 @@ export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient,
   for (const h of hechos) { const hs=hechosPorPedido.get(h.pedidoId) ?? [];hs.push(h);hechosPorPedido.set(h.pedidoId,hs) }
   const porMision=new Map<string,MovimientoParaEntrega[]>()
   for (const m of movimientos) { const ms=porMision.get(m.embarqueId) ?? [];ms.push(m);porMision.set(m.embarqueId,ms) }
-  return new Map(ids.map(embarqueId=>[embarqueId,proyectarEntregasAtribuidas({embarqueId,candidatos:candidatos.get(embarqueId)!,explicitos:explicitos.get(embarqueId)!,nacidasEntregadas,pedidos,hechos:[...candidatos.get(embarqueId)!].flatMap(id=>hechosPorPedido.get(id) ?? []),movimientos:porMision.get(embarqueId) ?? []})]))
+  const resumenes = new Map(ids.map(embarqueId=>[embarqueId,proyectarEntregasAtribuidas({embarqueId,candidatos:candidatos.get(embarqueId)!,explicitos:explicitos.get(embarqueId)!,nacidasEntregadas,pedidos,hechos:[...candidatos.get(embarqueId)!].flatMap(id=>hechosPorPedido.get(id) ?? []),movimientos:porMision.get(embarqueId) ?? []})]))
+  // Solo para consumidores internos en la misma foto de lectura. No serializar
+  // pedidos, candidatos ni historiales en la respuesta de tarjetas.
+  return { resumenes, candidatos, hechosPorPedido, pedidos, nacidasEntregadas }
 }
