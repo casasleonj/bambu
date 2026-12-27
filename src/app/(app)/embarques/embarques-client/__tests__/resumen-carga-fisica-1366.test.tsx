@@ -7,7 +7,7 @@ import { ResumenCargaFisica } from '../resumen-carga-fisica'
 const agua = (n: number) => ({ ...emptyStock(), PACA_AGUA: n })
 const resumen = (over: Partial<ResumenFisicoEmbarque> = {}): ResumenFisicoEmbarque => ({
   embarqueId: 'sintetico', estado: 'ABIERTO', cargaDeclarada: agua(20), cargadas: agua(20), recargas: agua(0),
-  comprometidas: agua(0), custodia: agua(20), disponibles: agua(20), deficit: agua(0), salidas: null,
+  comprometidas: agua(0), asignadasPedidos:agua(0), entregadasPedidos:agua(0), entregadasVentaLibre:agua(0), custodia: agua(20), disponibles: agua(20), deficit: agua(0), salidas: null,
   devueltasRegistradas: agua(0), verificacion: 'VERIFICADA', ...over,
 })
 function cifra(label: string) { return screen.getByTestId(`total-${label}`) }
@@ -22,11 +22,21 @@ describe('#1366 resumen físico compartido', () => {
     expect(within(screen.getByTestId('carga-PACA_AGUA')).getByText('Pacas de agua')).toBeVisible()
   })
   it('usa el saldo físico de la misión, no la cantidad originalmente pedida', () => {
-    render(<ResumenCargaFisica resumen={resumen({estado:'EN_RUTA', cargadas:agua(30), comprometidas:agua(20), custodia:agua(24), disponibles:agua(4)})} />)
+    render(<ResumenCargaFisica resumen={resumen({estado:'EN_RUTA', cargadas:agua(30), asignadasPedidos:agua(26), entregadasPedidos:agua(6), comprometidas:agua(20), custodia:agua(24), disponibles:agua(4)})} />)
     expect(cifra('Cargadas')).toHaveTextContent('30')
+    expect(cifra('Asignadas a pedidos')).toHaveTextContent('26')
+    expect(cifra('Entregadas de pedidos')).toHaveTextContent('6')
     expect(cifra('Pendientes de entrega')).toHaveTextContent('20')
     expect(cifra('A bordo')).toHaveTextContent('24')
     expect(cifra('Disponible para venta libre')).toHaveTextContent('4')
+  })
+  it('tarjeta compacta mantiene los totales y el producto, sin duplicar el panel', () => {
+    render(<ResumenCargaFisica compacto resumen={resumen({estado:'EN_RUTA',cargadas:agua(30),asignadasPedidos:agua(26),entregadasPedidos:agua(6),comprometidas:agua(20),custodia:agua(24),disponibles:agua(4)})} />)
+    expect(cifra('Cargadas')).toHaveTextContent('30')
+    expect(cifra('Asignadas a pedidos')).toHaveTextContent('26')
+    expect(cifra('Disponible para venta libre')).toHaveTextContent('4')
+    expect(cifra('Entregadas de pedidos')).toHaveTextContent('6')
+    expect(screen.getAllByTestId('resumen-carga-fisica')).toHaveLength(1)
   })
   it('con histórico incompleto conserva el dato declarado y no fabrica disponibilidad', () => {
     render(<ResumenCargaFisica resumen={resumen({ cargadas:null, comprometidas:null, custodia:null, disponibles:null, deficit:null, verificacion:'NO_VERIFICADA' })} />)

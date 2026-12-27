@@ -37,17 +37,24 @@ const fuente = (id: string, cargadas: number, estado = 'ABIERTO') => ({
   movimientos: [],
 })
 const pedido = (embarqueId: string, id: string, cantPedido: number, cantEntrega = 0, cantRegaloPedido = 0, cantRegaloEntrega = 0) => ({
-  embarqueId, id, origen: 'PEDIDO', estadoEntrega: 'EN_RUTA', canal: 'DOMICILIO',
+  embarqueId, id, origen: 'PEDIDO', embarqueOrigenId: null, estadoEntrega: 'EN_RUTA', canal: 'DOMICILIO',
+  fecha: embarque.createdAt, entregadoAt: cantEntrega || cantRegaloEntrega ? embarque.createdAt : null, entregadoPorId:'t',
+  _count:{ajustesCantidad:0,reduccionesComerciales:0},
   items: [{ producto: 'PACA_AGUA', cantPedido, cantEntrega, cantRegaloPedido, cantRegaloEntrega }],
 })
+let secuenciaMovimiento=0
 const movimiento = (embarqueId: string, tipo: string, cantidad: number, metadata: unknown = null, cargaId: string|null = null) =>
-  ({ embarqueId, tipo, producto: 'PACA_AGUA', cantidad, origen: 'VEHICULO', metadata, cargaId })
+  ({ id:'mov-'+(++secuenciaMovimiento), embarqueId, tipo, producto: 'PACA_AGUA', cantidad, origen: 'VEHICULO', metadata, cargaId, createdAt:embarque.createdAt, embarque:{trabajadorId:'t'} })
 
 function base(embarques: ReturnType<typeof fuente>[], pedidos: ReturnType<typeof pedido>[] = [], movimientos: ReturnType<typeof movimiento>[] = []) {
   const mock = {
     embarque: { findMany: vi.fn(async () => embarques) },
-    embarqueMovimiento: { findMany: vi.fn(async () => movimientos) },
-    pedido: { findMany: vi.fn(async () => pedidos) },
+    embarqueMovimiento: { findMany: vi.fn(async (args: Prisma.EmbarqueMovimientoFindManyArgs) => args.where?.metadata
+      ? movimientos.filter(m=>['ENTREGA','PROMOCION'].includes(m.tipo) && (m.metadata as {captura?:string}|null)?.captura==='ENTREGA_PEDIDO') : movimientos) },
+    pedido: { findMany: vi.fn(async (args: Prisma.PedidoFindManyArgs) => {
+      const filtro=args.where?.id as {in?:string[]}|undefined
+      return filtro?.in ? pedidos.filter(p=>filtro.in!.includes(p.id)) : pedidos
+    }) },
     pedidoItem: { findMany: vi.fn(async () => []) },
     historial: { findMany: vi.fn(async (_args: Prisma.HistorialFindManyArgs) => [] as Array<{ id:string; registroId:string; accion:string; datos:string; fecha:Date }>) },
   }
@@ -55,19 +62,19 @@ function base(embarques: ReturnType<typeof fuente>[], pedidos: ReturnType<typeof
 }
 
 describe('#1347/#1366: lector físico por lote', () => {
-  it('no suma asignados a carga ni usa pedidos truncados, consulta única por tabla en modo vivo', async () => {
+  it('no suma asignados a carga ni usa pedidos truncados, consultas por lote de evidencia en modo vivo', async () => {
     vi.stubEnv(FLAG_ENTREGA_VIVA, '2020-01-01')
     const { mock, db } = base([fuente('a', 20), fuente('b', 30, 'EN_RUTA'), fuente('c', 100)],
       [pedido('b', 'parcial', 26, 6), ...Array.from({length: 60}, (_, i) => pedido('c', 'p'+i, 1))],
       [movimiento('b', 'ENTREGA', 6, { captura: 'ENTREGA_PEDIDO', pedidoId: 'parcial' })])
     const r = await leerResumenFisicoEmbarques(db, ['a','b','c','a'])
-    expect(r.get('a')).toMatchObject({ verificacion:'VERIFICADA', cargadas: { PACA_AGUA:20 }, comprometidas:{ PACA_AGUA:0 }, disponibles:{ PACA_AGUA:20 } })
-    expect(r.get('b')).toMatchObject({ cargadas:{ PACA_AGUA:30 }, custodia:{ PACA_AGUA:24 }, comprometidas:{ PACA_AGUA:20 }, disponibles:{ PACA_AGUA:4 } })
+    expect(r.get('a')).toMatchObject({ verificacion:'VERIFICADA', cargadas: { PACA_AGUA:20 }, asignadasPedidos:{PACA_AGUA:0}, entregadasPedidos:{PACA_AGUA:0}, comprometidas:{ PACA_AGUA:0 }, disponibles:{ PACA_AGUA:20 } })
+    expect(r.get('b')).toMatchObject({ cargadas:{ PACA_AGUA:30 }, asignadasPedidos:{PACA_AGUA:26}, entregadasPedidos:{PACA_AGUA:6}, entregadasVentaLibre:{PACA_AGUA:0}, custodia:{ PACA_AGUA:24 }, comprometidas:{ PACA_AGUA:20 }, disponibles:{ PACA_AGUA:4 } })
     expect(r.get('c')).toMatchObject({ comprometidas:{ PACA_AGUA:60 }, disponibles:{ PACA_AGUA:40 } })
     expect(mock.embarque.findMany).toHaveBeenCalledTimes(1)
-    expect(mock.embarqueMovimiento.findMany).toHaveBeenCalledTimes(1)
-    expect(mock.pedido.findMany).toHaveBeenCalledTimes(1)
-    expect(mock.historial.findMany).toHaveBeenCalledTimes(1)
+    expect(mock.embarqueMovimiento.findMany).toHaveBeenCalledTimes(2)
+    expect(mock.pedido.findMany).toHaveBeenCalledTimes(2)
+    expect(mock.historial.findMany).toHaveBeenCalledTimes(3)
   })
   it('recargas y regalo físico pendiente no se duplican; retorno de botellón no genera libre', async () => {
     vi.stubEnv(FLAG_ENTREGA_VIVA, '2020-01-01')
@@ -128,7 +135,7 @@ describe('#1347/#1366: lector físico por lote', () => {
     const r = await leerResumenFisicoEmbarques(db,['a','b'])
     expect(r.get('a')).toMatchObject({ custodia:{PACA_AGUA:15}, comprometidas:{PACA_AGUA:6}, disponibles:{PACA_AGUA:9}, salidas:{pedidos:{PACA_AGUA:5}} })
     expect(r.get('b')).toMatchObject({ custodia:{PACA_AGUA:27}, disponibles:{PACA_AGUA:27}, salidas:{pedidos:{PACA_AGUA:3}} })
-    expect(mock.historial.findMany).toHaveBeenCalledTimes(4)
+    expect(mock.historial.findMany).toHaveBeenCalledTimes(6)
     expect(mock.pedidoItem.findMany).toHaveBeenCalledTimes(1)
   })
   it('modo legado con 2 embarques conserva número de consultas acotado, sin recalcular acumulado por lista', async () => {
@@ -138,7 +145,7 @@ describe('#1347/#1366: lector físico por lote', () => {
     expect(r.get('a')?.disponibles?.PACA_AGUA).toBe(15)
     expect(r.get('b')?.disponibles?.PACA_AGUA).toBe(27)
     expect(mock.pedido.findMany).toHaveBeenCalledTimes(1)
-    expect(mock.historial.findMany).toHaveBeenCalledTimes(4)
+    expect(mock.historial.findMany).toHaveBeenCalledTimes(5)
   })
 })
 

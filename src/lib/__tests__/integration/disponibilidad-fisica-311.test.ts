@@ -248,6 +248,10 @@ describe('#311 calcularDisponibilidadFisica (Postgres real)', () => {
     expect(r.get(sinPedidos)?.disponibles?.PACA_AGUA).toBe(20)
     expect(r.get(legado)?.disponibles?.PACA_AGUA).toBe(4)
     expect(r.get(vivo)?.disponibles?.PACA_AGUA).toBe(4)
+    expect(r.get(vivo)).toMatchObject({ asignadasPedidos:{PACA_AGUA:26}, entregadasPedidos:{PACA_AGUA:6}, entregadasVentaLibre:{PACA_AGUA:0} })
+    expect(r.get(sinPedidos)).toMatchObject({ asignadasPedidos:{PACA_AGUA:0}, entregadasPedidos:{PACA_AGUA:0}, entregadasVentaLibre:{PACA_AGUA:0} })
+    expect(r.get(legado)?.entregadasPedidos).toBeNull()
+    expect(r.get(anterior)?.asignadasPedidos).toBeNull()
     expect(r.get(anterior)?.disponibles).toBeNull()
     expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId:{in:ids} } })).toBe(antes)
     const lectura = await leerConResumenFisico(testPrisma,
@@ -259,6 +263,26 @@ describe('#311 calcularDisponibilidadFisica (Postgres real)', () => {
     expect(lectura.resumenes.get(vivo)).toEqual(r.get(vivo))
     expect(lectura.resumenes.has(legado)).toBe(false)
     expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId:{in:ids} } })).toBe(antes)
+  })
+
+  it('#1347: distingue parciales de viajes distintos, venta libre nacida entregada y venta diferida', async () => {
+    vi.stubEnv('EMBARQUE_ENTREGA_VIVA_DESDE','2020-01-01')
+    const a=await embarqueConCarga({PACA_AGUA:30}), b=await embarqueConCarga({PACA_AGUA:30})
+    await testPrisma.embarqueProducto.createMany({data:[{embarqueId:a,producto:'PACA_AGUA',cargadas:30},{embarqueId:b,producto:'PACA_AGUA',cargadas:30}]})
+    const parcial=await pedidoEn(b,[{producto:'PACA_AGUA',pedido:10,entregado:6}])
+    await movimiento(a,{tipo:'ENTREGA',producto:'PACA_AGUA',cantidad:4,metadata:{captura:CAPTURA_ENTREGA_PEDIDO,pedidoId:parcial.id,eventoEntregaId:clave()}})
+    await movimiento(b,{tipo:'ENTREGA',producto:'PACA_AGUA',cantidad:2,metadata:{captura:CAPTURA_ENTREGA_PEDIDO,pedidoId:parcial.id,eventoEntregaId:clave()}})
+    const libre=await pedidoEn(a,[{producto:'PACA_AGUA',pedido:3,entregado:3}],{origen:'VENTA_LIBRE',estadoEntrega:'ENTREGADO'})
+    const ahora=new Date()
+    await testPrisma.pedido.update({where:{id:libre.id},data:{embarqueOrigenId:a,fecha:ahora,entregadoAt:ahora}})
+    const diferida=await pedidoEn(b,[{producto:'PACA_AGUA',pedido:2,entregado:2}],{origen:'VENTA_LIBRE',estadoEntrega:'ENTREGADO'})
+    await testPrisma.pedido.update({where:{id:diferida.id},data:{embarqueOrigenId:a}})
+    await movimiento(b,{tipo:'ENTREGA',producto:'PACA_AGUA',cantidad:2,metadata:{captura:CAPTURA_ENTREGA_PEDIDO,pedidoId:diferida.id,eventoEntregaId:clave()}})
+    const antes=await testPrisma.embarqueMovimiento.count({where:{embarqueId:{in:[a,b]}}})
+    const r=await testPrisma.$transaction(tx=>leerResumenFisicoEmbarques(tx,[a,b]),{isolationLevel:'RepeatableRead'})
+    expect(r.get(a)).toMatchObject({asignadasPedidos:{PACA_AGUA:4},entregadasPedidos:{PACA_AGUA:4},entregadasVentaLibre:{PACA_AGUA:3},comprometidas:{PACA_AGUA:0},custodia:{PACA_AGUA:23},disponibles:{PACA_AGUA:23}})
+    expect(r.get(b)).toMatchObject({asignadasPedidos:{PACA_AGUA:8},entregadasPedidos:{PACA_AGUA:4},entregadasVentaLibre:{PACA_AGUA:0},comprometidas:{PACA_AGUA:4},custodia:{PACA_AGUA:26},disponibles:{PACA_AGUA:22}})
+    expect(await testPrisma.embarqueMovimiento.count({where:{embarqueId:{in:[a,b]}}})).toBe(antes)
   })
 
   it('solo lee: no escribe ningún movimiento ni cambia nada', async () => {

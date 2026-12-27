@@ -8,6 +8,7 @@ import { leerEntregasLegadasMisiones } from '@/lib/entregado-misiones-anteriores
 import { leerEntregasRegalosDeMisiones } from '@/lib/entregas-consulta'
 import { modoDisponibilidad, proyectarDisponibilidadFisica, proyectarPedidoLegacyFisico, PRODUCTOS_DISPONIBILIDAD, TIPOS_SALIDA, type DisponibilidadFisica } from './disponibilidad-fisica.service'
 import { SalidasMisionService } from './salidas-mision.service'
+import { leerEntregasAtribuidasEnLote, type EntregasAtribuidasMision } from './resumen-entregas-mision.service'
 
 export interface ResumenFisicoEmbarque {
   embarqueId: string
@@ -19,6 +20,10 @@ export interface ResumenFisicoEmbarque {
   /** Recargas identificadas documentalmente, no se suman otra vez a la carga neta. */
   recargas: StockSnapshot | null
   comprometidas: StockSnapshot | null
+  /** Compromiso actual + entregas de pedidos en este viaje (no asignación inicial histórica). */
+  asignadasPedidos: StockSnapshot | null
+  entregadasPedidos: StockSnapshot | null
+  entregadasVentaLibre: StockSnapshot | null
   custodia: StockSnapshot | null
   /** Libre no negativo. Un déficit se informa por separado. Terminal: null. */
   disponibles: StockSnapshot | null
@@ -35,6 +40,7 @@ export function resumirDisponibilidad(
   cargaDeclarada: StockSnapshot, cargadas: StockSnapshot | null,
   recargas: StockSnapshot | null, devueltasRegistradas: StockSnapshot,
   comprometidas?: StockSnapshot,
+  entregas?: EntregasAtribuidasMision,
 ): ResumenFisicoEmbarque {
   const terminal = estado === 'CERRADO' || estado === 'CANCELADO'
   const verificable = cargadas !== null && fisica !== null && PRODUCTOS_DISPONIBILIDAD.every(p => fisica.custodia[p] >= 0)
@@ -44,9 +50,14 @@ export function resumirDisponibilidad(
     disponibles[p] = Math.max(0, fisica.disponible[p])
     deficit[p] = Math.max(0, -fisica.disponible[p])
   }
+  const pendientes = terminal ? null : (fisica?.comprometido ?? comprometidas ?? null)
+  const entregadasPedidos = estado !== 'CANCELADO' ? entregas?.entregadasPedidos ?? null : null
+  const entregadasVentaLibre = estado !== 'CANCELADO' ? entregas?.entregadasVentaLibre ?? null : null
+  const asignadasPedidos = pendientes && entregadasPedidos ? emptyStock() : null
+  if (asignadasPedidos && pendientes && entregadasPedidos) for (const p of PRODUCTOS_DISPONIBILIDAD) asignadasPedidos[p] = pendientes[p] + entregadasPedidos[p]
   return {
     embarqueId, estado, cargaDeclarada, cargadas, recargas,
-    comprometidas: terminal ? null : (fisica?.comprometido ?? comprometidas ?? null),
+    comprometidas: pendientes, asignadasPedidos, entregadasPedidos, entregadasVentaLibre,
     custodia: verificable && !terminal ? fisica.custodia : null,
     disponibles, deficit, salidas: verificable && estado !== 'CANCELADO' ? fisica.salidas : null,
     devueltasRegistradas,
@@ -78,7 +89,7 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
     const [embarques, movimientosRaw, pedidosRaw, conciliaciones] = await Promise.all([
       db.embarque.findMany({ where: { id: { in: lote } }, select: { ...seleccionarFuenteCarga, createdAt: true } }),
       db.embarqueMovimiento.findMany({ where: { embarqueId: { in: lote }, tipo: { in: [...TIPOS_SALIDA, 'AJUSTE_AUTORIZADO', 'RETORNO', 'RECARGA'] } },
-        select: { embarqueId: true, tipo: true, producto: true, cantidad: true, origen: true, metadata: true, cargaId: true } }),
+        select: { embarqueId: true, tipo: true, producto: true, cantidad: true, origen: true, metadata: true, cargaId: true, sustitucionEntrega: { select: { id: true }, take: 1 } } }),
       // Sin take:50 del listado: la disponibilidad comprende todos los pedidos y regalos.
       db.pedido.findMany({ where: { embarqueId: { in: lote } }, include: { items: true, factura: { select: { id: true } } } }),
       leerConciliacionesCarga(db, lote),
@@ -90,11 +101,12 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
     const legadas = embarques.filter(e => e.estado !== 'CANCELADO' && modoDisponibilidad(e, atribuidos(movimientosPorMision.get(e.id) ?? [])) === 'ANTERIOR')
       .map(e => ({ embarqueId: e.id, pedidos: (pedidosPorMision.get(e.id) ?? [])
         .filter(p => p.estadoEntrega !== 'CANCELADO' && p.estadoEntrega !== 'ANULADO').map(proyectarPedidoLegacyFisico) }))
-    const [evidencia, regalos] = await Promise.all([
+    const [evidencia, regalos, entregasAtribuidas] = await Promise.all([
       leerEntregasLegadasMisiones(db, legadas.map(m => ({ embarqueId: m.embarqueId,
         pedidos: m.pedidos.filter(p => !p.items.some(i => i.cantRegaloPedido > 0)),
         idsEnEmbarque: m.pedidos.map(p => p.id) })), true),
       leerEntregasRegalosDeMisiones(db, legadas.map(m => m.embarqueId)),
+      leerEntregasAtribuidasEnLote(db, embarques.filter(e=>e.estado!=='CANCELADO').map(e=>e.id), pedidosRaw, movimientosRaw),
     ])
     const regalosPorMision = agrupar(regalos, r => r.embarqueId ?? null)
     const legadasPorMision = new Map(legadas.map(m => [m.embarqueId, m.pedidos]))
@@ -145,7 +157,7 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
       const fisica = proyectarDisponibilidadFisica({ embarque: e, cargas, movimientos, atribuidos: atribuidos(ms), pedidos, legadoAtribuido })
       // Una salida sin evidencia no se convierte en disponibilidad cero.
       const resumen = resumirDisponibilidad(e.id, e.estado, salidaVerificada ? fisica : null, declarado,
-        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined)
+        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined, entregasAtribuidas.get(e.id))
       resultado.set(e.id, resumen)
     }
   }
