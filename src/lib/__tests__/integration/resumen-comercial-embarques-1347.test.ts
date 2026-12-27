@@ -64,7 +64,8 @@ describe('#1347 importes por embarque con PostgreSQL',()=>{
     const viejo=await pedido(a,2,2,10000,8000,'ENTREGADO')
     await entrega(a,viejo.id,2,25)
     await pago(viejo.id,8000,'DAVIPLATA',b,27,'REPORTADO')
-    await db.ingresoSaldoFavor.create({data:{clienteId,embarqueId:b,metodo:'EFECTIVO',monto:1000,origen:'PAGAR_FIADO',offlineId:randomUUID()}})
+    await db.ingresoSaldoFavor.createMany({data:[{clienteId,embarqueId:b,metodo:'EFECTIVO',monto:1000,origen:'PAGAR_FIADO',offlineId:randomUUID()},
+      {clienteId,embarqueId:b,metodo:'NEQUI',monto:2000,origen:'PAGAR_FIADO',offlineId:randomUUID()}]})
     await db.gasto.createMany({data:[{embarqueId:b,categoria:'QA',descripcion:'Combustible sintético',monto:2000,metodoPago:'EFECTIVO'},
       {embarqueId:b,categoria:'QA',descripcion:'Gasto digital sintético',monto:3000,metodoPago:'NEQUI'}]})
     const antes=await db.pago.count()
@@ -75,7 +76,7 @@ describe('#1347 importes por embarque con PostgreSQL',()=>{
     // Pago(s) con misma createdAt se desempatan por ID, no se inventa orden.
     expect(rb.ventas!.cobroRutaEfectivo!+rb.ventas!.cobroRutaDigital!).toBe(15000)
     expect(rb.cobroOtrasEntregas!.efectivo+rb.cobroOtrasEntregas!.digital).toBe(18000)
-    expect(rb.ruta).toMatchObject({base:20000,gastosEfectivo:2000,gastosDigitales:3000,saldoFavorRecibido:1000,efectivoRegistrado:21000,efectivoEsperadoSegunRegistros:39000})
+    expect(rb.ruta).toMatchObject({base:20000,gastosEfectivo:2000,gastosDigitales:3000,saldoFavorRecibido:3000,saldoFavorRecibidoEfectivo:1000,saldoFavorRecibidoDigital:2000,efectivoRegistrado:21000,efectivoEsperadoSegunRegistros:39000})
     expect(rb.ruta.pagosPorMetodo).toEqual(expect.arrayContaining([expect.objectContaining({metodo:'NEQUI',confirmado:5000}),expect.objectContaining({metodo:'DAVIPLATA',reportado:8000})]))
     const canon=await coleccionarPagosDeMision(db,b)
     expect(rb.ruta.efectivoRegistrado).toBe(canon.filter(g=>g.metodo==='EFECTIVO').reduce((s,g)=>s+g.monto,0))
@@ -89,4 +90,20 @@ describe('#1347 importes por embarque con PostgreSQL',()=>{
     const f=await mision('ABIERTO');await pedido(f,1,0,10000,5000)
     expect((await leer([f])).get(f)!.comercial!.pendientes).toMatchObject({valor:10000,porCobrar:null,pagadoFueraRuta:null,pagadoSinDesglose:5000})
   })
+  it('mercancía libre no vendida no es ingreso; la venta diferida vale solo en la misión de entrega',async()=>{
+    const a=await mision('EN_RUTA',25),b=await mision('EN_RUTA',27)
+    const libre=await pedido(a,3,3,2500,0,'ENTREGADO')
+    await db.pedido.update({where:{id:libre.id},data:{origen:'VENTA_LIBRE',embarqueOrigenId:a,fecha:hora(25),entregadoAt:hora(25)}})
+    const diferida=await pedido(b,2,2,2500,0,'ENTREGADO')
+    await db.pedido.update({where:{id:diferida.id},data:{origen:'VENTA_LIBRE',embarqueOrigenId:a}})
+    await entrega(b,diferida.id,2,27)
+    const sinVentas=await mision('ABIERTO')
+    const r=await leer([a,b,sinVentas])
+    expect(r.get(a)!.comercial!.ventas?.valor).toBe(7500)
+    expect(r.get(b)!.comercial!.ventas?.valor).toBe(5000)
+    expect(r.get(sinVentas)!.comercial!.pendientes?.valor).toBe(0)
+    expect(r.get(sinVentas)!.comercial!.ventas?.valor).toBe(0)
+    expect(r.get(sinVentas)!.disponibles?.PACA_AGUA).toBe(200)
+  })
+
 })

@@ -5,6 +5,7 @@ import { POST as enviar } from '@/app/api/embarques/[id]/enviar/route'
 import { PUT as editar, DELETE as cancelar } from '@/app/api/embarques/[id]/route'
 import { jornadaBogota, filtroJornadaEmbarque } from '@/lib/embarque-jornada'
 import { rangoFechasBogota } from '@/lib/dates'
+import { colisionConsecutivoDespacho } from '@/modules/embarques/domain/services/despacho-jornada.service'
 
 vi.mock('next/cache', () => ({ unstable_cache: (fn: (...args: unknown[]) => unknown) => fn, revalidateTag: vi.fn() }))
 vi.mock('@/lib/auth-check', () => ({
@@ -92,7 +93,9 @@ describe('#1347 consecutivo de jornada en PostgreSQL', () => {
     await expect(db.embarque.create({data:{...base,despachadoAt:new Date('2026-01-02T04:59Z'),jornadaDespacho:new Date('2026-01-02T00:00Z'),numeroViajeDia:1}})).rejects.toThrow()
     const data={...base,despachadoAt:new Date('2026-01-02T05:00Z'),jornadaDespacho:new Date('2026-01-02T00:00Z'),numeroViajeDia:1}
     const primero=await db.embarque.create({data})
-    await expect(db.embarque.create({data:{...data,numeroDia:2}})).rejects.toMatchObject({code:'P2002'})
+    const error=await db.embarque.create({data:{...data,numeroDia:2}}).then(()=>null,e=>e)
+    expect(error).toMatchObject({code:'P2002'})
+    expect(colisionConsecutivoDespacho(error)).toBe(true)
     expect((await leer(primero.id)).numeroViajeDia).toBe(1)
   })
 

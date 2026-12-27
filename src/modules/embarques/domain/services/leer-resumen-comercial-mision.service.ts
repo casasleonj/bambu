@@ -30,6 +30,8 @@ export interface ResumenComercialEmbarque extends ResumenPorcionesMision {
     gastosDigitales: number
     gastosSinMedio: number
     saldoFavorRecibido: number
+    saldoFavorRecibidoEfectivo: number
+    saldoFavorRecibidoDigital: number
     efectivoRegistrado: number
     efectivoEsperadoSegunRegistros: number
   }
@@ -128,6 +130,8 @@ export async function leerResumenComercialMisiones(db:Prisma.TransactionClient, 
     resultado.set(e.id,{...proy,ruta:{pagosPorMetodo:caja.pagosPorMetodo,base:caja.base,
       gastosEfectivo:gastos.gastosEfectivo,gastosDigitales:gastos.gastosDigitales,gastosSinMedio:gastos.gastosSinMedio,
       saldoFavorRecibido:ingresos.reduce((s,g)=>s+Math.round(Number(g.monto)*100),0)/100,
+      saldoFavorRecibidoEfectivo:ingresos.filter(g=>g.metodo==='EFECTIVO').reduce((s,g)=>s+Math.round(Number(g.monto)*100),0)/100,
+      saldoFavorRecibidoDigital:ingresos.filter(g=>['NEQUI','DAVIPLATA','TRANSFERENCIA'].includes(g.metodo)).reduce((s,g)=>s+Math.round(Number(g.monto)*100),0)/100,
       efectivoRegistrado:caja.efectivoEsperado,efectivoEsperadoSegunRegistros:caja.efectivoReal}})
   }
   return resultado

@@ -19,7 +19,7 @@ export function ResumenComercial({ resumen:r }: { resumen:ResumenComercialEmbarq
       {fila('Valor de pedidos pendientes',p.valor)}
       <p>Anticipos registrados {monto(sumar(p.pagadoFueraRuta,p.cobroRutaEfectivo,p.cobroRutaDigital))} · Saldo a favor registrado {monto(p.saldoFavorRegistrado)}</p>
       {!!p.pagadoSinDesglose&&fila('Pago registrado sin desglose',p.pagadoSinDesglose)}
-      {!!p.digitalPrevioPorVerificar&&fila('Digital previo por verificar',p.digitalPrevioPorVerificar)}
+      {!!p.digitalPrevioPorVerificar&&fila('Digital previo sin confirmar',p.digitalPrevioPorVerificar)}
       {!!p.saldoFavorSinVerificar&&<p className="text-amber-700">Saldo a favor por verificar: {monto(p.saldoFavorSinVerificar)}</p>}
       {fila('Por cobrar al entregar',p.porCobrar)}
     </div>}
@@ -30,7 +30,7 @@ export function ResumenComercial({ resumen:r }: { resumen:ResumenComercialEmbarq
       {(v.pagadoFueraRuta===null||v.pagadoFueraRuta>0)&&fila('Ya pagado fuera de la ruta',v.pagadoFueraRuta)}
       {(v.saldoFavorRegistrado===null||v.saldoFavorRegistrado>0)&&fila('Saldo a favor registrado',v.saldoFavorRegistrado)}
       {!!v.pagadoSinDesglose&&fila('Pago registrado sin desglose',v.pagadoSinDesglose)}
-      {!!v.digitalPrevioPorVerificar&&fila('Digital previo por verificar',v.digitalPrevioPorVerificar)}
+      {!!v.digitalPrevioPorVerificar&&fila('Digital previo sin confirmar',v.digitalPrevioPorVerificar)}
       {!!v.saldoFavorSinVerificar&&<p className="text-amber-700">Saldo a favor por verificar: {monto(v.saldoFavorSinVerificar)}</p>}
       {(v.porCobrar===null||v.porCobrar>0)&&fila('Venta aún por cobrar',v.porCobrar)}
     </div>}
@@ -42,7 +42,7 @@ export function ResumenComercial({ resumen:r }: { resumen:ResumenComercialEmbarq
     {hayRuta&&<div className="border-t pt-1 space-y-1">
       {fila('Efectivo registrado en ruta',r.ruta.efectivoRegistrado)}
       {dig.length>0&&<p>Digital confirmado {monto(digitalConfirmado)} · Por verificar {monto(digitalReportado)}{digitalOtros>0&&` · Sin verificar/discrepante ${monto(digitalOtros)}`}</p>}
-      {r.ruta.saldoFavorRecibido>0&&<p>Incluye saldo a favor recibido {monto(r.ruta.saldoFavorRecibido)}</p>}
+      {r.ruta.saldoFavorRecibido>0&&<p>Saldo a favor recibido: efectivo {monto(r.ruta.saldoFavorRecibidoEfectivo)} · digital {monto(r.ruta.saldoFavorRecibidoDigital)}</p>}
       {r.ruta.base>0&&fila('Base',r.ruta.base)}
       {r.ruta.gastosEfectivo>0&&fila('Gastos en efectivo',r.ruta.gastosEfectivo)}
       {r.ruta.gastosDigitales>0&&fila('Gastos digitales',r.ruta.gastosDigitales)}

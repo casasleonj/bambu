@@ -4,7 +4,7 @@ import { jornadaBogota } from '@/lib/embarque-jornada'
 
 export class OtroEmbarqueEnRutaError extends Error {
   constructor(readonly numero: number) {
-    super(`El repartidor ya tiene el embarque #${numero} en ruta. Ciérralo antes de enviar otro.`)
+    super(`El repartidor ya tiene el embarque ID #${numero} en ruta. Ciérralo antes de enviar otro.`)
   }
 }
 
