@@ -158,7 +158,10 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
   // Wire-up de realtime (aditivo sobre el polling de 60s, que queda intacto
   // como fallback para cuando SSE está apagado: 2G, circuit breaker, tab
   // oculta, offline). Mismo patrón que clientes-client/pedidos-client.
-  useRealtimeListener(['embarque.*'], () => {
+  // La tarjeta también depende de pedidos, pagos y gastos que pueden
+  // cambiar desde oficina sin mutar el embarque. El hook agrupa eventos
+  // en 500 ms; no filtramos por la muestra truncada de 50 pedidos.
+  useRealtimeListener(['embarque.*', 'pedido.*', 'pago.*', 'gasto.*'], () => {
     fetchData()
   })
 

@@ -32,6 +32,7 @@ export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada', com
     { titulo: 'Venta libre entregada', valores: resumen?.entregadasVentaLibre ?? null },
   ]
   const productos = PRODUCTOS.filter(([p]) => columnas.some(c => (c.valores?.[p] ?? 0) !== 0) || (resumen?.deficit?.[p] ?? 0) > 0)
+  const productoUnico = compacto && productos.length === 1 ? productos[0] : null
   const cantidad = (n: number | null) => n === null ? 'No verificado' : `${n}`
   // La tarjeta general prioriza carga, asignación y disponibilidad; el detalle
   // conserva todos los indicadores. Los demás datos de ruta no ocupan tarjetas.
@@ -41,6 +42,7 @@ export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada', com
     <section aria-label="Carga del embarque" data-testid="resumen-carga-fisica" className={compacto ? "rounded-lg border bg-white p-2 space-y-2" : "rounded-xl border bg-white p-4 space-y-3"}>
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-slate-900">Carga del embarque</h2>
+        {productoUnico && <span className="text-xs font-medium text-slate-600" data-testid={`carga-${productoUnico[0]}`}>{productoUnico[1]}</span>}
         {estadoLectura !== 'actualizada' && <span role="status" className="text-xs font-medium text-amber-800">
           {estadoLectura === 'actualizando' ? 'Actualizando · última lectura' : 'Datos sin actualizar · última lectura'}
         </span>}
@@ -55,11 +57,12 @@ export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada', com
       {secundarias.length > 0 && <dl className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
         {secundarias.map(c=><div key={c.titulo}><dt>{c.titulo}</dt><dd className="font-semibold tabular-nums text-slate-900" data-testid={`total-${c.titulo}`}>{cantidad(total(c.valores))}</dd></div>)}
       </dl>}
-      {productos.length > 0 && <div className="space-y-2">
+      {productoUnico && (resumen?.deficit?.[productoUnico[0]] ?? 0) > 0 && <p className="text-xs font-medium text-amber-800">Faltan {resumen!.deficit![productoUnico[0]]} unidades para cubrir los pedidos pendientes.</p>}
+      {!productoUnico && productos.length > 0 && <div className="space-y-2">
         {productos.map(([p, nombre]) => <div key={p} className="rounded-lg border px-3 py-2" data-testid={`carga-${p}`}>
           <p className="text-sm font-medium text-slate-900">{nombre}</p>
           <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-            {(compacto ? [...principal,...secundarias.filter(c=>(c.valores?.[p] ?? 0)>0)] : columnas).map(c => <div key={c.titulo}><dt>{c.titulo}</dt><dd className="font-semibold tabular-nums text-slate-900">{cantidad(c.valores?.[p] ?? null)}</dd></div>)}
+            {(compacto ? [...principal,...secundarias.filter(c=>['Entregadas de pedidos','Venta libre entregada'].includes(c.titulo) && (c.valores?.[p] ?? 0)>0)] : columnas).map(c => <div key={c.titulo}><dt>{c.titulo}</dt><dd className="font-semibold tabular-nums text-slate-900">{cantidad(c.valores?.[p] ?? null)}</dd></div>)}
           </dl>
           {(resumen?.deficit?.[p] ?? 0) > 0 && <p className="mt-1 text-xs font-medium text-amber-800">Faltan {resumen!.deficit![p]} unidades para cubrir los pedidos pendientes.</p>}
         </div>)}

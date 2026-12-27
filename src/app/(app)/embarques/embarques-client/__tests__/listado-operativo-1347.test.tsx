@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import EmbarquesClient from '../index'
+import { useRealtimeListener } from '@/hooks/use-realtime-listener'
 import type { Embarque } from '../types'
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({data:{user:{id:'admin'}}}) }))
@@ -36,6 +37,11 @@ function fetchMock(handler:(params:URLSearchParams)=>Promise<Response>|Response)
 afterEach(()=>vi.unstubAllGlobals())
 
 describe('#1347 listado y filtro operativos',()=>{
+  it('observa las mutaciones de pedidos, pagos y gastos además de las de embarque',()=>{
+    fetchMock(()=>listado([e('a')]))
+    render(<EmbarquesClient initialData={inicial([e('a')])}/>)
+    expect(useRealtimeListener).toHaveBeenCalledWith(['embarque.*','pedido.*','pago.*','gasto.*'],expect.any(Function))
+  })
   it('las opciones históricas corresponden al nuevo día, no al padrón de hoy',async()=>{
     const fn=fetchMock(params=>{
       expect(params.get('desde')).toBe('2026-12-25');expect(params.get('hasta')).toBe('2026-12-25')
