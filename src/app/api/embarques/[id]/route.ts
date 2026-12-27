@@ -1,3 +1,4 @@
+import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { ajustarCargaAbierta, CargaBodegaError } from '@/modules/embarques/domain/services/carga-bodega.service'
 import { conPedidosYEmbarque, CompromisoFisicoError, exigirCompromisoFisico, exigirDespachoFisico, leerCapacidadComprometida } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
@@ -9,7 +10,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { EmbarqueUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
-import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
+import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, mismaCargaFisica, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { withAdvisoryLock } from '@/lib/locks'
 import { emptyStock, bloquearStockBodegaTx, getStockDisponible, evaluarStock } from '@/lib/stock'
 import { Carga } from '@/modules/embarques/domain/value-objects/Carga'
@@ -191,7 +192,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    const { pedidoIds, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga, offlineId, ...rest } = parsed.data
+    const { pedidoIds, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga: cargaSolicitada, offlineId, ...rest } = parsed.data
 
     // Prevent closing via PUT — must use cierre flow (validación estática, no necesita lock)
     if (estado === 'CERRADO') {
@@ -259,6 +260,40 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
+      // El formulario antiguo reenvía toda la carga incluso al editar una nota.
+      // No registrar un movimiento ni exigir nueva habilitación si no hay cambio físico.
+      const cargaActualLineas = currentEmbarque.productos.length ? currentEmbarque.productos : [
+        { producto: 'PACA_AGUA', cargadas: currentEmbarque.pacasAgua },
+        { producto: 'PACA_HIELO', cargadas: currentEmbarque.pacasHielo },
+      ]
+      const carga = cargaSolicitada && mismaCargaFisica(cargaActualLineas, cargaSolicitada) ? undefined : cargaSolicitada
+
+      // #474: validar el conductor nuevo bajo el mismo lock de la asignación.
+      // No invalidar un histórico ni impedir cerrar una misión ya despachada.
+      const cambiaTrabajador = !!trabajadorId && trabajadorId !== currentEmbarque.trabajadorId
+      const requiereTrabajadorApto = cambiaTrabajador || (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO') ||
+        (!!carga?.length && currentEmbarque.estado === 'ABIERTO')
+      const targetId = trabajadorId || currentEmbarque.trabajadorId
+      if (requiereTrabajadorApto) await bloquearTrabajadoresRepartoTx(tx, [targetId])
+      const targetTrabajador = requiereTrabajadorApto
+        ? await tx.trabajador.findUnique({ where: { id: targetId } })
+        : currentEmbarque.trabajador
+      if (!targetTrabajador) throw new Error('TRABAJADOR_NOT_FOUND')
+      if (cambiaTrabajador || (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO'))
+        exigirTrabajadorAptoReparto(targetTrabajador)
+      // Al cambiar el vehículo sin editar carga, la capacidad real también debe alcanzar.
+      if (cambiaTrabajador && !carga?.length) {
+        const cargaActual = emptyStock()
+        for (const p of currentEmbarque.productos) if (p.producto in cargaActual)
+          cargaActual[p.producto as keyof typeof cargaActual] = p.cargadas
+        if (!currentEmbarque.productos.length) {
+          cargaActual.PACA_AGUA = currentEmbarque.pacasAgua
+          cargaActual.PACA_HIELO = currentEmbarque.pacasHielo
+        }
+        const peso = calcularPesoDesdeCarga(cargaActual)
+        if (peso > targetTrabajador.capacidadKg * 1.1) throw new Error(`PESO_EXCEDIDO:${peso.toFixed(0)}:${targetTrabajador.capacidadKg}`)
+      }
+
       // Validate carga if it's being updated (only for ABIERTO)
       if (carga && currentEmbarque.estado === 'ABIERTO' && carga.length > 0) {
         const cargaSnapshot: CargaSnapshot = emptyStock() as CargaSnapshot
@@ -274,15 +309,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           throw new Error(`MAX_UNIDADES:${totalUnidades}:${maxUnidades}`)
         }
 
-        // Check weight capacity with current or new trabajador
-        const targetTrabajadorId = trabajadorId || currentEmbarque.trabajadorId
-        let targetTrabajador = currentEmbarque.trabajador
-        if (targetTrabajadorId !== currentEmbarque.trabajadorId) {
-          const fetched = await tx.trabajador.findUnique({ where: { id: targetTrabajadorId } })
-          if (!fetched) throw new Error('TRABAJADOR_NOT_FOUND')
-          targetTrabajador = fetched
-        }
-        const capacidadKg = targetTrabajador.capacidadKg || 500
+        // No inventar una capacidad de 500 kg cuando la configuración es inválida.
+        exigirTrabajadorAptoReparto(targetTrabajador)
+        const capacidadKg = targetTrabajador.capacidadKg
         const pesoKg = calcularPesoDesdeCarga(cargaSnapshot)
         if (pesoKg > capacidadKg * 1.1) {
           throw new Error(`PESO_EXCEDIDO:${pesoKg.toFixed(0)}:${capacidadKg}`)
@@ -323,20 +352,6 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
-      // Validate trabajadorId if changing
-      if (trabajadorId && trabajadorId !== currentEmbarque.trabajadorId) {
-        const newTrabajador = await tx.trabajador.findUnique({
-          where: { id: trabajadorId },
-          select: { id: true, nombre: true, capacidadKg: true, usaMoto: true },
-        })
-        if (!newTrabajador) {
-          throw new Error('TRABAJADOR_NOT_FOUND')
-        }
-        if (!newTrabajador.usaMoto) {
-          throw new Error('TRABAJADOR_SIN_MOTO')
-        }
-      }
-
       // Validate pedido assignment — check total units don't exceed 70
       if (pedidoIds && Array.isArray(pedidoIds) && pedidoIds.length > 0) {
         const pedidosActuales = await tx.pedido.findMany({
@@ -374,7 +389,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // Handle carga update: preservar la carga inicial y registrar su ajuste.
       if (carga && currentEmbarque.estado === 'ABIERTO') {
         const actorId=(authResult.user as {id?:string}|undefined)?.id ?? ''
-        cambioCarga=await ajustarCargaAbierta(tx,id,currentEmbarque.productos,carga,actorId,currentEmbarque.trabajador.capacidadKg||500)
+        cambioCarga=await ajustarCargaAbierta(tx,id,currentEmbarque.productos,carga,actorId,targetTrabajador.capacidadKg)
         await tx.embarqueProducto.deleteMany({ where: { embarqueId: id } })
         if (carga.length > 0) {
           await tx.embarqueProducto.createMany({
@@ -558,8 +573,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         )
       }
       if (msg === 'EMBARQUE_NOT_FOUND') return apiError('Embarque no encontrado', 404)
+      if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
       if (msg === 'TRABAJADOR_NOT_FOUND') return apiError('Trabajador no encontrado', 400)
-      if (msg === 'TRABAJADOR_SIN_MOTO') return apiError('Este trabajador no tiene moto asignada', 400)
       if (msg.startsWith('MAX_UNIDADES:')) {
         const [, totalUnidades, limite] = msg.split(':')
         return apiError(`Excede máximo de ${limite} unidades: ${totalUnidades}`, 400)

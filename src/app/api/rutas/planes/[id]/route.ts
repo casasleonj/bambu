@@ -1,3 +1,4 @@
+import { TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 /**
  * GET /api/rutas/planes/[id] — plan completo por id.
  *
@@ -88,6 +89,8 @@ export async function PATCH(
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Unknown'
     if (msg === 'PLAN_NOT_FOUND') return apiError('Plan no encontrado', 404)
+    if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 422, { code: error.code })
+    if (msg === 'TRABAJADOR_NOT_FOUND') return apiError('Trabajador no encontrado', 422)
     if (msg === 'VERSION_CONFLICT') return apiError('El plan cambió. Recargá y volvé a intentar.', 409)
     if (msg === 'ESTADO_INVALIDO') return apiError('El plan no está en un estado editable.', 409)
     if (['PEDIDO_NO_EN_PLAN', 'PARADA_NO_EN_PLAN', 'GRUPO_DESTINO_INVALIDO'].includes(msg)) return apiError(msg, 422)

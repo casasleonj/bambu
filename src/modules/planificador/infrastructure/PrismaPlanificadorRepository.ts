@@ -1,3 +1,4 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 /**
  * Repositorio del planificador (ADR-PLANIFICADOR-001).
  *
@@ -55,7 +56,7 @@ export class PrismaPlanificadorRepository {
         orderBy: { fecha: 'asc' },
       }),
       prisma.trabajador.findMany({
-        where: { rol: 'REPARTIDOR', activo: true, usaMoto: true },
+        where: WHERE_TRABAJADOR_REPARTO,
         select: { id: true, nombre: true, rutasAsignadas: { select: { id: true } } },
       }),
       prisma.embarque.findMany({

@@ -47,8 +47,20 @@ describe('F-33b: rutas PUT usa optimistic locking con updatedAt', () => {
     expect(putSource).toMatch(/prisma\.\$transaction\(/)
   })
 
-  it('FIX: el findUnique para updatedAt está DENTRO de tx', () => {
-    expect(putSource).toMatch(/tx\.ruta\.findUnique\(\s*\{[\s\S]+?select:\s*\{\s*updatedAt:\s*true\s*\}/)
+  it('FIX: updatedAt y los empleados previamente asignados se leen en tx antes de revalidar cambios', () => {
+    const lectura = putSource.match(/const existing = await tx\.ruta\.findUnique\(\s*\{[\s\S]+?select:\s*\{([^}]+)\}/)?.[1] ?? ''
+    expect(lectura).toMatch(/updatedAt:\s*true/)
+    expect(lectura).toMatch(/repartidorId:\s*true/)
+    expect(lectura).toMatch(/repartidorRespaldoId:\s*true/)
+    const txStart = putSource.indexOf('prisma.$transaction(')
+    const read = putSource.indexOf('const existing = await tx.ruta.findUnique')
+    const validate = putSource.indexOf('await validarRepartidoresRuta(tx,')
+    const update = putSource.indexOf('tx.ruta.updateMany(')
+    expect(read).toBeGreaterThan(txStart)
+    expect(validate).toBeGreaterThan(read)
+    expect(update).toBeGreaterThan(validate)
+    expect(putSource).toContain('parsed.data.repartidorId !== existing.repartidorId')
+    expect(putSource).toContain('parsed.data.repartidorRespaldoId !== existing.repartidorRespaldoId')
   })
 
   it('FIX: el updateMany usa condición sobre updatedAt (optimistic lock)', () => {

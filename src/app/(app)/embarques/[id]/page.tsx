@@ -1,3 +1,4 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 import { cargarCasosEmbarque } from '@/lib/embarque-casos'
 import { notFound } from 'next/navigation'
 import { requireAuth, requireOwnership } from '@/lib/auth-check'
@@ -98,7 +99,7 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
     // #1319: abiertos y resueltos, con el mismo cargador que usa el refresco.
     cargarCasosEmbarque(prisma, id),
     prisma.trabajador.findMany({
-      where: { activo: true, usaMoto: true },
+      where: WHERE_TRABAJADOR_REPARTO,
       select: {
         id: true,
         nombre: true,

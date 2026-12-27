@@ -1,3 +1,4 @@
+import { bloquearTrabajadoresRepartoTx, WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 /**
  * PrismaTrabajadorEmbarqueRepository.
  *
@@ -13,15 +14,17 @@ import type { ITrabajadorEmbarqueRepository, TrabajadorEmbarqueData } from '../.
 export class PrismaTrabajadorEmbarqueRepository implements ITrabajadorEmbarqueRepository {
   async findById(id: string, tx?: unknown): Promise<TrabajadorEmbarqueData | null> {
     const client = (tx as typeof prisma) ?? prisma
+    if (tx) await bloquearTrabajadoresRepartoTx(client, [id])
     const raw = await client.trabajador.findUnique({
       where: { id },
-      select: { id: true, nombre: true, telefono: true, usaMoto: true, capacidadKg: true },
+      select: { id: true, nombre: true, telefono: true, activo: true, usaMoto: true, capacidadKg: true },
     })
     if (!raw) return null
     return {
       id: raw.id,
       nombre: raw.nombre,
       telefono: raw.telefono ?? undefined,
+      activo: raw.activo,
       usaMoto: raw.usaMoto,
       capacidadKg: raw.capacidadKg,
     }
@@ -29,13 +32,14 @@ export class PrismaTrabajadorEmbarqueRepository implements ITrabajadorEmbarqueRe
 
   async findRepartidoresDisponibles(_fecha: Date, _tx?: unknown): Promise<TrabajadorEmbarqueData[]> {
     const raw = await prisma.trabajador.findMany({
-      where: { usaMoto: true, activo: true },
-      select: { id: true, nombre: true, telefono: true, usaMoto: true, capacidadKg: true },
+      where: WHERE_TRABAJADOR_REPARTO,
+      select: { id: true, nombre: true, telefono: true, activo: true, usaMoto: true, capacidadKg: true },
     })
     return raw.map((r) => ({
       id: r.id,
       nombre: r.nombre,
       telefono: r.telefono ?? undefined,
+      activo: r.activo,
       usaMoto: r.usaMoto,
       capacidadKg: r.capacidadKg,
     }))

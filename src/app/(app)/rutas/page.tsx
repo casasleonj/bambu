@@ -1,3 +1,4 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 import { PrismaPlanificadorRepository } from '@/modules/planificador/infrastructure/PrismaPlanificadorRepository'
 import { serializePlan, resolverNombresPlan } from '@/modules/planificador/presentation/serialize-plan'
 import { todayStringBogota } from '@/lib/dates'
@@ -18,7 +19,7 @@ export default async function RutasHoyPage() {
     : null
   const desactualizado = plan ? await repo.estaDesactualizado(plan.id) : null
   const repartidores = await prisma.trabajador.findMany({
-    where: { rol: 'REPARTIDOR', activo: true, usaMoto: true },
+    where: WHERE_TRABAJADOR_REPARTO,
     select: { id: true, nombre: true },
     orderBy: { nombre: 'asc' },
   })

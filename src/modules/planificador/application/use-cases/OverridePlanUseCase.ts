@@ -1,3 +1,4 @@
+import { exigirTrabajadorAptoReparto } from '@/lib/trabajador-reparto'
 /**
  * OverridePlanUseCase (ADR-PLANIFICADOR-001 §4 "revisión humana", -005 §4).
  *
@@ -55,6 +56,11 @@ export class OverridePlanUseCase {
 
       switch (input.op.tipo) {
         case 'asignarRepartidor': {
+          if (input.op.trabajadorId) {
+            const trabajador = await prisma.trabajador.findUnique({where:{id:input.op.trabajadorId},select:{activo:true,usaMoto:true,capacidadKg:true}})
+            if (!trabajador) throw new Error('TRABAJADOR_NOT_FOUND')
+            exigirTrabajadorAptoReparto(trabajador)
+          }
           await prisma.planGrupo.update({
             where: { id: input.op.grupoId },
             data: { trabajadorFinalId: input.op.trabajadorId },
