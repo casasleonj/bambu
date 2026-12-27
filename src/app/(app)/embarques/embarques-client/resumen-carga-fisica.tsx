@@ -1,0 +1,58 @@
+import type { StockSnapshot } from '@/lib/embarque-capacidad'
+import type { ResumenFisicoEmbarque } from '@/modules/embarques/domain/services/resumen-fisico.service'
+
+const PRODUCTOS: ReadonlyArray<[keyof StockSnapshot, string]> = [
+  ['PACA_AGUA', 'Pacas de agua'], ['PACA_HIELO', 'Pacas de hielo'],
+  ['BOTELLON', 'Botellones'], ['BOLSA_AGUA', 'Bolsas de agua'], ['BOLSA_HIELO', 'Bolsas de hielo'],
+]
+export type EstadoLecturaCarga = 'actualizada' | 'actualizando' | 'desactualizada'
+
+function total(carga: StockSnapshot | null): number | null {
+  return carga === null ? null : PRODUCTOS.reduce((s, [p]) => s + carga[p], 0)
+}
+
+/** #1347/#1366: mostrar exclusivamente la proyección física del servidor.
+ * No deriva ventas/entregas del agregado de salidas ni de los pedidos de la fila. */
+export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada' }: {
+  resumen?: ResumenFisicoEmbarque | null
+  estadoLectura?: EstadoLecturaCarga
+}) {
+  const terminal = resumen?.verificacion === 'TERMINAL'
+  const carga = resumen?.cargadas ?? resumen?.cargaDeclarada ?? null
+  const columnas = [
+    { titulo: resumen?.cargadas ? 'Cargadas' : 'Carga declarada', valores: carga },
+    ...(!terminal ? [
+      { titulo: 'Pendientes de entrega', valores: resumen?.comprometidas ?? null },
+      { titulo: 'A bordo', valores: resumen?.custodia ?? null },
+      { titulo: 'Disponible para venta libre', valores: resumen?.disponibles ?? null },
+    ] : [{ titulo: 'Devoluciones registradas', valores: resumen?.devueltasRegistradas ?? null }]),
+  ]
+  const productos = PRODUCTOS.filter(([p]) => columnas.some(c => (c.valores?.[p] ?? 0) !== 0) || (resumen?.deficit?.[p] ?? 0) > 0)
+  const cantidad = (n: number | null) => n === null ? 'No verificado' : `${n}`
+  return (
+    <section aria-label="Carga del embarque" data-testid="resumen-carga-fisica" className="rounded-xl border bg-white p-4 space-y-3">
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-base font-semibold text-slate-900">Carga del embarque</h2>
+        {estadoLectura !== 'actualizada' && <span role="status" className="text-xs font-medium text-amber-800">
+          {estadoLectura === 'actualizando' ? 'Actualizando · última lectura' : 'Datos sin actualizar · última lectura'}
+        </span>}
+      </header>
+      {(!resumen || resumen.verificacion === 'NO_VERIFICADA') && <p className="text-sm text-amber-800">Carga física no verificada. Las cantidades desconocidas no se muestran como cero.</p>}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        {columnas.map(c => <div key={c.titulo} className="rounded-lg bg-slate-50 px-3 py-2">
+          <p className="text-xs text-slate-600">{c.titulo}</p>
+          <p className="text-lg font-semibold tabular-nums text-slate-900" data-testid={`total-${c.titulo}`}>{cantidad(total(c.valores))}</p>
+        </div>)}
+      </div>
+      {productos.length > 0 && <div className="space-y-2">
+        {productos.map(([p, nombre]) => <div key={p} className="rounded-lg border px-3 py-2" data-testid={`carga-${p}`}>
+          <p className="text-sm font-medium text-slate-900">{nombre}</p>
+          <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+            {columnas.map(c => <div key={c.titulo}><dt>{c.titulo}</dt><dd className="font-semibold tabular-nums text-slate-900">{cantidad(c.valores?.[p] ?? null)}</dd></div>)}
+          </dl>
+          {(resumen?.deficit?.[p] ?? 0) > 0 && <p className="mt-1 text-xs font-medium text-amber-800">Faltan {resumen!.deficit![p]} unidades para cubrir los pedidos pendientes.</p>}
+        </div>)}
+      </div>}
+    </section>
+  )
+}

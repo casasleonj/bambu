@@ -20,6 +20,8 @@ import { getPedidoClienteDisplay } from '@/lib/pedido-display'
 import { derivarSiguientePaso, BADGES, LABELS } from '@/lib/embarque-ui-estado'
 import { startOfDayBogota } from '@/lib/dates'
 import { EmbarqueFormModal } from '../embarques-client/embarque-form-modal'
+import { ResumenCargaFisica, type EstadoLecturaCarga } from '../embarques-client/resumen-carga-fisica'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { LedgerTab } from './ledger-client/ledger-tab'
 import { EstadoOperativo } from './mission-detail/estado-operativo'
 import { ComandoRutaPendientePanel } from '@/components/comando-ruta-pendiente-panel'
@@ -62,17 +64,6 @@ interface EmbarqueClientProps {
   rutas: Ruta[]
   userRole?: string | null
   userId?: string | null
-}
-
-function pacasCount(p: PedidoResumen | Pedido) {
-  return (
-    (p.cPacaAguaPed || 0) +
-    (p.cPacaHieloPed || 0) +
-    (p.cBotellonFabPed || 0) +
-    (p.cBotellonDomPed || 0) +
-    (p.cBolsaAguaPed || 0) +
-    (p.cBolsaHieloPed || 0)
-  )
 }
 
 function getEstadoEntregaBadge(estado: string) {
@@ -196,6 +187,10 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const { confirm, modal } = useConfirm()
   const [embarque, setEmbarque] = useState(initialEmbarque)
   const [pedidos, setPedidos] = useState(embarque.pedidos)
+  const [estadoLecturaCarga, setEstadoLecturaCarga] = useState<EstadoLecturaCarga>('actualizada')
+  const secuenciaLectura = useRef(0)
+  const online = useOnlineStatus()
+  const onlineAnterior = useRef(online)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [submittingAction, setSubmittingAction] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'pedidos' | 'clientes' | 'fisico'>('pedidos')
@@ -256,19 +251,33 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const isClosed = embarque.estado === 'CERRADO'
   const clientesUnicos = buildClientesResumen(pedidos)
 
+  const marcarLecturaDesactualizada = useCallback(() => {
+    ++secuenciaLectura.current
+    setEstadoLecturaCarga('desactualizada')
+  }, [])
+
   const refresh = useCallback(async () => {
+    const secuencia = ++secuenciaLectura.current
+    setEstadoLecturaCarga('actualizando')
     try {
-      const res = await fetch(`/api/embarques/${embarque.id}?full=true`, { credentials: 'include' })
-      if (!res.ok) return
+      const res = await fetch(`/api/embarques/${embarque.id}?full=true&resumenFisico=true`, { credentials: 'include' })
+      if (!res.ok) throw new Error('Lectura no disponible')
       const data = await res.json()
-      if (data.success && data.embarque) {
-        setEmbarque(data.embarque)
-        setPedidos(data.embarque.pedidos || [])
-      }
+      if (!data.success || !data.embarque) throw new Error('Lectura no disponible')
+      if (secuencia !== secuenciaLectura.current) return
+      setEmbarque(data.embarque)
+      setPedidos(data.embarque.pedidos || [])
+      setEstadoLecturaCarga('actualizada')
     } catch {
-      // Silently ignore refresh failures; the page remains usable
+      if (secuencia === secuenciaLectura.current) setEstadoLecturaCarga('desactualizada')
     }
   }, [embarque.id])
+
+  useEffect(() => {
+    const seReconecto = online && !onlineAnterior.current
+    onlineAnterior.current = online
+    if (seReconecto) void refresh()
+  }, [online, refresh])
 
   // Realtime en detalle (Fase 5): antes solo la lista escuchaba embarque.*.
   // El detalle refresca cuando este embarque cambia (estado, asignación, etc.)
@@ -332,15 +341,17 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     )
     if (result.status === 'offline') {
       toast.info('Sin conexión. La remoción se guardó y se aplicará al recuperar la red.')
+      marcarLecturaDesactualizada()
       setPedidos((prev) => prev.filter((p) => p.id !== pedido.id))
     } else if (result.status === 'error') {
       toast.error(result.error)
     } else {
       toast.success(`Pedido #${pedido.numero} removido del embarque`)
       setPedidos((prev) => prev.filter((p) => p.id !== pedido.id))
+      await refresh()
     }
     setRemovingId(null)
-  }, [canManage, isEditable, confirm, embarque.id, embarque.numero, embarque.numeroDia])
+  }, [canManage, isEditable, confirm, embarque.id, embarque.numero, embarque.numeroDia, refresh, marcarLecturaDesactualizada])
 
   const handleEnviar = async () => {
     if (!canManage || !isOpen) return
@@ -367,6 +378,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     )
     if (result.status === 'offline') {
       toast.info('Sin conexión. El envío se guardó y se aplicará al recuperar la red.')
+      marcarLecturaDesactualizada()
     } else if (result.status === 'error') {
       toast.error(result.error)
     } else {
@@ -471,6 +483,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     )
     if (result.status === 'offline') {
       toast.info('Sin conexión. Asignación guardada, se enviará al recuperar la red.')
+      marcarLecturaDesactualizada()
       setShowAssignModal(false)
     } else if (result.status === 'error') {
       toast.error(result.error)
@@ -482,15 +495,8 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     setSubmittingAction(null)
   }
 
-  const totalPacas = pedidos.reduce((s, p) => s + pacasCount(p), 0)
   const normales = pedidos.filter((p) => p.origen !== 'VENTA_LIBRE')
   const libres = pedidos.filter((p) => p.origen === 'VENTA_LIBRE')
-
-  const primaryAction = isOpen
-    ? { label: 'Enviar en Ruta →', action: handleEnviar, testId: 'enviar-embarque-button' }
-    : isEnRuta
-    ? { label: 'Cerrar y Cuadrar →', action: () => router.push(`/embarques/${embarque.id}/cerrar`), testId: 'cerrar-embarque-button' }
-    : null
 
   const siguientePaso = derivarSiguientePaso({
     estado: embarque.estado,
@@ -593,15 +599,15 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
         {showRecargaModal && userRole === 'ADMIN' && isEnRuta && <RecargaModal userId={userId ?? ''} embarqueId={embarque.id} onClose={() => setShowRecargaModal(false)} onDone={() => { setShowRecargaModal(false); void refresh() }} />}
 
         {/* Action bar */}
-        {canManage && primaryAction && (
+        {canManage && (isOpen || isEnRuta) && (
           <div className="flex items-center gap-2">
             <button
-              data-testid={primaryAction.testId}
-              onClick={primaryAction.action}
+              data-testid={isOpen ? 'enviar-embarque-button' : 'cerrar-embarque-button'}
+              onClick={() => { if (isOpen) void handleEnviar(); else router.push(`/embarques/${embarque.id}/cerrar`) }}
               disabled={submittingAction === 'enviar'}
               className="flex-1 md:flex-none px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50"
             >
-              {submittingAction === 'enviar' ? 'Enviando...' : primaryAction.label}
+              {submittingAction === 'enviar' ? 'Enviando...' : isOpen ? 'Enviar en Ruta →' : 'Cerrar y Cuadrar →'}
             </button>
             <div className="relative" ref={actionsRef}>
               <button
@@ -723,7 +729,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
         )}
 
         {/* Meta */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
           <div className="bg-white p-3 rounded-xl shadow">
             <p className="text-xs text-gray-500">Pedidos</p>
             <p className="text-xl font-bold text-gray-800">{pedidos.length}</p>
@@ -736,11 +742,9 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
             <p className="text-xs text-gray-500">Ventas libres</p>
             <p className="text-xl font-bold text-purple-600">{libres.length}</p>
           </div>
-          <div className="bg-white p-3 rounded-xl shadow">
-            <p className="text-xs text-gray-500">Pacas totales</p>
-            <p className="text-xl font-bold text-gray-800">{totalPacas}</p>
-          </div>
         </div>
+
+        <ResumenCargaFisica resumen={embarque.resumenFisico} estadoLectura={online ? estadoLecturaCarga : 'desactualizada'} />
 
         {/* Tabs */}
         <div className="bg-white rounded-xl shadow overflow-hidden">
