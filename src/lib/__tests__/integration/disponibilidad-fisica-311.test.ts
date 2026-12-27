@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { calcularDisponibilidadFisicaPrisma, EmbarqueNoEncontradoError } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
-import { leerResumenFisicoEmbarques } from '@/modules/embarques/domain/services/resumen-fisico.service'
+import { leerConResumenFisico, leerResumenFisicoEmbarques } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 import { CAPTURA_ENTREGA_PEDIDO } from '@/lib/entrega-fisica-viva'
 
@@ -249,6 +249,15 @@ describe('#311 calcularDisponibilidadFisica (Postgres real)', () => {
     expect(r.get(legado)?.disponibles?.PACA_AGUA).toBe(4)
     expect(r.get(vivo)?.disponibles?.PACA_AGUA).toBe(4)
     expect(r.get(anterior)?.disponibles).toBeNull()
+    expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId:{in:ids} } })).toBe(antes)
+    const lectura = await leerConResumenFisico(testPrisma,
+      tx => tx.embarque.findMany({ where: { id: { in: [sinPedidos, vivo] } }, select: { id: true } }),
+      filas => filas.map(fila => fila.id))
+    expect(lectura.value).toHaveLength(2)
+    expect([...lectura.resumenes.keys()].sort()).toEqual([sinPedidos, vivo].sort())
+    expect(lectura.resumenes.get(sinPedidos)).toEqual(r.get(sinPedidos))
+    expect(lectura.resumenes.get(vivo)).toEqual(r.get(vivo))
+    expect(lectura.resumenes.has(legado)).toBe(false)
     expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId:{in:ids} } })).toBe(antes)
   })
 

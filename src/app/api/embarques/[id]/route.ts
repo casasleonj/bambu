@@ -15,7 +15,9 @@ import { withAdvisoryLock } from '@/lib/locks'
 import { emptyStock, bloquearStockBodegaTx, getStockDisponible, evaluarStock } from '@/lib/stock'
 import { Carga } from '@/modules/embarques/domain/value-objects/Carga'
 import { EmbarqueValidationService } from '@/modules/embarques/domain/services/embarque-validation.service'
-import { ROLES } from '@/lib/constants'
+import { ROLES, type Role } from '@/lib/constants'
+import { userCan } from '@/lib/permissions'
+import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -40,7 +42,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const { searchParams } = new URL(request.url)
     const full = searchParams.get('full') === 'true'
     const gastosParaCierre = full && (session.user?.role === 'ADMIN' || session.user?.role === 'ASISTENTE')
-    const embarqueRaw = await prisma.embarque.findUnique({
+    const leerDetalle = (db: Prisma.TransactionClient) => db.embarque.findUnique({
       where: { id },
       include: {
         trabajador: true,
@@ -109,6 +111,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         ...(gastosParaCierre ? { gastos: { where: { anuladoAt: null }, select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true }, orderBy: { createdAt: 'asc' } } } : {}),
       },
     })
+    const vistaOperativa = full && searchParams.get('resumenFisico') === 'true' &&
+      userCan(session.user?.role as Role | undefined, 'view:embarques')
+    const lectura = vistaOperativa
+      ? await leerConResumenFisico(prisma, leerDetalle, fila => fila ? [fila.id] : [])
+      : { value: await leerDetalle(prisma), resumenes: null }
+    const embarqueRaw = lectura.value
     if (!embarqueRaw) return apiError('Not found', 404)
     const pedidosEnriquecidos = await enrichPedidosWithNegocio(embarqueRaw.pedidos)
     const consultaAvisos = gastosParaCierre
@@ -129,6 +137,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     ])
     const embarque = {
       ...embarqueRaw,
+      ...(lectura.resumenes ? { resumenFisico: lectura.resumenes.get(id) ?? null } : {}),
       pedidos: pedidosEnriquecidos.map((p) => {
         const { negocio, direccionEntrega, barrioEntrega, entregaLat, entregaLng, ...resto } = p
         const direccion = pickDireccionTexto({ cliente:p.cliente, negocio, overrideDireccion:direccionEntrega, overrideBarrio:barrioEntrega })

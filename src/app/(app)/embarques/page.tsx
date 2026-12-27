@@ -3,7 +3,10 @@ import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pen
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth-check'
 import EmbarquesClient from './embarques-client'
-import { canRevisarCasos } from '@/lib/permissions'
+import { canRevisarCasos, userCan } from '@/lib/permissions'
+import type { Role } from '@/lib/constants'
+import type { Prisma } from '@prisma/client'
+import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { getStockEstimadoHoy, getStockDisponible } from '@/lib/stock'
 import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
@@ -31,10 +34,9 @@ export default async function EmbarquesPage() {
     fecha: rangoFechasBogota(hoy, hoy),
   }
 
-  const [embarques, trabajadores, rutas, stockEstimado, stockDisponible] = await Promise.all([
-    prisma.embarque.findMany({
+  const leerFilas = (db: Prisma.TransactionClient) => db.embarque.findMany({
       where,
-      orderBy: [{ fecha: 'desc' }, { numeroDia: 'desc' }],
+      orderBy: [{ fecha: 'desc' }, { numeroDia: 'desc' }, { numero: 'desc' }, { id: 'desc' }],
       take: 100,
       include: {
         trabajador: true,
@@ -63,7 +65,11 @@ export default async function EmbarquesPage() {
           },
         },
       },
-    }),
+    })
+  const [lectura, trabajadores, rutas, stockEstimado, stockDisponible] = await Promise.all([
+    userCan(session.user?.role as Role | undefined, 'view:embarques')
+      ? leerConResumenFisico(prisma, leerFilas, filas => filas.map(e => e.id))
+      : leerFilas(prisma).then(value => ({ value, resumenes: null })),
     prisma.trabajador.findMany({
       where: WHERE_TRABAJADOR_REPARTO,
     }),
@@ -72,6 +78,7 @@ export default async function EmbarquesPage() {
     getStockDisponible(),
   ])
 
+  const embarques = lectura.value
   const casosPendientes = await cargarResumenCasosPendientesEmbarques(prisma, embarques.map(e => e.id), session.user?.role)
 
   const totalStockAguaHielo = (stockDisponible.stock.PACA_AGUA || 0) + (stockDisponible.stock.PACA_HIELO || 0)
@@ -95,6 +102,7 @@ export default async function EmbarquesPage() {
       return {
         ...e,
         casosPendientes: casosPendientes.get(e.id),
+        ...(lectura.resumenes ? { resumenFisico: lectura.resumenes.get(e.id) ?? null } : {}),
         totalPacas,
         pesoKg,
         capacidadKg,

@@ -99,6 +99,7 @@ export interface EmbarqueDetalle {
   ruta?: { id: string; nombre: string } | null
   pedidos: PedidoResumen[]
   productos: Array<{ producto: string; cargadas: number; devueltas?: number; cambios?: number; rotas?: number }>
+  resumenFisico?: import('@/modules/embarques/domain/services/resumen-fisico.service').ResumenFisicoEmbarque | null
   totalPacas?: number
   pesoKg?: number
   capacidadKg?: number

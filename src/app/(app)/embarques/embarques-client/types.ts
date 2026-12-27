@@ -70,6 +70,7 @@ export interface Embarque {
   ruta?: Ruta | null
   pedidos: Pedido[]
   productos: EmbarqueProducto[]
+  resumenFisico?: import('@/modules/embarques/domain/services/resumen-fisico.service').ResumenFisicoEmbarque | null
   totalPacas?: number
   pesoKg?: number
   capacidadKg?: number

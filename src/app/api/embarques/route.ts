@@ -17,7 +17,10 @@ import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
 import { logAudit } from '@/lib/audit'
 import { calcularPesoDesdeCarga, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { emptyStock } from '@/lib/stock'
-import { ROLES } from '@/lib/constants'
+import { ROLES, type Role } from '@/lib/constants'
+import type { Prisma } from '@prisma/client'
+import { userCan } from '@/lib/permissions'
+import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -59,6 +62,13 @@ export async function GET(request: NextRequest) {
     const hasta = request.nextUrl.searchParams.get('hasta')
     const all = request.nextUrl.searchParams.get('all')
     const estado = request.nextUrl.searchParams.get('estado')
+    const stock = request.nextUrl.searchParams.get('stock')
+    const vistaOperativa = request.nextUrl.searchParams.get('resumenFisico') === 'true' &&
+      stock !== 'true' && userCan(session.user?.role as Role | undefined, 'view:embarques')
+    // El contrato nuevo es opt-in; los consumidores de stock/cierre/pedidos
+    // conservan la respuesta y las reglas de paginación anteriores.
+    const paginaRaw = Number(request.nextUrl.searchParams.get('pagina') ?? 1)
+    const pagina = Number.isSafeInteger(paginaRaw) && paginaRaw > 0 && paginaRaw <= 10_000 ? paginaRaw : 1
 
     const where: Record<string, unknown> = {}
 
@@ -89,9 +99,10 @@ export async function GET(request: NextRequest) {
       where.fecha = rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(hoy, hoy)
     }
 
-    const [embarquesRaw, total] = await Promise.all([
-      prisma.embarque.findMany({
+    const leerListado = (db: Prisma.TransactionClient) => Promise.all([
+      db.embarque.findMany({
         where,
+        ...(vistaOperativa ? { skip: (pagina - 1) * 100, take: 100 } : {}),
         include: {
           ruta: { select: { id: true, nombre: true } },
           productos: true,
@@ -141,10 +152,14 @@ export async function GET(request: NextRequest) {
             orderBy: { numero: 'asc' },
           },
         },
-        orderBy: [{ fecha: 'desc' }, { numero: 'desc' }],
+        orderBy: vistaOperativa ? [{ fecha: 'desc' }, { numeroDia: 'desc' }, { numero: 'desc' }, { id: 'desc' }] : [{ fecha: 'desc' }, { numero: 'desc' }],
       }),
-      prisma.embarque.count({ where }),
+      db.embarque.count({ where }),
     ])
+    const lectura = vistaOperativa
+      ? await leerConResumenFisico(prisma, leerListado, ([filas]) => filas.map(e => e.id))
+      : { value: await leerListado(prisma), resumenes: null }
+    const [embarquesRaw, total] = lectura.value
 
     // FIX N+1: antes se llamaba enrichPedidosWithNegocio() una vez por
     // embarque (2 queries — negocios + clientes — por cada uno), hasta 2N
@@ -176,6 +191,7 @@ export async function GET(request: NextRequest) {
       return {
         ...e,
         casosPendientes: casosPendientes.get(e.id),
+        ...(lectura.resumenes ? { resumenFisico: lectura.resumenes.get(e.id) ?? null } : {}),
         pedidos: pedidosEnriquecidos.map((p) => ({
           ...p,
           total: Number(p.total),
@@ -189,14 +205,13 @@ export async function GET(request: NextRequest) {
       }
     })
 
-    const stock = request.nextUrl.searchParams.get('stock')
     if (stock === 'true') {
       const { getStockDisponible } = await import('@/lib/stock')
       const stockResult = await getStockDisponible()
       return apiSuccess({ embarques, total, stock: stockResult.stock, tieneStockEstimado: stockResult.tieneEstimado })
     }
 
-    return apiSuccess({ embarques, total })
+    return apiSuccess({ embarques, total, ...(vistaOperativa ? { pagina, tamanoPagina: 100 } : {}) })
   } catch (_error) {
     return apiError('Error cargando embarques')
   }

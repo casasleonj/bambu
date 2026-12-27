@@ -1,6 +1,6 @@
 /** #1347/#1366: lectura compartida para lista y detalle. No autoriza cargas,
  * ventas ni compromisos. Los lectores de escritura conservan sus guardas. */
-import type { Prisma } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 import { emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
 import { CAPTURA_ENTREGA_PEDIDO, leerMetadata } from '@/lib/entrega-fisica-viva'
 import { seleccionarFuenteCarga, leerConciliacionesCarga, proyectarCarga } from '@/lib/conciliacion-carga'
@@ -150,4 +150,19 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
     }
   }
   return resultado
+}
+
+/** #1347: una sola foto de lectura para la fila y su resumen físico.
+ * El caller conserva sus filtros y permisos; no se acepta una lista de IDs
+ * del cliente. Las demás lecturas legacy no necesitan esta transacción. */
+export async function leerConResumenFisico<T>(
+  db: Pick<PrismaClient, '$transaction'>,
+  leer: (tx: Prisma.TransactionClient) => Promise<T>,
+  idsDe: (value: T) => readonly string[],
+): Promise<{ value: T; resumenes: Map<string, ResumenFisicoEmbarque> }> {
+  return db.$transaction(async tx => {
+    const value = await leer(tx)
+    const resumenes = await leerResumenFisicoEmbarques(tx, idsDe(value))
+    return { value, resumenes }
+  }, { isolationLevel: 'RepeatableRead' })
 }
