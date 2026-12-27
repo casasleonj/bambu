@@ -20,7 +20,7 @@ import { emptyStock } from '@/lib/stock'
 import { ROLES, type Role } from '@/lib/constants'
 import type { Prisma } from '@prisma/client'
 import { userCan } from '@/lib/permissions'
-import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
+import { leerConResumenFisico, leerRepartidoresRango } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -99,6 +99,11 @@ export async function GET(request: NextRequest) {
       where.fecha = rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(hoy, hoy)
     }
 
+    // Las opciones abarcan el día/rango autorizado completo, no solo esta página ni el padrón vigente.
+    const whereRango = { ...where } as Prisma.EmbarqueWhereInput
+    const trabajadorId = request.nextUrl.searchParams.get('trabajadorId')
+    if (vistaOperativa && trabajadorId) where.AND = [{ trabajadorId }]
+
     const leerListado = (db: Prisma.TransactionClient) => Promise.all([
       db.embarque.findMany({
         where,
@@ -155,11 +160,19 @@ export async function GET(request: NextRequest) {
         orderBy: vistaOperativa ? [{ fecha: 'desc' }, { numeroDia: 'desc' }, { numero: 'desc' }, { id: 'desc' }] : [{ fecha: 'desc' }, { numero: 'desc' }],
       }),
       db.embarque.count({ where }),
+      vistaOperativa ? leerRepartidoresRango(db, whereRango) : Promise.resolve([]),
     ])
-    const lectura = vistaOperativa
-      ? await leerConResumenFisico(prisma, leerListado, ([filas]) => filas.map(e => e.id))
-      : { value: await leerListado(prisma), resumenes: null }
-    const [embarquesRaw, total] = lectura.value
+    // La vista paginada puede pedir el stock en el mismo viaje; no ejecuta
+    // una segunda lectura legacy all=true que devolvería todas las tarjetas.
+    const incluirStock = vistaOperativa && request.nextUrl.searchParams.get('incluirStock') === 'true'
+      && !desde && !hasta && all !== 'true'
+    const [lectura, stockOperativo] = await Promise.all([
+      vistaOperativa
+        ? leerConResumenFisico(prisma, leerListado, ([filas]) => filas.map(e => e.id))
+        : leerListado(prisma).then(value => ({ value, resumenes: null })),
+      incluirStock ? import('@/lib/stock').then(m => m.getStockDisponible()).catch(() => null) : Promise.resolve(null),
+    ])
+    const [embarquesRaw, total, repartidoresRango] = lectura.value
 
     // FIX N+1: antes se llamaba enrichPedidosWithNegocio() una vez por
     // embarque (2 queries — negocios + clientes — por cada uno), hasta 2N
@@ -211,7 +224,7 @@ export async function GET(request: NextRequest) {
       return apiSuccess({ embarques, total, stock: stockResult.stock, tieneStockEstimado: stockResult.tieneEstimado })
     }
 
-    return apiSuccess({ embarques, total, ...(vistaOperativa ? { pagina, tamanoPagina: 100 } : {}) })
+    return apiSuccess({ embarques, total, ...(vistaOperativa ? { pagina, tamanoPagina: 100, repartidoresRango } : {}), ...(stockOperativo ? { stock: stockOperativo.stock } : {}) })
   } catch (_error) {
     return apiError('Error cargando embarques')
   }

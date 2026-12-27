@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Prisma } from '@prisma/client'
-import { leerResumenFisicoEmbarques } from '../resumen-fisico.service'
+import { leerResumenFisicoEmbarques, leerRepartidoresRango } from '../resumen-fisico.service'
 import { FLAG_ENTREGA_VIVA } from '@/lib/entrega-fisica-viva'
 import { ACCION_ACUMULADO_SALIDA } from '@/lib/entregado-misiones-anteriores'
 import { proyectarDisponibilidadFisica } from '../disponibilidad-fisica.service'
@@ -140,4 +140,12 @@ describe('#1347/#1366: lector físico por lote', () => {
     expect(mock.pedido.findMany).toHaveBeenCalledTimes(1)
     expect(mock.historial.findMany).toHaveBeenCalledTimes(4)
   })
+})
+
+it('consulta repartidores por embarques históricos del rango, sin exigir trabajador activo', async () => {
+  const where = { fecha: { gte: new Date('2026-12-25T05:00:00Z'), lt: new Date('2026-12-26T05:00:00Z') }, estado: 'CERRADO' as const }
+  const findMany = vi.fn(async () => [{id:'histórico',nombre:'Repartidor histórico'}])
+  const db = { trabajador: { findMany } } as unknown as Pick<Prisma.TransactionClient,'trabajador'>
+  expect(await leerRepartidoresRango(db,where)).toEqual([{id:'histórico',nombre:'Repartidor histórico'}])
+  expect(findMany).toHaveBeenCalledWith({where:{embarques:{some:where}},select:{id:true,nombre:true},orderBy:[{nombre:'asc'},{id:'asc'}]})
 })

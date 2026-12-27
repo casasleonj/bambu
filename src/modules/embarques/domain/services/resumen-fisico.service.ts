@@ -166,3 +166,13 @@ export async function leerConResumenFisico<T>(
     return { value, resumenes }
   }, { isolationLevel: 'RepeatableRead' })
 }
+
+/** #1347: opciones históricas del mismo alcance/fecha, no del padrón activo.
+ * El filtro del repartidor se aplica después de derivarlas. */
+export function leerRepartidoresRango(db: Pick<Prisma.TransactionClient, 'trabajador'>, where: Prisma.EmbarqueWhereInput) {
+  return db.trabajador.findMany({
+    where: { embarques: { some: where } },
+    select: { id: true, nombre: true },
+    orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
+  })
+}

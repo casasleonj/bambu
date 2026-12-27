@@ -6,7 +6,7 @@ import EmbarquesClient from './embarques-client'
 import { canRevisarCasos, userCan } from '@/lib/permissions'
 import type { Role } from '@/lib/constants'
 import type { Prisma } from '@prisma/client'
-import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
+import { leerConResumenFisico, leerRepartidoresRango } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { getStockEstimadoHoy, getStockDisponible } from '@/lib/stock'
 import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
@@ -19,6 +19,7 @@ export default async function EmbarquesPage() {
   const isAdmin = session.user?.role === 'ADMIN'
   const verBotellonesEnPlanta = isAdmin || session.user?.role === 'ASISTENTE'
   const puedeRevisarCasos = canRevisarCasos(session.user?.role)
+  const vistaOperativa = userCan(session.user?.role as Role | undefined, 'view:embarques')
 
   // FIX prod-performance: limitar listado inicial a 100 embarques recientes.
   // El detalle de un embarque específico carga sus pedidos completos en su
@@ -34,7 +35,7 @@ export default async function EmbarquesPage() {
     fecha: rangoFechasBogota(hoy, hoy),
   }
 
-  const leerFilas = (db: Prisma.TransactionClient) => db.embarque.findMany({
+  const leerFilas = (db: Prisma.TransactionClient) => Promise.all([db.embarque.findMany({
       where,
       orderBy: [{ fecha: 'desc' }, { numeroDia: 'desc' }, { numero: 'desc' }, { id: 'desc' }],
       take: 100,
@@ -44,6 +45,8 @@ export default async function EmbarquesPage() {
         pedidos: {
           select: {
             id: true,
+            origen: true,
+            estadoEntrega: true,
             cPacaAguaPed: true,
             cPacaHieloPed: true,
             cBotellonFabPed: true,
@@ -65,10 +68,10 @@ export default async function EmbarquesPage() {
           },
         },
       },
-    })
+    }), db.embarque.count({ where }), vistaOperativa ? leerRepartidoresRango(db, where) : Promise.resolve([])])
   const [lectura, trabajadores, rutas, stockEstimado, stockDisponible] = await Promise.all([
-    userCan(session.user?.role as Role | undefined, 'view:embarques')
-      ? leerConResumenFisico(prisma, leerFilas, filas => filas.map(e => e.id))
+    vistaOperativa
+      ? leerConResumenFisico(prisma, leerFilas, ([filas]) => filas.map(e => e.id))
       : leerFilas(prisma).then(value => ({ value, resumenes: null })),
     prisma.trabajador.findMany({
       where: WHERE_TRABAJADOR_REPARTO,
@@ -78,7 +81,7 @@ export default async function EmbarquesPage() {
     getStockDisponible(),
   ])
 
-  const embarques = lectura.value
+  const [embarques, total, repartidoresRango] = lectura.value
   const casosPendientes = await cargarResumenCasosPendientesEmbarques(prisma, embarques.map(e => e.id), session.user?.role)
 
   const totalStockAguaHielo = (stockDisponible.stock.PACA_AGUA || 0) + (stockDisponible.stock.PACA_HIELO || 0)
@@ -110,6 +113,8 @@ export default async function EmbarquesPage() {
         baseDinero: Number(e.baseDinero || 0),
       }
     }),
+    total,
+    repartidoresRango,
     trabajadores,
     rutas,
     stockEstimado,

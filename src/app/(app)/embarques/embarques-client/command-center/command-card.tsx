@@ -1,17 +1,9 @@
 import Link from 'next/link'
 import { derivarEstadoUI, derivarSiguientePaso, stepParaAccion, toUIEstadoInput } from '@/lib/embarque-ui-estado'
-import type { Embarque, Pedido } from '../types'
+import type { Embarque } from '../types'
+import { ResumenCargaFisica } from '../resumen-carga-fisica'
 import { derivarActividad } from './activity'
 import { formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
-
-function ClosedPedidosSummary({ pedidos }: { pedidos: Pedido[] }) {
-  const normales = pedidos.filter((p) => p.origen !== 'VENTA_LIBRE')
-  const libres = pedidos.filter((p) => p.origen === 'VENTA_LIBRE')
-  const parts: string[] = []
-  if (normales.length > 0) parts.push(`${normales.length} entregados`)
-  if (libres.length > 0) parts.push(`${libres.length} libres`)
-  return <span>{pedidos.length} pedidos{parts.length > 0 ? ` (${parts.join(', ')})` : ''}</span>
-}
 
 /**
  * Tarjeta del Command Center (Fase 3).
@@ -63,10 +55,9 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
       )}
 
       <div className="text-sm text-gray-600">
-        {embarque.estado === 'CERRADO'
-          ? <ClosedPedidosSummary pedidos={embarque.pedidos || []} />
-          : <span>{embarque.pedidos?.length || 0} pedidos asignados</span>}
+        <span>{embarque._count?.pedidos ?? embarque.pedidos?.length ?? 0} pedidos vinculados</span>
       </div>
+      {embarque.resumenFisico !== undefined && <div className="mt-2"><ResumenCargaFisica resumen={embarque.resumenFisico} compacto /></div>}
 
       {actividad.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2" data-testid="command-card-actividad">

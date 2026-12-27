@@ -13,9 +13,10 @@ function total(carga: StockSnapshot | null): number | null {
 
 /** #1347/#1366: mostrar exclusivamente la proyección física del servidor.
  * No deriva ventas/entregas del agregado de salidas ni de los pedidos de la fila. */
-export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada' }: {
+export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada', compacto = false }: {
   resumen?: ResumenFisicoEmbarque | null
   estadoLectura?: EstadoLecturaCarga
+  compacto?: boolean
 }) {
   const terminal = resumen?.verificacion === 'TERMINAL'
   const carga = resumen?.cargadas ?? resumen?.cargaDeclarada ?? null
@@ -30,7 +31,7 @@ export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada' }: {
   const productos = PRODUCTOS.filter(([p]) => columnas.some(c => (c.valores?.[p] ?? 0) !== 0) || (resumen?.deficit?.[p] ?? 0) > 0)
   const cantidad = (n: number | null) => n === null ? 'No verificado' : `${n}`
   return (
-    <section aria-label="Carga del embarque" data-testid="resumen-carga-fisica" className="rounded-xl border bg-white p-4 space-y-3">
+    <section aria-label="Carga del embarque" data-testid="resumen-carga-fisica" className={compacto ? "rounded-lg border bg-white p-2 space-y-2" : "rounded-xl border bg-white p-4 space-y-3"}>
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold text-slate-900">Carga del embarque</h2>
         {estadoLectura !== 'actualizada' && <span role="status" className="text-xs font-medium text-amber-800">
@@ -38,7 +39,7 @@ export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada' }: {
         </span>}
       </header>
       {(!resumen || resumen.verificacion === 'NO_VERIFICADA') && <p className="text-sm text-amber-800">Carga física no verificada. Las cantidades desconocidas no se muestran como cero.</p>}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+      <div className={`grid grid-cols-2 gap-2 ${compacto ? "" : "md:grid-cols-4"}`}>
         {columnas.map(c => <div key={c.titulo} className="rounded-lg bg-slate-50 px-3 py-2">
           <p className="text-xs text-slate-600">{c.titulo}</p>
           <p className="text-lg font-semibold tabular-nums text-slate-900" data-testid={`total-${c.titulo}`}>{cantidad(total(c.valores))}</p>
