@@ -3,6 +3,7 @@ import { etiquetaViajeJornada } from '@/lib/embarque-jornada'
 import { derivarEstadoUI, derivarSiguientePaso, stepParaAccion, toUIEstadoInput } from '@/lib/embarque-ui-estado'
 import type { Embarque } from '../types'
 import { ResumenCargaFisica } from '../resumen-carga-fisica'
+import { ResumenComercial } from './resumen-comercial'
 import { derivarActividad } from './activity'
 import { formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
 
@@ -61,6 +62,8 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
         <span>{embarque._count?.pedidos ?? embarque.pedidos?.length ?? 0} pedidos vinculados</span>
       </div>
       {embarque.resumenFisico !== undefined && <div className="mt-2"><ResumenCargaFisica resumen={embarque.resumenFisico} compacto /></div>}
+
+      {embarque.resumenFisico?.comercial && <ResumenComercial resumen={embarque.resumenFisico.comercial}/>}
 
       {actividad.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2" data-testid="command-card-actividad">

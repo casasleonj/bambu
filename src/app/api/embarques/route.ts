@@ -20,7 +20,7 @@ import { calcularPesoDesdeCarga, getCapacidadInfo, type CargaSnapshot } from '@/
 import { emptyStock } from '@/lib/stock'
 import { ROLES, type Role } from '@/lib/constants'
 import type { Prisma } from '@prisma/client'
-import { userCan } from '@/lib/permissions'
+import { userCan, canVerImportesEmbarque } from '@/lib/permissions'
 import { leerConResumenFisico, leerRepartidoresRango } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
@@ -171,7 +171,7 @@ export async function GET(request: NextRequest) {
       && !desde && !hasta && all !== 'true'
     const [lectura, stockOperativo] = await Promise.all([
       vistaOperativa
-        ? leerConResumenFisico(prisma, leerListado, ([filas]) => filas.map(e => e.id))
+        ? leerConResumenFisico(prisma, leerListado, ([filas]) => filas.map(e => e.id), canVerImportesEmbarque(session.user?.role))
         : leerListado(prisma).then(value => ({ value, resumenes: null })),
       incluirStock ? import('@/lib/stock').then(m => m.getStockDisponible()).catch(() => null) : Promise.resolve(null),
     ])

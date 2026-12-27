@@ -3,7 +3,7 @@ import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pen
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth-check'
 import EmbarquesClient from './embarques-client'
-import { canRevisarCasos, userCan } from '@/lib/permissions'
+import { canRevisarCasos, userCan, canVerImportesEmbarque } from '@/lib/permissions'
 import type { Role } from '@/lib/constants'
 import type { Prisma } from '@prisma/client'
 import { leerConResumenFisico, leerRepartidoresRango } from '@/modules/embarques/domain/services/resumen-fisico.service'
@@ -71,7 +71,7 @@ export default async function EmbarquesPage() {
     }), db.embarque.count({ where }), vistaOperativa ? leerRepartidoresRango(db, where) : Promise.resolve([])])
   const [lectura, trabajadores, rutas, stockEstimado, stockDisponible] = await Promise.all([
     vistaOperativa
-      ? leerConResumenFisico(prisma, leerFilas, ([filas]) => filas.map(e => e.id))
+      ? leerConResumenFisico(prisma, leerFilas, ([filas]) => filas.map(e => e.id), canVerImportesEmbarque(session.user?.role))
       : leerFilas(prisma).then(value => ({ value, resumenes: null })),
     prisma.trabajador.findMany({
       where: WHERE_TRABAJADOR_REPARTO,

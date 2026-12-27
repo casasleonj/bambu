@@ -8,6 +8,7 @@ import { leerEntregasLegadasMisiones } from '@/lib/entregado-misiones-anteriores
 import { leerEntregasRegalosDeMisiones } from '@/lib/entregas-consulta'
 import { modoDisponibilidad, proyectarDisponibilidadFisica, proyectarPedidoLegacyFisico, PRODUCTOS_DISPONIBILIDAD, TIPOS_SALIDA, type DisponibilidadFisica } from './disponibilidad-fisica.service'
 import { SalidasMisionService } from './salidas-mision.service'
+import { leerCapturasComercialesMision, leerResumenComercialMisiones, type ResumenComercialEmbarque } from './leer-resumen-comercial-mision.service'
 import { leerEntregasAtribuidasEnLote, type EntregasAtribuidasMision } from './resumen-entregas-mision.service'
 
 export interface ResumenFisicoEmbarque {
@@ -33,6 +34,8 @@ export interface ResumenFisicoEmbarque {
   salidas: DisponibilidadFisica['salidas'] | null
   devueltasRegistradas: StockSnapshot
   verificacion: 'VERIFICADA' | 'NO_VERIFICADA' | 'TERMINAL'
+  /** Solo para los roles autorizados para ver dinero. */
+  comercial?: ResumenComercialEmbarque
 }
 
 export function resumirDisponibilidad(
@@ -81,18 +84,19 @@ function agrupar<T>(filas: readonly T[], id: (fila: T) => string | null): Map<st
  * muestran cifras de varias tablas). Los IDs ya deben estar autorizados por
  * el caller. Las consultas no crecen por pedido ni por embarque individual.
  * Los lotes acotados también limitan el filtro de evidencia JSON legada. */
-export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, ids: readonly string[]): Promise<Map<string, ResumenFisicoEmbarque>> {
+export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, ids: readonly string[], incluirImportes = false): Promise<Map<string, ResumenFisicoEmbarque>> {
   const resultado = new Map<string, ResumenFisicoEmbarque>()
   const unicos = [...new Set(ids)]
   for (let inicio = 0; inicio < unicos.length; inicio += 100) {
     const lote = unicos.slice(inicio, inicio + 100)
-    const [embarques, movimientosRaw, pedidosRaw, conciliaciones] = await Promise.all([
+    const [embarques, movimientosRaw, pedidosRaw, conciliaciones, capturasComerciales] = await Promise.all([
       db.embarque.findMany({ where: { id: { in: lote } }, select: { ...seleccionarFuenteCarga, createdAt: true } }),
       db.embarqueMovimiento.findMany({ where: { embarqueId: { in: lote }, tipo: { in: [...TIPOS_SALIDA, 'AJUSTE_AUTORIZADO', 'RETORNO', 'RECARGA'] } },
         select: { embarqueId: true, tipo: true, producto: true, cantidad: true, origen: true, metadata: true, cargaId: true, sustitucionEntrega: { select: { id: true }, take: 1 } } }),
       // Sin take:50 del listado: la disponibilidad comprende todos los pedidos y regalos.
       db.pedido.findMany({ where: { embarqueId: { in: lote } }, include: { items: true, factura: { select: { id: true } } } }),
       leerConciliacionesCarga(db, lote),
+      incluirImportes ? leerCapturasComercialesMision(db,lote) : null,
     ])
     const movimientosPorMision = agrupar(movimientosRaw, m => m.embarqueId)
     const pedidosPorMision = agrupar(pedidosRaw, p => p.embarqueId)
@@ -106,8 +110,9 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
         pedidos: m.pedidos.filter(p => !p.items.some(i => i.cantRegaloPedido > 0)),
         idsEnEmbarque: m.pedidos.map(p => p.id) })), true),
       leerEntregasRegalosDeMisiones(db, legadas.map(m => m.embarqueId)),
-      leerEntregasAtribuidasEnLote(db, embarques.filter(e=>e.estado!=='CANCELADO').map(e=>e.id), pedidosRaw, movimientosRaw),
+      leerEntregasAtribuidasEnLote(db, embarques.filter(e=>e.estado!=='CANCELADO').map(e=>e.id), pedidosRaw, movimientosRaw, capturasComerciales?.pedidosPagados),
     ])
+    const comerciales = capturasComerciales ? await leerResumenComercialMisiones(db,capturasComerciales.embarques,pedidosPorMision,entregasAtribuidas,capturasComerciales) : null
     const regalosPorMision = agrupar(regalos, r => r.embarqueId ?? null)
     const legadasPorMision = new Map(legadas.map(m => [m.embarqueId, m.pedidos]))
     const servicio = new SalidasMisionService()
@@ -158,7 +163,8 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
       // Una salida sin evidencia no se convierte en disponibilidad cero.
       const resumen = resumirDisponibilidad(e.id, e.estado, salidaVerificada ? fisica : null, declarado,
         cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined, entregasAtribuidas.resumenes.get(e.id))
-      resultado.set(e.id, resumen)
+      const comercial=comerciales?.get(e.id)
+      resultado.set(e.id, comercial ? {...resumen,comercial} : resumen)
     }
   }
   return resultado
@@ -171,10 +177,11 @@ export async function leerConResumenFisico<T>(
   db: Pick<PrismaClient, '$transaction'>,
   leer: (tx: Prisma.TransactionClient) => Promise<T>,
   idsDe: (value: T) => readonly string[],
+  incluirImportes = false,
 ): Promise<{ value: T; resumenes: Map<string, ResumenFisicoEmbarque> }> {
   return db.$transaction(async tx => {
     const value = await leer(tx)
-    const resumenes = await leerResumenFisicoEmbarques(tx, idsDe(value))
+    const resumenes = await leerResumenFisicoEmbarques(tx, idsDe(value), incluirImportes)
     return { value, resumenes }
   }, { isolationLevel: 'RepeatableRead' })
 }

@@ -135,7 +135,7 @@ export function proyectarEntregasAtribuidas({ embarqueId, candidatos, explicitos
 /** Descubre identidades de pedidos liberados por el ledger o auditoría antes
  * de leer el historial canónico. Los IDs de misión ya están autorizados.
  * Las consultas se acotan por lote/IDs, no son N+1 por tarjeta ni por pedido. */
-export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient, ids: readonly string[], actuales: readonly PedidoConOrigenEntrega[], movimientos: readonly MovimientoParaEntrega[]) {
+export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient, ids: readonly string[], actuales: readonly PedidoConOrigenEntrega[], movimientos: readonly MovimientoParaEntrega[], pedidosAdicionales: readonly string[] = []) {
   const candidatos = new Map(ids.map(id=>[id,new Set<string>()]))
   const explicitos = new Map(ids.map(id=>[id,new Set<string>()]))
   const nacidasEntregadas = new Map<string,string>()
@@ -160,7 +160,7 @@ export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient,
       }
     }
   }
-  const todos=[...new Set([...candidatos.values()].flatMap(s=>[...s]))]
+  const todos=[...new Set([...candidatos.values()].flatMap(s=>[...s]).concat(pedidosAdicionales))]
   const hechos: EntregaConsulta[]=[]
   for(let i=0;i<todos.length;i+=200) {
     const lote=todos.slice(i,i+200), faltan=lote.filter(id=>!pedidos.has(id))

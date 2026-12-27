@@ -31,6 +31,7 @@ export interface PagoComercialMision {
   embarqueId: string | null
   /** El monto se conserva registrado incluso cuando el débito no tiene evidencia propia. */
   bonoVerificado?: boolean
+  confirmacion?: string
   correcciones: readonly { montoRevertido: unknown }[]
 }
 
@@ -173,6 +174,10 @@ export interface ResumenTramoComercial {
   valor: number | null
   /** Pagos no BONO asignados a esta porción, fuera de esta misión. */
   pagadoFueraRuta: number | null
+  /** Digital previo reportado, discrepante o sin confirmación identificable. */
+  digitalPrevioPorVerificar: number | null
+  /** Solo monto canónico, si pertenece a una única porción; su medio no consta. */
+  pagadoSinDesglose: number | null
   cobroRutaEfectivo: number | null
   cobroRutaDigital: number | null
   saldoFavorRegistrado: number | null
@@ -190,13 +195,15 @@ export interface ResumenPorcionesMision {
   cobroOtrasEntregas: { efectivo: number; digital: number } | null
 }
 const digital = (metodo:string) => ['NEQUI','DAVIPLATA','TRANSFERENCIA'].includes(metodo)
-type Acumulado = { valor:number; fuera:number; efectivo:number; digital:number; bono:number; noVerificado:number; pagado:number; valorVerificado:boolean; repartoVerificado:boolean }
-const tramoVacio=():Acumulado=>({valor:0,fuera:0,efectivo:0,digital:0,bono:0,noVerificado:0,pagado:0,valorVerificado:true,repartoVerificado:true})
+type Acumulado = { valor:number; fuera:number; digitalPrevio:number; sinDesglose:number | null; efectivo:number; digital:number; bono:number; noVerificado:number; pagado:number; valorVerificado:boolean; repartoVerificado:boolean }
+const tramoVacio=():Acumulado=>({valor:0,fuera:0,digitalPrevio:0,sinDesglose:0,efectivo:0,digital:0,bono:0,noVerificado:0,pagado:0,valorVerificado:true,repartoVerificado:true})
 const cerrarTramo=(t:Acumulado):ResumenTramoComercial=>{
   const reparto=t.valorVerificado&&t.repartoVerificado
   return {
     valor:t.valorVerificado?t.valor/100:null,
     pagadoFueraRuta:reparto?t.fuera/100:null,
+    digitalPrevioPorVerificar:reparto?t.digitalPrevio/100:null,
+    pagadoSinDesglose:t.sinDesglose!==null?t.sinDesglose/100:null,
     cobroRutaEfectivo:reparto?t.efectivo/100:null,
     cobroRutaDigital:reparto?t.digital/100:null,
     saldoFavorRegistrado:reparto?t.bono/100:null,
@@ -224,8 +231,8 @@ export function resumirPorcionesMision(input:{
     const actual=input.actuales.has(p.id)&&pendienteOperativo(p.estadoEntrega)
     const candidato=input.candidatos.has(p.id)
     if(!porciones) {
-      if(actual) pendientes.valorVerificado=false
-      if(candidato) ventas.valorVerificado=false
+      if(actual) { pendientes.valorVerificado=false; pendientes.sinDesglose=null }
+      if(candidato) { ventas.valorVerificado=false; ventas.sinDesglose=null }
       continue
     }
     const propias=porciones.filter(e=>e.misionId===input.embarqueId)
@@ -233,7 +240,18 @@ export function resumirPorcionesMision(input:{
       if(e.pendiente&&terminal) continue
       const tramo=e.pendiente?pendientes:ventas
       tramo.valor+=e.valorCentavos
-      if(aplicaciones===null) tramo.repartoVerificado=false
+      if(aplicaciones===null) {
+        tramo.repartoVerificado=false
+        // El pedido tiene un monto pagado canónico, pero no necesariamente
+        // un movimiento de saldo a favor auditable (#696). Solo si su única
+        // porción coincide con toda la obligación podemos mostrar el monto
+        // registrado sin atribuirle un medio de pago ni inventar un cobro.
+        const pagado=centavos(p.totalPagado), saldo=centavos(p.saldo), total=centavos(p.total)
+        if(porciones.length===1 && total!==null && pagado!==null && saldo!==null &&
+          centavos(p.totalTrasladado)===0 && pagado+saldo===total && total===e.valorCentavos && tramo.sinDesglose!==null) {
+          tramo.sinDesglose+=pagado
+        } else tramo.sinDesglose=null
+      }
     }
     if(!aplicaciones) continue
     for(const a of aplicaciones) {
@@ -244,7 +262,10 @@ export function resumirPorcionesMision(input:{
         if(a.pago.metodo==='BONO') {
           t.bono+=a.centavos
           if(!a.pago.bonoVerificado) t.noVerificado+=a.centavos
-        } else if(a.pago.embarqueId!==input.embarqueId) t.fuera+=a.centavos
+        } else if(a.pago.embarqueId!==input.embarqueId) {
+          t.fuera+=a.centavos
+          if(digital(a.pago.metodo)&&a.pago.confirmacion!=='CONFIRMADO') t.digitalPrevio+=a.centavos
+        }
         else if(a.pago.metodo==='EFECTIVO') t.efectivo+=a.centavos
         else if(digital(a.pago.metodo)) t.digital+=a.centavos
         else t.repartoVerificado=false
