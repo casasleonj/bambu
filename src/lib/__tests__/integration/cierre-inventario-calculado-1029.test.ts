@@ -70,6 +70,52 @@ describe('#1029 HU-03-B — inventario calculado en el cierre', () => {
   })
   afterAll(disconnect)
 
+  it('conteo final DIA legado sin hora: no vuelve a descontar entregas de la misma jornada', async () => {
+    await testPrisma.config.update({ where: { clave: 'STOCK_INI_AGUA' }, data: { valor: '200' } })
+    await testPrisma.config.update({ where: { clave: 'STOCK_INI_HIELO' }, data: { valor: '10' } })
+    await venta(162, instante(10))
+    await venta(37, instante(12))
+    for (const [hielo, ms] of [[8, 10], [2, 12]]) {
+      const cliente = await testPrisma.cliente.create({ data: { nombre: 'Sintético hielo', telefono: randomUUID(), direccion: 'Prueba' } })
+      await testPrisma.pedido.create({ data: {
+        clienteId: cliente.id, canal: 'DOMICILIO', origen: 'PEDIDO', fecha: instante(ms), entregadoAt: instante(ms),
+        estado: 'ENTREGADO', estadoEntrega: 'ENTREGADO', estadoPago: 'PENDIENTE', total: 1000, saldo: 1000, cPacaHieloEnt: hielo,
+      } })
+    }
+    const p = await testPrisma.produccion.create({ data: {
+      fecha: startOfDayInBogota(DIA), turno: 'MANANA', trabajadorId: selladorId, createdAt: instante(11),
+      comSellTotal: 0, conteoFinalAlcance: 'DIA',
+      items: { create: [
+        { producto: 'PACA_AGUA', conteoA: 100, conteoB: 100, producido: 100, stockIni: 200, ventas: 199, stockFinEsperado: 101, consumoInterno: 1, comSellador: 0, stockFinFisico: 100, conteoFinalAt: null },
+        { producto: 'PACA_HIELO', conteoA: 14, conteoB: 14, producido: 14, stockIni: 10, ventas: 10, stockFinEsperado: 14, comSellador: 0, stockFinFisico: 14, conteoFinalAt: null },
+      ] },
+    } })
+    const res = await leerCierre(new NextRequest(`http://localhost/api/cierre?fecha=${DIA}`))
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    const inv = json.data?.cierre?.inventario ?? json.cierre?.inventario
+    expect(inv.PACA_AGUA).toMatchObject({ conteo: 100, salidas: 0, entradas: 0, valor: 100, esCalculado: false })
+    expect(inv.PACA_HIELO).toMatchObject({ conteo: 14, salidas: 0, entradas: 0, valor: 14, esCalculado: false })
+    const guardado = await testPrisma.produccion.findUniqueOrThrow({ where: { id: p.id }, include: { items: true } })
+    expect(guardado.items.every(i => i.conteoFinalAt === null)).toBe(true)
+    expect(guardado.items.find(i => i.producto === 'PACA_AGUA')?.stockFinFisico).toBe(100)
+    const cierre = await cerrar(post(payload(100, { stockIniAgua: 200, prodAgua: 100, stockIniHielo: 10, prodHielo: 14, stockFinHielo: 14 })))
+    expect(cierre.status, JSON.stringify(await cierre.clone().json())).toBe(201)
+    expect(await testPrisma.cierreDia.findFirstOrThrow()).toMatchObject({ stockFinAgua: 100, stockFinHielo: 14 })
+    expect(await testPrisma.responsibilityCase.count({ where: { tipo: 'DISCREPANCIA_INVENTARIO' } })).toBe(0)
+  })
+
+  it.each(['TURNO', null] as const)('conteo legado %s mantiene cálculo posterior cuando no declara alcance DIA', async alcance => {
+    await venta(350, instante(10))
+    await produccion(100, instante(11))
+    await testPrisma.produccion.updateMany({ data: { conteoFinalAlcance: alcance } })
+    await testPrisma.produccionItem.updateMany({ data: { conteoFinalAt: null } })
+    await venta(10, instante(12))
+    const res = await leerCierre(new NextRequest(`http://localhost/api/cierre?fecha=${DIA}`))
+    const json = await res.json()
+    expect((json.data?.cierre?.inventario ?? json.cierre?.inventario).PACA_AGUA).toMatchObject({ conteo: 100, salidas: 10, valor: 90 })
+  })
+
   it('el resumen muestra 100 contadas − 10 que salieron después = 90, y cierra cuadrado sin caso', async () => {
     await venta(350, instante(10))
     await produccion(100, instante(11))
