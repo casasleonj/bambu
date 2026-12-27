@@ -9,8 +9,8 @@
 
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import type { Prisma } from '@prisma/client'
-import { leerEntregasRegalosDeMisiones } from '@/lib/entregas-consulta'
-import { leerEntregadoMisionesAnteriores, leerEntregadoPedidosSoltados, restarMisionesAnteriores } from '@/lib/entregado-misiones-anteriores'
+import { leerEntregasRegalosDeMisiones, type EntregaConsulta } from '@/lib/entregas-consulta'
+import { leerEntregadoMisionesAnteriores, leerEntregadoPedidosSoltados, restarMisionesAnteriores, type EntregadoPorCampo } from '@/lib/entregado-misiones-anteriores'
 import {
   CAPTURA_ENTREGA_PEDIDO,
   embarqueUsaEntregaVivaPorFlag,
@@ -88,10 +88,21 @@ export class SalidasMisionService {
     entregasDelCierre: EntregaDelCierre[] = [],
     botellonFisico = false,
   ): Promise<Record<ProductCode, number>> {
+    const sinRegalo = pedidosRaw.filter(p => !p.items.some(i => (i.cantRegaloPedido ?? 0) > 0))
+    const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo, botellonFisico)
+    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id), botellonFisico)
+    const hechos = await leerEntregasRegalosDeMisiones(client, [embarqueId])
+    return this.proyectarEntregadasLegadas(pedidosRaw, ventasLibres, entregasDelCierre, previas, soltados, hechos)
+  }
+
+  /** Misma aritmética del cierre y de la lectura en lote (#1347). */
+  proyectarEntregadasLegadas(
+    pedidosRaw: PedidoRawInput[], ventasLibres: VentaLibreCantidades[],
+    entregasDelCierre: EntregaDelCierre[], previas: Map<string, EntregadoPorCampo>,
+    soltados: EntregadoPorCampo, hechos: EntregaConsulta[],
+  ): Record<ProductCode, number> {
     const conRegalo = new Set(pedidosRaw.filter(p => p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)).map(p => p.id))
     const sinRegalo = pedidosRaw.filter(p => !conRegalo.has(p.id))
-    // #447: el acumulado del pedido incluye lo de misiones anteriores (parcial reprogramado); solo cuenta lo de esta.
-    const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo, botellonFisico)
     const entregadas = this.entregadasPorAcumulado(sinRegalo.map(p => restarMisionesAnteriores(p, previas.get(p.id))), ventasLibres)
     // #1298/#437: `pedidosRaw` se leyó ANTES de procesar el cierre, así que su acumulado
     // no trae lo que este mismo cierre entrega. Sin este delta, 5 cargadas = 2
@@ -101,13 +112,11 @@ export class SalidasMisionService {
       if (!conRegalo.has(d.pedidoId) && d.producto in entregadas) entregadas[d.producto as ProductCode] += d.cantidad
     }
     // #447 (QA ronda 4, R4.2): + lo que se llevaron los pedidos que una entrega parcial en la calle soltó del embarque.
-    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id), botellonFisico)
     entregadas.PACA_AGUA += soltados.cPacaAguaEnt
     entregadas.PACA_HIELO += soltados.cPacaHieloEnt
     entregadas.BOTELLON += soltados.cBotellonFabEnt + soltados.cBotellonDomEnt
     entregadas.BOLSA_AGUA += soltados.cBolsaAguaEnt
     entregadas.BOLSA_HIELO += soltados.cBolsaHieloEnt
-    const hechos = await leerEntregasRegalosDeMisiones(client, [embarqueId])
     if (hechos.some(e => e.incompleto || !e.cantidades)) {
       throw new Error('REGALO_MISION_SIN_EVIDENCIA: las entregas con regalo de esta misión requieren conciliación; no se reconstruyen del acumulado del pedido.')
     }

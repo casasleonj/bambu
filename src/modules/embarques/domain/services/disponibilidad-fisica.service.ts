@@ -47,7 +47,7 @@ export const PRODUCTOS_DISPONIBILIDAD: ProductCode[] = ['PACA_AGUA', 'PACA_HIELO
 /** Productos cuyas entregas en vivo, antes del cierre, solo viven en el Pedido (no en el ledger). */
 const PRODUCTOS_DESDE_PEDIDO: ProductCode[] = ['PACA_AGUA', 'PACA_HIELO', 'BOLSA_AGUA', 'BOLSA_HIELO', 'BOTELLON']
 
-const TIPOS_SALIDA = ['ENTREGA', 'VENTA_RUTA', 'PROMOCION', 'DESCARTE', 'CUSTODY_TRANSFER'] as const
+export const TIPOS_SALIDA = ['ENTREGA', 'VENTA_RUTA', 'PROMOCION', 'DESCARTE', 'CUSTODY_TRANSFER'] as const
 
 export type ModoDisponibilidad = 'VIVO' | 'ANTERIOR' | 'CERRADO'
 
@@ -117,9 +117,35 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
     }),
   ])
 
+  const legadoAtribuido = modoDisponibilidad(embarque, atribuidos) === 'ANTERIOR' && leerSalidasLegadas
+    ? await leerSalidasLegadas() : null
+  return proyectarDisponibilidadFisica({ embarque, cargas, movimientos, atribuidos, pedidos, legadoAtribuido })
+}
+
+type EmbarqueDisponibilidad = NonNullable<Awaited<ReturnType<ClienteDisponibilidad['embarque']['findUnique']>>>
+type CargasDisponibilidad = Awaited<ReturnType<ClienteDisponibilidad['embarqueCargaProducto']['findMany']>>
+type MovimientosDisponibilidad = Awaited<ReturnType<ClienteDisponibilidad['embarqueMovimiento']['findMany']>>
+type PedidosDisponibilidad = Awaited<ReturnType<ClienteDisponibilidad['pedido']['findMany']>>
+
+export function modoDisponibilidad(embarque: EmbarqueDisponibilidad, atribuidos: number): ModoDisponibilidad {
+  if (embarque.estado === 'CERRADO') return 'CERRADO'
+  return embarqueUsaEntregaVivaPorFlag(embarque.createdAt) || atribuidos > 0 ? 'VIVO' : 'ANTERIOR'
+}
+
+/** #1347: única aritmética física para el lector individual y el lector por lote.
+ * La evidencia de otras misiones ya fue atribuida por el lector canónico. */
+export function proyectarDisponibilidadFisica({
+  embarque, cargas, movimientos, atribuidos, pedidos, legadoAtribuido,
+}: {
+  embarque: EmbarqueDisponibilidad
+  cargas: CargasDisponibilidad
+  movimientos: MovimientosDisponibilidad
+  atribuidos: number
+  pedidos: PedidosDisponibilidad
+  legadoAtribuido?: StockSnapshot | null
+}): DisponibilidadFisica {
   const cerrado = embarque.estado === 'CERRADO'
-  const modoVivo = embarqueUsaEntregaVivaPorFlag(embarque.createdAt) || atribuidos > 0
-  const modo: ModoDisponibilidad = cerrado ? 'CERRADO' : modoVivo ? 'VIVO' : 'ANTERIOR'
+  const modo = modoDisponibilidad(embarque, atribuidos)
 
   // Lo cargado (CARGA + RECARGA).
   const cargado = emptyStock()
@@ -155,13 +181,12 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
   // Salidas que aún solo viven en el Pedido (ver cabecera). Cerrado: ya están en el ledger.
   const salidasPedidos = emptyStock()
   // Salidas ordinarias legadas: misma autoridad por misión que conciliación.
-  const legadoAtribuido = modo === 'ANTERIOR' && leerSalidasLegadas ? await leerSalidasLegadas() : null
   if (legadoAtribuido) Object.assign(salidasPedidos, legadoAtribuido)
   if (entregaManualBotellon) salidasPedidos.BOTELLON = 0
   const comprometido = emptyStock()
   for (const p of pedidos) {
     const activo = !ESTADOS_SIN_PENDIENTE.includes(p.estadoEntrega)
-    const leeEntregas = !legadoAtribuido && !cerrado && (!modoVivo || (p.origen === 'VENTA_LIBRE' && !pedidosConEvento.has(p.id)))
+    const leeEntregas = !legadoAtribuido && !cerrado && (modo !== 'VIVO' || (p.origen === 'VENTA_LIBRE' && !pedidosConEvento.has(p.id)))
     for (const it of p.items) {
       if (!esProducto(it.producto)) continue
       const desdePedido = PRODUCTOS_DESDE_PEDIDO.includes(it.producto) && !(it.producto === 'BOTELLON' && entregaManualBotellon)
@@ -188,7 +213,19 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
     if (disponible[prod] < 0) sobrecomprometidos.push(prod)
   }
 
-  return { embarqueId, modo, custodia, comprometido, disponible, salidas: { ledger: salidasLedger, pedidos: salidasPedidos }, sobrecomprometidos }
+  return { embarqueId: embarque.id, modo, custodia, comprometido, disponible, salidas: { ledger: salidasLedger, pedidos: salidasPedidos }, sobrecomprometidos }
+}
+
+/** PedidoItem prevalece sobre el espejo legado para salidas de otras misiones. */
+export function proyectarPedidoLegacyFisico<T extends { canal: string; items: Array<{ producto: string; cantPedido: number; cantEntrega: number }> }>(p: T) {
+  const porProducto = new Map<string, { producto: string; cantidad: number; cantEntrega: number }>()
+  for (const i of p.items) {
+    const previo = porProducto.get(i.producto) ?? { producto: i.producto, cantidad: 0, cantEntrega: 0 }
+    previo.cantidad += i.cantPedido
+    previo.cantEntrega += i.cantEntrega
+    porProducto.set(i.producto, previo)
+  }
+  return { ...p, ...buildPedidoLegacyFields([...porProducto.values()], p.canal === 'PUNTO' ? 'PUNTO' : 'DOMICILIO') }
 }
 
 /** Misma lectura sobre un cliente de Prisma o una transacción (un solo cast, aquí). */
@@ -204,16 +241,7 @@ export function calcularDisponibilidadFisicaPrisma(
     // PedidoItem es la fuente de la disponibilidad física (#311). Los
     // campos legacy pueden estar desfasados: proyectarlos antes de descontar
     // los acumulados de otras misiones, sin escribir ni sumar dos fuentes.
-    const proyectados = pedidos.map(p => {
-      const porProducto = new Map<string, { producto: string; cantidad: number; cantEntrega: number }>()
-      for (const i of p.items) {
-        const previo = porProducto.get(i.producto) ?? { producto: i.producto, cantidad: 0, cantEntrega: 0 }
-        previo.cantidad += i.cantPedido
-        previo.cantEntrega += i.cantEntrega
-        porProducto.set(i.producto, previo)
-      }
-      return { ...p, ...buildPedidoLegacyFields([...porProducto.values()], p.canal === 'PUNTO' ? 'PUNTO' : 'DOMICILIO') }
-    })
+    const proyectados = pedidos.map(proyectarPedidoLegacyFisico)
     return new SalidasMisionService().entregadasLegadas(db, embarqueId, proyectados, [], [], true)
   }, async () => {
     const e = await db.embarque.findUnique({ where: { id: embarqueId }, select: seleccionarFuenteCarga })

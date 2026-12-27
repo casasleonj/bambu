@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest'
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { calcularDisponibilidadFisicaPrisma, EmbarqueNoEncontradoError } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
+import { leerResumenFisicoEmbarques } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 import { CAPTURA_ENTREGA_PEDIDO } from '@/lib/entrega-fisica-viva'
 
@@ -207,6 +208,48 @@ describe('#311 calcularDisponibilidadFisica (Postgres real)', () => {
     expect(d.modo).toBe('CERRADO')
     expect(d.salidas.pedidos.PACA_AGUA).toBe(0)
     expect(d.custodia.PACA_AGUA).toBe(50)
+  })
+
+  it('#1347/#1366: lector batch coincide con la autoridad individual de cada misión en PostgreSQL', async () => {
+    const anterior = await embarqueConCarga({ PACA_AGUA: 10 }, 'CERRADO')
+    const sinPedidos = await embarqueConCarga({ PACA_AGUA: 20 }, 'ABIERTO')
+    const legado = await embarqueConCarga({ PACA_AGUA: 20 })
+    const vivo = await embarqueConCarga({ PACA_AGUA: 30 })
+    const abierto = await pedidoEn(legado, [{ producto: 'PACA_AGUA', pedido: 15, entregado: 9 }])
+    await registrarAcumuladoAlSalir(testPrisma, abierto, anterior, { cPacaAguaEnt: 4 }, adminId)
+    const soltado = await pedidoEn(anterior, [{ producto: 'PACA_AGUA', pedido: 10, entregado: 5 }])
+    await registrarAcumuladoAlSalir(testPrisma, soltado, legado, { cPacaAguaEnt: 5 }, adminId)
+    const p = await pedidoEn(vivo, [{ producto:'PACA_AGUA', pedido:26, entregado:6 }])
+    await movimiento(vivo, { tipo:'ENTREGA', producto:'PACA_AGUA', cantidad:6,
+      metadata:{ captura:CAPTURA_ENTREGA_PEDIDO, pedidoId:p.id, eventoEntregaId:clave() } })
+    // Las otras pruebas de autoridad individual no requieren espejo. Este
+    // lector de presentación sí lo contrasta para afirmar custodia verificada.
+    await testPrisma.embarqueProducto.createMany({ data: [
+      { embarqueId:anterior, producto:'PACA_AGUA', cargadas:10 },
+      { embarqueId:sinPedidos, producto:'PACA_AGUA', cargadas:20 },
+      { embarqueId:legado, producto:'PACA_AGUA', cargadas:20 },
+      { embarqueId:vivo, producto:'PACA_AGUA', cargadas:30 },
+    ] })
+    const ids = [anterior, sinPedidos, legado, vivo]
+    const antes = await testPrisma.embarqueMovimiento.count({ where: { embarqueId:{in:ids} } })
+    const r = await testPrisma.$transaction(async tx => {
+      const resumen = await leerResumenFisicoEmbarques(tx, ids)
+      for (const id of [sinPedidos, legado, vivo]) {
+        const d = await calcularDisponibilidadFisicaPrisma(tx, id)
+        const fila = resumen.get(id)!
+        expect(fila.verificacion).toBe('VERIFICADA')
+        expect(fila.custodia).toEqual(d.custodia)
+        expect(fila.comprometidas).toEqual(d.comprometido)
+        expect(fila.salidas).toEqual(d.salidas)
+        expect(fila.disponibles?.PACA_AGUA).toBe(Math.max(0,d.disponible.PACA_AGUA))
+      }
+      return resumen
+    }, { isolationLevel:'RepeatableRead' })
+    expect(r.get(sinPedidos)?.disponibles?.PACA_AGUA).toBe(20)
+    expect(r.get(legado)?.disponibles?.PACA_AGUA).toBe(4)
+    expect(r.get(vivo)?.disponibles?.PACA_AGUA).toBe(4)
+    expect(r.get(anterior)?.disponibles).toBeNull()
+    expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId:{in:ids} } })).toBe(antes)
   })
 
   it('solo lee: no escribe ningún movimiento ni cambia nada', async () => {
