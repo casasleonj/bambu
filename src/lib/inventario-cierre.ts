@@ -81,7 +81,13 @@ export async function calcularInventarioCierre(db: Db, producciones: readonly Pr
     const fin = +inicio + 86400000
     const exacta = foto && item.conteoFinalAt && Date.parse(foto.corte) === +conteoAt && +conteoAt >= +inicio &&
       +conteoAt < fin && +conteoAt <= +hasta && !(+conteoAt === fin - 1 && (foto.capturadaEn ? Date.parse(foto.capturadaEn) : +ultima.createdAt) >= fin)
-    const desde = exacta ? inicio : +conteoAt <= +hasta ? conteoAt : hasta
+    // #1029/#630: la regla PO de arrastre ya considera el conteo legado
+    // marcado DIA como ancla de toda la jornada. createdAt es el registro de
+    // producción, no el instante físico de ese conteo. No volver a restar lo
+    // incluido en el día ni fabricar una hora; TURNO/NULL y conteos exactos
+    // conservan su comportamiento.
+    const diaLegado = ultima.conteoFinalAlcance === 'DIA' && ultima.fecha != null && item.conteoFinalAt == null && item.fotoBodega == null
+    const desde = diaLegado ? new Date(Math.min(fin, +hasta)) : exacta ? inicio : +conteoAt <= +hasta ? conteoAt : hasta
     if (!porDesde.has(+desde)) porDesde.set(+desde, await movimientoFabrica(db, { desde, hasta }))
     const mov = porDesde.get(+desde)!
     const actual = { salidas: mov.salidas[producto], entradas: mov.entradas[producto] }
