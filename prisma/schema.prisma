@@ -1500,6 +1500,10 @@ model Embarque {
   // migración 20261103 y un trigger impide asignarlo después.
   numeroColisionHistorica Boolean        @default(false)
   numeroDia               Int            @default(0)
+  // #1347: evidencia del despacho registrado; nunca se infiere del plan ni del folio legado.
+  despachadoAt            DateTime?      @db.Timestamptz()
+  jornadaDespacho         DateTime?      @db.Date
+  numeroViajeDia          Int?
   fecha                   DateTime       @default(now()) @db.Timestamptz()
   trabajadorId            String
   trabajador              Trabajador     @relation(fields: [trabajadorId], references: [id])
@@ -1574,6 +1578,8 @@ model Embarque {
   createdAt DateTime @default(now()) @db.Timestamptz()
   updatedAt DateTime @updatedAt @db.Timestamptz()
 
+  @@unique([trabajadorId, jornadaDespacho, numeroViajeDia], map: "embarque_repartidor_jornada_viaje_unique")
+  @@index([jornadaDespacho])
   @@unique([trabajadorId, fecha, numeroDia], name: "embarque_trabajador_fecha_numeroDia_unique")
   @@index([createdById])
   @@index([trabajadorId])

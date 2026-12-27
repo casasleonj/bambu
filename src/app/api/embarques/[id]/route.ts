@@ -1,3 +1,4 @@
+import { prepararDespachoJornada, OtroEmbarqueEnRutaError } from '@/modules/embarques/domain/services/despacho-jornada.service'
 import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { ajustarCargaAbierta, CargaBodegaError } from '@/modules/embarques/domain/services/carga-bodega.service'
 import { conPedidosYEmbarque, CompromisoFisicoError, exigirCompromisoFisico, exigirDespachoFisico, leerCapacidadComprometida } from '@/modules/embarques/domain/services/compromiso-fisico.service'
@@ -480,9 +481,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         updateData.optimizadoEn = null
       }
 
-      if (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO')
+      if (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO') {
         await exigirDespachoFisico(tx, id)
-      else if (cambioCarga || cantidadAsignada > 0)
+        Object.assign(updateData, await prepararDespachoJornada(tx, id, targetId))
+      } else if (cambioCarga || cantidadAsignada > 0)
         await exigirCompromisoFisico(tx, id, currentEmbarque.estado, capacidadAntes)
       const updated = await tx.embarque.update({
         where: { id },
@@ -504,7 +506,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // vía /api/embarques/[id]/enviar — no es una "modificación a una
       // ruta ya en curso".
       return { ...updated, estadoAntes: currentEmbarque.estado }
-    })
+    }, estado === 'EN_RUTA')
 
     // Manejar el caso deduped: retorna el embarque pre-construido dentro del lock
     if ('deduped' in embarque && embarque.deduped) {
@@ -565,6 +567,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ embarque: serialized })
   } catch (error) {
+    if (error instanceof OtroEmbarqueEnRutaError) return apiError(error.message, 400)
     if (error instanceof CargaBodegaError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof CompromisoFisicoError) return apiError(error.message,409,{code:error.code})
     const enPunto = respuestaBotellonEnPunto(error)

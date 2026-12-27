@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { etiquetaViajeJornada } from '@/lib/embarque-jornada'
 import { derivarEstadoUI, derivarSiguientePaso, stepParaAccion, toUIEstadoInput } from '@/lib/embarque-ui-estado'
 import type { Embarque } from '../types'
 import { ResumenCargaFisica } from '../resumen-carga-fisica'
@@ -34,9 +35,11 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
       <div className="flex justify-between items-start mb-2 min-w-0 gap-2">
         <div className="min-w-0">
           <p className="text-lg font-bold text-gray-800">
-            #{embarque.numeroDia > 0 ? embarque.numeroDia : embarque.numero}
+            {embarque.trabajador.nombre}
           </p>
-          <p className="text-sm text-gray-500 truncate">{embarque.trabajador.nombre}</p>
+          <p className="text-sm text-gray-600">
+            {etiquetaViajeJornada(embarque)}
+          </p>
           {embarque.ruta && <p className="text-xs text-blue-600 font-medium truncate">{embarque.ruta.nombre}</p>}
         </div>
         <span className={`shrink-0 px-2 py-1 rounded-full text-xs font-medium ${uiEstado.badgeClass}`}>
@@ -84,6 +87,7 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
           <span>{siguiente.label}</span>
         </div>
       )}
+      <p className="mt-2 text-xs text-gray-500">ID #{embarque.numero}{embarque.jornadaDespacho && ` · ${embarque.jornadaDespacho.slice(0, 10)}`}</p>
     </Link>
   )
 }

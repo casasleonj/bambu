@@ -1,4 +1,5 @@
 'use client'
+import { etiquetaViajeJornada } from '@/lib/embarque-jornada'
 
 import { useState, useCallback, useEffect, useRef } from 'react'
 import Link from 'next/link'
@@ -326,7 +327,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     if (!canManage || !isEditable) return
     const ok = await confirm({
       title: 'Quitar pedido del embarque',
-      message: `¿Quitar el pedido #${pedido.numero} del embarque #${embarque.numeroDia || embarque.numero}?`,
+      message: `¿Quitar el pedido #${pedido.numero} del embarque (ID #${embarque.numero})?`,
       description: 'El pedido volverá a estado PENDIENTE y podrá asignarse a otro embarque.',
       variant: 'warning',
       confirmLabel: 'Quitar',
@@ -351,7 +352,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
       await refresh()
     }
     setRemovingId(null)
-  }, [canManage, isEditable, confirm, embarque.id, embarque.numero, embarque.numeroDia, refresh, marcarLecturaDesactualizada])
+  }, [canManage, isEditable, confirm, embarque.id, embarque.numero, refresh, marcarLecturaDesactualizada])
 
   const handleEnviar = async () => {
     if (!canManage || !isOpen) return
@@ -359,7 +360,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     const ok = await confirm({
       title: 'Enviar embarque en ruta',
       message: tienePedidos
-        ? `¿Enviar el embarque #${embarque.numeroDia || embarque.numero} en ruta? Se registrará la hora de salida.`
+        ? `¿Enviar el embarque (ID #${embarque.numero}) en ruta? Se registrará la hora de salida.`
         : 'Este embarque no tiene pedidos. ¿Enviar en ruta para venta libre?',
       variant: 'warning',
       confirmLabel: 'Enviar en Ruta',
@@ -392,7 +393,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     if (!canManage || !isOpen) return
     const ok = await confirm({
       title: 'Cancelar embarque',
-      message: `¿Cancelar el embarque #${embarque.numeroDia || embarque.numero}?`,
+      message: `¿Cancelar el embarque (ID #${embarque.numero})?`,
       description: 'Los pedidos volverán a estado PENDIENTE. Esta acción no se puede deshacer.',
       variant: 'destructive',
       confirmLabel: 'Cancelar Embarque',
@@ -539,14 +540,14 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
             </Link>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-bold text-gray-800">
-                Embarque #{embarque.numeroDia > 0 ? embarque.numeroDia : embarque.numero}
+                {embarque.trabajador.nombre} · {etiquetaViajeJornada(embarque)}
               </h1>
               <span className={`px-2 py-1 rounded-full text-xs font-medium ${BADGES[siguientePaso.fase]}`}>
                 {LABELS[siguientePaso.fase]}
               </span>
             </div>
             <p className="text-gray-500 mt-1">
-              {embarque.trabajador.nombre}
+              ID #{embarque.numero}{embarque.jornadaDespacho && ` · ${embarque.jornadaDespacho.slice(0, 10)}`}
               {embarque.ruta && <span className="text-blue-600 font-medium"> · {embarque.ruta.nombre}</span>}
               {embarque.tipoMoto && <span className="text-gray-400"> · {embarque.tipoMoto}</span>}
             </p>

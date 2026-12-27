@@ -9,6 +9,7 @@ import type { Prisma } from '@prisma/client'
 import { leerConResumenFisico, leerRepartidoresRango } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { getStockEstimadoHoy, getStockDisponible } from '@/lib/stock'
+import { filtroJornadaEmbarque } from '@/lib/embarque-jornada'
 import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
 
 export default async function EmbarquesPage() {
@@ -31,9 +32,8 @@ export default async function EmbarquesPage() {
   // #746: mismo día Bogotá semiabierto que GET /api/embarques sin fechas. Con `lt` 23:59:59.999 la primera
   // carga perdía el embarque guardado en el último milisegundo de hoy.
   const hoy = todayStringBogota()
-  const where = {
-    fecha: rangoFechasBogota(hoy, hoy),
-  }
+  const rango = rangoFechasBogota(hoy, hoy)!
+  const where = vistaOperativa ? filtroJornadaEmbarque(rango) : { fecha: rango }
 
   const leerFilas = (db: Prisma.TransactionClient) => Promise.all([db.embarque.findMany({
       where,

@@ -59,6 +59,9 @@ export interface Embarque {
   id: string
   numero: number
   numeroDia: number
+  numeroViajeDia?: number | null
+  jornadaDespacho?: string | null
+  despachadoAt?: string | null
   fecha: string
   horaSalida: string | null
   horaLlegada: string | null
