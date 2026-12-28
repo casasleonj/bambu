@@ -168,7 +168,13 @@ export async function verifyActiveSession(sessionId: string, usuarioId: string, 
       if (office) {
         const deadline = row.lastActive.getTime() + maxAgeMs
         expiresAt = new Date(changedRole || legacyOffice ? deadline : Math.min(deadline, row.expiresAt.getTime()))
-        if (expiresAt <= now) return { status: 'invalid' }
+        if (expiresAt <= now) {
+          // Si el plazo efectivo nuevo es menor que el almacenado (p.ej.
+          // REPARTIDOR → ADMIN), invalidar definitivamente esta credencial.
+          // Un cambio posterior de rol no puede hacerla válida de nuevo.
+          await tx.sesionActiva.deleteMany({ where: { id: row.id, usuarioId, sessionId } })
+          return { status: 'invalid' }
+        }
       }
       // El primer gesto real de oficina cuenta incluso dentro del primer
       // minuto; el cliente limita sus señales. Un cambio administrativo de

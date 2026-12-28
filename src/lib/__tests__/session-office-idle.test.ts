@@ -65,6 +65,13 @@ describe('ventana de sesión por rol', () => {
       rol:'ADMIN',lastActive:anterior.lastActive,expiresAt:new Date(anterior.lastActive.getTime()+4*HOUR),
     }}))
   })
+  it('si al cambiar a oficina el plazo ya venció, la sesión se revoca y no puede revivir', async () => {
+    const anterior = row('REPARTIDOR', 5 * HOUR)
+    m.row = {...anterior, usuario: {...anterior.usuario, rol:'ADMIN'}}
+    expect(await verifyActiveSession('sesion','actor')).toEqual({status:'invalid'})
+    expect(m.remove).toHaveBeenCalledWith({where:{id:'row',usuarioId:'actor',sessionId:'sesion'}})
+    expect(m.update).not.toHaveBeenCalled()
+  })
   it('fila legado vigente adopta 4h desde actividad anterior, no desde polling', async () => {
     m.row = row('ADMIN', 15 * 60000, 30 * 60000)
     const antes = m.row.lastActive as Date
