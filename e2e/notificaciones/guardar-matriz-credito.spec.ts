@@ -1,5 +1,6 @@
 // @tests Guardado real de 14 eventos desde Notificaciones, persistencia, roles y
 // privacidad de solicitud de crédito. No enviar push ni usar datos reales.
+import type { Page } from '@playwright/test'
 import { PrismaClient, NotificationEventType } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { test, expect, BASE, loginAs, resetTestDatabase, goto } from '../fixtures'
@@ -22,6 +23,24 @@ const leer = () => db.notificationRule.findMany({
 const forma = (rows:Awaited<ReturnType<typeof leer>>) => rows.map(r=>({
   eventType:r.eventType,enabled:r.enabled,roles:[...r.roles].sort(),targetUserIds:r.targetUsers.map(u=>u.userId).sort(),
 }))
+
+// En recarga de Next/RSC puede coexistir temporalmente una copia no visible
+// fuera del main con el contenido activo. No usar first()/nth(): eso también
+// ocultaría una duplicación visual real. Esperar exactamente las 14 tarjetas
+// visibles, verificar el conjunto sin repetidos y que estén en el main.
+async function esperarMatrizVisible(page: Page) {
+  const visibles=page.locator('[data-testid^="notification-rule-"]:visible')
+  await expect(visibles).toHaveCount(eventos.length, { timeout:15000 })
+  const esperados=eventos.map(e=>'notification-rule-'+e).sort()
+  await expect.poll(async()=>visibles.evaluateAll(nodos=>nodos.map(n=>n.getAttribute('data-testid')).sort()),
+    {timeout:15000}).toEqual(esperados)
+  const main=page.getByRole('main')
+  await expect(main.locator('[data-testid^="notification-rule-"]:visible')).toHaveCount(eventos.length)
+  for(const evento of eventos) {
+    await expect(page.getByTestId('notification-rule-'+evento).filter({visible:true})).toHaveCount(1)
+  }
+  return main
+}
 
 test.describe.configure({mode:'serial'})
 test.beforeAll(()=>{
@@ -56,10 +75,8 @@ test('admin guarda matriz completa, persiste elecciones y asistente no puede mod
     const antes=await leer()
     await loginAs(page,'admin')
     await goto(page,ruta)
-    await expect(page.locator('[data-testid^="notification-rule-"]')).toHaveCount(14)
-    for(const tipo of eventos) await expect(page.getByTestId('notification-rule-'+tipo)).toBeVisible()
-
-    const solicitud=page.getByTestId('notification-rule-EXCEPCION_CREDITO_SOLICITADA')
+    const main=await esperarMatrizVisible(page)
+    const solicitud=main.getByTestId('notification-rule-EXCEPCION_CREDITO_SOLICITADA').filter({visible:true})
     await expect(solicitud.getByLabel('Activo')).not.toBeChecked()
     await expect(solicitud.getByText(/Se conservan sus preferencias/)).toBeVisible()
     await expect(solicitud.getByTestId('user-'+admin.id+'-EXCEPCION_CREDITO_SOLICITADA')).toBeVisible()
@@ -69,12 +86,12 @@ test('admin guarda matriz completa, persiste elecciones y asistente no puede mod
     await solicitud.getByLabel('Activo').check()
     await solicitud.getByLabel('Asistente').check()
     await solicitud.getByTestId('user-'+admin.id+'-EXCEPCION_CREDITO_SOLICITADA').check()
-    const otro=page.getByTestId('notification-rule-PEDIDO_ENTREGADO')
+    const otro=main.getByTestId('notification-rule-PEDIDO_ENTREGADO').filter({visible:true})
     // El filtro especial NO modifica las opciones de los demás eventos.
     await otro.getByTestId('user-'+repartidor.id+'-PEDIDO_ENTREGADO').check()
 
     const guardado=page.waitForResponse(r=>r.url().endsWith(api)&&r.request().method()==='PUT')
-    await page.getByTestId('btn-guardar-notificaciones').click()
+    await main.getByTestId('btn-guardar-notificaciones').filter({visible:true}).click()
     const res=await guardado
     expect(res.status(),await res.text()).toBe(200)
     const enviada=res.request().postDataJSON().rules as Array<{eventType:string;enabled:boolean;roles:string[];targetUserIds:string[]}>
@@ -101,9 +118,17 @@ test('admin guarda matriz completa, persiste elecciones y asistente no puede mod
     expect(lectura.status()).toBe(200)
     expect((await lectura.json()).rules).toHaveLength(14)
     await page.reload()
-    await expect(page.getByTestId('notification-rule-EXCEPCION_CREDITO_SOLICITADA').getByLabel('Activo')).toBeChecked()
-    await expect(page.getByTestId('user-'+admin.id+'-EXCEPCION_CREDITO_SOLICITADA')).toBeChecked()
-    await expect(page.getByTestId('notification-rule-EXCEPCION_CREDITO_SOLICITADA').getByText(/Se conservan sus preferencias/)).toBeVisible()
+    const mainRecargado=await esperarMatrizVisible(page)
+    const solicitudRecargada=mainRecargado.getByTestId('notification-rule-EXCEPCION_CREDITO_SOLICITADA').filter({visible:true})
+    const activo=solicitudRecargada.getByTestId('toggle-enabled-EXCEPCION_CREDITO_SOLICITADA').filter({visible:true})
+    await expect(activo).toHaveCount(1)
+    await expect(activo).toBeChecked()
+    await expect(solicitudRecargada.getByTestId('user-'+admin.id+'-EXCEPCION_CREDITO_SOLICITADA').filter({visible:true})).toBeChecked()
+    await expect(solicitudRecargada.getByText(/Se conservan sus preferencias/)).toBeVisible()
+    // Diagnóstico de recarga: no cuenta como duplicado visible el nodo de un
+    // segmento SSR oculto, pero cualquier tarjeta visible repetida falla arriba.
+    console.log('[qa-notif] tarjetas visibles tras recarga:', await page.locator('[data-testid^="notification-rule-"]:visible').count(),
+      'nodos DOM:', await page.locator('[data-testid^="notification-rule-"]').count())
 
     const contexto=await browser.newContext()
     try{
