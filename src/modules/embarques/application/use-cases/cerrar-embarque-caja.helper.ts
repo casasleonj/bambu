@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client'
+import { filtroPagosCapturadosMision } from '@/lib/pagos-captura-mision'
 import { resumirGastosPorMedio } from '@/lib/gastos-medios'
 import { Money } from '@/shared/domain/value-objects'
 import { diferenciaCaja } from '@/lib/embarque-caja-diferencia'
@@ -60,10 +61,7 @@ export async function coleccionarPagosDeMision(
   embarqueId: string,
 ): Promise<PagoMision[]> {
   const rows = await client.pago.findMany({
-    where: {
-      embarqueId,
-      pedido: { estadoEntrega: { notIn: ['ANULADO', 'CANCELADO'] } },
-    },
+    where: filtroPagosCapturadosMision(embarqueId),
     select: { metodo: true, monto: true, confirmacion: true },
   })
   // #1224: lo que sobró de un cobro en ruta quedó como saldo a favor del cliente, pero el repartidor sí recibió ese

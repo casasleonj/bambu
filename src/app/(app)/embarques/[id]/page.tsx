@@ -3,6 +3,10 @@ import { cargarCasosEmbarque } from '@/lib/embarque-casos'
 import { notFound } from 'next/navigation'
 import { requireAuth, requireOwnership } from '@/lib/auth-check'
 import { prisma } from '@/lib/prisma'
+import type { Prisma } from '@prisma/client'
+import type { Role } from '@/lib/constants'
+import { userCan } from '@/lib/permissions'
+import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
 import { mapsLinkDeCoords } from '@/lib/geo/pedido-coords'
@@ -31,8 +35,7 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
   // son independientes entre sí (solo dependen del `id`, no del resultado de
   // embarqueRaw) — se cargan en un solo Promise.all en vez de round trips
   // secuenciales.
-  const [embarqueRaw, deudasRaw, casosRaw, trabajadoresRaw, rutasRaw] = await Promise.all([
-    prisma.embarque.findUnique({
+  const leerDetalle = (db: Prisma.TransactionClient) => db.embarque.findUnique({
       where: { id },
       include: {
         trabajador: {
@@ -87,7 +90,11 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
           orderBy: { numero: 'asc' },
         },
       },
-    }),
+    })
+  const [lectura, deudasRaw, casosRaw, trabajadoresRaw, rutasRaw] = await Promise.all([
+    userCan(session.user?.role as Role | undefined, 'view:embarques')
+      ? leerConResumenFisico(prisma, leerDetalle, fila => fila ? [fila.id] : [])
+      : leerDetalle(prisma).then(value => ({ value, resumenes: null })),
     prisma.deudaTrabajador.findMany({
       where: { embarqueId: id },
       select: { id: true, montoOriginal: true, montoPendiente: true, tipo: true, descripcion: true },
@@ -119,6 +126,7 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
     }),
   ])
 
+  const embarqueRaw = lectura.value
   if (!embarqueRaw) {
     notFound()
   }
@@ -171,6 +179,9 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
     id: embarqueRaw.id,
     numero: embarqueRaw.numero,
     numeroDia: embarqueRaw.numeroDia,
+    numeroViajeDia: embarqueRaw.numeroViajeDia,
+    jornadaDespacho: embarqueRaw.jornadaDespacho?.toISOString() ?? null,
+    despachadoAt: embarqueRaw.despachadoAt?.toISOString() ?? null,
     fecha: embarqueRaw.fecha.toISOString(),
     horaSalida: embarqueRaw.horaSalida ? embarqueRaw.horaSalida.toISOString() : null,
     horaLlegada: embarqueRaw.horaLlegada ? embarqueRaw.horaLlegada.toISOString() : null,
@@ -245,6 +256,7 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
         cliente: p.cliente,
       }
     }),
+    ...(lectura.resumenes ? { resumenFisico: lectura.resumenes.get(id) ?? null } : {}),
     totalPacas,
     pesoKg,
     capacidadKg,

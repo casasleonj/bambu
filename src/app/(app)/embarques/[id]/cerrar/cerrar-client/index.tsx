@@ -965,10 +965,10 @@ export default function CerrarEmbarqueClient() {
             <div>
               <button onClick={() => router.push('/embarques')} className="text-sm text-blue-600 hover:underline">← Embarques</button>
               <h1 className="text-xl font-bold text-gray-900">
-                Cerrar Embarque #{embarque.numeroDia || embarque.numero}
+                Cerrar embarque{embarque.numeroViajeDia != null && ` ${embarque.numeroViajeDia}`}
               </h1>
               <p className="text-sm text-gray-500">
-                {embarque.trabajador.nombre}
+                {embarque.trabajador.nombre} · ID #{embarque.numero}
                 {embarque.ruta && ` · ${embarque.ruta.nombre}`}
                 {embarque.horaSalida && ` · Salió: ${new Date(embarque.horaSalida).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`}
               </p>

@@ -64,6 +64,8 @@ export interface Embarque {
   estado?: string
   numero: number
   numeroDia: number
+  numeroViajeDia?: number | null
+  jornadaDespacho?: string | null
   trabajador: { nombre: string; comPacaAgua?: number; comPacaHielo?: number; comBotellon?: number; comRepartAgua?: number; comRepartHielo?: number; comRepartBotellon?: number }
   ruta?: { nombre: string } | null
   pedidos: Pedido[]

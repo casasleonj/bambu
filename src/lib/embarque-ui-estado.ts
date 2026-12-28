@@ -184,9 +184,9 @@ export function derivarSiguientePaso(input: EmbarqueUIEstadoInput): SiguientePas
   const { fase } = derivarEstadoUI(input)
   switch (fase) {
     case 'BORRADOR':
-      return { fase, accion: 'REGISTRAR_CARGA', label: 'Registra la carga y asigna pedidos para preparar el embarque' }
+      return { fase, accion: 'REGISTRAR_CARGA', label: 'Registra la carga para preparar el embarque' }
     case 'PREPARANDO':
-      return { fase, accion: 'ASIGNAR_PEDIDOS', label: 'Asigna pedidos al embarque para completar la preparación' }
+      return { fase, accion: 'ENVIAR', label: 'Carga lista: envía para venta libre o asigna pedidos' }
     case 'CONFIRMADO':
       return { fase, accion: 'ENVIAR', label: 'Todo listo — envía el embarque en ruta' }
     case 'EN_RUTA':

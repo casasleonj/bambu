@@ -1,17 +1,11 @@
 import Link from 'next/link'
+import { etiquetaViajeJornada } from '@/lib/embarque-jornada'
 import { derivarEstadoUI, derivarSiguientePaso, stepParaAccion, toUIEstadoInput } from '@/lib/embarque-ui-estado'
-import type { Embarque, Pedido } from '../types'
+import type { Embarque } from '../types'
+import { ResumenCargaFisica } from '../resumen-carga-fisica'
+import { ResumenComercial } from './resumen-comercial'
 import { derivarActividad } from './activity'
 import { formatMontoConciliacion } from '@/lib/embarque-caja-diferencia'
-
-function ClosedPedidosSummary({ pedidos }: { pedidos: Pedido[] }) {
-  const normales = pedidos.filter((p) => p.origen !== 'VENTA_LIBRE')
-  const libres = pedidos.filter((p) => p.origen === 'VENTA_LIBRE')
-  const parts: string[] = []
-  if (normales.length > 0) parts.push(`${normales.length} entregados`)
-  if (libres.length > 0) parts.push(`${libres.length} libres`)
-  return <span>{pedidos.length} pedidos{parts.length > 0 ? ` (${parts.join(', ')})` : ''}</span>
-}
 
 /**
  * Tarjeta del Command Center (Fase 3).
@@ -42,9 +36,11 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
       <div className="flex justify-between items-start mb-2 min-w-0 gap-2">
         <div className="min-w-0">
           <p className="text-lg font-bold text-gray-800">
-            #{embarque.numeroDia > 0 ? embarque.numeroDia : embarque.numero}
+            {embarque.trabajador.nombre}
           </p>
-          <p className="text-sm text-gray-500 truncate">{embarque.trabajador.nombre}</p>
+          <p className="text-sm text-gray-600">
+            {etiquetaViajeJornada(embarque)}
+          </p>
           {embarque.ruta && <p className="text-xs text-blue-600 font-medium truncate">{embarque.ruta.nombre}</p>}
         </div>
         <span className={`shrink-0 px-2 py-1 rounded-full text-xs font-medium ${uiEstado.badgeClass}`}>
@@ -63,10 +59,11 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
       )}
 
       <div className="text-sm text-gray-600">
-        {embarque.estado === 'CERRADO'
-          ? <ClosedPedidosSummary pedidos={embarque.pedidos || []} />
-          : <span>{embarque.pedidos?.length || 0} pedidos asignados</span>}
+        <span>{embarque._count?.pedidos ?? embarque.pedidos?.length ?? 0} pedidos vinculados</span>
       </div>
+      {embarque.resumenFisico !== undefined && <div className="mt-2"><ResumenCargaFisica resumen={embarque.resumenFisico} compacto /></div>}
+
+      {embarque.resumenFisico?.comercial && <ResumenComercial resumen={embarque.resumenFisico.comercial}/>}
 
       {actividad.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2" data-testid="command-card-actividad">
@@ -93,6 +90,7 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
           <span>{siguiente.label}</span>
         </div>
       )}
+      <p className="mt-2 text-xs text-gray-500">ID #{embarque.numero}{embarque.jornadaDespacho && ` · ${embarque.jornadaDespacho.slice(0, 10)}`}</p>
     </Link>
   )
 }

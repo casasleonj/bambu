@@ -150,16 +150,17 @@ describe('derivarEstadoUI — estados derivados del Command Center', () => {
   })
 
   describe('derivarSiguientePaso — Preparation Flow (Fase 4)', () => {
-    it('BORRADOR → registrar carga y asignar pedidos', () => {
+    it('BORRADOR → registrar carga', () => {
       const r = derivarSiguientePaso({ estado: 'ABIERTO' })
       expect(r.label).toBeTruthy()
       expect(r.accion).toBe('REGISTRAR_CARGA')
     })
 
-    it('PREPARANDO → asignar pedidos', () => {
+    it('PREPARANDO → puede salir para venta libre o asignar pedidos', () => {
       const r = derivarSiguientePaso({ estado: 'ABIERTO', totalUnidadesCarga: 5 })
       expect(r.label).toContain('pedidos')
-      expect(r.accion).toBe('ASIGNAR_PEDIDOS')
+      expect(r.accion).toBe('ENVIAR')
+      expect(r.label).toContain('venta libre')
     })
 
     it('CONFIRMADO → listo para enviar', () => {

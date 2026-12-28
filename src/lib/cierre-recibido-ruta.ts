@@ -15,6 +15,7 @@
  *    contando para la caja.
  */
 import type { Prisma } from '@prisma/client'
+import { filtroPagosCapturadosMision } from './pagos-captura-mision'
 
 export interface AbonoEnRuta { pedidoId: string; numero: number; monto: number }
 
@@ -50,7 +51,7 @@ export async function leerRecibidoMision(
 ): Promise<RecibidoMision> {
   const [pagos, sobrantes] = await Promise.all([
     db.pago.findMany({
-      where: { embarqueId, pedido: { estadoEntrega: { notIn: ['ANULADO', 'CANCELADO'] } } },
+      where: filtroPagosCapturadosMision(embarqueId),
       select: { pedidoId: true, metodo: true, monto: true, offlineId: true, pedido: { select: { numero: true, fecha: true } } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     }),

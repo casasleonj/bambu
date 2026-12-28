@@ -62,7 +62,7 @@ describe('CommandCenter — agrupación por fase derivada', () => {
     render(<CommandCenter embarques={embarques} onNuevo={vi.fn()} />)
 
     const grid = screen.getByTestId('command-center-grid')
-    expect(within(within(grid).getByTestId('fase-section-BORRADOR')).getByText('#1')).toBeInTheDocument()
+    expect(within(within(grid).getByTestId('fase-section-BORRADOR')).getByText('ID #1')).toBeInTheDocument()
     expect(within(grid).getByTestId('fase-section-CONFIRMADO')).toBeInTheDocument()
     expect(within(grid).getByTestId('fase-section-EN_RUTA')).toBeInTheDocument()
     expect(within(grid).getByTestId('fase-section-CERRADO')).toBeInTheDocument()
@@ -103,6 +103,18 @@ describe('CommandCenter — agrupación por fase derivada', () => {
 })
 
 describe('CommandCard', () => {
+  it('encabeza por repartidor y viaje registrado, no por folio global ni consecutivo legado', () => {
+    const { rerender } = render(<CommandCard embarque={mkEmbarque({ estado: 'EN_RUTA', numero: 187, numeroDia: 9, numeroViajeDia: 2 })}/>)
+    expect(screen.getByText('Repartidor Uno')).toBeVisible()
+    expect(screen.getByText('Embarque 2')).toBeVisible()
+    expect(screen.getByText('ID #187')).toBeVisible()
+    expect(screen.queryByText('#9')).toBeNull()
+    rerender(<CommandCard embarque={mkEmbarque({ estado: 'CERRADO', numeroDia: 9 })}/>)
+    expect(screen.getByText('Sin consecutivo registrado')).toBeVisible()
+    rerender(<CommandCard embarque={mkEmbarque()}/>)
+    expect(screen.getByText('Por despachar')).toBeVisible()
+  })
+
   it('muestra la fila de actividad solo si _count > 0', () => {
     const { rerender } = render(<CommandCard embarque={mkEmbarque()} />)
     expect(screen.queryByTestId('command-card-actividad')).toBeNull()
