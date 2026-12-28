@@ -9,7 +9,9 @@ import { leerEntregasRegalosDeMisiones } from '@/lib/entregas-consulta'
 import { modoDisponibilidad, proyectarDisponibilidadFisica, proyectarPedidoLegacyFisico, PRODUCTOS_DISPONIBILIDAD, TIPOS_SALIDA, type DisponibilidadFisica } from './disponibilidad-fisica.service'
 import { SalidasMisionService } from './salidas-mision.service'
 import { leerCapturasComercialesMision, leerResumenComercialMisiones, type ResumenComercialEmbarque } from './leer-resumen-comercial-mision.service'
-import { leerEntregasAtribuidasEnLote, type EntregasAtribuidasMision } from './resumen-entregas-mision.service'
+import { acumuladoFueraDeMision, resolverOrigenEntrega, leerEntregasAtribuidasEnLote, type EntregasAtribuidasMision } from './resumen-entregas-mision.service'
+
+export type MotivoNoVerificacionFisica = 'CARGA_SIN_REGISTRO' | 'CARGA_INCONSISTENTE' | 'PEDIDO_SIN_DETALLE' | 'RETORNO_PENDIENTE' | 'ENTREGA_SIN_EVIDENCIA' | 'CUSTODIA_INCONSISTENTE'
 
 export interface ResumenFisicoEmbarque {
   embarqueId: string
@@ -34,6 +36,8 @@ export interface ResumenFisicoEmbarque {
   salidas: DisponibilidadFisica['salidas'] | null
   devueltasRegistradas: StockSnapshot
   verificacion: 'VERIFICADA' | 'NO_VERIFICADA' | 'TERMINAL'
+  /** Motivos verificables de la lectura, nunca instrucciones de recarga. */
+  motivosNoVerificacion?: MotivoNoVerificacionFisica[]
   /** Solo para los roles autorizados para ver dinero. */
   comercial?: ResumenComercialEmbarque
 }
@@ -44,6 +48,7 @@ export function resumirDisponibilidad(
   recargas: StockSnapshot | null, devueltasRegistradas: StockSnapshot,
   comprometidas?: StockSnapshot,
   entregas?: EntregasAtribuidasMision,
+  motivos: MotivoNoVerificacionFisica[] = [],
 ): ResumenFisicoEmbarque {
   const terminal = estado === 'CERRADO' || estado === 'CANCELADO'
   const verificable = cargadas !== null && fisica !== null && PRODUCTOS_DISPONIBILIDAD.every(p => fisica.custodia[p] >= 0)
@@ -65,6 +70,7 @@ export function resumirDisponibilidad(
     disponibles, deficit, salidas: verificable && estado !== 'CANCELADO' ? fisica.salidas : null,
     devueltasRegistradas,
     verificacion: terminal ? 'TERMINAL' : verificable ? 'VERIFICADA' : 'NO_VERIFICADA',
+    ...(!terminal && !verificable ? { motivosNoVerificacion: [...new Set([...motivos, ...(fisica && PRODUCTOS_DISPONIBILIDAD.some(p=>fisica.custodia[p]<0) ? ['CUSTODIA_INCONSISTENTE' as const] : [])])] } : {}),
   }
 }
 
@@ -110,7 +116,7 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
         pedidos: m.pedidos.filter(p => !p.items.some(i => i.cantRegaloPedido > 0)),
         idsEnEmbarque: m.pedidos.map(p => p.id) })), true),
       leerEntregasRegalosDeMisiones(db, legadas.map(m => m.embarqueId)),
-      leerEntregasAtribuidasEnLote(db, embarques.filter(e=>e.estado!=='CANCELADO').map(e=>e.id), pedidosRaw, movimientosRaw, capturasComerciales?.pedidosPagados),
+      leerEntregasAtribuidasEnLote(db, embarques.filter(e=>e.estado!=='CANCELADO').map(e=>e.id), pedidosRaw, movimientosRaw, capturasComerciales?.pedidosPagados, new Map(embarques.map(e=>[e.id,e.createdAt]))),
     ])
     const comerciales = capturasComerciales ? await leerResumenComercialMisiones(db,capturasComerciales.embarques,pedidosPorMision,entregasAtribuidas,capturasComerciales) : null
     const regalosPorMision = agrupar(regalos, r => r.embarqueId ?? null)
@@ -121,7 +127,9 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
       const pedidos = pedidosPorMision.get(e.id) ?? []
       const proyecciones = PRODUCTOS_DISPONIBILIDAD.map(p => ({ producto: p, datos: proyectarCarga(e, p, conciliacionesPorMision.get(e.id) ?? []) }))
       const declarado = emptyStock(), carga = emptyStock(), devueltas = emptyStock(), recargas = emptyStock()
+      const motivos: MotivoNoVerificacionFisica[] = []
       let cargaVerificada = e.cargas.length > 0
+      if (!cargaVerificada) motivos.push('CARGA_SIN_REGISTRO')
       const recargaIds = new Set(ms.flatMap(m => m.tipo === 'RECARGA' && m.cargaId ? [m.cargaId] : []))
       const recargasVerificadas = ms.filter(m => m.tipo === 'RECARGA').every(m => m.cargaId && e.cargas.some(c => c.id === m.cargaId)) &&
         e.cargas.filter(c => !recargaIds.has(c.id)).length <= 1
@@ -130,7 +138,7 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
         carga[producto] = datos.historial
         devueltas[producto] = e.productos.find(p => p.producto === producto)?.devueltas ?? 0
         recargas[producto] = datos.cargas.filter(c => recargaIds.has(c.cargaId)).reduce((s,c) => s+c.cantidad,0)
-        if (datos.discrepancia || datos.invalida || datos.historial < 0) cargaVerificada = false
+        if (datos.discrepancia || datos.invalida || datos.historial < 0) { cargaVerificada = false; motivos.push('CARGA_INCONSISTENTE') }
       }
       // Convertir los registros de carga en la entrada original del lector:
       // las ediciones de carga ya se contabilizan en los movimientos, NO aquí.
@@ -142,27 +150,44 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
       const pedidosVerificados = pedidos.every(p => ['CANCELADO','ANULADO'].includes(p.estadoEntrega) || p.items.length > 0)
       // En una misión no terminal un retorno físico a inspección puede requerir
       // conciliación; el retorno de envase vacío identificado #353 no es mercancía libre.
-      let salidaVerificada = pedidosVerificados && (e.estado === 'CERRADO' || !ms.some(m => m.tipo === 'RETORNO' && m.origen === 'VEHICULO' &&
-        !(m.producto === 'BOTELLON' && leerMetadata(m.metadata).tipoEnvase === 'RECOGIDO')))
+      const retornoPendiente = e.estado !== 'CERRADO' && ms.some(m => m.tipo === 'RETORNO' && m.origen === 'VEHICULO' &&
+        !(m.producto === 'BOTELLON' && leerMetadata(m.metadata).tipoEnvase === 'RECOGIDO'))
+      let salidaVerificada = pedidosVerificados && !retornoPendiente
+      if (!pedidosVerificados) motivos.push('PEDIDO_SIN_DETALLE')
+      if (retornoPendiente) motivos.push('RETORNO_PENDIENTE')
       const previa = evidencia.get(e.id)
       if (previa) {
         try {
           const pedidosLegados = legadasPorMision.get(e.id) ?? []
-          const hechosRegalo = regalosPorMision.get(e.id) ?? []
+          const declarados = regalosPorMision.get(e.id) ?? []
+          const hechosRegalo = declarados.filter(h => {
+            const p=entregasAtribuidas.pedidos.get(h.pedidoId)
+            return p && resolverOrigenEntrega(h,p,entregasAtribuidas.nacidasEntregadas)===e.id
+          })
+          // Una captura contradictoria no se omite como si fuera externa.
+          if (declarados.some(h=>{
+            if (h.embarqueSalidaId === null) return false // retiro explícito: no salida física, incluso si el pedido fue liberado
+            const p=entregasAtribuidas.pedidos.get(h.pedidoId)
+            return !p || resolverOrigenEntrega(h,p,entregasAtribuidas.nacidasEntregadas)===undefined
+          })) { salidaVerificada=false; motivos.push('ENTREGA_SIN_EVIDENCIA') }
           legadoAtribuido = servicio.proyectarEntregadasLegadas(pedidosLegados, [], [], previa.previas, previa.soltados, hechosRegalo)
-          // Si el acumulado contiene entrega de un pedido con regalo pero no
-          // hay hecho atribuible, no inferir que todas las unidades siguen a bordo.
+          // #1375: si no salió regalo/pedido de ESTA misión, aceptar cero solo
+          // con evidencia de TODO el acumulado ajeno. No adivinar por cantidad,
+          // fecha del pedido, trabajador ni vínculo actual.
           if (pedidosLegados.some(p => p.items.some(i => i.cantRegaloPedido > 0) &&
-            p.items.some(i => i.cantEntrega > 0 || i.cantRegaloEntrega > 0) && !hechosRegalo.some(h => h.pedidoId === p.id))) salidaVerificada = false
+            p.items.some(i => i.cantEntrega > 0 || i.cantRegaloEntrega > 0) && !hechosRegalo.some(h => h.pedidoId === p.id) &&
+            !acumuladoFueraDeMision(p,entregasAtribuidas.hechosPorPedido.get(p.id)??[],e.id,e.createdAt,entregasAtribuidas.nacidasEntregadas))) {
+            salidaVerificada = false; motivos.push('ENTREGA_SIN_EVIDENCIA')
+          }
         } catch (error) {
           if (!(error instanceof Error) || !error.message.startsWith('REGALO_MISION_SIN_EVIDENCIA:')) throw error
-          salidaVerificada = false
+          salidaVerificada = false; motivos.push('ENTREGA_SIN_EVIDENCIA')
         }
       }
       const fisica = proyectarDisponibilidadFisica({ embarque: e, cargas, movimientos, atribuidos: atribuidos(ms), pedidos, legadoAtribuido })
       // Una salida sin evidencia no se convierte en disponibilidad cero.
       const resumen = resumirDisponibilidad(e.id, e.estado, salidaVerificada ? fisica : null, declarado,
-        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined, entregasAtribuidas.resumenes.get(e.id))
+        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined, entregasAtribuidas.resumenes.get(e.id), motivos)
       const comercial=comerciales?.get(e.id)
       resultado.set(e.id, comercial ? {...resumen,comercial} : resumen)
     }

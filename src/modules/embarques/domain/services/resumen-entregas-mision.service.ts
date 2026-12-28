@@ -73,11 +73,57 @@ export function resolverOrigenEntrega(h: EntregaConsulta, p: PedidoConOrigenEntr
   return undefined
 }
 
+
+/** #1375: un hecho canónico completo, registrado y ocurrido antes de CREAR
+ * esta misión, no puede ser una salida de ella. Esto excluye solo la misión
+ * consultada; no demuestra el origen físico (ni lo convierte en null). Un
+ * día impreciso debe terminar antes del nacimiento de la misión. Un origen
+ * explícito o contradictorio nunca se corrige por inferencia temporal. */
+export function entregaAnteriorAMision(h: EntregaConsulta, creadaAt: Date | undefined): boolean {
+  if (!creadaAt || !h.registradoAt || h.fuente !== 'AUDITORIA' || h.incompleto || !h.cantidades?.length ||
+      h.embarqueSalidaId !== undefined || h.embarqueId !== undefined || !Number.isFinite(+h.fecha) ||
+      !Number.isFinite(+h.registradoAt) || !Number.isFinite(+creadaAt) || +h.registradoAt >= +creadaAt) return false
+  if (!h.cantidades.every(l=>Number.isSafeInteger(l.cantidad) && l.cantidad >= 0)) return false
+  if (h.precisionDia === true) {
+    const inicio = new Date(`${h.fecha.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })}T00:00:00-05:00`)
+    return +h.registradoAt >= +inicio && +inicio + 86400000 <= +creadaAt
+  }
+  return h.precisionDia === false && +h.fecha <= +h.registradoAt && +h.fecha < +creadaAt
+}
+
+/** Para el lector legado con regalos: no basta un hecho antiguo aislado.
+ * Todas las cantidades acumuladas por producto y naturaleza (precio/regalo)
+ * deben tener evidencia completa que excluya la misión. */
+export function acumuladoFueraDeMision(p: Omit<PedidoConOrigenEntrega,'items'> & {items: Array<{producto:string;cantEntrega:number;cantRegaloEntrega:number}>},
+  hechos: readonly EntregaConsulta[], embarqueId: string, creadaAt: Date, nacidasEntregadas: ReadonlyMap<string,string>): boolean {
+  const acumulado = new Map<string,{precio:number;regalo:number}>()
+  for (const i of p.items) {
+    if (!Number.isSafeInteger(i.cantEntrega) || i.cantEntrega < 0 || !Number.isSafeInteger(i.cantRegaloEntrega) || i.cantRegaloEntrega < 0) return false
+    const a = acumulado.get(i.producto) ?? {precio:0,regalo:0}
+    acumulado.set(i.producto,{precio:a.precio+i.cantEntrega,regalo:a.regalo+i.cantRegaloEntrega})
+  }
+  if (!hechos.length || new Set(hechos.map(h=>h.id)).size !== hechos.length) return false
+  for (const h of hechos) {
+    const origen = resolverOrigenEntrega(h,p,nacidasEntregadas)
+    if (h.pedidoId!==p.id || h.incompleto || !h.cantidades?.length || origen===embarqueId ||
+        (origen===undefined && !entregaAnteriorAMision(h,creadaAt))) return false
+    for (const l of h.cantidades) {
+      const a=acumulado.get(l.producto), regalo=l.cantidadRegalo??0
+      if (!a || !Number.isSafeInteger(l.cantidad) || l.cantidad < 0 || !Number.isSafeInteger(regalo) || regalo < 0 || regalo > l.cantidad ||
+          (l.cantidadRegalo===undefined && a.regalo>0)) return false
+      a.precio-=l.cantidad-regalo; a.regalo-=regalo
+      if (a.precio<0 || a.regalo<0) return false
+    }
+  }
+  return [...acumulado.values()].every(a=>a.precio===0&&a.regalo===0)
+}
+
 /** Solo los hechos canónicos atribuidos a esta misión. El origen comercial de
  * una venta libre NO demuestra de cuál embarque se despachó. Para un pedido
  * que se vendió en A y se entrega en B, B registra entrega de pedido. */
-export function proyectarEntregasAtribuidas({ embarqueId, candidatos, explicitos, nacidasEntregadas, pedidos, hechos, movimientos }: {
+export function proyectarEntregasAtribuidas({ embarqueId, creadaAt, candidatos, explicitos, nacidasEntregadas, pedidos, hechos, movimientos }: {
   embarqueId:string
+  creadaAt?: Date
   candidatos: ReadonlySet<string>
   explicitos: ReadonlySet<string>
   nacidasEntregadas: ReadonlyMap<string,string>
@@ -100,7 +146,7 @@ export function proyectarEntregasAtribuidas({ embarqueId, candidatos, explicitos
     const propias=filas.filter(h=>origen(h) === embarqueId)
     // Una parte no atribuida podría pertenecer a esta misión. No repartirla
     // por la fecha, la asignación actual ni por el origen comercial.
-    if (filas.some(h=>origen(h) === undefined && (h.incompleto || !h.cantidades || h.cantidades.some(l=>l.cantidad>0)))) return sinVerificar
+    if (filas.some(h=>origen(h) === undefined && !entregaAnteriorAMision(h,creadaAt) && (h.incompleto || !h.cantidades || h.cantidades.some(l=>l.cantidad>0)))) return sinVerificar
     if (!filas.length && tieneAcumulado(p)) return sinVerificar
     if (explicitos.has(id) && !propias.length) return sinVerificar
     // Un pedido liberado con evidencia de pertenencia pero sin ninguna entrega
@@ -135,7 +181,7 @@ export function proyectarEntregasAtribuidas({ embarqueId, candidatos, explicitos
 /** Descubre identidades de pedidos liberados por el ledger o auditoría antes
  * de leer el historial canónico. Los IDs de misión ya están autorizados.
  * Las consultas se acotan por lote/IDs, no son N+1 por tarjeta ni por pedido. */
-export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient, ids: readonly string[], actuales: readonly PedidoConOrigenEntrega[], movimientos: readonly MovimientoParaEntrega[], pedidosAdicionales: readonly string[] = []) {
+export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient, ids: readonly string[], actuales: readonly PedidoConOrigenEntrega[], movimientos: readonly MovimientoParaEntrega[], pedidosAdicionales: readonly string[] = [], fechasCreacion: ReadonlyMap<string,Date> = new Map()) {
   const candidatos = new Map(ids.map(id=>[id,new Set<string>()]))
   const explicitos = new Map(ids.map(id=>[id,new Set<string>()]))
   const nacidasEntregadas = new Map<string,string>()
@@ -165,7 +211,7 @@ export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient,
   for(let i=0;i<todos.length;i+=200) {
     const lote=todos.slice(i,i+200), faltan=lote.filter(id=>!pedidos.has(id))
     const [capturas, recuperados]=await Promise.all([
-      leerEntregasConsulta(db,{ids:lote}),
+      leerEntregasConsulta(db,{ids:lote,incluirRegistroAuditoria:true}),
       faltan.length ? db.pedido.findMany({where:{id:{in:faltan}},select:{id:true,embarqueId:true,embarqueOrigenId:true,origen:true,estadoEntrega:true,items:{select:{cantEntrega:true,cantRegaloEntrega:true}}}}) : [],
     ])
     hechos.push(...capturas)
@@ -175,7 +221,7 @@ export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient,
   for (const h of hechos) { const hs=hechosPorPedido.get(h.pedidoId) ?? [];hs.push(h);hechosPorPedido.set(h.pedidoId,hs) }
   const porMision=new Map<string,MovimientoParaEntrega[]>()
   for (const m of movimientos) { const ms=porMision.get(m.embarqueId) ?? [];ms.push(m);porMision.set(m.embarqueId,ms) }
-  const resumenes = new Map(ids.map(embarqueId=>[embarqueId,proyectarEntregasAtribuidas({embarqueId,candidatos:candidatos.get(embarqueId)!,explicitos:explicitos.get(embarqueId)!,nacidasEntregadas,pedidos,hechos:[...candidatos.get(embarqueId)!].flatMap(id=>hechosPorPedido.get(id) ?? []),movimientos:porMision.get(embarqueId) ?? []})]))
+  const resumenes = new Map(ids.map(embarqueId=>[embarqueId,proyectarEntregasAtribuidas({embarqueId,creadaAt:fechasCreacion.get(embarqueId),candidatos:candidatos.get(embarqueId)!,explicitos:explicitos.get(embarqueId)!,nacidasEntregadas,pedidos,hechos:[...candidatos.get(embarqueId)!].flatMap(id=>hechosPorPedido.get(id) ?? []),movimientos:porMision.get(embarqueId) ?? []})]))
   // Solo para consumidores internos en la misma foto de lectura. No serializar
   // pedidos, candidatos ni historiales en la respuesta de tarjetas.
   return { resumenes, candidatos, hechosPorPedido, pedidos, nacidasEntregadas }

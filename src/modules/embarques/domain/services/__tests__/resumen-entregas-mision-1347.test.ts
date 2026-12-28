@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { EntregaConsulta } from '@/lib/entregas-consulta'
-import { proyectarEntregasAtribuidas, type MovimientoParaEntrega, type PedidoConOrigenEntrega } from '../resumen-entregas-mision.service'
+import { entregaAnteriorAMision, acumuladoFueraDeMision, resolverOrigenEntrega, proyectarEntregasAtribuidas, type MovimientoParaEntrega, type PedidoConOrigenEntrega } from '../resumen-entregas-mision.service'
 
 const p = (over:Partial<PedidoConOrigenEntrega>={}):PedidoConOrigenEntrega=>({ id:'p',embarqueId:'b',embarqueOrigenId:null,origen:'PEDIDO',estadoEntrega:'EN_RUTA',items:[{cantEntrega:8,cantRegaloEntrega:0}],...over })
 const h = (id:string, mision:string|null|undefined, cantidad:number, over:Partial<EntregaConsulta>={}):EntregaConsulta=>({id,pedidoId:'p',fecha:new Date('2026-12-26'),repartidorId:'r',cantidades:[{producto:'PACA_AGUA',cantidad}],fuente:'AUDITORIA',...(mision!==undefined?{embarqueSalidaId:mision}:{}),...over})
 const m=(embarqueId:string,cantidad:number,over:Partial<MovimientoParaEntrega>={}):MovimientoParaEntrega=>({embarqueId,producto:'PACA_AGUA',tipo:'ENTREGA',cantidad,metadata:{captura:'ENTREGA_PEDIDO',pedidoId:'p'},...over})
-function calc(embarqueId:string,pedido:PedidoConOrigenEntrega,hechos:EntregaConsulta[],movimientos:MovimientoParaEntrega[]=[],explicitos=true,nacidasEntregadas=new Map<string,string>()) {
-  return proyectarEntregasAtribuidas({embarqueId,candidatos:new Set([pedido.id]),explicitos:new Set(explicitos?[pedido.id]:[]),pedidos:new Map([[pedido.id,pedido]]),hechos,movimientos,nacidasEntregadas})
+function calc(embarqueId:string,pedido:PedidoConOrigenEntrega,hechos:EntregaConsulta[],movimientos:MovimientoParaEntrega[]=[],explicitos=true,nacidasEntregadas=new Map<string,string>(),creadaAt?:Date) {
+  return proyectarEntregasAtribuidas({embarqueId,creadaAt,candidatos:new Set([pedido.id]),explicitos:new Set(explicitos?[pedido.id]:[]),pedidos:new Map([[pedido.id,pedido]]),hechos,movimientos,nacidasEntregadas})
 }
 
 describe('#1347 entrega atribuida por misión, no acumulado',()=>{
@@ -53,5 +53,49 @@ describe('#1347 entrega atribuida por misión, no acumulado',()=>{
     const hechos=[h('b','b',8)]
     expect(calc('b',p(),hechos,[m('b',8),m('b',2,{sustitucionEntrega:[{id:'s'}]}),m('b',1,{tipo:'DESCARTE'})]).entregadasPedidos?.PACA_AGUA).toBe(8)
     expect(calc('b',p(),hechos,[m('b',8),m('b',2,{metadata:null})]).entregadasPedidos).toBeNull()
+  })
+})
+
+
+describe('#1375 excluye únicamente un hecho canónico anterior a la creación',()=>{
+  const creada=new Date('2026-12-28T21:56:00Z')
+  const previo=h('previo',undefined,8,{fecha:new Date('2026-12-27T00:48:44Z'),registradoAt:new Date('2026-12-27T00:48:45Z'),precisionDia:false})
+  it('excluye por misión, no inventa origen global ni atribuye otra venta',()=>{
+    expect(entregaAnteriorAMision(previo,creada)).toBe(true)
+    expect(resolverOrigenEntrega(previo,p(),new Map())).toBeUndefined()
+    expect(calc('b',p(),[previo],[],false,new Map(),creada).entregadasPedidos?.PACA_AGUA).toBe(0)
+    expect(calc('a',p(),[previo],[],false,new Map(),new Date('2026-12-26T00:00:00Z')).entregadasPedidos).toBeNull()
+    expect(calc('b',p({origen:'VENTA_LIBRE',embarqueOrigenId:'a'}),[previo],[],false,new Map(),creada).entregadasVentaLibre?.PACA_AGUA).toBe(0)
+  })
+  it.each([
+    {registradoAt:undefined}, {registradoAt:new Date('2026-12-28T22:00:00Z')}, {registradoAt:new Date('2026-12-26T22:00:00Z')}, {fecha:new Date('2026-12-29T00:00:00Z')},
+    {precisionDia:undefined}, {precisionDia:true, fecha:new Date('2026-12-28T12:00:00-05:00')},
+    {fuente:'HISTORICO' as const}, {incompleto:true}, {cantidades:null},
+    {embarqueId:'b',embarqueSalidaId:'a',regalosPedido:true},
+  ])('no excluye evidencia dudosa %j',cambio=>{
+    const hecho={...previo,...cambio}
+    expect(entregaAnteriorAMision(hecho,creada)).toBe(false)
+    expect(calc('b',p(),[hecho],[],false,new Map(),creada).entregadasPedidos).toBeNull()
+  })
+  it('precisión día sólo cuando termina antes de crear y un origen propio explícito nunca se elimina por fecha',()=>{
+    expect(entregaAnteriorAMision({...previo,precisionDia:true},creada)).toBe(true)
+    const propia={...previo,embarqueSalidaId:'b'}
+    expect(entregaAnteriorAMision(propia,creada)).toBe(false)
+    expect(calc('b',p(),[propia],[],true,new Map(),creada).entregadasPedidos?.PACA_AGUA).toBe(8)
+  })
+  it('pedido soltado con evidencia explícita de pertenencia no se convierte en cero sin hecho propio',()=>{
+    expect(calc('b',p({embarqueId:'c'}),[previo],[],true,new Map(),creada).entregadasPedidos).toBeNull()
+    const posterior=h('posterior',undefined,1,{fecha:new Date('2026-12-28T22:10:00Z'),registradoAt:new Date('2026-12-28T22:10:01Z'),precisionDia:false})
+    expect(calc('b',p(),[previo,posterior],[],false,new Map(),creada).entregadasPedidos).toBeNull()
+  })
+  it('acumulado de regalo exige la cobertura exacta de ambos componentes, no sólo igual total',()=>{
+    const pedido={...p(),items:[{producto:'PACA_AGUA',cantEntrega:5,cantRegaloEntrega:1}]}
+    const bueno={...previo,cantidades:[{producto:'PACA_AGUA',cantidad:6,cantidadRegalo:1}]}
+    expect(acumuladoFueraDeMision(pedido,[bueno],'b',creada,new Map())).toBe(true)
+    expect(acumuladoFueraDeMision(pedido,[{...bueno,cantidades:[{producto:'PACA_AGUA',cantidad:6,cantidadRegalo:0}]}],'b',creada,new Map())).toBe(false)
+    expect(acumuladoFueraDeMision(pedido,[{...bueno,cantidades:[{producto:'PACA_AGUA',cantidad:6}]}],'b',creada,new Map())).toBe(false)
+    expect(acumuladoFueraDeMision(pedido,[bueno,bueno],'b',creada,new Map())).toBe(false)
+    expect(acumuladoFueraDeMision(pedido,[{...bueno,embarqueSalidaId:'a'}],'b',creada,new Map())).toBe(true)
+    expect(acumuladoFueraDeMision(pedido,[{...bueno,embarqueSalidaId:'b'}],'b',creada,new Map())).toBe(false)
   })
 })
