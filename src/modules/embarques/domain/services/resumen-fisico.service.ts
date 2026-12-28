@@ -109,15 +109,15 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
     const conciliacionesPorMision = agrupar(conciliaciones, c => c.registroId)
     const atribuidos = (ms: typeof movimientosRaw) => ms.filter(m => (m.tipo === 'ENTREGA' || m.tipo === 'PROMOCION') && leerMetadata(m.metadata).captura === CAPTURA_ENTREGA_PEDIDO).length
     const legadas = embarques.filter(e => e.estado !== 'CANCELADO' && modoDisponibilidad(e, atribuidos(movimientosPorMision.get(e.id) ?? [])) === 'ANTERIOR')
-      .map(e => ({ embarqueId: e.id, pedidos: (pedidosPorMision.get(e.id) ?? [])
+      .map(e => ({ embarqueId: e.id, creadaAt:e.createdAt, pedidos: (pedidosPorMision.get(e.id) ?? [])
         .filter(p => p.estadoEntrega !== 'CANCELADO' && p.estadoEntrega !== 'ANULADO').map(proyectarPedidoLegacyFisico) }))
-    const [evidencia, regalos, entregasAtribuidas] = await Promise.all([
-      leerEntregasLegadasMisiones(db, legadas.map(m => ({ embarqueId: m.embarqueId,
-        pedidos: m.pedidos.filter(p => !p.items.some(i => i.cantRegaloPedido > 0)),
-        idsEnEmbarque: m.pedidos.map(p => p.id) })), true),
+    const [regalos, entregasAtribuidas] = await Promise.all([
       leerEntregasRegalosDeMisiones(db, legadas.map(m => m.embarqueId)),
       leerEntregasAtribuidasEnLote(db, embarques.filter(e=>e.estado!=='CANCELADO').map(e=>e.id), pedidosRaw, movimientosRaw, capturasComerciales?.pedidosPagados, new Map(embarques.map(e=>[e.id,e.createdAt]))),
     ])
+    const evidencia = await leerEntregasLegadasMisiones(db, legadas.map(m => ({ embarqueId: m.embarqueId, creadaAt:m.creadaAt,
+      pedidos: m.pedidos.filter(p => !p.items.some(i => i.cantRegaloPedido > 0)),
+      idsEnEmbarque: m.pedidos.map(p => p.id) })), true,async()=>entregasAtribuidas.hechosPorPedido)
     const comerciales = capturasComerciales ? await leerResumenComercialMisiones(db,capturasComerciales.embarques,pedidosPorMision,entregasAtribuidas,capturasComerciales) : null
     const regalosPorMision = agrupar(regalos, r => r.embarqueId ?? null)
     const legadasPorMision = new Map(legadas.map(m => [m.embarqueId, m.pedidos]))
@@ -157,6 +157,7 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
       if (retornoPendiente) motivos.push('RETORNO_PENDIENTE')
       const previa = evidencia.get(e.id)
       if (previa) {
+        if(previa.ambiguos.size){salidaVerificada=false;motivos.push('ENTREGA_SIN_EVIDENCIA')}
         try {
           const pedidosLegados = legadasPorMision.get(e.id) ?? []
           const declarados = regalosPorMision.get(e.id) ?? []
