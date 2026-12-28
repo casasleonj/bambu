@@ -19,7 +19,39 @@ describe('#1366 resumen físico compartido', () => {
     expect(cifra('Pendientes de entrega')).toHaveTextContent('0')
     expect(cifra('A bordo')).toHaveTextContent('20')
     expect(cifra('Disponible para venta libre')).toHaveTextContent('20')
-    expect(within(screen.getByTestId('resumen-carga-producto-PACA_AGUA')).getByText('Pacas de agua')).toBeVisible()
+    expect(screen.getByTestId('resumen-carga-producto-PACA_AGUA')).toHaveTextContent('Pacas de agua')
+  })
+  it('detalle de un producto no repite totales ni crea filas para productos que no viajan', () => {
+    render(<ResumenCargaFisica resumen={resumen()} />)
+    expect(screen.queryByTestId('resumen-carga-desglose')).toBeNull()
+    expect(screen.getAllByText('Cargadas')).toHaveLength(1)
+    expect(screen.getAllByText('Pendientes de entrega')).toHaveLength(1)
+    expect(screen.getAllByText('Disponible para venta libre')).toHaveLength(1)
+    expect(screen.getByTestId('resumen-carga-producto-PACA_AGUA')).toHaveTextContent('Pacas de agua')
+    expect(screen.queryByTestId('resumen-carga-producto-PACA_HIELO')).toBeNull()
+    expect(screen.getAllByRole('definition')).toHaveLength(7)
+  })
+  it('detalle multproducto mantiene cada cantidad sin generar filas de productos ausentes', () => {
+    const mezcla={...agua(20),PACA_HIELO:5}
+    render(<ResumenCargaFisica resumen={resumen({ cargadas:mezcla, cargaDeclarada:mezcla, disponibles:mezcla, custodia:mezcla })} />)
+    expect(cifra('Cargadas')).toHaveTextContent('25')
+    const desglose=screen.getByTestId('resumen-carga-desglose')
+    for (const [producto, cantidad] of [['PACA_AGUA',20],['PACA_HIELO',5]] as const) {
+      const fila=within(desglose).getByTestId(`resumen-carga-producto-${producto}`)
+      expect(within(fila).getByText('Cargadas').nextElementSibling).toHaveTextContent(String(cantidad))
+      expect(within(fila).getAllByRole('definition')).toHaveLength(7)
+    }
+    expect(within(desglose).queryByTestId('resumen-carga-producto-BOTELLON')).toBeNull()
+  })
+  it('desconocidos tienen una sola leyenda visible y un valor accesible, cero real sigue cero', () => {
+    render(<ResumenCargaFisica resumen={resumen({ cargadas:null, comprometidas:null, custodia:null, disponibles:null, deficit:null, verificacion:'NO_VERIFICADA' })} />)
+    expect(screen.getAllByTestId('resumen-carga-verificacion')).toHaveLength(1)
+    expect(screen.getByTestId('resumen-carga-verificacion')).toHaveTextContent('— Sin verificar (no significa cero).')
+    expect(cifra('Disponible para venta libre').querySelector('[aria-hidden=true]')).toHaveTextContent('—')
+    expect(cifra('Disponible para venta libre')).toHaveTextContent('No verificado')
+    expect(cifra('Carga declarada')).toHaveTextContent('20')
+    expect(cifra('Entregadas de pedidos')).toHaveTextContent('0')
+    expect(screen.queryByTestId('resumen-carga-desglose')).toBeNull()
   })
   it('usa el saldo físico de la misión, no la cantidad originalmente pedida', () => {
     render(<ResumenCargaFisica resumen={resumen({estado:'EN_RUTA', cargadas:agua(30), asignadasPedidos:agua(26), entregadasPedidos:agua(6), comprometidas:agua(20), custodia:agua(24), disponibles:agua(4)})} />)

@@ -140,6 +140,99 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     }
   })
 
+  test('responsive: carga sin duplicados, teclado simulado permite enfocar, desplazar y seguir conciliando', async ({ page }, testInfo) => {
+    test.setTimeout(120000)
+    await cierreLogin(page)
+    const { embarqueId } = await seedEmbarqueEnRuta(page)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`${BASE}/embarques/${embarqueId}`, { waitUntil: 'domcontentloaded' })
+    const resumen = page.getByTestId('resumen-carga-fisica').filter({ visible: true })
+    await expect(resumen).toHaveCount(1)
+    await expect(resumen.getByTestId('resumen-carga-producto-PACA_AGUA')).toContainText('Pacas de agua')
+    await expect(resumen.getByTestId('resumen-carga-desglose')).toHaveCount(0)
+    for (const titulo of ['Pendientes de entrega', 'Disponible para venta libre', 'A bordo']) {
+      await expect(resumen.getByText(titulo, { exact: true })).toHaveCount(1)
+    }
+    await expect(resumen.getByTestId('resumen-carga-producto-BOTELLON')).toHaveCount(0)
+    for (const ancho of [320, 360, 390, 1280]) {
+      await page.setViewportSize({ width: ancho, height: 844 })
+      const rect = await resumen.boundingBox()
+      expect(rect).not.toBeNull()
+      expect(rect!.height, 'el resumen de un SKU no debe ocupar casi toda la pantalla').toBeLessThan(320)
+      expect(await resumen.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await resumen.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: testInfo.outputPath('resumen-detalle-movil.png') })
+
+    await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
+    const entrega = page.getByLabel('Entrega ahora Paca de agua')
+    const cabecera = page.getByTestId('cierre-wizard-header')
+    const acciones = page.getByTestId('cierre-wizard-actions')
+    const pasos = page.getByRole('navigation', { name: 'Pasos del cierre' })
+    await expect(entrega).toHaveValue('0')
+    const posiciones = () => Promise.all([
+      cabecera.evaluate(el => getComputedStyle(el).position),
+      acciones.evaluate(el => getComputedStyle(el).position),
+    ])
+    // El viewport corto es una simulación real del espacio que deja un
+    // teclado; no se afirma haber abierto el teclado de un Android físico.
+    const campoAccesible = async () => entrega.evaluate(el => {
+      const r = el.getBoundingClientRect()
+      const vv = window.visualViewport
+      const superior = (vv?.offsetTop ?? 0) + 56
+      const inferior = (vv?.offsetTop ?? 0) + (vv?.height ?? innerHeight)
+      const centro = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)
+      return document.activeElement === el && r.top >= superior && r.bottom <= inferior && centro === el
+    })
+    for (const ancho of [320, 360, 390, 1280]) {
+      await page.setViewportSize({ width: ancho, height: 844 })
+      await entrega.blur()
+      await expect(pasos.getByRole('button')).toHaveCount(4)
+      const botones = await pasos.getByRole('button').all()
+      const rects = await Promise.all(botones.map(b => b.boundingBox()))
+      expect(rects.every(r => r && r.x >= 0 && r.x + r.width <= ancho)).toBe(true)
+      // Una sola fila en todos los anchos, nunca un bloque 2×2.
+      expect(Math.max(...rects.map(r => r!.y)) - Math.min(...rects.map(r => r!.y))).toBeLessThan(2)
+      if (ancho === 1280) await expect.poll(posiciones).toEqual(['sticky','sticky'])
+      else await expect.poll(posiciones).toEqual(['static','static'])
+      await entrega.scrollIntoViewIfNeeded()
+      await entrega.focus()
+      await expect(entrega).toBeFocused()
+      // Desktop alto con edición también abandona sticky para tablet/teclado
+      // que solo reduce el viewport visual.
+      await expect.poll(posiciones).toEqual(['static','static'])
+      await page.setViewportSize({ width: ancho, height: 320 })
+      await expect.poll(() => page.evaluate(() => window.visualViewport?.height ?? innerHeight)).toBeLessThanOrEqual(320)
+      await expect.poll(campoAccesible, { message: 'campo numérico visible y sin elementos encima' }).toBe(true)
+      if (ancho === 390) await page.screenshot({ path: testInfo.outputPath('cierre-movil-teclado-simulado.png') })
+      await expect.poll(posiciones).toEqual(['static','static'])
+    }
+    await page.setViewportSize({ width: 390, height: 320 })
+    await entrega.fill('3')
+    await expect(entrega).toHaveValue('3')
+    const siguiente = page.getByTestId('siguiente-paso')
+    await expect(siguiente).toBeEnabled()
+    // Si el usuario desplaza el documento, las acciones se alcanzan sin
+    // perder el campo ni forzar el teclado a cerrar para poder navegar.
+    await siguiente.scrollIntoViewIfNeeded()
+    await expect.poll(() => siguiente.evaluate(el => {
+      const r=el.getBoundingClientRect()
+      const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+      return hit === el || el.contains(hit)
+    })).toBe(true)
+    await siguiente.click()
+    await expect(page.getByTestId('wizard-step-1')).toHaveAttribute('aria-current','step')
+    await expect(page.getByTestId('wizard-step-1')).toBeFocused()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await siguiente.click() // gastos
+    await siguiente.click() // conciliación
+    await expect(page.getByTestId('conciliacion-productos').getByTestId('conciliacion-fila-PACA_AGUA')).toBeVisible()
+    await expect(page.getByTestId('confirmar-cierre')).toBeVisible()
+    await expect(page.getByTestId('wizard-step-3')).toHaveAttribute('aria-current','step')
+    // No se confirma el cierre: prueba visual de navegación y controles.
+  })
+
   test('paso Conciliación bloquea el avance ante discrepancia sin justificar', async ({ page }) => {
     await cierreLogin(page)
     // 5 cargadas, el pedido entrega 3 → discrepancia de 2 sin devoluciones.

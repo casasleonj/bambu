@@ -1,5 +1,7 @@
 'use client'
 
+import estilosResponsive from './cierre-responsive.module.css'
+
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 import { ComisionRepartidorDetalle } from '@/components/comision-repartidor-detalle'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
@@ -151,9 +153,38 @@ export default function CerrarEmbarqueClient() {
   const [obsGeneral, setObsGeneral] = useState('')
   const [confirmKey, setConfirmKey] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState(0)
+  const wizardRef = useRef<HTMLDivElement>(null)
+  const cabeceraRef = useRef<HTMLDivElement>(null)
+  const navegarPasoRef = useRef(false)
+  useEffect(() => {
+    if (!navegarPasoRef.current) return
+    navegarPasoRef.current = false
+    wizardRef.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+    cabeceraRef.current?.querySelector<HTMLButtonElement>('[aria-current="step"]')?.focus({ preventScroll: true })
+  }, [activeSection])
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    // Android suele redimensionar el contenido; otros navegadores solo
+    // reducen el viewport visual. No desplazar formularios al abrir/cerrar
+    // el teclado si el control enfocado ya está visible.
+    const asegurarFocoVisible = () => {
+      const campo = document.activeElement
+      if (!(campo instanceof HTMLInputElement || campo instanceof HTMLTextAreaElement) || !wizardRef.current?.contains(campo)) return
+      if (campo instanceof HTMLInputElement && ['checkbox', 'radio', 'button', 'submit', 'hidden'].includes(campo.type)) return
+      const rect = campo.getBoundingClientRect()
+      const superior = viewport.offsetTop + 64 // barra global (no la del wizard)
+      const inferior = viewport.offsetTop + viewport.height - 12
+      if (rect.top < superior || rect.bottom > inferior)
+        window.scrollBy({ top: rect.top + rect.height / 2 - (superior + inferior) / 2, behavior: 'auto' })
+    }
+    viewport.addEventListener('resize', asegurarFocoVisible)
+    return () => viewport.removeEventListener('resize', asegurarFocoVisible)
+  }, [])
   const [previewEpoch, setPreviewEpoch] = useState(0)
   const [previewResult, setPreviewResult] = useState<ResultadoPreview | null>(null)
   function irPaso(paso: number) {
+    navegarPasoRef.current = paso !== activeSection
     setActiveSection(paso)
     setConfirmKey(null)
     if (paso === 3) setPreviewEpoch(n => n + 1)
@@ -961,14 +992,13 @@ export default function CerrarEmbarqueClient() {
   ]
 
   return (
-    <div className="w-full min-w-0 max-w-5xl mx-auto">
-      {/* Header sticky */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 bg-white border-b shadow-sm">
+    <div ref={wizardRef} className={`w-full min-w-0 max-w-5xl mx-auto ${estilosResponsive.wizard}`} data-testid="cierre-wizard">
+      <div ref={cabeceraRef} className={`bg-white border-b shadow-sm ${estilosResponsive.header}`} data-testid="cierre-wizard-header">
         <div className="max-w-5xl mx-auto px-3 py-2 sm:px-4 sm:py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
             <div>
               <button onClick={() => router.push('/embarques')} className="text-sm text-blue-600 hover:underline">← Embarques</button>
-              <h1 className="text-xl font-bold text-gray-900">
+              <h1 className="text-lg sm:text-xl font-bold text-gray-900">
                 Cerrar embarque{embarque.numeroViajeDia != null && ` ${embarque.numeroViajeDia}`}
               </h1>
               <p className="text-sm text-gray-500">
@@ -977,13 +1007,13 @@ export default function CerrarEmbarqueClient() {
                 {embarque.horaSalida && ` · Salió: ${new Date(embarque.horaSalida).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`}
               </p>
             </div>
-            <div className={`px-3 py-1.5 rounded-lg border text-sm ${capacidad.color}`}>
+            <div className={`px-2 py-1 rounded-md border text-xs sm:text-sm ${capacidad.color}`}>
               {capacidad.icon} {capacidad.label} · {calculos.pesoKg.toFixed(1)}kg / {calculos.capacidadKg}kg
             </div>
           </div>
 
           {/* Wizard steps (Fase 7): se puede retroceder, no saltar hacia adelante */}
-          <div className="grid min-w-0 w-full grid-cols-2 gap-1 sm:grid-cols-4" role="navigation" aria-label="Pasos del cierre">
+          <div className="grid min-w-0 w-full grid-cols-4 gap-1" role="navigation" aria-label="Pasos del cierre">
             {sections.map((sec, i) => {
               const isPast = i < activeSection
               const isCurrent = i === activeSection
@@ -994,7 +1024,8 @@ export default function CerrarEmbarqueClient() {
                   onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
                   aria-current={isCurrent ? "step" : undefined}
-                  className={`min-w-0 min-h-11 px-1.5 py-2 rounded-lg text-xs sm:text-sm font-medium break-words transition ${
+                  aria-label={sec.count === null ? sec.label : `${sec.label} · ${sec.count}`}
+                  className={`min-w-0 min-h-11 px-0.5 py-1.5 sm:px-1.5 sm:py-2 rounded-md text-[11px] sm:text-sm font-medium leading-tight break-words transition ${
                     isCurrent
                       ? 'bg-blue-600 text-white'
                       : isPast
@@ -1003,9 +1034,9 @@ export default function CerrarEmbarqueClient() {
                   }`}
                 >
                   {isPast && <span className="mr-1">✓</span>}
-                  {sec.label}
+                  {i === 3 ? <><span className="min-[400px]:hidden">Conciliar</span><span className="hidden min-[400px]:inline">{sec.label}</span></> : sec.label}
                   {sec.count !== null && (
-                    <span className={`ml-1 px-1.5 py-0.5 rounded-full text-xs ${
+                    <span className={`mx-auto mt-0.5 block w-fit rounded-full px-1 py-0.5 text-[10px] sm:ml-1 sm:mt-0 sm:inline sm:text-xs ${
                       isCurrent ? 'bg-blue-500 text-blue-100' : 'bg-gray-200 text-gray-500'
                     }`}>
                       {sec.count}
@@ -1018,7 +1049,7 @@ export default function CerrarEmbarqueClient() {
         </div>
       </div>
 
-      <div className="min-w-0 px-3 py-6 space-y-6 sm:px-4">
+      <div className="min-w-0 px-3 py-3 space-y-4 sm:px-4 sm:py-6 sm:space-y-6">
         {conflictoDirecto && <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm" role="alert">
           <p className="font-semibold">El cuadre cambió. Conserva las anotaciones antes de actualizar.</p>
           <button type="button" className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-3" onClick={()=>void guardarCierreObsoleto(conflictoDirecto,borradorRestaurado?.id).then(()=>window.location.reload()).catch(()=>toast.error('Aún no se pudo guardar; las anotaciones siguen aquí.'))}>Guardar anotaciones y actualizar</button>
@@ -1540,7 +1571,7 @@ export default function CerrarEmbarqueClient() {
         )}
 
         {/* Wizard navigation (Fase 7) */}
-        <div className="flex flex-col gap-3 pb-8 sticky bottom-0 bg-white border-t pt-4">
+        <div className={`flex flex-col gap-3 pb-4 bg-white border-t pt-3 ${estilosResponsive.actions}`} data-testid="cierre-wizard-actions">
           {pasoValidez[activeSection].motivos.length > 0 && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
               <p className="font-medium">Para continuar:</p>
@@ -1579,7 +1610,7 @@ export default function CerrarEmbarqueClient() {
                 data-testid="siguiente-paso"
                 onClick={() => irPaso(activeSection + 1)}
                 disabled={!pasoValidez[activeSection].valido}
-                className="col-span-2 min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className={`${activeSection > 0 ? 'col-span-2' : ''} min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed`}
               >
                 Siguiente →
               </button>
