@@ -42,6 +42,24 @@ describe('#1375 evidencia temporal de entrega con regalo',()=>{
     const despues=await Promise.all([db.embarque.findUniqueOrThrow({where:{id:x.id}}),db.pedido.findMany({where:{embarqueId:x.id},include:{items:true,pagos:true}}),db.embarqueMovimiento.findMany({where:{embarqueId:x.id}}),db.historial.findMany({where:{registroId:x.p.id}})])
     expect(despues).toEqual(antes)
   })
+  it.each([false,true])('parcial propio dos + anterior tres acreditados, soltado=%s: conserva todas las salidas',async soltado=>{
+    vi.stubEnv(FLAG_ENTREGA_VIVA,'')
+    const x=await crearEscenario({linea:{producto:'PACA_AGUA',cantidad:3,cantidadConPrecio:3,cantidadRegalo:0}})
+    const fecha=new Date('2026-01-06T22:10:00Z')
+    await db.historial.create({data:{entidad:'Pedido',registroId:x.p.id,accion:'UPDATE',fecha,usuarioId:adminId,datos:JSON.stringify({accion:'ENTREGA_OFICINA',consultaEntrega:{version:1,fecha:fecha.toISOString(),precisionFecha:'INSTANTE',regalosPedido:true,embarqueId:x.id,embarqueSalidaId:x.id,eventoEntregaId:null,cantidades:[{producto:'PACA_AGUA',cantidad:2,cantidadConPrecio:2,cantidadRegalo:0}]}})}})
+    if(soltado)await db.pedido.update({where:{id:x.p.id},data:{embarqueId:null,estado:'PENDIENTE',estadoEntrega:'PENDIENTE'}})
+    const r=(await leer(x.id)).get(x.id)!, d=await calcularDisponibilidadFisicaPrisma(db,x.id)
+    expect(r).toMatchObject({verificacion:'VERIFICADA',custodia:{PACA_AGUA:78},comprometidas:{PACA_AGUA:soltado?60:77},disponibles:{PACA_AGUA:soltado?18:1},entregadasPedidos:{PACA_AGUA:2}})
+    expect(r.disponibles?.PACA_AGUA).toBe(d.disponible.PACA_AGUA)
+  })
+  it('un hecho propio no certifica una parte desconocida posterior a crear el viaje',async()=>{
+    vi.stubEnv(FLAG_ENTREGA_VIVA,'')
+    const x=await crearEscenario({fecha:new Date('2026-01-06T22:20:00Z'),registrado:new Date('2026-01-06T22:20:01Z'),linea:{producto:'PACA_AGUA',cantidad:3,cantidadConPrecio:3,cantidadRegalo:0}})
+    const fecha=new Date('2026-01-06T22:10:00Z')
+    await db.historial.create({data:{entidad:'Pedido',registroId:x.p.id,accion:'UPDATE',fecha,usuarioId:adminId,datos:JSON.stringify({accion:'ENTREGA_OFICINA',consultaEntrega:{version:1,fecha:fecha.toISOString(),precisionFecha:'INSTANTE',regalosPedido:true,embarqueId:x.id,embarqueSalidaId:x.id,eventoEntregaId:null,cantidades:[{producto:'PACA_AGUA',cantidad:2,cantidadConPrecio:2,cantidadRegalo:0}]}})}})
+    const r=(await leer(x.id)).get(x.id)!
+    expect(r).toMatchObject({verificacion:'NO_VERIFICADA',custodia:null,disponibles:null,motivosNoVerificacion:['ENTREGA_SIN_EVIDENCIA']})
+  })
   it.each([
     {registrado:new Date('2026-01-06T22:00:00Z')},
     {fecha:new Date('2026-01-06T12:00:00-05:00'),precision:'DIA'},
