@@ -128,7 +128,7 @@ function DetalleUbicaciones({u,comparado,consulta,diferencia}:{u:InventarioUbica
       </li>)}
     </ul>}
     <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-      <span>Localizado{consulta?' (consulta)':''}: <b data-testid="stock-localizado">{cifra(consulta&&comparado!==null&&u.enRuta!==null&&u.cargadasSinSalir!==null?comparado+u.enRuta+u.cargadasSinSalir:u.localizado)}</b></span>
+      <span>Stock final{consulta?' (consulta)':''}: <b data-testid="stock-localizado">{cifra(consulta&&comparado!==null&&u.enRuta!==null&&u.cargadasSinSalir!==null?comparado+u.enRuta+u.cargadasSinSalir:u.localizado)}</b></span>
       <span data-testid="stock-diferencia-real">{diferencia===null?'Diferencia sin verificar':diferencia===0?'Diferencia: 0':<Diferencia valor={diferencia}/>}</span>
     </div>
     {u.motivos.length>0&&<p className="text-xs text-amber-800">{u.motivos.map(m=>MOTIVOS_UBICACION[m]).join(' ')} No es un faltante comprobado.</p>}
