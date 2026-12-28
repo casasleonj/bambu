@@ -1,3 +1,4 @@
+import { CantidadEditable } from '../../../cantidad-editable'
 import type { ReactNode } from 'react'
 import type { CeldasPrecioInline } from '@/components/correccion-precio/correccion-precio-panel'
 import Link from 'next/link'
@@ -36,6 +37,8 @@ interface PedidoCuadreV2Props {
   onEditarPrecio?: (producto: string) => void
   editorPrecio?: { producto: string; render: (celdas: CeldasPrecioInline) => ReactNode }
   editorAdicional?: ReactNode
+  onPedirMas?: (producto: string) => void
+  productosAdicionales?: readonly string[]
   enlacesPermitidos?: boolean
   repartoVerificado?: boolean
 }
@@ -72,27 +75,32 @@ function cantidadTexto(codigo: string, cantidad: number) {
   const singular = codigo === 'BOTELLON' ? 'botellón' : (plural[codigo] ?? codigo).replace(/^pacas/, 'paca').replace(/^bolsas/, 'bolsa')
   return `${cantidad} ${cantidad === 1 ? singular : plural[codigo] ?? codigo}`
 }
-function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio, renderEditor }: {
+function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio, onPedirMas, renderEditor }: {
   linea: LineaEntrega
   onCambiar: (valor: number) => void
   precio: number
   regalo: boolean
   onEditarPrecio?: () => void
+  onPedirMas?: () => void
   renderEditor?: (celdas: CeldasPrecioInline) => ReactNode
 }) {
   const Icon = getProductoIconConfig(CODIGO_ICONO[linea.codigo]).Icon
   const set = (v: number) => onCambiar(Math.min(linea.pendiente, Math.max(0, Number.isFinite(v) ? Math.trunc(v) : 0)))
   const celdas = {
-    producto: (<span className="flex flex-wrap items-center gap-1"><Icon size={14} />{linea.label}</span>),
+    producto: (<div className="min-w-0"><span className="flex flex-wrap items-center gap-1"><Icon size={14} />{linea.label}</span>
+      {onPedirMas && <button type="button" className="min-h-11 text-left text-[11px] font-medium text-blue-700 underline underline-offset-2"
+        aria-label={`El cliente pidió más · ${linea.label}`} data-testid={`cuadre-pedir-mas-${linea.codigo}`} onClick={onPedirMas}>El cliente pidió más</button>}
+    </div>),
     cantidad: (<div className="text-center">
         <span className="block font-medium">{linea.yaEntregado + linea.ahora}/{linea.pidio}</span>
         {linea.yaEntregado > 0 && <span className="text-gray-500 text-xs">Ya {linea.yaEntregado}</span>}
         <label className="block">Por registrar
-          <input type="number" inputMode="numeric" min={0} max={linea.pendiente}
+          <CantidadEditable min={0} max={linea.pendiente}
             aria-label={`Entrega ahora ${linea.label}`} value={linea.ahora} disabled={regalo || linea.pendiente === 0}
-            onChange={e => set(parseInt(e.target.value,10))}
+            onCantidad={set}
             className="block w-full min-w-0 max-w-24 mx-auto h-10 rounded-lg border bg-white text-center font-bold disabled:bg-gray-100" />
         </label>
+        {onPedirMas && linea.ahora === linea.pendiente && <span className="block text-[10px] text-gray-500">Límite del pedido</span>}
         {linea.falta > 0 && <span className="text-amber-700" data-testid="linea-falta">Faltan {linea.falta}</span>}
       </div>),
     subtotal: (<strong className="text-right"><span className="block text-xs font-normal text-gray-500 sm:hidden">Subtotal</span>{formatCurrency(importeLinea(precio,linea.yaEntregado + linea.ahora))}</strong>),
@@ -123,6 +131,8 @@ export function PedidoCuadreV2({
   onEditarPrecio,
   editorPrecio,
   editorAdicional,
+  onPedirMas,
+  productosAdicionales = [],
   enlacesPermitidos = false,
   repartoVerificado = true,
 }: PedidoCuadreV2Props) {
@@ -197,6 +207,7 @@ export function PedidoCuadreV2({
         </div>
         {lineas.map(l => <LineaFila key={l.key} linea={l} precio={cuadre.preciosReales[PRECIO_KEY[l.key]]}
           regalo={regalos.some(g => g.producto === l.codigo)}
+          onPedirMas={onPedirMas && l.pidio > 0 && productosAdicionales.includes(l.codigo) && !regalos.some(g => g.producto === l.codigo) ? () => onPedirMas(l.codigo) : undefined}
           onEditarPrecio={onEditarPrecio && pedido.items?.some(i=>i.producto===l.codigo && (i.cantPedido??0)>0 && Number.isFinite(Number(i.precio))) ? ()=>onEditarPrecio(l.codigo) : undefined}
           renderEditor={editorPrecio?.producto === l.codigo && lineas.find(x => x.codigo === l.codigo)?.key === l.key ? editorPrecio.render : undefined}
           onCambiar={v => cambiarLinea(l,v)} />)}

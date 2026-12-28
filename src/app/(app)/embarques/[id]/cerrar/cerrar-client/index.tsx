@@ -29,13 +29,13 @@ import { agruparPedidosCierre } from './tarjeta-pedido'
 import { PedidoCuadre } from './pedido-cuadre'
 import { ConciliacionProductos, filasConciliacionVisibles } from './conciliacion-productos'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
-import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, preciosAdicionales, motivosAdicionales } from './adicional-cierre'
+import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, preciosAdicionales, motivosAdicionales, cantidadInicialAdicional } from './adicional-cierre'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { VentasRutaResumen } from './ventas-ruta-resumen'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, CONSUMIDOR_FINAL_ID, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, CONSUMIDOR_FINAL_ID, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, regalosRegistrados, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -384,11 +384,11 @@ export default function CerrarEmbarqueClient() {
     })
   }
 
-  function agregarAdicional(pedido: Embarque['pedidos'][number]) {
+  function agregarAdicional(pedido: Embarque['pedidos'][number], producto?:string) {
     setVentasLibres(prev=>prev.some(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)?prev:[...prev,{
       clienteId:pedido.clienteId, negocioId:pedido.negocioId??undefined,pedidoOrigenId:pedido.id,
       clienteNombre:pedido.nombreNegocioCli||pedido.nombreCli,cPacaAgua:0,cPacaHielo:0,cBotellonFab:0,cBotellonDom:0,cBolsaAgua:0,cBolsaHielo:0,
-      pagos:[],obs:'',preciosAdicionalEsperados:[],
+      pagos:[],obs:'',preciosAdicionalEsperados:[],...cantidadInicialAdicional(producto),
     }])
   }
   function cambiarAdicional(id:string,c:Partial<VentaLibre>) {
@@ -1099,11 +1099,21 @@ export default function CerrarEmbarqueClient() {
               const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? { producto: editorPrecio.producto, render: (celdas: CeldasPrecioInline) => <CorreccionPrecioPanel
                 pedidoId={pedido.id} lineas={(pedido.items??[]).filter(i=>(i.cantPedido??0)>0).map(i=>({producto:i.producto,cantPedido:i.cantPedido??0,precio:Number(i.precio)}))}
                 userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,celdas,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> } : undefined
+              const adicional = ventasLibres.find(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)
+              const admiteAdicional = !!actorId && !isConsumidorFinalCanonical(pedido.clienteId)
+              const productosAdicionales = productosDomicilio.map(p=>p.codigo)
+              const lineasOriginales = lineasEntrega(pedido, cuadre.productosEntregados)
+              const regalos = regalosRegistrados(pedido)
+              const accionFilaDisponible = admiteAdicional && !adicional && !editorPrecio &&
+                lineasOriginales.some(l=>l.pidio>0 && productosAdicionales.includes(l.codigo) && !regalos.some(g=>g.producto===l.codigo))
+              const originales = Object.fromEntries(lineasOriginales.map(l=>[l.codigo,l.ahora]))
               const propsPrecio={
                 onEditarPrecio:puedeCorregirPrecio && !editorPrecio ? (producto:string)=>setEditorPrecio({pedidoId:pedido.id,producto}) : undefined,
                 editorPrecio:edicion,
-                editorAdicional:actorId && !isConsumidorFinalCanonical(pedido.clienteId) ? <AdicionalCierre key={pedido.id} pedido={pedido} embarqueId={embarqueId}
-                  venta={ventasLibres.find(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)} productos={productosDomicilio}
+                onPedirMas:accionFilaDisponible ? (producto:string)=>agregarAdicional(pedido,producto) : undefined,
+                productosAdicionales,
+                editorAdicional:admiteAdicional ? <AdicionalCierre key={pedido.id} pedido={pedido} embarqueId={embarqueId}
+                  venta={adicional} productos={productosDomicilio} originales={originales} accionFilaDisponible={accionFilaDisponible}
                   onAgregar={()=>agregarAdicional(pedido)} onCambiar={c=>cambiarAdicional(pedido.id,c)} onCotizar={cotizarAdicional} onQuitar={()=>quitarAdicional(pedido.id)}/> : null,
               }
               if (v2) {

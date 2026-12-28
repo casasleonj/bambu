@@ -4,7 +4,8 @@
 // real por pasos, el "Siguiente" deshabilitado, el gate del preview y su
 // degradación best-effort cuando la red falla.
 import type { Page } from '@playwright/test'
-import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico, appMain } from './fixtures'
+import { PrismaClient } from '@prisma/client'
+import { test, expect, loginAs, apiPost, createTrabajador, createCliente, createNegocio, BASE, usarStockSintetico, appMain } from './fixtures'
 
 async function cierreLogin(page: Page) {
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
@@ -19,13 +20,15 @@ async function cierreLogin(page: Page) {
 }
 
 /** Embarque EN_RUTA con 1 pedido de 3 PACA_AGUA, listo para cerrar por la UI. */
-async function seedEmbarqueEnRuta(page: Page, cargadas = 3) {
+async function seedEmbarqueEnRuta(page: Page, cargadas = 3, pedidoCantidad = 3, tienda?: string) {
   const c = await createCliente(page)
   const clienteId = c.cliente?.id || c.data?.id
   const t = await createTrabajador(page)
   const trabajadorId = t.trabajador?.id || t.data?.id
   expect(clienteId, 'cliente creado').toBeTruthy()
   expect(trabajadorId, 'trabajador creado').toBeTruthy()
+  const negocioId = tienda ? (await createNegocio(page, { clienteId, nombre: tienda })).negocio?.id : undefined
+  if (tienda) expect(negocioId, 'negocio creado').toBeTruthy()
 
   const eRes = await apiPost(page, '/api/embarques', {
     trabajadorId,
@@ -38,8 +41,8 @@ async function seedEmbarqueEnRuta(page: Page, cargadas = 3) {
   expect(embarqueId, 'embarque creado').toBeTruthy()
 
   const pRes = await apiPost(page, '/api/pedidos', {
-    clienteId, canal: 'DOMICILIO', ventaRapida: false,
-    items: [{ producto: 'PACA_AGUA', cantidad: 3 }],
+    clienteId, ...(negocioId ? { negocioId } : {}), canal: 'DOMICILIO', ventaRapida: false,
+    items: [{ producto: 'PACA_AGUA', cantidad: pedidoCantidad }],
   })
   const pData = await pRes.json()
   const pedidoId = pData.pedido?.id || pData.data?.id
@@ -49,7 +52,7 @@ async function seedEmbarqueEnRuta(page: Page, cargadas = 3) {
   expect(asignacion.status(), await asignacion.text()).toBe(201)
   const despacho = await apiPost(page, `/api/embarques/${embarqueId}/enviar`, {})
   expect(despacho.ok(), await despacho.text()).toBe(true)
-  return { embarqueId, pedidoId }
+  return { embarqueId, pedidoId, negocioId }
 }
 
 test.describe('Cierre — wizard forzado (Fase 7)', () => {
@@ -209,7 +212,13 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
       await expect.poll(posiciones).toEqual(['static','static'])
     }
     await page.setViewportSize({ width: 390, height: 320 })
-    await entrega.fill('3')
+    // Pulsaciones reales: el cero inicial se puede borrar sin que reaparezca
+    // inmediatamente y el nuevo número no conserva un cero delante.
+    await entrega.focus()
+    await entrega.press('Control+a')
+    await entrega.press('Backspace')
+    await expect(entrega).toHaveValue('')
+    await entrega.pressSequentially('3')
     await expect(entrega).toHaveValue('3')
     const siguiente = page.getByTestId('siguiente-paso')
     await expect(siguiente).toBeEnabled()
@@ -231,6 +240,114 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     await expect(page.getByTestId('confirmar-cierre')).toBeVisible()
     await expect(page.getByTestId('wizard-step-3')).toHaveAttribute('aria-current','step')
     // No se confirma el cierre: prueba visual de navegación y controles.
+  })
+
+  test('El cliente pidió más: 2 originales +1 adicional, precio/stock, cobros y factura separados; sin libres se bloquea', async ({ page }) => {
+    test.skip(process.env.NEXT_PUBLIC_CIERRE_V2 !== 'true', 'requiere Cierre V2')
+    test.setTimeout(150000)
+    const db = new PrismaClient()
+    try {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await cierreLogin(page)
+      const x = await seedEmbarqueEnRuta(page, 3, 2, 'Tienda QA adicional')
+      const original = await db.pedido.findUniqueOrThrow({ where: { id:x.pedidoId }, select:{id:true,clienteId:true,negocioId:true,total:true,cPacaAguaPed:true} })
+      const factura = () => db.factura.findUniqueOrThrow({where:{pedidoId:x.pedidoId},select:{id:true,numero:true,total:true,negocioId:true}})
+      const antesFactura=await factura()
+      const antesTotal=Number(original.total)
+      expect(original.negocioId).toBe(x.negocioId)
+      await page.goto(`${BASE}/embarques/${x.embarqueId}/cerrar`, { waitUntil:'domcontentloaded' })
+      const card = page.getByTestId(/^cuadre-v2-/)
+      const entrega = card.getByLabel('Entrega ahora Paca de agua')
+      await expect(entrega).toHaveValue('0')
+      await entrega.focus()
+      await entrega.press('Control+a')
+      await entrega.press('Backspace')
+      await expect(entrega).toHaveValue('')
+      await entrega.pressSequentially('3')
+      await expect(entrega).toHaveValue('2') // jamás se reescribe el pedido
+      const dinero = card.getByTestId('panel-dinero')
+      async function anotar(panel: typeof dinero, monto:number) {
+        await panel.getByRole('button',{name:/Efectivo/i}).click()
+        await panel.getByLabel('Monto cobrado').fill(String(monto))
+        await panel.getByLabel('Monto cobrado').press('Enter')
+      }
+      await anotar(dinero,antesTotal)
+      const consulta = (cantidad:number) => page.waitForResponse(r => {
+        if (!r.url().endsWith('/api/pedidos/'+x.pedidoId+'/extra-ruta/preview') || r.request().method()!=='POST') return false
+        return r.request().postDataJSON()?.items?.some((i:{producto:string;cantidad:number})=>i.producto==='PACA_AGUA'&&i.cantidad===cantidad)
+      })
+      const cotizacion=consulta(1)
+      await card.getByTestId('cuadre-pedir-mas-PACA_AGUA').click()
+      const adicional=card.getByTestId(/^adicional-cierre-/)
+      const precio=await cotizacion
+      expect(precio.status(),await precio.text()).toBe(200)
+      const datos=await precio.json()
+      expect(datos).toMatchObject({libre:true,negocioId:x.negocioId,disponible:{PACA_AGUA:1}})
+      const precioAdicional=Number(datos.total)
+      expect(precioAdicional).toBeGreaterThan(0)
+      await expect(adicional.getByTestId('adicional-unidades-PACA_AGUA')).toContainText('2 del pedido + 1 adicional = 3 unidades')
+      await expect(adicional.getByTestId('adicional-libre-PACA_AGUA')).toContainText('1 libres')
+      await anotar(adicional,precioAdicional)
+      const cant=adicional.getByLabel('Cantidad adicional PACA_AGUA')
+      // Una corrección del borrador conserva el importe anotado, pero invalida
+      // el precio/stock anterior; el servidor decide que 2 libres no caben.
+      const insuficiente=consulta(2)
+      await cant.focus(); await cant.press('Control+a'); await cant.press('Backspace')
+      await expect(cant).toHaveValue('')
+      await expect(adicional.getByRole('button',{name:'Quitar pago EFECTIVO'})).toBeVisible()
+      await cant.pressSequentially('2')
+      expect((await (await insuficiente).json()).libre).toBe(false)
+      await expect(adicional.getByRole('alert')).toContainText('No hay mercancía libre suficiente')
+      await expect(page.getByTestId('siguiente-paso')).toBeDisabled()
+      await expect(adicional.getByText('Saldo pendiente del adicional')).toHaveCount(0)
+      const restaurada=consulta(1)
+      await cant.focus(); await cant.press('Control+a'); await cant.press('Backspace')
+      await cant.pressSequentially('1')
+      expect((await (await restaurada).json()).libre).toBe(true)
+      await expect(adicional.getByRole('button',{name:'Editar importe EFECTIVO'})).toBeVisible()
+      await expect(dinero.getByRole('button',{name:'Editar importe EFECTIVO'})).toBeVisible()
+      await expect(page.getByTestId('siguiente-paso')).toBeEnabled()
+      // Borrador, no venta/factura nueva hasta confirmar.
+      expect(await db.pedido.count({where:{pedidoOrigenId:x.pedidoId}})).toBe(0)
+      expect(await factura()).toEqual(antesFactura)
+      await page.getByTestId('siguiente-paso').click()
+      await expect(page.getByTestId('resumen-adicional-cierre')).toContainText('Tienda QA adicional')
+      await page.getByTestId('wizard-step-0').click()
+      await expect(card.getByTestId('adicional-unidades-PACA_AGUA')).toContainText('2 del pedido + 1 adicional = 3 unidades')
+      await expect(card.getByTestId(/^adicional-cierre-/).getByRole('button',{name:'Editar importe EFECTIVO'})).toBeVisible()
+      for(let i=0;i<3;i++) await page.getByTestId('siguiente-paso').click()
+      const efectivo=page.locator('#dinero-entregado')
+      await expect(efectivo).toHaveValue('')
+      await expect(page.getByTestId('confirmar-cierre')).toBeDisabled()
+      await efectivo.fill(String(antesTotal+precioAdicional))
+      await efectivo.press('Control+a'); await efectivo.press('Backspace')
+      await expect(efectivo).toHaveValue('')
+      await expect(page.getByTestId('confirmar-cierre')).toBeDisabled()
+      await efectivo.fill(String(antesTotal+precioAdicional))
+      await expect(page.getByTestId('confirmar-cierre')).toBeEnabled({timeout:15000})
+      await page.getByTestId('confirmar-cierre').click()
+      await page.getByTestId('confirm-modal').getByRole('button',{name:/Confirmar|Cerrando/}).click()
+      await page.waitForURL(/\/embarques(\?|$)/,{timeout:20000})
+      expect(await factura()).toEqual(antesFactura)
+      const originalDespues=await db.pedido.findUniqueOrThrow({where:{id:x.pedidoId}})
+      expect(originalDespues).toMatchObject({cPacaAguaPed:2,cPacaAguaEnt:2,negocioId:x.negocioId,total:original.total})
+      const extras=await db.pedido.findMany({where:{pedidoOrigenId:x.pedidoId},include:{factura:true,pagos:true}})
+      expect(extras).toHaveLength(1)
+      expect(extras[0]).toMatchObject({clienteId:original.clienteId,negocioId:x.negocioId,cPacaAguaPed:1,cPacaAguaEnt:1})
+      expect(Number(extras[0].total)).toBe(precioAdicional)
+      expect(extras[0].factura?.negocioId).toBe(x.negocioId)
+      expect(extras[0].pagos.map(p=>Number(p.monto))).toEqual([precioAdicional])
+      expect(await db.pago.count({where:{pedidoId:x.pedidoId}})).toBe(1)
+
+      // Segundo cliente: exactamente 2 cargadas y 2 asignadas; no hay extra.
+      const y = await seedEmbarqueEnRuta(page,2,2)
+      await page.goto(`${BASE}/embarques/${y.embarqueId}/cerrar`,{waitUntil:'domcontentloaded'})
+      await page.getByLabel('Entrega ahora Paca de agua').fill('2')
+      await page.getByTestId('cuadre-pedir-mas-PACA_AGUA').click()
+      await expect(page.getByRole('alert').filter({hasText:'No hay mercancía libre suficiente'})).toContainText('0 disponibles')
+      await expect(page.getByTestId('siguiente-paso')).toBeDisabled()
+      expect(await db.pedido.count({where:{pedidoOrigenId:y.pedidoId}})).toBe(0)
+    } finally { await db.$disconnect() }
   })
 
   test('paso Conciliación bloquea el avance ante discrepancia sin justificar', async ({ page }) => {
