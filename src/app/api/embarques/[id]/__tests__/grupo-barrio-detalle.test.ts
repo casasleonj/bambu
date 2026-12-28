@@ -89,4 +89,21 @@ describe('Detalle inicial y GET de refresco conservan el mismo destino, barrio y
     expect((await respuesta.json()).embarque.pedidos[0]).not.toHaveProperty('grupoBarrio')
     expect(mocks.embarque.mock.calls[0][0].include.pedidos.take).toBe(50)
   })
+  it.each([
+    ['ADMIN',true,true],['ASISTENTE',true,true],['CONTADOR',true,false],['REPARTIDOR',false,false],
+  ])('conserva permisos de agrupación y auditoría de venta para %s',async(role,territorio,auditoria)=>{
+    mocks.role=role as string
+    const {GET}=await import('../route')
+    const respuesta=await GET(new NextRequest('http://localhost/api/embarques/e1?full=true'),{params:Promise.resolve({id:'e1'})})
+    expect(respuesta.status).toBe(200)
+    const select=mocks.embarque.mock.calls[0][0].include.pedidos.select
+    expect(!!select.createdAt).toBe(territorio)
+    expect(!!select.cliente.select.barrioCanonico).toBe(territorio)
+    expect(!!select.createdBy).toBe(auditoria)
+    expect(!!select.occurredAt).toBe(auditoria)
+    expect(!!select.capturedAt).toBe(auditoria)
+    expect(!!select.pagos).toBe(auditoria)
+    expect(!!mocks.barrios.mock.calls.length).toBe(territorio)
+  })
+
 })
