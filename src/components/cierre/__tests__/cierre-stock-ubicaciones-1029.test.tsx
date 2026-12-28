@@ -9,13 +9,15 @@ describe('#1029 tarjeta por ubicación',()=>{
  it('142=62+80 cuadrado por ubicación, conserva input de fábrica y sin faltante',()=>{
   const cambiar=vi.fn();render(<CierreStockBlock {...props} ubicacion={u} onFinChange={cambiar}/>)
   expect(screen.getByText('Cuadra por ubicación')).toBeInTheDocument()
+  expect(screen.getByText('Stock en fábrica')).toBeInTheDocument()
+  expect(screen.getByText('Stock en ruta')).toBeInTheDocument()
   expect(screen.getByTestId('stock-fabrica')).toHaveTextContent('62')
   expect(screen.getByTestId('stock-ruta')).toHaveTextContent('80')
   expect(screen.getByText('Stock final:')).toBeInTheDocument()
   expect(screen.getByTestId('stock-localizado')).toHaveTextContent('142')
   expect(screen.getByTestId('stock-diferencia-real')).toHaveTextContent('Diferencia: 0')
   expect(screen.getByRole('link',{name:'David · Embarque 2'})).toHaveAttribute('href','/embarques/e1')
-  const conteo=screen.getByLabelText('Tu conteo de fábrica:')
+  const conteo=screen.getByLabelText('Cantidad contada en fábrica:')
   expect(conteo).toHaveValue(62)
   fireEvent.change(conteo,{target:{value:'61'}})
   expect(screen.getByText('No cuadraría')).toBeInTheDocument()
@@ -25,7 +27,7 @@ describe('#1029 tarjeta por ubicación',()=>{
  })
  it('no recalcula con prop antigua de fábrica si DTO ya llegó más reciente',()=>{
   render(<CierreStockBlock {...props} fin={20} ubicacion={u}/>)
-  expect(screen.getByLabelText('Tu conteo de fábrica:')).toHaveValue(62)
+  expect(screen.getByLabelText('Cantidad contada en fábrica:')).toHaveValue(62)
   expect(screen.getByText('Cuadra por ubicación')).toBeInTheDocument()
  })
  it('unknown no es falta, no pinta rojo ni verde; expone razón',()=>{

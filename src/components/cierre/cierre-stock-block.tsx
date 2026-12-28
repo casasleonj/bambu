@@ -117,8 +117,8 @@ const cifra=(n:number|null)=>n===null?'Sin verificar':String(n)
 function DetalleUbicaciones({u,comparado,consulta,diferencia}:{u:InventarioUbicacion;comparado:number|null;consulta:boolean;diferencia:number|null}){
   return <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 space-y-2" data-testid="stock-ubicaciones">
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-      <div><span className="block text-xs text-muted-foreground">En fábrica{consulta?' (consulta)':''}</span><b data-testid="stock-fabrica">{cifra(consulta?comparado:u.fabrica)}</b></div>
-      <div><span className="block text-xs text-muted-foreground">En ruta</span><b data-testid="stock-ruta">{cifra(u.enRuta)}</b></div>
+      <div><span className="block text-xs text-muted-foreground">Stock en fábrica{consulta?' (consulta)':''}</span><b data-testid="stock-fabrica">{cifra(consulta?comparado:u.fabrica)}</b></div>
+      <div><span className="block text-xs text-muted-foreground">Stock en ruta</span><b data-testid="stock-ruta">{cifra(u.enRuta)}</b></div>
       {u.cargadasSinSalir!==0&&<div><span className="block text-xs text-muted-foreground">Cargadas sin salir</span><b data-testid="stock-preparacion">{cifra(u.cargadasSinSalir)}</b></div>}
     </div>
     {u.detalle.length>0&&<ul className="space-y-1 text-xs border-t pt-2">
@@ -265,7 +265,7 @@ export default function CierreStockBlock({ label, icon, ini, prod, vend, perdida
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <label className="text-xs text-muted-foreground" htmlFor={`conteo-${label}`}>{ubicacion?'Tu conteo de fábrica:':'Tu conteo final:'}</label>
+        <label className="text-xs text-muted-foreground" htmlFor={`conteo-${label}`}>{ubicacion?'Cantidad contada en fábrica:':'Tu conteo final:'}</label>
         <Input
           id={`conteo-${label}`}
           type="number"

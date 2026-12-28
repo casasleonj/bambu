@@ -41,6 +41,8 @@ test('142=62+80: muestra las ubicaciones, conserva consulta y bloquea cerrar mie
   for(const width of [1280,390,320]){
     await page.setViewportSize({width,height:900})
     await expect(tarjeta.getByTestId('stock-esperado')).toContainText('142')
+    await expect(tarjeta.getByText('Stock en fábrica',{exact:true})).toBeVisible()
+    await expect(tarjeta.getByText('Stock en ruta',{exact:true})).toBeVisible()
     await expect(tarjeta.getByTestId('stock-fabrica')).toHaveText('62')
     await expect(tarjeta.getByTestId('stock-ruta')).toHaveText('80')
     await expect(tarjeta.getByText('Stock final:',{exact:true})).toBeVisible()
@@ -54,7 +56,7 @@ test('142=62+80: muestra las ubicaciones, conserva consulta y bloquea cerrar mie
     await tarjeta.screenshot({path:info.outputPath(`inventario-ubicaciones-${width}.png`)})
   }
   await expect(page.getByRole('button',{name:'Cerrar Día',exact:true})).toBeDisabled()
-  const input=tarjeta.getByLabel('Tu conteo de fábrica:')
+  const input=tarjeta.getByLabel('Cantidad contada en fábrica:')
   await expect(input).toHaveValue('62')
   await input.fill('61')
   await expect(tarjeta.getByText('No cuadraría')).toBeVisible()
