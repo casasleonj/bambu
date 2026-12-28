@@ -16,7 +16,7 @@ async function crearEscenario({fecha=anterior,registrado=registro,precision='INS
   for(let i=0;i<5;i++){
     const cliente=await db.cliente.create({data:{nombre:'QA entrega previa '+randomUUID(),telefono:randomUUID(),direccion:'QA'}})
     const cant=i===0?21:15,entrega=i===0?5:0,precio=2300
-    const p=await db.pedido.create({data:{clienteId:cliente.id,embarqueId:e.id,canal:'DOMICILIO',origen:'PEDIDO',estado:'EN_RUTA',estadoEntrega:'EN_RUTA',estadoPago:'PENDIENTE',total:precio*cant,totalPagado:0,saldo:precio*cant,fecha:anterior,entregadoAt:entrega?fecha:null,cPacaAguaPed:cant,cPacaAguaEnt:entrega,
+    const p=await db.pedido.create({data:{clienteId:cliente.id,embarqueId:e.id,canal:'DOMICILIO',origen:'PEDIDO',estado:'EN_RUTA',estadoEntrega:'EN_RUTA',estadoPago:'PENDIENTE',total:precio*cant,totalPagado:0,saldo:precio*cant,fecha:anterior,createdAt:new Date(+anterior-3600000),entregadoAt:entrega?fecha:null,cPacaAguaPed:cant,cPacaAguaEnt:entrega,
       items:{create:{producto:'PACA_AGUA',cantPedido:cant,cantEntrega:entrega,precio,subtotal:precio*cant,...(i===0?{cantRegaloPedido:1,cantRegaloEntrega:0,regaloAutorizadoPorId:adminId,regaloAutorizadoEn:anterior,regaloMotivo:'QA promoción sintética'}:{})}}}})
     pedidos.push(p)
   }
