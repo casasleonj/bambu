@@ -19,7 +19,7 @@ describe('#1366 resumen físico compartido', () => {
     expect(cifra('Pendientes de entrega')).toHaveTextContent('0')
     expect(cifra('A bordo')).toHaveTextContent('20')
     expect(cifra('Disponible para venta libre')).toHaveTextContent('20')
-    expect(within(screen.getByTestId('carga-PACA_AGUA')).getByText('Pacas de agua')).toBeVisible()
+    expect(within(screen.getByTestId('resumen-carga-producto-PACA_AGUA')).getByText('Pacas de agua')).toBeVisible()
   })
   it('usa el saldo físico de la misión, no la cantidad originalmente pedida', () => {
     render(<ResumenCargaFisica resumen={resumen({estado:'EN_RUTA', cargadas:agua(30), asignadasPedidos:agua(26), entregadasPedidos:agua(6), comprometidas:agua(20), custodia:agua(24), disponibles:agua(4)})} />)
@@ -37,15 +37,15 @@ describe('#1366 resumen físico compartido', () => {
     expect(cifra('Disponible para venta libre')).toHaveTextContent('4')
     expect(cifra('Entregadas de pedidos')).toHaveTextContent('6')
     expect(screen.getAllByTestId('resumen-carga-fisica')).toHaveLength(1)
-    expect(screen.getByTestId('carga-PACA_AGUA')).toHaveTextContent('Pacas de agua')
+    expect(screen.getByTestId('resumen-carga-producto-PACA_AGUA')).toHaveTextContent('Pacas de agua')
     expect(screen.getAllByText('Cargadas')).toHaveLength(1)
   })
   it('tarjeta con varios productos mantiene el desglose por producto', () => {
     const mezcla={...agua(20),PACA_HIELO:5}
     render(<ResumenCargaFisica compacto resumen={resumen({cargadas:mezcla,cargaDeclarada:mezcla,custodia:mezcla,disponibles:mezcla})}/>)
     expect(cifra('Cargadas')).toHaveTextContent('25')
-    expect(within(screen.getByTestId('carga-PACA_AGUA')).getByText('Pacas de agua')).toBeVisible()
-    expect(within(screen.getByTestId('carga-PACA_HIELO')).getByText('Pacas de hielo')).toBeVisible()
+    expect(within(screen.getByTestId('resumen-carga-producto-PACA_AGUA')).getByText('Pacas de agua')).toBeVisible()
+    expect(within(screen.getByTestId('resumen-carga-producto-PACA_HIELO')).getByText('Pacas de hielo')).toBeVisible()
   })
   it('con histórico incompleto conserva el dato declarado y no fabrica disponibilidad', () => {
     render(<ResumenCargaFisica resumen={resumen({ cargadas:null, comprometidas:null, custodia:null, disponibles:null, deficit:null, verificacion:'NO_VERIFICADA' })} />)
@@ -69,4 +69,14 @@ describe('#1366 resumen físico compartido', () => {
     expect(screen.queryByTestId('total-Disponible para venta libre')).toBeNull()
     expect(cifra('Devoluciones registradas')).toHaveTextContent('3')
   })
+  it('el selector del campo de carga del formulario sigue siendo único con tarjetas de fondo', () => {
+    render(<>
+      <ResumenCargaFisica compacto resumen={resumen()} />
+      <ResumenCargaFisica resumen={resumen()} />
+      <input type="number" data-testid="carga-PACA_AGUA" defaultValue={5} />
+    </>)
+    expect(screen.getAllByTestId('carga-PACA_AGUA')).toHaveLength(1)
+    expect(screen.getByTestId('carga-PACA_AGUA')).toHaveValue(5)
+  })
+
 })
