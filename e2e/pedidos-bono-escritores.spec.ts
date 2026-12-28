@@ -33,8 +33,11 @@ async function despachar(page:Page,id:string){const r=await apiPost(page,`/api/e
 test.describe('BONO respaldado en Pedidos y venta libre',()=>{
   usarStockSintetico()
   test.afterAll(async()=>db.$disconnect())
-  test('creación Hub no permite BONO manual, conserva crédito automático',async({page})=>{
+  test.describe('creación Hub V2',()=>{
+    // El formulario legacy no tiene estos test IDs; las pruebas API y del
+    // detalle compartido siguen ejecutándose tanto en legacy como en Hub.
     test.skip(process.env.NEXT_PUBLIC_PEDIDOS_V2!=='true','requiere Hub activo')
+    test('creación Hub no permite BONO manual, conserva crédito automático',async({page})=>{
     await login(page);await page.setViewportSize({width:1280,height:800})
     const c=await cliente(page,5000)
     await page.goto(`${BASE}/pedidos`)
@@ -50,6 +53,7 @@ test.describe('BONO respaldado en Pedidos y venta libre',()=>{
     const cuerpo={clienteId:c.id,canal:'DOMICILIO',origen:'PEDIDO',items:[{producto:'PACA_AGUA',cantidad:1}],pagos:[bono(3000)],offlineId:randomUUID()}
     for(const path of ['/api/pedidos/preview','/api/pedidos']){const r=await apiPost(page,path,cuerpo);expect(r.status(),await r.text()).toBe(422);expect((await r.json()).error.code).toBe('BONO_MANUAL_NO_ADMITIDO')}
     expect(await db.pedido.count({where:{clienteId:c.id}})).toBe(1)
+    })
   })
   test('entrega: insuficiente rechaza y una vez respaldado se registra y se ve en el pedido',async({page})=>{
     await login(page);await page.setViewportSize({width:390,height:844})

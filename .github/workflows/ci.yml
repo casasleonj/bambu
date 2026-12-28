@@ -886,6 +886,9 @@ jobs:
       # El flag: leído por el runner de Playwright (los `test.skip(!HUB_ON)`
       # de los specs) y por el build de abajo (Next.js lo inlinea).
       NEXT_PUBLIC_PEDIDOS_V2: 'true'
+      # #1348: reutilizar este build para certificar también Cierre V2 (sin activar
+      # el flag en los shards legacy ni repetir todo el build).
+      NEXT_PUBLIC_CIERRE_V2: 'true'
       # #656: verificar también el recorrido real de la parcial fiada.
       FIADO_ENTREGA_PARCIAL: 'true'
       # P2-2 (#463): «Entregar después» en la venta rápida del Hub (el servidor
@@ -941,13 +944,14 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
 
-      - name: Build application (V2 ON — el flag NEXT_PUBLIC_PEDIDOS_V2 se inlinea acá)
+      - name: Build application (Hub y Cierre V2 ON — flags inlineados)
         # NEXT_PUBLIC_* se inlinea en build; el job-level env de arriba ya lo
         # provee, se repite acá de forma explícita para que el propósito del
         # job quede legible en el step.
         run: npm run build
         env:
           NEXT_PUBLIC_PEDIDOS_V2: 'true'
+          NEXT_PUBLIC_CIERRE_V2: 'true'
           NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR: 'true'
 
       - name: Copy static assets into standalone build
@@ -990,7 +994,7 @@ jobs:
           npx playwright install-deps chromium
 
       - name: Run Playwright tests (suite del Hub, V2 ON)
-        # Solo los specs gated tras NEXT_PUBLIC_PEDIDOS_V2. Suite chica
+        # Specs de Hub V2 y regresiones específicas del cierre V2. Suite chica
         # (~40 tests) → sin sharding. `--project=chromium` (desktop): la
         # cobertura responsive del Hub tiene su propio test dedicado
         # (`responsive: desktop tabla / mobile tarjetas`); correr toda la
@@ -1012,6 +1016,8 @@ jobs:
           e2e/pedidos-cobro-pendiente-932.spec.ts
           e2e/pedidos-prioridad-936.spec.ts
           e2e/pedidos-recorrido-859.spec.ts
+          e2e/pedidos-bono-escritores.spec.ts
+          e2e/embarques-cierre-bono-1348.spec.ts
 
       - name: Run Playwright with real session limits
         run: npx playwright test --config=playwright.sessions.config.ts --project=chromium
