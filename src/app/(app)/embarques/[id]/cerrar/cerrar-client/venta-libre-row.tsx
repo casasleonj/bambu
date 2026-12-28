@@ -93,8 +93,8 @@ export function VentaLibreRow({
               onChange={(e) => onUpdatePago(index, pIdx, 'metodo', e.target.value)}
               className="max-w-[45%] min-w-0 px-3 py-2 border rounded-lg text-sm"
             >
-              {METODOS_PAGO.map((m) => (
-                <option key={m} value={m}>{m}</option>
+              {METODOS_PAGO.filter(m => m !== 'BONO' || pago.metodo === 'BONO').map((m) => (
+                <option key={m} value={m} disabled={m === 'BONO'}>{m === 'BONO' ? 'BONO (no permitido)' : m}</option>
               ))}
             </select>
             <input
