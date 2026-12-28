@@ -8,11 +8,11 @@ La referencia técnica anterior es `5418ba9172b0866bb494342c062fe4437e419f4f`. N
 
 | Rol habilitado | Sesiones simultáneas | Ventana renovable |
 | --- | ---: | --- |
-| ADMIN, ASISTENTE | 2 | 30 minutos |
+| ADMIN, ASISTENTE | 2 | 4 horas de inactividad humana |
 | CONTADOR, SELLADOR | 1 | 30 minutos |
 | REPARTIDOR | 1 | 6 horas |
 
-`SESSION_LIMITS_JSON` permite overrides enteros positivos. Al iniciar otra sesión y superar la capacidad se expulsa la menos recientemente activa. Al reconciliar un cambio de rol se conserva la asociación que está verificándose y se ajustan las otras al nuevo límite, como en el mecanismo previo. El polling técnico cuenta como actividad: estas ventanas no son una medición de inactividad humana. La cookie tiene una envoltura máxima de seis horas; la fila vigente en PostgreSQL determina el acceso y la ventana efectiva de cada rol.
+`SESSION_LIMITS_JSON` permite overrides enteros positivos. Al iniciar otra sesión y superar la capacidad se expulsa la menos recientemente activa. Al reconciliar un cambio de rol se conserva la asociación que está verificándose y se ajustan las otras al nuevo límite, como en el mecanismo previo. Para ADMIN y ASISTENTE, la actividad humana explícita (teclado, clic, interacción táctil o rueda) renueva la ventana; polling técnico, SSE y lecturas solo verifican. Para los otros roles se conserva la renovación anterior. LRU por última actividad permanece; las sesiones expiradas o revocadas no se recrean. La cookie tiene una envoltura máxima de seis horas; la fila vigente en PostgreSQL determina el acceso y la ventana efectiva de cada rol.
 
 ## Tres resultados diferentes
 

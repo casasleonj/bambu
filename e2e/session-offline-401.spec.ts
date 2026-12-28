@@ -98,10 +98,12 @@ test('401 tras revocación real exige login y no reenvía ni descarta el comando
   const { ownerId, sessionId, offlineId, cuerpo } = await prepararPedidoPendiente(page)
   // Revocar justo cuando comienza el replay para que un poll anterior no
   // navegue antes de que la cola pueda recibir el 401 real del servidor.
+  let postReplays = 0
+  let revocadas = 0
   await page.route('**/api/pedidos', async route => {
     if (route.request().method() === 'POST') {
-      const revocada = await db.sesionActiva.deleteMany({ where: { sessionId, usuarioId: ownerId } })
-      expect(revocada.count).toBe(1)
+      postReplays++
+      if (postReplays === 1) revocadas = (await db.sesionActiva.deleteMany({ where: { sessionId, usuarioId: ownerId } })).count
     }
     await route.continue()
   })
@@ -111,6 +113,8 @@ test('401 tras revocación real exige login y no reenvía ni descarta el comando
   await rechazo
   await expect(page).toHaveURL(/\/login\?reason=expired/)
   await expect(page.getByRole('status')).toContainText('Tu sesión expiró')
+  expect(postReplays).toBe(1)
+  expect(revocadas).toBe(1)
   expect(await db.pedido.count({ where: { offlineId } })).toBe(0)
 
   // El login no monta ConnectivityIndicator; comprobar persistencia local

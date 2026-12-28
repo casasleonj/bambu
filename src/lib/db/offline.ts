@@ -64,6 +64,8 @@ export interface OfflineRequest {
   // Sprint 6 (G-2 DLQ): tracking de reintentos para evitar loops
   // infinitos y distinguir errores retryable de errores permanentes.
   attempts?: number
+  /** Rechazos de autenticación consecutivos; no son intentos de negocio. */
+  authRejections?: number
   lastAttemptAt?: Date
   lastError?: string
   // "Nuevo Embarque" offline: operación compuesta crear-embarque + asignar-pedidos.

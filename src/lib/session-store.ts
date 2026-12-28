@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
-import { getSessionLimit, getSessionMaxAgeMs, isLoginCapableRole } from '@/lib/session-limits'
+import { getSessionLimit, getSessionMaxAgeMs, isLoginCapableRole, isOfficeIdleRole } from '@/lib/session-limits'
 import { executeSerializableWithRetry } from '@/lib/serializable'
 import { logger } from '@/lib/logger'
 import type { Role } from '@/lib/constants'
@@ -132,7 +132,7 @@ export type ActiveSessionVerification =
   }
 
 /** One authority for validity and renewal. Never recreates a revoked row. */
-export async function verifyActiveSession(sessionId: string, usuarioId: string): Promise<ActiveSessionVerification> {
+export async function verifyActiveSession(sessionId: string, usuarioId: string, options: { humanActivity?: boolean } = {}): Promise<ActiveSessionVerification> {
   try {
     return await executeSerializableWithRetry(async (tx): Promise<ActiveSessionVerification> => {
       const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
@@ -157,15 +157,32 @@ export async function verifyActiveSession(sessionId: string, usuarioId: string):
       const maxAgeMs = getSessionMaxAgeMs(user.rol)
       const changedRole = row.rol !== user.rol
       let expiresAt = row.expiresAt
+      let lastActive = row.lastActive
+      // En oficina, leer/verificar (SSR, API, polling, SSE) no es actividad
+      // humana. En los otros roles conservamos la renovación anterior.
+      const office = isOfficeIdleRole(user.rol)
+      const canRenew = !office || options.humanActivity === true
+      // Adopción de política: solo filas antiguas todavía vigentes que tienen
+      // la ventana de 30min exacta. No mover lastActive ni resucitar expiradas.
+      const legacyOffice = office && !changedRole &&
+        row.expiresAt.getTime() - row.lastActive.getTime() === 30 * 60_000
+      if (office && !changedRole) {
+        const deadline = row.lastActive.getTime() + maxAgeMs
+        expiresAt = new Date(legacyOffice ? deadline : Math.min(deadline, row.expiresAt.getTime()))
+        if (expiresAt <= now) return { status: 'invalid' }
+      }
       // Bound writes without letting the token invent an independently renewed deadline.
-      if (changedRole || now.getTime() - row.lastActive.getTime() >= 60_000) {
+      if (changedRole || (canRenew && now.getTime() - row.lastActive.getTime() >= 60_000)) {
         if (changedRole) await reconcileRoleInTransaction(tx, usuarioId, user.rol, sessionId, now)
-        expiresAt = new Date(changedRole
+        expiresAt = new Date(changedRole || office
           ? now.getTime() + maxAgeMs
           : Math.max(row.expiresAt.getTime(), now.getTime() + maxAgeMs))
+        lastActive = new Date(Math.max(row.lastActive.getTime(), now.getTime()))
+      }
+      if (changedRole || expiresAt.getTime() !== row.expiresAt.getTime() || lastActive.getTime() !== row.lastActive.getTime()) {
         const renewed = await tx.sesionActiva.updateMany({
           where: { id: row.id, usuarioId, sessionId, expiresAt: { gt: now } },
-          data: { rol: user.rol, lastActive: new Date(Math.max(row.lastActive.getTime(), now.getTime())), expiresAt },
+          data: { rol: user.rol, lastActive, expiresAt },
         })
         if (renewed.count !== 1) return { status: 'unavailable' }
       }
