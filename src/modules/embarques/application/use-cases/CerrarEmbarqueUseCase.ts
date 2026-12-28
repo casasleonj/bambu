@@ -5,6 +5,7 @@
  */
 
 import { validarAdicionalesCierre, huellaAdicionalCierre, verificarReplayAdicional } from '../../domain/services/adicionales-cierre.service'
+import { validarPagosNuevosCierre } from '../../domain/services/pagos-nuevos-cierre.service'
 
 import { revisionDelCuadre } from './cerrar-embarque-revision.helper'
 import { comisionDeEmbarque } from '@/lib/comision-repartidor'
@@ -129,6 +130,9 @@ export class CerrarEmbarqueUseCase {
       const transitionResult = this.transitions.cerrar(embarque.estado)
       if (!transitionResult.success) throw new Error(transitionResult.error)
 
+      // #1348: la vista previa y el cierre real comparten esta barrera antes
+      // de repartir o registrar cobros nuevos. Un replay histórico no escribe.
+      validarPagosNuevosCierre(input)
       const cobroCierre = await prepararCobroCierre(client, input, embarque.trabajadorId) // #1224: CARTERA antes que PEDIDO
       const { actual, pedidosBloqueados } = await bloquearContextoCierre(
         client, input, embarque, this.salidasMision, cobroCierre, () => this.embarqueRepo.findById(input.id, tx),

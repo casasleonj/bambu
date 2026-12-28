@@ -286,3 +286,21 @@ test('build compartido: productor, consumidor y gate consumen el mismo plan; gat
   assert.match(workflow,/run: node scripts\/ci\/politica-ci\.mjs shared-gate/)
   assert.match(workflow,/needs\.detect-changes\.outputs\.shared_build == 'false' && needs\.e2e-shared-build\.result == 'skipped'/)
 })
+
+// #1348: el skip de los specs por flag no puede ocultar las regresiones de saldo a favor en CI.
+test('el job Hub ejecuta las regresiones BONO con ambos flags V2, sin cambiar los shards legacy', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8')
+  const antesHub = workflow.split('  e2e-hub:\n')[0]
+  const hub = workflow.split('  e2e-hub:\n')[1] ?? ''
+  const env = hub.split('    env:\n')[1]?.split('    steps:\n')[0] ?? ''
+  const build = hub.split('      - name: Build application')[1]?.split('      - name:')[0] ?? ''
+  const pruebas = hub.split('      - name: Run Playwright tests (suite del Hub, V2 ON)')[1]?.split('      - name:')[0] ?? ''
+  assert.doesNotMatch(antesHub, /NEXT_PUBLIC_CIERRE_V2:/)
+  for (const flag of ['NEXT_PUBLIC_PEDIDOS_V2', 'NEXT_PUBLIC_CIERRE_V2']) {
+    assert.match(env, new RegExp(`${flag}: 'true'`))
+    assert.match(build, new RegExp(`${flag}: 'true'`))
+  }
+  assert.match(pruebas, /e2e\/pedidos-bono-escritores\.spec\.ts/)
+  assert.match(pruebas, /e2e\/embarques-cierre-bono-1348\.spec\.ts/)
+  assert.match(pruebas, /npx playwright test[^\n]*--project=chromium/)
+})

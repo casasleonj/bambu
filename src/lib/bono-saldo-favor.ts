@@ -12,12 +12,36 @@ import { logAudit } from '@/lib/audit'
  */
 export class BonoSaldoFavorError extends Error {
   constructor(
-    readonly code: 'SALDO_FAVOR_INSUFICIENTE' | 'BONO_SIN_CLIENTE',
+    readonly code: 'SALDO_FAVOR_INSUFICIENTE' | 'BONO_SIN_CLIENTE' | 'MONTO_BONO_INVALIDO' | 'BONO_EXCEDE_TOTAL',
     readonly status: 409 | 422,
     message: string,
   ) {
     super(message)
   }
+}
+
+/** CrearPedido ya aplica el crédito automáticamente; un BONO manual sería un segundo cobro. */
+export class BonoManualCreacionError extends Error {
+  readonly code = 'BONO_MANUAL_NO_ADMITIDO'
+  readonly status = 422
+  constructor() { super('El saldo a favor se aplica automáticamente al crear el pedido. Quita el BONO manual y revisa el saldo.') }
+}
+export function validarBonoManualCreacion(pagos: readonly { metodo: string; monto: number }[] = []): void {
+  if (pagos.some(p => p.metodo === 'BONO' && p.monto > 0)) throw new BonoManualCreacionError()
+}
+
+/** Suma exclusivamente líneas de crédito, validando precisión antes del débito. */
+export function montoBonoDePagos(pagos: readonly { metodo: string; monto: number }[]): number {
+  let centavos = 0
+  for (const p of pagos) if (p.metodo === 'BONO' && p.monto > 0) {
+    const n = Math.round(p.monto * 100)
+    if (!Number.isSafeInteger(n) || n <= 0 || Math.abs(n - p.monto * 100) > 0.000001) {
+      throw new BonoSaldoFavorError('MONTO_BONO_INVALIDO', 422, 'El BONO debe tener un importe válido de máximo dos decimales.')
+    }
+    centavos += n
+  }
+  if (!Number.isSafeInteger(centavos)) throw new BonoSaldoFavorError('MONTO_BONO_INVALIDO', 422, 'El importe total del BONO no es válido.')
+  return centavos / 100
 }
 
 export async function consumirBonoDeSaldoFavor(

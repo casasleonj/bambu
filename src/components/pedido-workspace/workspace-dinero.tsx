@@ -145,7 +145,7 @@ export function WorkspaceDinero({
         <div className="space-y-2">
           {metodoSimple == null && <p className="text-xs text-gray-500">¿Cómo pagó? (o déjalo sin pago)</p>}
           <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Método de pago">
-            {METODOS_PAGO.map((m) => {
+            {METODOS_PAGO.filter(m => m.id !== 'BONO').map((m) => {
               const activo = metodoSimple === m.id
               return (
                 <button
@@ -254,7 +254,7 @@ export function WorkspaceDinero({
           {restante > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-gray-500">Agregar método:</span>
-              {METODOS_PAGO.filter((m) => !metodosUsados.has(m.id as Metodo)).map((m) => (
+              {METODOS_PAGO.filter((m) => m.id !== 'BONO' && !metodosUsados.has(m.id as Metodo)).map((m) => (
                 <button
                   key={m.id}
                   type="button"

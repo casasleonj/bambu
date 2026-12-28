@@ -4,7 +4,7 @@
 // real por pasos, el "Siguiente" deshabilitado, el gate del preview y su
 // degradación best-effort cuando la red falla.
 import type { Page } from '@playwright/test'
-import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico } from './fixtures'
+import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico, appMain } from './fixtures'
 
 async function cierreLogin(page: Page) {
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
@@ -85,7 +85,11 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     await cierreLogin(page)
     const { embarqueId } = await seedEmbarqueEnRuta(page)
     await page.goto(`${BASE}/embarques`, { waitUntil: 'domcontentloaded' })
-    const tarjeta = page.locator(`[data-testid="embarque-card"][href="/embarques/${embarqueId}"]`)
+    // El stream de Next puede mantener una copia oculta fuera del <main>.
+    const tarjeta = appMain(page).getByTestId('fase-section-EN_RUTA')
+      .locator(`[data-testid="embarque-card"][href="/embarques/${embarqueId}"]`)
+      .filter({ visible: true })
+    await expect(tarjeta).toHaveCount(1)
     await expect(tarjeta).toBeVisible()
     await tarjeta.click()
     await expect(page).toHaveURL(new RegExp(`/embarques/${embarqueId}$`))

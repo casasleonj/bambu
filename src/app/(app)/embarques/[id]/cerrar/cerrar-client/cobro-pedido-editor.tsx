@@ -44,7 +44,7 @@ export function CobroPedidoEditor({ pagos, onChange, disabled = false, permitirQ
       <FilasPagosAnotados pagos={positivos}
         onEdit={disabled ? undefined : i => editar(positivos[i].metodo)}
         onRemove={disabled && !permitirQuitarBorrador ? undefined : i => escribir(positivos[i].metodo, 0, true)}
-        nota={p => <small className="block text-xs text-gray-500">{p.metodo === 'EFECTIVO' ? 'Monto anotado' : 'Por verificar al guardar'}</small>} />
+        nota={p => <small className="block text-xs text-gray-500">{p.metodo === 'BONO' ? 'Quita este BONO: el saldo a favor no es cobro nuevo del embarque.' : p.metodo === 'EFECTIVO' ? 'Monto anotado' : 'Por verificar al guardar'}</small>} />
       {!disabled && positivos.length > 0 && <button type="button" onClick={() => setDetalle(v => !v)} aria-expanded={detalle}
         className="mt-2 min-h-11 text-sm font-medium text-blue-700">{detalle ? 'Ocultar métodos' : 'Detalle / pagos mixtos'}</button>}
       {!disabled && detalle && !activo && positivos.length > 0 && <ChipsMetodosPago pagos={positivos} onSelect={editar} bloqueados={['BONO']} />}

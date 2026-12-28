@@ -1,3 +1,4 @@
+import { verificarConsumoBonoPago } from '@/lib/bono-saldo-favor'
 // @tests #1203 — medios distintos al efectivo en la entrega de oficina con fiados anteriores:
 // cada pago conserva su medio y su confirmación, y el efectivo de la caja solo cambia por el efectivo recibido.
 // Postgres real, handlers REALES.
@@ -223,6 +224,9 @@ describe('#1203 — otros medios de pago en la entrega de oficina con fiados ant
     expect(r.status).toBe(200)
     expect(await saldo(viejo1)).toBe(t1)
     expect(await saldo(hoyId)).toBe(0)
-    expect((await pagosDelCliente(c)).map((p) => [p.pedidoId, p.metodo])).toEqual([[hoyId, 'BONO']])
+    const pagos = await pagosDelCliente(c)
+    expect(pagos.map((p) => [p.pedidoId, p.metodo])).toEqual([[hoyId, 'BONO']])
+    expect(Number((await testPrisma.cliente.findUniqueOrThrow({where:{id:c}})).saldoFavor)).toBe(0)
+    expect(await verificarConsumoBonoPago(testPrisma,{...pagos[0],clienteId:c})).toBe(true)
   })
 })
