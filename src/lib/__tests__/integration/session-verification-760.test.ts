@@ -173,3 +173,16 @@ it('inicios concurrentes nunca elevan el límite de ADMIN por encima de dos ni a
   expect(filas).toHaveLength(2)
   expect((await verifyActiveSession(otro.sessionId, otro.user.id)).status).toBe('valid')
 })
+
+it('cambio REPARTIDOR → ADMIN después de cinco horas revoca en PostgreSQL y no revive al volver al rol anterior', async () => {
+  const { user, sessionId } = await account('REPARTIDOR')
+  const anterior = new Date(Date.now() - 5 * 3600000)
+  await prisma.sesionActiva.update({ where: { sessionId }, data: {
+    lastActive: anterior, expiresAt: new Date(anterior.getTime() + 6 * 3600000),
+  } })
+  await prisma.user.update({ where: { id: user.id }, data: { rol: 'ADMIN' } })
+  expect(await verifyActiveSession(sessionId, user.id)).toEqual({ status: 'invalid' })
+  expect(await prisma.sesionActiva.count({ where: { sessionId } })).toBe(0)
+  await prisma.user.update({ where: { id: user.id }, data: { rol: 'REPARTIDOR' } })
+  expect(await verifyActiveSession(sessionId, user.id, { humanActivity: true })).toEqual({ status: 'invalid' })
+})
