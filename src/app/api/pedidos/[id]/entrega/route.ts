@@ -305,6 +305,8 @@ export async function POST(
       accion: 'UPDATE',
       datos: {
         accion: 'ENTREGA',
+        // Ya existe la consultaEntrega transaccional; este registro es forense, no otro hecho físico.
+        resumenEntrega: true,
         estadoEntrega: result.pedido.estadoEntrega,
         estadoPago: result.pedido.estadoPago,
         // Señal para revisión (no bloqueo): quien reparte entregó sin coordenadas y dio un motivo.

@@ -106,4 +106,22 @@ describe('#1347 importes por embarque con PostgreSQL',()=>{
     expect(r.get(sinVentas)!.disponibles?.PACA_AGUA).toBe(200)
   })
 
+  it('entrega real con auditoría de resultado legada no convierte cantidades/importes en no verificados',async()=>{
+    const e=await mision('EN_RUTA'),p=await pedido(e,10,10,10000,40000,'ENTREGADO')
+    await pago(p.id,40000,'EFECTIVO',null,27)
+    const movimiento=await entrega(e,p.id,10,27)
+    const eventoId=(movimiento.metadata as {eventoEntregaId:string}).eventoEntregaId
+    const base={accion:'ENTREGA',estadoEntrega:'ENTREGADO',estadoPago:'PARCIAL'}
+    await db.historial.createMany({data:[
+      {entidad:'Pedido',registroId:p.id,accion:'UPDATE',usuarioId:adminId,fecha:movimiento.createdAt,
+        datos:JSON.stringify({...base,parcial:false,consultaEntrega:{version:1,fecha:movimiento.createdAt.toISOString(),embarqueSalidaId:e,eventoEntregaId:eventoId,repartidorId:trabajadorId,cantidades:[{producto:'PACA_AGUA',cantidad:10}]}})},
+      {entidad:'Pedido',registroId:p.id,accion:'UPDATE',usuarioId:adminId,fecha:new Date(+movimiento.createdAt+6),datos:JSON.stringify(base)},
+    ]})
+    const r=(await leer([e])).get(e)!
+    expect(r.entregadasPedidos?.PACA_AGUA).toBe(10)
+    expect(r.asignadasPedidos?.PACA_AGUA).toBe(10)
+    expect(r.comercial?.ventas).toMatchObject({valor:100000,pagadoFueraRuta:40000,porCobrar:60000})
+    expect(r.comercial?.ruta.efectivoRegistrado).toBe(0)
+  })
+
 })
