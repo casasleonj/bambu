@@ -6,10 +6,10 @@ import { leerResumenFisicoEmbarques } from '@/modules/embarques/domain/services/
 import { calcularDisponibilidadFisicaPrisma } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
 import { registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 import { FLAG_ENTREGA_VIVA } from '@/lib/entrega-fisica-viva'
-let adminId:string,trabajadorId:string
+let adminId:string,trabajadorId:string, secuencia=1
 const creada=new Date('2026-01-06T21:56:00Z'), anterior=new Date('2026-01-05T00:48:44Z'), registro=new Date('2026-01-05T00:48:45Z')
 async function crearEscenario({fecha=anterior,registrado=registro,precision='INSTANTE',linea={producto:'PACA_AGUA',cantidad:5,cantidadConPrecio:5,cantidadRegalo:0},extra={}}:{fecha?:Date;registrado?:Date;precision?:string;linea?:Record<string,unknown>;extra?:Record<string,unknown>}={}){
-  const e=await db.embarque.create({data:{trabajadorId,createdById:adminId,fecha:creada,createdAt:creada,estado:'EN_RUTA',pacasAgua:80}})
+  const e=await db.embarque.create({data:{trabajadorId,createdById:adminId,fecha:creada,createdAt:creada,numeroDia:secuencia++,estado:'EN_RUTA',pacasAgua:80}})
   const c=await db.embarqueCarga.create({data:{embarqueId:e.id,createdAt:creada,productos:{create:[{producto:'PACA_AGUA',cantidad:80}]}}})
   await db.embarqueProducto.create({data:{embarqueId:e.id,producto:'PACA_AGUA',cargadas:80}})
   await db.embarqueMovimiento.create({data:{embarqueId:e.id,cargaId:c.id,tipo:'CARGA',producto:'PACA_AGUA',cantidad:80,origen:'ALMACEN',destino:'VEHICULO',createdAt:creada}})
