@@ -31,20 +31,30 @@ test.describe('#1035 Nueva demanda de un negocio', () => {
     expect(otro.negocio?.id).toBeTruthy()
     const { negocio } = await createNegocio(page, { clienteId: cliente.id, nombre: nombreTienda, direccion: direccionTienda, barrio: barrioTienda })
     expect(negocio?.id).toBeTruthy()
+    // Pines sintéticos distintos: el pedido tiene destino propio que gana
+    // sobre la tienda y el titular. Ninguna ficha debe cambiar al crear.
+    const pinOrigen = { entregaLat: 10.012345, entregaLng: -73.012345 }
+    await db.cliente.update({ where: { id: cliente.id }, data: { lat: 10.023456, lng: -73.023456 } })
+    const titularAntes = await db.cliente.findUniqueOrThrow({ where: { id: cliente.id } })
     // Precio de negocio sintético distinto de la tarifa de 2 unidades.
     await db.negocio.update({ where: { id: negocio.id }, data: {
       preciosEspeciales: JSON.stringify({ DOMICILIO: { PACA_AGUA: 2300 } }),
+      lat: 10.034567, lng: -73.034567,
     } })
+
+    const negocioAntes = await db.negocio.findUniqueOrThrow({ where: { id: negocio.id } })
 
     const res = await apiPost(page, '/api/pedidos', {
       clienteId: cliente.id, negocioId: negocio.id, canal: 'DOMICILIO', origen: 'PEDIDO',
-      items: [{ producto: 'PACA_AGUA', cantidad: 10 }], pagos: [], offlineId: randomUUID(),
+      items: [{ producto: 'PACA_AGUA', cantidad: 10 }], pagos: [], offlineId: randomUUID(), ...pinOrigen,
     })
     expect(res.status(), await res.text()).toBe(201)
     const original = (await res.json()).pedido
     const antes = await db.pedido.findUniqueOrThrow({ where: { id: original.id }, include: { items: true, factura: true } })
     expect(antes.factura?.negocioId).toBe(negocio.id)
     expect(Number(antes.total)).toBe(23000)
+    expect(Number(antes.entregaLat)).toBe(pinOrigen.entregaLat)
+    expect(Number(antes.entregaLng)).toBe(pinOrigen.entregaLng)
 
     // UI exacta reportada: la fila móvil abre el peek, luego Cambiar cantidades.
     await page.setViewportSize({ width: 390, height: 844 })
@@ -79,7 +89,7 @@ test.describe('#1035 Nueva demanda de un negocio', () => {
     await inc.click()
     const preview = await cotizacion
     expect(preview.status(), await preview.text()).toBe(200)
-    expect(preview.request().postDataJSON()).toMatchObject({ clienteId: cliente.id, negocioId: negocio.id, canal: 'DOMICILIO', pedidoOrigenId: original.id, direccionEntrega: direccionTienda, barrioEntrega: barrioTienda })
+    expect(preview.request().postDataJSON()).toMatchObject({ clienteId: cliente.id, negocioId: negocio.id, canal: 'DOMICILIO', pedidoOrigenId: original.id, direccionEntrega: direccionTienda, barrioEntrega: barrioTienda, ...pinOrigen })
     expect((await preview.json()).calculation.total).toBe(4600)
     const entrega = page.getByTestId('workspace-entrega')
     await expect(entrega).toContainText(direccionTienda)
@@ -92,15 +102,22 @@ test.describe('#1035 Nueva demanda de un negocio', () => {
     await guardar.click()
     const commit = await guardado
     expect(commit.status(), await commit.text()).toBe(201)
+    expect(commit.request().postDataJSON()).toMatchObject({ clienteId: cliente.id, negocioId: negocio.id, ...pinOrigen })
     const nuevo = (await commit.json()).pedido
     expect(nuevo.id).not.toBe(original.id)
     const despues = await db.pedido.findUniqueOrThrow({ where: { id: nuevo.id }, include: { items: true, factura: true } })
     expect(despues).toMatchObject({ clienteId: cliente.id, negocioId: negocio.id, pedidoOrigenId: original.id, canal: 'DOMICILIO' })
     expect(Number(despues.total)).toBe(4600)
+    expect(Number(despues.entregaLat)).toBe(pinOrigen.entregaLat)
+    expect(Number(despues.entregaLng)).toBe(pinOrigen.entregaLng)
     expect(despues.items).toHaveLength(1)
     expect(despues.items[0].cantPedido).toBe(2)
     expect(despues.factura?.negocioId).toBe(negocio.id)
     expect(despues.factura?.id).not.toBe(antes.factura?.id)
+    const titularDespues = await db.cliente.findUniqueOrThrow({ where: { id: cliente.id } })
+    expect(titularDespues).toMatchObject({ direccion: titularAntes.direccion, barrio: titularAntes.barrio, lat: titularAntes.lat, lng: titularAntes.lng })
+    const negocioDespues = await db.negocio.findUniqueOrThrow({ where: { id: negocio.id } })
+    expect(negocioDespues).toMatchObject({ direccion: negocioAntes.direccion, barrio: negocioAntes.barrio, lat: negocioAntes.lat, lng: negocioAntes.lng, preciosEspeciales: negocioAntes.preciosEspeciales })
     expect(await db.pedido.findUniqueOrThrow({ where: { id: original.id }, include: { items: true, factura: true } })).toEqual(antes)
 
     // Fila y documento del nuevo pedido conservan identidad comercial y barrio.
