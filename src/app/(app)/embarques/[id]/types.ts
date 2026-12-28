@@ -31,6 +31,11 @@ export interface PedidoResumen {
   /** Dirección/barrio efectivos (negocio gana, fallback cliente) — ver pickDireccionTexto(). */
   direccionTexto?: string
   barrioTexto?: string
+  /** Identidad territorial canónica (misma agrupación que Pedidos). */
+  grupoBarrio?: import('@/lib/barrios/grupo-barrio').GrupoBarrio
+  createdAt?: string | null
+  fechaEntrega?: string | null
+  entregaNoAntesDe?: string | null
   linkUbicacionEfectivo?: string | null
   cliente?: { id: string; nombre: string; apellido?: string | null; direccion?: string | null; barrio: string | null; telefono: string | null; linkUbicacion?: string | null } | null
 }

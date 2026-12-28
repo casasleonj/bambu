@@ -9,7 +9,9 @@ import { userCan } from '@/lib/permissions'
 import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
-import { mapsLinkDeCoords } from '@/lib/geo/pedido-coords'
+import { mapsLinkParaCompartirPedido } from '@/lib/geo/pedido-coords'
+import { construirCatalogoBarrios } from '@/lib/barrios/grupo-barrio'
+import { fuenteTextoBarrioCanonico, resolverGrupoBarrioEmbarque } from '@/lib/barrios/agrupacion-embarque'
 import { EmbarqueClient } from './embarque-client'
 import type { EmbarqueDetalle } from './types'
 import type { Trabajador, Ruta } from '../embarques-client/types'
@@ -54,10 +56,14 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
         ruta: { select: { id: true, nombre: true } },
         productos: true,
         pedidos: {
-          take: 50,
+          // Vista de detalle: agrupar y contar TODO el embarque, no solo los primeros 50.
+          // El listado general conserva su propio límite de proyección.
           select: {
             id: true,
             numero: true,
+            createdAt: true,
+            fechaEntrega: true,
+            entregaNoAntesDe: true,
             estado: true,
             estadoEntrega: true,
             estadoPago: true,
@@ -85,7 +91,7 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
             barrioEntrega: true,
             entregaLat: true,
             entregaLng: true,
-            cliente: { select: { id: true, nombre: true, direccion: true, barrio: true, telefono: true, linkUbicacion: true } },
+            cliente: { select: { id: true, nombre: true, apellido: true, direccion: true, barrio: true, telefono: true, lat: true, lng: true, linkUbicacion: true, barrioCanonico: { select: { id: true, nombre: true } } } },
           },
           orderBy: { numero: 'asc' },
         },
@@ -136,13 +142,19 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
   // estaba destinado a un negocio/sucursal con su propia dirección (mismo
   // patrón ya usado en /repartidor: negocio gana, fallback a cliente).
   const negocioIds = [...new Set(embarqueRaw.pedidos.map((p) => p.negocioId).filter(Boolean))] as string[]
-  const negocios = negocioIds.length > 0
-    ? await prisma.negocio.findMany({
-        where: { id: { in: negocioIds } },
-        select: { id: true, direccion: true, barrio: true, linkUbicacion: true },
-      })
-    : []
+  const [negocios, barrios] = await Promise.all([
+    negocioIds.length > 0
+      ? prisma.negocio.findMany({
+          where: { id: { in: negocioIds } },
+          select: { id: true, nombre: true, direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true, barrioCanonico: { select: { id: true, nombre: true } } },
+        })
+      : Promise.resolve([]),
+    prisma.barrio.findMany({
+      select: { id: true, nombre: true, nombreNormalizado: true, aliases: { select: { textoNormalizado: true } } },
+    }),
+  ])
   const negocioMap = new Map(negocios.map((n) => [n.id, n]))
+  const catalogo = construirCatalogoBarrios(barrios)
 
   const totalPacas = embarqueRaw.productos && embarqueRaw.productos.length > 0
     ? embarqueRaw.productos.reduce((sum, p) => sum + p.cargadas, 0)
@@ -210,23 +222,33 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
     casosResueltos: casosRaw.casosResueltos,
     pedidos: embarqueRaw.pedidos.map((p) => {
       const negocioInfo = p.negocioId ? negocioMap.get(p.negocioId) : undefined
+      const clienteDestino = fuenteTextoBarrioCanonico(p.cliente)
+      const negocioDestino = negocioInfo ? fuenteTextoBarrioCanonico(negocioInfo) : undefined
       const direccionEfectiva = pickDireccionTexto({
-        cliente: p.cliente,
-        negocio: negocioInfo,
+        cliente: clienteDestino,
+        negocio: negocioDestino,
         overrideDireccion: p.direccionEntrega,
         overrideBarrio: p.barrioEntrega,
       })
-      // Destino PROPIO del pedido (entregaLat/Lng) gana: el link del
-      // cliente/negocio apuntaría a otro sitio.
-      const linkDestinoPropio = mapsLinkDeCoords(p.entregaLat, p.entregaLng)
-      const linkUbicacionEfectivo = linkDestinoPropio ?? (direccionEfectiva.fuente === 'negocio'
-        ? negocioInfo?.linkUbicacion ?? null
-        : direccionEfectiva.fuente === 'cliente'
-          ? p.cliente.linkUbicacion ?? null
-          : (negocioInfo?.linkUbicacion ?? p.cliente.linkUbicacion ?? null))
+      const guardada = pickDireccionTexto({ cliente: clienteDestino, negocio: negocioDestino })
+      const normalizar = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
+      const linkUbicacionEfectivo = mapsLinkParaCompartirPedido({
+        pedido: { lat: p.entregaLat, lng: p.entregaLng }, cliente: clienteDestino, negocio: negocioDestino,
+        destinoDistintoSinPin: (Boolean(p.negocioId) && !negocioDestino) ||
+          normalizar(direccionEfectiva.direccion) !== normalizar(guardada.direccion) ||
+          normalizar(direccionEfectiva.barrio) !== normalizar(guardada.barrio),
+      })
+      const grupoBarrio = resolverGrupoBarrioEmbarque({
+        clienteId: p.cliente.id, origen: p.origen, cliente: p.cliente, negocio: negocioInfo,
+        overrideDireccion: p.direccionEntrega, overrideBarrio: p.barrioEntrega,
+      }, catalogo)
       return {
         id: p.id,
         numero: p.numero,
+        createdAt: p.createdAt.toISOString(),
+        fechaEntrega: p.fechaEntrega?.toISOString() ?? null,
+        entregaNoAntesDe: p.entregaNoAntesDe,
+        grupoBarrio,
         estado: p.estado,
         estadoEntrega: p.estadoEntrega,
         estadoPago: p.estadoPago,
@@ -249,7 +271,11 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
         // #353: sin esto el panel Físico no lista ningún pedido por recoger (QA de #1313, caso G).
         recogerBotellon: p.recogerBotellon,
         items: p.items,
+        clienteId: p.cliente.id,
         negocioId: p.negocioId,
+        nombreCli: p.cliente.nombre,
+        apellidoCli: p.cliente.apellido,
+        nombreNegocioCli: negocioInfo?.nombre ?? null,
         direccionTexto: direccionEfectiva.direccion,
         barrioTexto: direccionEfectiva.barrio,
         linkUbicacionEfectivo,

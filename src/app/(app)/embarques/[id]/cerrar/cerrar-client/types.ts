@@ -19,6 +19,7 @@ export interface Pedido {
   estadoPago?: string
   pagos?: Array<{id:string; metodo:string; monto:number|string; confirmacion:string}>
   barrioCli?: string | null
+  grupoBarrio?: import('@/lib/barrios/grupo-barrio').GrupoBarrio
   ubicacionEntregaUrl?: string | null
   fechaEntrega?: string | null
   entregaNoAntesDe?: string | null
