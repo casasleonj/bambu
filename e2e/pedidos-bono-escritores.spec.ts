@@ -44,7 +44,7 @@ test.describe('BONO respaldado en Pedidos y venta libre',()=>{
     const dinero=page.getByTestId('workspace-dinero');await expect(dinero).toBeVisible()
     await expect(dinero.getByTestId('dinero-pagar-completo-EFECTIVO')).toBeVisible();await expect(dinero.getByTestId('dinero-pagar-completo-BONO')).toHaveCount(0)
     await dinero.getByTestId('dinero-pago-parcial').click();await expect(dinero.getByTestId('dinero-agregar-NEQUI')).toBeVisible();await expect(dinero.getByTestId('dinero-agregar-BONO')).toHaveCount(0)
-    await dinero.getByTestId('dinero-volver-simple').click();await expect(page.getByTestId('workspace-commit')).toBeEnabled({timeout:20000})
+    await expect(page.getByTestId('workspace-commit')).toBeEnabled({timeout:20000})
     await page.getByTestId('workspace-commit').click();await expect(page.getByTestId('pedidos-workspace')).toHaveCount(0)
     await expect(async()=>{const rows=await db.pedido.findMany({where:{clienteId:c.id},include:{pagos:true}});expect(rows).toHaveLength(1);expect(Number(rows[0].totalPagado)).toBe(Number(rows[0].total));expect(rows[0].pagos).toHaveLength(0);expect(await saldo(c.id)).toBe(5000-Number(rows[0].total))}).toPass({timeout:20000})
     const cuerpo={clienteId:c.id,canal:'DOMICILIO',origen:'PEDIDO',items:[{producto:'PACA_AGUA',cantidad:1}],pagos:[bono(3000)],offlineId:randomUUID()}
@@ -80,6 +80,6 @@ test.describe('BONO respaldado en Pedidos y venta libre',()=>{
     const anon=venta(cf,[cash(total)]),efectivo=await apiPost(page,path,anon);expect(efectivo.status(),await efectivo.text()).toBe(201);expect(await saldo(cf)).toBe(antes)
     const filas=await db.pedido.findMany({where:{embarqueOrigenId:id,origen:'VENTA_LIBRE'},include:{pagos:true}});expect(filas).toHaveLength(2)
     expect(filas.flatMap(p=>p.pagos.map(pg=>[pg.metodo,Number(pg.monto)])).sort()).toEqual([['BONO',total],['EFECTIVO',total]])
-    await page.goto(`${BASE}/embarques/${id}`);await expect(page.getByRole('tab',{name:/Ventas libres/i})).toBeVisible({timeout:20000})
+    await page.goto(`${BASE}/embarques/${id}`);await expect(page.getByText('Ventas libres',{exact:true})).toBeVisible({timeout:20000})
   })
 })
