@@ -15,7 +15,7 @@ export interface PedidoConOrigenEntrega {
   embarqueOrigenId?: string | null
   origen: string
   estadoEntrega: string
-  items: Array<{ producto: string; cantEntrega: number; cantRegaloEntrega: number }>
+  items: Array<{ producto: string; cantEntrega: number; cantRegaloEntrega: number; cantRegaloPedido?: number }>
 }
 export interface MovimientoParaEntrega {
   embarqueId: string
@@ -216,7 +216,7 @@ export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient,
     const lote=todos.slice(i,i+200), faltan=lote.filter(id=>!pedidos.has(id))
     const [capturas, recuperados]=await Promise.all([
       leerEntregasConsulta(db,{ids:lote,incluirRegistroAuditoria:true}),
-      faltan.length ? db.pedido.findMany({where:{id:{in:faltan}},select:{id:true,embarqueId:true,embarqueOrigenId:true,origen:true,estadoEntrega:true,items:{select:{producto:true,cantEntrega:true,cantRegaloEntrega:true}}}}) : [],
+      faltan.length ? db.pedido.findMany({where:{id:{in:faltan}},select:{id:true,embarqueId:true,embarqueOrigenId:true,origen:true,estadoEntrega:true,items:{select:{producto:true,cantEntrega:true,cantRegaloEntrega:true,cantRegaloPedido:true}}}}) : [],
     ])
     hechos.push(...capturas)
     for (const p of recuperados) pedidos.set(p.id,p)

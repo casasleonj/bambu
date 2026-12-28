@@ -179,11 +179,16 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
             ...pedidosLegados.filter(p=>p.items.some(i=>i.cantRegaloPedido>0) &&
               p.items.some(i=>i.cantEntrega>0 || i.cantRegaloEntrega>0)).map(p=>p.id),
             ...hechosRegalo.map(h=>h.pedidoId), // también los pedidos ya soltados
+            ...[...(entregasAtribuidas.candidatos.get(e.id)??[])].filter(id=>{
+              const p=entregasAtribuidas.pedidos.get(id)
+              return !!p && p.embarqueId!==e.id && p.items.some(i=>(i.cantRegaloPedido??0)>0) &&
+                p.items.some(i=>i.cantEntrega>0 || i.cantRegaloEntrega>0)
+            }),
           ])
           const hechosContados = new Set(hechosRegalo.map(h=>h.id))
           if ([...idsRegalo].some(id=>{
             const p=entregasAtribuidas.pedidos.get(id)
-            return !p || !acumuladoConOrigenVerificable(p,entregasAtribuidas.hechosPorPedido.get(id)??[],e.id,e.createdAt,entregasAtribuidas.nacidasEntregadas,hechosContados)
+            return !p || (p.embarqueId!==e.id && !hechosRegalo.some(h=>h.pedidoId===id)) || !acumuladoConOrigenVerificable(p,entregasAtribuidas.hechosPorPedido.get(id)??[],e.id,e.createdAt,entregasAtribuidas.nacidasEntregadas,hechosContados)
           })) { salidaVerificada=false; motivos.push('ENTREGA_SIN_EVIDENCIA') }
         } catch (error) {
           if (!(error instanceof Error) || !error.message.startsWith('REGALO_MISION_SIN_EVIDENCIA:')) throw error

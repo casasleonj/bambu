@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { testPrisma as db,resetAndSeed,disconnect,getAdminUser } from './setup'
 import { leerResumenFisicoEmbarques } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularDisponibilidadFisicaPrisma } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
+import { registrarAcumuladoAlSalir } from '@/lib/entregado-misiones-anteriores'
 import { FLAG_ENTREGA_VIVA } from '@/lib/entrega-fisica-viva'
 let adminId:string,trabajadorId:string
 const creada=new Date('2026-01-06T21:56:00Z'), anterior=new Date('2026-01-05T00:48:44Z'), registro=new Date('2026-01-05T00:48:45Z')
@@ -51,6 +52,14 @@ describe('#1375 evidencia temporal de entrega con regalo',()=>{
     const r=(await leer(x.id)).get(x.id)!, d=await calcularDisponibilidadFisicaPrisma(db,x.id)
     expect(r).toMatchObject({verificacion:'VERIFICADA',custodia:{PACA_AGUA:78},comprometidas:{PACA_AGUA:soltado?60:77},disponibles:{PACA_AGUA:soltado?18:1},entregadasPedidos:{PACA_AGUA:2}})
     expect(r.disponibles?.PACA_AGUA).toBe(d.disponible.PACA_AGUA)
+  })
+  it('pedido con regalo liberado y snapshot explícito, sin hecho propio, requiere revisión',async()=>{
+    vi.stubEnv(FLAG_ENTREGA_VIVA,'')
+    const x=await crearEscenario()
+    await registrarAcumuladoAlSalir(db,x.p,x.id,{cPacaAguaEnt:5},adminId)
+    await db.pedido.update({where:{id:x.p.id},data:{embarqueId:null,estado:'PENDIENTE',estadoEntrega:'PENDIENTE'}})
+    const r=(await leer(x.id)).get(x.id)!
+    expect(r).toMatchObject({verificacion:'NO_VERIFICADA',custodia:null,disponibles:null,comprometidas:{PACA_AGUA:60},entregadasPedidos:null,motivosNoVerificacion:['ENTREGA_SIN_EVIDENCIA']})
   })
   it('un hecho propio no certifica una parte desconocida posterior a crear el viaje',async()=>{
     vi.stubEnv(FLAG_ENTREGA_VIVA,'')
