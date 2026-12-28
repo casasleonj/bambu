@@ -5,11 +5,11 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { test, expect, BASE, loginAs, createClienteFull, createNegocio, apiPost, apiGet, appMain } from './fixtures'
 
 const db = new PrismaClient()
+test.use({ trace: 'retain-on-failure', screenshot: 'only-on-failure' })
 
 test.describe('#1035 Nueva demanda de un negocio', () => {
   test.skip(process.env.NEXT_PUBLIC_PEDIDOS_V2 !== 'true' || process.env.NEXT_PUBLIC_CIERRE_V2 !== 'true',
     'Requiere ambos flags V2 para probar el Hub y la reducción comercial separada')
-  test.use({ trace: 'retain-on-failure', screenshot: 'only-on-failure' })
   test.afterAll(async () => { await db.$disconnect() })
 
   test('El cliente pidió más: negocio, destino, precio y factura se conservan; no reduce el pedido original', async ({ page }) => {

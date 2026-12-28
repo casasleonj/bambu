@@ -146,6 +146,8 @@ describe('PreviewPedidoUseCase — pricing + payment projection', () => {
     const base = { clienteId: 'c1', negocioId: 'bravo', canal: 'DOMICILIO' as const, pedidoOrigenId: 'orig', items: [{ producto: 'PACA_AGUA' as const, cantidad: 10 }], actorId: 'u1' }
     const resultado = await new PreviewPedidoUseCase(deps).execute(base)
     expect(deps.pricingPort.loadPricingContext).toHaveBeenCalledWith('c1', 'bravo', ['PACA_AGUA'])
+    expect(resultado.entrega).toBeDefined()
+    if (!resultado.entrega) throw new Error('El preview no resolvió el destino del negocio original')
     expect(resultado.entrega.direccion).toBe('Calle Bravo')
     for (const alteracion of [{ negocioId: undefined }, { negocioId: 'otra' }, { clienteId: 'otro' }, { canal: 'PUNTO' as const }]) {
       await expect(new PreviewPedidoUseCase(deps).execute({ ...base, ...alteracion })).rejects.toThrow('PEDIDO_ORIGEN_IDENTIDAD_INVALIDA')
