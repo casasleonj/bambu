@@ -84,6 +84,11 @@ test.describe('BONO respaldado en Pedidos y venta libre',()=>{
     const anon=venta(cf,[cash(total)]),efectivo=await apiPost(page,path,anon);expect(efectivo.status(),await efectivo.text()).toBe(201);expect(await saldo(cf)).toBe(antes)
     const filas=await db.pedido.findMany({where:{embarqueOrigenId:id,origen:'VENTA_LIBRE'},include:{pagos:true}});expect(filas).toHaveLength(2)
     expect(filas.flatMap(p=>p.pagos.map(pg=>[pg.metodo,Number(pg.monto)])).sort()).toEqual([['BONO',total],['EFECTIVO',total]])
-    await page.goto(`${BASE}/embarques/${id}`);await expect(page.getByText('Ventas libres',{exact:true})).toBeVisible({timeout:20000})
+    await page.goto(`${BASE}/embarques/${id}`)
+    // Next puede conservar una copia de streaming oculta fuera del contenido real.
+    const etiqueta = appMain(page).getByText('Ventas libres', { exact: true }).filter({ visible: true })
+    await expect(etiqueta).toHaveCount(1, { timeout: 20000 })
+    await expect(etiqueta).toBeVisible()
+    await expect(etiqueta.locator('..').getByText('2', { exact: true })).toBeVisible()
   })
 })
