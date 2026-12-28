@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { AUTH_EXPIRED_EVENT } from '@/lib/auth-events'
 
 class FakeTable {
   get = vi.fn()
@@ -247,23 +248,31 @@ describe('syncWithServer', () => {
     expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(771)
   })
 
-  it('401: no purga colas y redirige', async () => {
+  it.each(['venta-libre', 'embarque-post', 'embarque-put'])('401 en %s: solicita verificar la sesión sin redirigir ni perder la cola', async (caso) => {
+    const compuesto = caso !== 'venta-libre'
     const req = {
       id: 1,
-      url: '/api/pedidos/venta-libre',
+      url: compuesto ? '/api/embarques' : '/api/pedidos/venta-libre',
       method: 'POST',
       body: '{}',
       offlineId: 'local-1',
-      localEndpoint: 'venta-libre',
+      localEndpoint: compuesto ? 'embarque-con-pedidos' : 'venta-libre',
+      pedidoIds: ['pedido-sintetico'],
       createdAt: new Date(),
-      attempts: 0,
+      attempts: 2,
     }
     mockOrderByToArray(mockDb.requestQueue, [req])
+    vi.mocked(mockDb.requestQueue.count).mockResolvedValue(1)
     mockWhereFirst(mockDb.pedidos, { id: 1, localId: 'local-1', syncStatus: 'pending' })
+    if (caso === 'embarque-put') {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ embarque: { id: 'e-sintetico' } }) })
+    }
     mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
 
     const originalLocation = window.location
     const locationHref = { value: originalLocation.href }
+    const verificar = vi.fn()
+    window.addEventListener(AUTH_EXPIRED_EVENT, verificar)
     Object.defineProperty(window, 'location', {
       value: {
         ...originalLocation,
@@ -273,18 +282,22 @@ describe('syncWithServer', () => {
       writable: true,
       configurable: true,
     })
-
-    const result = await syncWithServer()
-    expect(result.sessionExpired).toBe(true)
-    expect(mockDb.requestQueue.clear).not.toHaveBeenCalled()
-    expect(mockDb.syncQueue.clear).not.toHaveBeenCalled()
-    expect(window.location.href).toBe('/login?reason=expired')
-
-    Object.defineProperty(window, 'location', {
-      value: originalLocation,
-      writable: true,
-      configurable: true,
-    })
+    try {
+      const result = await syncWithServer()
+      expect(verificar).toHaveBeenCalledTimes(1)
+      expect(result).toMatchObject({ sessionExpired: false, sessionVerificationRequired: true, remaining: 1, drained: false })
+      expect(mockDb.requestQueue.clear).not.toHaveBeenCalled()
+      expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+      expect(mockDb.syncQueue.clear).not.toHaveBeenCalled()
+      expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+      expect(mockDb.requestQueue.update).toHaveBeenLastCalledWith(1, expect.objectContaining({ attempts: 2 }))
+      expect(window.location.href).toBe(originalLocation.href)
+    } finally {
+      window.removeEventListener(AUTH_EXPIRED_EVENT, verificar)
+      Object.defineProperty(window, 'location', {
+        value: originalLocation, writable: true, configurable: true,
+      })
+    }
   })
 
   it('concurrente: devuelve alreadyRunning', async () => {

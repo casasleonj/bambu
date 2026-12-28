@@ -1,5 +1,6 @@
 import { offlineDb } from './offline'
 import { logger } from '@/lib/logger'
+import { AUTH_EXPIRED_EVENT } from '@/lib/auth-events'
 import { resolverComandoRuta,marcarRevisionComandoRuta } from './comando-ruta'
 
 export const SYNC_ITEM_DONE_EVENT = 'bambu:sync-item-done'
@@ -54,6 +55,8 @@ export interface SyncResult {
   drained: boolean
   failedPermanently: number
   sessionExpired: boolean
+  /** Un 401 de una operación no confirma que la sesión actual haya vencido. */
+  sessionVerificationRequired?: boolean
   alreadyRunning?: boolean
 }
 
@@ -164,7 +167,20 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
   let failed = 0
   let conflicts = 0
   let failedPermanently = 0
-  let sessionExpired = false
+  const sessionExpired = false
+  // #760: solo SessionExpiryGuard puede decidir si la credencial actual
+  // está revocada/expirada. Una respuesta 401 tardía o intermedia no basta.
+  const pausarPor401 = async (req: { id?: number; attempts?: number; url: string }) => {
+    await offlineDb.requestQueue.update(req.id!, {
+      attempts: req.attempts ?? 0,
+      lastError: 'Sesión por verificar',
+    })
+    const remaining = await offlineDb.requestQueue.count() + await offlineDb.syncQueue.count()
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT, { detail: { statusCode: 401, url: req.url } }))
+    }
+    return { synced, failed, conflicts, remaining, drained: false, failedPermanently, sessionExpired, sessionVerificationRequired: true }
+  }
 
   // 1) Migrar syncQueue legacy a requestQueue (una sola vez, luego se borra).
   for (const item of legacyQueue) {
@@ -278,11 +294,9 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
     // POST embarque → PUT pedidoIds → reportar los que otro ya tomó (nunca pisar).
     if (req.localEndpoint === 'embarque-con-pedidos') {
       const r = await procesarEmbarqueConPedidos(req)
-      if (r.outcome === 'sessionExpired') {
-        sessionExpired = true
-        logger.error({ localId: req.offlineId }, 'Sync: 401 en embarque-con-pedidos, sesión expirada')
-        if (typeof window !== 'undefined') window.location.href = '/login?reason=expired'
-        return { synced, failed, conflicts, remaining: 0, drained: true, failedPermanently, sessionExpired }
+      if (r.outcome === 'sessionVerificationRequired') {
+        logger.warn({ localId: req.offlineId }, 'Sync: 401 en embarque-con-pedidos, comprobación de sesión pendiente')
+        return pausarPor401(req)
       }
       if (r.outcome === 'synced') {
         await finalizeRequestQueueItem(req, {}, 'synced')
@@ -318,17 +332,14 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
       })
       clearTimeout(timeoutId)
 
-      // 401: sesión expirada. NO purgar cola; redirigir a login.
+      // No purgar ni forzar login; detener el lote conservando la operación
+      // exacta y solicitar al guard central comprobar la sesión vigente.
       if (res.status === 401) {
-        sessionExpired = true
-        logger.error(
+        logger.warn(
           { localId: req.offlineId, endpoint: req.localEndpoint },
-          'Sync: 401 recibido, sesión expirada — cola conservada, forzar logout',
+          'Sync: 401 recibido, comprobación de sesión pendiente — cola conservada',
         )
-        if (typeof window !== 'undefined') {
-          window.location.href = '/login?reason=expired'
-        }
-        return { synced, failed, conflicts, remaining: 0, drained: true, failedPermanently, sessionExpired }
+        return pausarPor401(req)
       }
 
       const revisarRuta=async(motivo:string)=>{
@@ -471,7 +482,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
   }
 }
 
-type EmbarquePedidosOutcome = 'synced' | 'conflict' | 'failed' | 'dlq' | 'sessionExpired'
+type EmbarquePedidosOutcome = 'synced' | 'conflict' | 'failed' | 'dlq' | 'sessionVerificationRequired'
 
 /**
  * Procesa un item `embarque-con-pedidos` de la cola: crea el embarque y asigna
@@ -495,7 +506,7 @@ async function procesarEmbarqueConPedidos(req: {
   } catch {
     return { outcome: 'failed', reason: 'error de red' }
   }
-  if (postRes.status === 401) return { outcome: 'sessionExpired' }
+  if (postRes.status === 401) return { outcome: 'sessionVerificationRequired' }
 
   const postData = await postRes.json().catch(() => ({}))
   if (!postRes.ok) {
@@ -523,7 +534,7 @@ async function procesarEmbarqueConPedidos(req: {
   } catch {
     return { outcome: 'synced', reason: 'Embarque creado; asigná los pedidos desde el detalle.' }
   }
-  if (putRes.status === 401) return { outcome: 'sessionExpired' }
+  if (putRes.status === 401) return { outcome: 'sessionVerificationRequired' }
   if (putRes.ok) return { outcome: 'synced' }
   if (putRes.status === 409) {
     const j = await putRes.json().catch(() => ({}))
