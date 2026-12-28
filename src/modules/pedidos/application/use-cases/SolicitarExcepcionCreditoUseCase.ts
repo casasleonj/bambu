@@ -75,8 +75,10 @@ export class SolicitarExcepcionCreditoUseCase {
 
     void notifyEvent('EXCEPCION_CREDITO_SOLICITADA', {
       title: 'Excepción de crédito solicitada',
-      body: `Un cliente sobre el límite de fiados necesita autorización (${input.motivoSolicitud}).`,
-      url: `/pedidos?openExcepcionCredito=${excepcion.id}`,
+      // El motivo (texto libre) y el ID de la solicitud permanecen en el
+      // flujo autenticado de Pedidos; no viajan al dispositivo como push.
+      body: 'Hay una solicitud de crédito pendiente de autorización. Revísala en Pedidos.',
+      url: '/pedidos',
     })
 
     return { id: excepcion.id, estado: 'PENDIENTE', deduped: false }

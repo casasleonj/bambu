@@ -20,7 +20,7 @@ export default async function AdminNotificacionesPage() {
     }),
     prisma.user.findMany({
       where: { activo: true },
-      select: { id: true, username: true, nombre: true, apellido: true, rol: true },
+      select: { id: true, username: true, nombre: true, apellido: true, rol: true, puedeAutorizarExcepcionCredito: true },
       orderBy: { username: 'asc' },
     }),
   ])
