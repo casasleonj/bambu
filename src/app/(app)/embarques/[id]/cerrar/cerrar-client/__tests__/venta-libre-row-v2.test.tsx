@@ -4,6 +4,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { useState } from 'react'
 import { VentaLibreRowV2 } from '../venta-libre-row-v2'
 import type { VentaLibre, PagoItem } from '../types'
+import { CONSUMIDOR_FINAL_ID } from '../cierre-logic'
 
 vi.mock('@/hooks/use-productos-domicilio', () => ({
   useProductosDomicilio: () => ({
@@ -17,7 +18,7 @@ vi.mock('@/hooks/use-productos-domicilio', () => ({
 
 vi.mock('@/hooks/use-cliente-search', () => ({
   useClienteSearch: (term: string) => ({
-    resultados: term.trim().length >= 2
+    resultados: term.trim() === 'tienda' ? [{ id: 'c7', nombre: 'Jorge', telefono: '3001112222', negocios: [{ id: 'shop7', nombre: 'Tienda Azul' }] }] : term.trim().length >= 2
       ? [{ id: 'c9', nombre: 'Ana', apellido: 'Ruiz', telefono: '3001112222', bloqueado: true, saldoPendiente: 5000 }]
       : [],
     buscando: false,
@@ -27,18 +28,21 @@ vi.mock('@/hooks/use-cliente-search', () => ({
 }))
 
 const vacia: VentaLibre = {
-  clienteId: '', clienteNombre: '', cPacaAgua: 0, cPacaHielo: 0, cBotellonFab: 0, cBotellonDom: 0, cBolsaAgua: 0, cBolsaHielo: 0,
+  clienteId: CONSUMIDOR_FINAL_ID, clienteNombre: '', anonima: true, cPacaAgua: 0, cPacaHielo: 0, cBotellonFab: 0, cBotellonDom: 0, cBolsaAgua: 0, cBolsaHielo: 0,
   pagos: [], obs: '',
 }
 
-function Harness() {
+function Harness({ precioPendiente = false, precioError = false, puedeDeclararFecha = true }: { precioPendiente?: boolean; precioError?: boolean; puedeDeclararFecha?: boolean } = {}) {
   const [v, setV] = useState<VentaLibre>(vacia)
   return (
     <VentaLibreRowV2
       venta={v}
       index={0}
       clientes={[]}
-      precios={{ PACA_AGUA: 2300 }}
+      precios={{ PACA_AGUA: 3000 }}
+      puedeDeclararFecha={puedeDeclararFecha}
+      precioPendiente={precioPendiente}
+      precioError={precioError}
       onUpdate={(_, f, val) => setV((p) => ({ ...p, [f]: val }))}
       onAgregarPago={() => setV((p) => ({ ...p, pagos: [...p.pagos, { metodo: 'EFECTIVO', monto: 0 } as PagoItem] }))}
       onEliminarPago={(_, i) => setV((p) => ({ ...p, pagos: p.pagos.filter((_x, k) => k !== i) }))}
@@ -49,8 +53,28 @@ function Harness() {
 }
 
 describe('VentaLibreRowV2', () => {
+  it('la selección de tienda muestra la tienda y no reemplaza silenciosamente al titular', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Añadir cliente (opcional)' }))
+    fireEvent.change(screen.getByLabelText('¿A quién se le vendió?'), { target: { value: 'tienda' } })
+    fireEvent.click(screen.getByTestId('cliente-search-result'))
+    const opcion = screen.queryByRole('button', { name: 'Tienda Azul' })
+    if (opcion) fireEvent.click(opcion)
+    expect(screen.getByText('Tienda Azul')).toBeInTheDocument()
+    expect(screen.getByText('Jorge')).toBeInTheDocument()
+  })
+
+  it('no anuncia cero ni deja cobrar el total si el precio no se verificó', () => {
+    render(<Harness precioPendiente precioError puedeDeclararFecha={false} />)
+    fireEvent.change(screen.getByLabelText('Paca de agua'), { target: { value: '2' } })
+    expect(screen.getByTestId('vl-total')).toHaveTextContent('Por verificar')
+    expect(screen.queryByTestId('vl-cobrar-total')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('vl-fecha-declarada-0')).not.toBeInTheDocument()
+  })
+
   it('usa el buscador de pedidos: muestra bloqueo y deuda, y al elegir marca al cliente bloqueado', () => {
     render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Añadir cliente (opcional)' }))
     fireEvent.change(screen.getByLabelText('¿A quién se le vendió?'), { target: { value: 'ana' } })
     expect(screen.getByTestId('cliente-search-bloqueado')).toBeInTheDocument()
     expect(screen.getByTestId('cliente-search-deuda')).toBeInTheDocument()
@@ -61,6 +85,7 @@ describe('VentaLibreRowV2', () => {
 
   it('cliente bloqueado con saldo: explica el bloqueo; pagando completo queda válido', () => {
     render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Añadir cliente (opcional)' }))
     fireEvent.change(screen.getByLabelText('¿A quién se le vendió?'), { target: { value: 'ana' } })
     fireEvent.click(screen.getByTestId('cliente-search-result'))
     fireEvent.change(screen.getByLabelText('Paca de agua'), { target: { value: '2' } })
@@ -72,7 +97,7 @@ describe('VentaLibreRowV2', () => {
 
   it('venta al paso: sin pago completo se bloquea; con el total cobrado se permite', () => {
     render(<Harness />)
-    fireEvent.click(screen.getByTestId('vl-venta-al-paso'))
+    expect(screen.getByRole('button', { name: 'Añadir cliente (opcional)' })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Paca de agua'), { target: { value: '2' } })
     expect(screen.getByTestId('vl-motivos')).toHaveTextContent(/pago completo/)
     fireEvent.click(screen.getByTestId('vl-cobrar-total'))
@@ -101,9 +126,10 @@ describe('VentaLibreRowV2', () => {
 
   it('con cliente y saldo muestra «fiado de X»; sin productos pero con pago lo marca', () => {
     render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Añadir cliente (opcional)' }))
     fireEvent.change(screen.getByLabelText('¿A quién se le vendió?'), { target: { value: 'ana' } })
     fireEvent.click(screen.getByTestId('cliente-search-result'))
-    fireEvent.click(screen.getByText('+ Agregar pago'))
+    fireEvent.click(screen.getByRole('button', { name: /efectivo/i }))
     fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '1000' } })
     expect(screen.getByTestId('vl-motivos')).toHaveTextContent(/pago sin productos/)
   })

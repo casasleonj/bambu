@@ -31,8 +31,9 @@ import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, precios
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
+import { VentasRutaResumen } from './ventas-ruta-resumen'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, CONSUMIDOR_FINAL_ID, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -157,75 +158,80 @@ export default function CerrarEmbarqueClient() {
     setConfirmKey(null)
     if (paso === 3) setPreviewEpoch(n => n + 1)
   }
-  const [precios, setPrecios] = useState<PreciosVentaLibre>({})
-
-  // V2: precios vigentes (+ sobrecosto de domicilio) para estimar el total de una venta libre.
-  useEffect(() => {
-    if (!v2) return
-    let cancelled = false
-    fetch('/api/precios', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { precios?: Array<{ producto: string; precio: number | string }> } | null) => {
-        if (cancelled || !data?.precios) return
-        const mapa: PreciosVentaLibre = {}
-        for (const p of data.precios) {
-          const sobre = productosDomicilio.find((x) => x.codigo === p.producto)?.sobreCostoDomicilio ?? 0
-          mapa[p.producto as keyof PreciosVentaLibre] = Number(p.precio) + Number(sobre)
-        }
-        setPrecios(mapa)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [v2, productosDomicilio])
-
-  // #447 (QA ronda 3, C3.2b): el precio real de cada venta libre (volumen y cliente) lo resuelve el servidor, igual
-  // que al guardar. Sin esto la venta al paso pedía pagar el precio base y no se podía cerrar.
   const [preciosVL, setPreciosVL] = useState<Record<string, PreciosVentaLibre>>({})
   const [fallidosVL, setFallidosVL] = useState<Record<string, true>>({})
+  // Resolve actual quantities plus each inactive product at quantity 1. The
+  // resolver prices each product independently, just as the server does.
+  const cotizacionVL = useCallback((v: VentaLibre) => {
+    const actual = pedidoPrecioVentaLibre(v)
+    const items = [...(actual?.items ?? [])]
+    for (const p of productosDomicilio) {
+      const codigo = p.codigo as keyof PreciosVentaLibre
+      if (!items.some(i => i.codigo === codigo)) items.push({ codigo, cantidad: 1 })
+    }
+    if (!items.length) return null
+    const anonima = v.anonima || v.clienteId === CONSUMIDOR_FINAL_ID || !v.clienteId
+    return { items, canal: 'DOMICILIO', ...(anonima ? {} : { clienteId: v.clienteId, ...(v.negocioId ? { negocioId: v.negocioId } : {}) }) }
+  }, [productosDomicilio])
   const clavesVL = useMemo(() => [...new Set(ventasLibres
-    .filter(v=>!esAdicional(v))
-    .map((v) => pedidoPrecioVentaLibre(v))
-    .filter((r): r is NonNullable<typeof r> => r !== null)
-    .map((r) => JSON.stringify(r)))], [ventasLibres])
+    .filter(v=>!esAdicional(v) && !v.seleccionClientePendiente)
+    .map(cotizacionVL).filter(Boolean).map(r => JSON.stringify(r)))], [ventasLibres, cotizacionVL])
   const pedidosVL = useRef(new Set<string>())
+  const [reintentoVL, setReintentoVL] = useState(0)
+  function reintentarPreciosVL() {
+    for (const k of clavesVL) pedidosVL.current.delete(k)
+    setPreciosVL(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !clavesVL.includes(k))))
+    setFallidosVL({})
+    setReintentoVL(n => n + 1)
+  }
   useEffect(() => {
     if (!v2) return
-    const faltan = clavesVL.filter((k) => !pedidosVL.current.has(k))
-    if (faltan.length === 0) return
+    const faltan = clavesVL.filter(k => !pedidosVL.current.has(k))
     const t = setTimeout(() => {
       for (const k of faltan) {
         pedidosVL.current.add(k)
         fetch('/api/precios/resolver', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: k })
-          .then((r) => (r.ok ? r.json() : null))
+          .then(r => r.ok ? r.json() : null)
           .then((data: { precios?: Record<string, { precio: number | string }> } | null) => {
             if (!data?.precios) throw new Error('sin precios')
             const resueltos = preciosDesdeResolver(data.precios)
-            setPreciosVL((prev) => ({ ...prev, [k]: resueltos }))
+            setPreciosVL(prev => ({ ...prev, [k]: resueltos }))
           })
-          // Sin respuesta queda el estimado (el servidor fija el precio al guardar) y la fila lo dice.
-          .catch(() => { setFallidosVL((prev) => ({ ...prev, [k]: true })) })
+          .catch(() => setFallidosVL(prev => ({ ...prev, [k]: true })))
       }
     }, 300)
     return () => clearTimeout(t)
-  }, [v2, clavesVL])
-  // QA ronda 4: mientras llega el precio real no se muestra ni se cobra el estimado (antes «Cobrar el total» fijaba
-  // $13.000 en una venta al paso de $5.600).
+  }, [v2, clavesVL, reintentoVL])
+
+  useEffect(() => {
+    const alReconectar = () => {
+      for (const k of Object.keys(fallidosVL)) pedidosVL.current.delete(k)
+      setFallidosVL({})
+      setReintentoVL(n => n + 1)
+    }
+    window.addEventListener('online', alReconectar)
+    return () => window.removeEventListener('online', alReconectar)
+  }, [fallidosVL])
+  const preciosDe = useCallback((v: VentaLibre): PreciosVentaLibre => {
+    if (esAdicional(v)) return preciosAdicionales(v)
+    const req = cotizacionVL(v)
+    return req && !v.seleccionClientePendiente ? preciosVL[JSON.stringify(req)] ?? {} : {}
+  }, [cotizacionVL, preciosVL])
   const precioPendienteDe = useCallback((v: VentaLibre): boolean => {
     if (esAdicional(v)) return !v.preciosAdicionalEsperados?.length
     if (!v2) return false
-    const req = pedidoPrecioVentaLibre(v)
+    if (v.seleccionClientePendiente) return true
+    const actual = pedidoPrecioVentaLibre(v)
+    if (!actual) return false
+    const p = preciosDe(v)
+    return actual.items.some(i => !p[i.codigo])
+  }, [v2, preciosDe])
+  const precioErrorDe = (v: VentaLibre) => {
+    const req = cotizacionVL(v)
     if (!req) return false
     const k = JSON.stringify(req)
-    return !(k in preciosVL) && !(k in fallidosVL)
-  }, [v2, preciosVL, fallidosVL])
-  const preciosDe = useCallback((v: VentaLibre): PreciosVentaLibre => {
-    if (esAdicional(v)) return preciosAdicionales(v)
-    const req = pedidoPrecioVentaLibre(v)
-    const resueltos = req ? preciosVL[JSON.stringify(req)] : undefined
-    return resueltos ? { ...precios, ...resueltos } : precios
-  }, [precios, preciosVL])
+    return !!fallidosVL[k] || (!!preciosVL[k] && pedidoPrecioVentaLibre(v)?.items.some(i => !preciosVL[k][i.codigo]))
+  }
 
   useEffect(() => {
     async function fetchData() {
@@ -366,7 +372,7 @@ export default function CerrarEmbarqueClient() {
   function agregarVentaLibre() {
     setVentasLibres((prev) => [
       ...prev,
-      { clienteId: '', clienteNombre: '', cPacaAgua: 0, cPacaHielo: 0, cBotellonFab: 0, cBotellonDom: 0, cBolsaAgua: 0, cBolsaHielo: 0, pagos: [{ metodo: 'EFECTIVO', monto: 0 }], obs: '' },
+      { clienteId: v2 ? CONSUMIDOR_FINAL_ID : '', clienteNombre: '', anonima: v2, cPacaAgua: 0, cPacaHielo: 0, cBotellonFab: 0, cBotellonDom: 0, cBolsaAgua: 0, cBolsaHielo: 0, pagos: v2 ? [] : [{ metodo: 'EFECTIVO', monto: 0 }], obs: '' },
     ])
   }
 
@@ -610,7 +616,8 @@ export default function CerrarEmbarqueClient() {
         .filter((v) => v.clienteId)
         .map((v) => ({
           clienteId: v.clienteId,
-          ...(esAdicional(v)?{pedidoOrigenId:v.pedidoOrigenId,negocioId:v.negocioId,preciosAdicionalEsperados:v.preciosAdicionalEsperados}:{}),
+          ...(v.negocioId ? { negocioId: v.negocioId } : {}),
+          ...(esAdicional(v)?{pedidoOrigenId:v.pedidoOrigenId,preciosAdicionalEsperados:v.preciosAdicionalEsperados}:{}),
           cPacaAgua: v.cPacaAgua,
           cPacaHielo: v.cPacaHielo,
           cBotellonFab: v.cBotellonFab,
@@ -924,7 +931,7 @@ export default function CerrarEmbarqueClient() {
       v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
     erroresAdicional.length ? bloqueoAdicional : v2
       ? (ventasLibres.some(precioPendienteDe)
-        ? { valido: false, motivos: ['Calculando el precio de la venta libre…'] }
+        ? { valido: false, motivos: ['Revisa el cliente y verifica el precio de la venta libre antes de continuar.'] }
         : pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, preciosDe(vl)))))
       : { valido: erroresFechaLegacy.length === 0, motivos: erroresFechaLegacy },
     { valido: true, motivos: [] },
@@ -1120,7 +1127,7 @@ export default function CerrarEmbarqueClient() {
         {activeSection === 1 && (
           <div className="min-w-0 bg-white rounded-lg shadow-sm border p-3 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="text-lg font-semibold">Ventas Libres ({ventasLibres.length})</h2>
+              <h2 className="text-lg font-semibold">Ventas Libres ({ventasLibres.length + embarque.pedidos.filter(p => p.origen === 'VENTA_LIBRE').length})</h2>
               <button
                 onClick={agregarVentaLibre}
                 className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition"
@@ -1128,7 +1135,8 @@ export default function CerrarEmbarqueClient() {
                 + Agregar venta
               </button>
             </div>
-            {ventasLibres.length === 0 && (
+            {embarque.pedidos.filter(p => p.origen === 'VENTA_LIBRE').map(pedido => <VentasRutaResumen key={pedido.id} pedido={pedido} recibido={ruta?.recibido.porPedido[pedido.id]} onGestionar={() => irPaso(0)} />)}
+            {ventasLibres.length === 0 && !embarque.pedidos.some(p => p.origen === 'VENTA_LIBRE') && (
               <p className="text-gray-400 text-sm py-4 text-center">No hay ventas libres registradas</p>
             )}
             {ventasLibres.map((venta, i) => esAdicional(venta) ? <div key={venta.pedidoOrigenId} className="mb-3 rounded-lg border p-3 text-sm" data-testid="resumen-adicional-cierre">
@@ -1144,6 +1152,9 @@ export default function CerrarEmbarqueClient() {
                 clientes={clientes}
                 precios={preciosDe(venta)}
                 precioPendiente={precioPendienteDe(venta)}
+                precioError={!!precioErrorDe(venta)}
+                onReintentarPrecio={reintentarPreciosVL}
+                puedeDeclararFecha={!!actorId}
                 onUpdate={updateVentaLibre}
                 onAgregarPago={agregarPagoVentaLibre}
                 onEliminarPago={eliminarPagoVentaLibre}

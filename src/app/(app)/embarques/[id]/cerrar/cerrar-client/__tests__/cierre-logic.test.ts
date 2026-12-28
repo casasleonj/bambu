@@ -375,6 +375,9 @@ describe('precio de la venta libre igual al del servidor (#447 ronda 3, C3.2b)',
   it('venta al paso: sin precios especiales de ningún cliente', () => {
     expect(pedidoPrecioVentaLibre(vl({ anonima: true, clienteId: 'CONSUMIDOR_FINAL' }))?.clienteId).toBeUndefined()
     expect(pedidoPrecioVentaLibre(vl({ clienteId: 'CONSUMIDOR_FINAL' }))?.clienteId).toBeUndefined()
+    expect(pedidoPrecioVentaLibre(vl({ clienteId: 'c9', negocioId: 'shop9' }))?.negocioId).toBe('shop9')
+    expect(pedidoPrecioVentaLibre(vl({ clienteId: 'CONSUMIDOR_FINAL', negocioId: 'shop9' }))?.negocioId).toBeUndefined()
+
   })
 
   it('sin productos no pregunta nada', () => {

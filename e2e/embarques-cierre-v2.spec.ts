@@ -101,7 +101,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     await page.getByTestId('siguiente-paso').click()
 
     await page.getByRole('button', { name: '+ Agregar venta' }).click()
-    await page.getByTestId('vl-venta-al-paso').click()
+    await expect(page.getByRole('button', { name: 'Añadir cliente (opcional)' })).toBeVisible()
     await page.getByLabel('Paca de agua').fill('2')
     await expect(page.getByTestId('vl-motivos')).toContainText('pago completo')
     await expect(page.getByTestId('siguiente-paso')).toBeDisabled()
@@ -125,7 +125,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     await page.getByLabel('Entrega ahora Paca de agua').fill('3')
     await page.getByTestId('siguiente-paso').click()
     await page.getByRole('button', { name: '+ Agregar venta' }).click()
-    await page.getByTestId('vl-venta-al-paso').click()
+    await expect(page.getByRole('button', { name: 'Añadir cliente (opcional)' })).toBeVisible()
     await page.getByLabel('Paca de agua').fill('2')
     await sinDesborde('venta al paso con fila de pago')
     await page.getByTestId('vl-cobrar-total').click() // tocable: antes lo tapaba el contenido desbordado

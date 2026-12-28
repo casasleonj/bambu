@@ -102,12 +102,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                   },
                 }
               : {}),
-            ...(detalleOficina ? {
+            ...(detalleOficina || gastosParaCierre ? {
               createdAt: true, fechaEntrega: true, entregaNoAntesDe: true,
               direccionEntrega: true, barrioEntrega: true, entregaLat: true, entregaLng: true,
-              negocio: { select: { direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true, barrioCanonico: { select: { id: true, nombre: true } } } },
+              negocio: { select: { direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true, ...(detalleOficina ? { barrioCanonico: { select: { id: true, nombre: true } } } : {}) } },
             } : {}),
-            ...(gastosParaCierre ? { pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } } } : {}),
+            ...(gastosParaCierre ? {
+              occurredAt: true, capturedAt: true,
+              createdBy: { select: { nombre: true, apellido: true, rol: true } },
+              pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } },
+            } : {}),
             cliente: { select: { id: true, nombre: true, apellido: true, barrio: true, telefono: true, direccion: true, lat: true, lng: true, linkUbicacion: true,
               ...(detalleOficina ? { barrioCanonico: { select: { id: true, nombre: true } } } : {}),
             } },

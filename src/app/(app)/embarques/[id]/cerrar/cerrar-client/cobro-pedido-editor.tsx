@@ -41,7 +41,7 @@ export function CobroPedidoEditor({ pagos, onChange, disabled = false, titulo = 
         onCancel={cancelar} preventCancelBlur />}
       <FilasPagosAnotados pagos={positivos}
         onEdit={disabled ? undefined : i => editar(positivos[i].metodo)}
-        onRemove={i => escribir(positivos[i].metodo, 0, true)}
+        onRemove={disabled ? undefined : i => escribir(positivos[i].metodo, 0, true)}
         nota={p => <small className="block text-xs text-gray-500">{p.metodo === 'EFECTIVO' ? 'Monto anotado' : 'Por verificar al guardar'}</small>} />
       {!disabled && positivos.length > 0 && <button type="button" onClick={() => setDetalle(v => !v)} aria-expanded={detalle}
         className="mt-2 min-h-11 text-sm font-medium text-blue-700">{detalle ? 'Ocultar métodos' : 'Detalle / pagos mixtos'}</button>}
