@@ -61,4 +61,29 @@ test('142=62+80: muestra las ubicaciones, conserva consulta y bloquea cerrar mie
   await input.fill('62');await input.blur()
   await expect(tarjeta.getByText('Cuadra por ubicación')).toBeVisible()
   expect(await db.cierreDia.count()).toBe(0)
+  // Diferencia física real, no consulta hipotética: una unidad menos en la
+  // foto de fábrica del laboratorio. La deuda y la carga no cambian.
+  await db.produccionItem.updateMany({where:{produccionId:produccion.id,producto:'PACA_AGUA'},data:{stockFinFisico:61}})
+  await page.reload()
+  await expect(tarjeta.getByTestId('stock-fabrica')).toHaveText('61')
+  await expect(tarjeta.getByTestId('stock-ruta')).toHaveText('80')
+  await expect(tarjeta.getByTestId('stock-localizado')).toHaveText('141')
+  await expect(tarjeta.getByTestId('stock-diferencia-real')).toContainText('−1')
+  await tarjeta.screenshot({path:info.outputPath('inventario-diferencia-real-320.png')})
+  await page.setViewportSize({width:1280,height:900})
+  await tarjeta.screenshot({path:info.outputPath('inventario-diferencia-real-1280.png')})
+  await db.produccionItem.updateMany({where:{produccionId:produccion.id,producto:'PACA_AGUA'},data:{stockFinFisico:62}})
+  // Verificar retorno con el navegador real, sin escribir desde la consulta.
+  await db.embarque.update({where:{id:m.id},data:{estado:'CERRADO',horaLlegada:hora(40),devueltasAgua:80}})
+  await db.embarqueProducto.update({where:{embarqueId_producto:{embarqueId:m.id,producto:'PACA_AGUA'}},data:{devueltas:80}})
+  await page.reload()
+  await expect(tarjeta.getByTestId('stock-ubicaciones')).toHaveCount(0)
+  await expect(tarjeta.getByLabel('Tu conteo final:')).toHaveValue('142')
+  expect(await db.cierreDia.count()).toBe(0)
+  // Restauración de este fixture sintético exclusivamente para la inspección
+  // adicional con Agent Browser de la pantalla inicial con embarque pendiente.
+  await db.embarque.update({where:{id:m.id},data:{estado:'EN_RUTA',horaLlegada:null,devueltasAgua:0}})
+  await db.embarqueProducto.update({where:{embarqueId_producto:{embarqueId:m.id,producto:'PACA_AGUA'}},data:{devueltas:0}})
+  await page.reload()
+  await expect(tarjeta.getByTestId('stock-localizado')).toHaveText('142')
 })
