@@ -66,7 +66,7 @@ describe('#1348: el cierre no crea BONO',()=>{
     await expect(uc().execute(input)).rejects.toThrow('ADICIONAL_PAGO_INVALIDO')
     expect(mocks.prepararCobro).not.toHaveBeenCalled()
   })
-  it('otros medios y BONO de monto cero no bloquean el flujo; no se crean cobros de importe cero',async()=>{
+  it('otros medios y BONO de monto cero alcanzan el escritor existente',async()=>{
     const input=base()
     input.pedidos[0].pagos=[efectivo,{metodo:'BONO',monto:0},{metodo:'NEQUI',monto:100}]
     await expect(uc().execute(input)).rejects.toThrow('PASO_ESCRITOR_COBROS')
@@ -79,7 +79,7 @@ describe('#1348: el cierre no crea BONO',()=>{
     expect(mocks.replay).toHaveBeenCalledOnce()
     expect(mocks.prepararCobro).not.toHaveBeenCalled()
   })
-  it('error 409 explícito permite conservar borrador para revisión, no anunciar éxito',()=>{
+  it('error 409 explícito identifica BONO no admitido',()=>{
     const text='El saldo a favor no es dinero nuevo del embarque.'
     expect(mapCierreError('BONO_NO_ADMITIDO_CIERRE: '+text)).toEqual({status:409,code:'BONO_NO_ADMITIDO_CIERRE',message:text})
   })

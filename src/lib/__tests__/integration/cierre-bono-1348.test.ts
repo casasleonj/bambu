@@ -73,14 +73,14 @@ describe('#1348: no aceptar saldo a favor como dinero nuevo del cierre',()=>{
     expect(await db.pago.count({where:{pedidoId:x.p.id}})).toBe(1)
     expect(Number((await db.cliente.findUniqueOrThrow({where:{id:x.c.id}})).saldoFavor)).toBe(5000)
   })
-  it('BONO de venta libre ordinaria no crea pedido, pago ni gasto; incluso si pedido anterior tiene pago legítimo',async()=>{
+  it('BONO de venta libre ordinaria rechaza todo el cierre incluso con efectivo en el pedido',async()=>{
     const x=await fixture(5000)
     x.input.pedidos[0].pagos=[{metodo:'EFECTIVO',monto:2300}]
     x.input.ventasLibres=[{clienteId:x.c.id,cPacaAgua:1,cPacaHielo:0,cBotellonDom:0,cBotellonFab:0,cBolsaAgua:0,cBolsaHielo:0,pagos:[{metodo:'BONO',monto:2300}]}]
     await expect(uc().execute(x.input)).rejects.toThrow('BONO_NO_ADMITIDO_CIERRE')
     await assertIntacto(x,5000)
   })
-  it('dos embarques simultáneos del mismo cliente no gastan ni acreditan BONO',async()=>{
+  it('la guardia rechaza ambos cierres del mismo cliente en paralelo sin cambios',async()=>{
     const a=await fixture(2300)
     const b=await fixture(2300,a.c.id)
     const resultados=await Promise.allSettled([uc().execute(a.input),uc().execute(b.input)])
