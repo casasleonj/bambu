@@ -228,7 +228,7 @@ export async function GET(request: NextRequest) {
     }
 
     const resumen = await prisma.$transaction(
-      tx => construirResumenCierre(tx, fechaStr),
+      tx => construirResumenCierre(tx, fechaStr,true),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 },
     )
     // #631: ¿quien cierra puede confirmar los pagos digitales? Si no, el cierre solo dice quién los confirma.
