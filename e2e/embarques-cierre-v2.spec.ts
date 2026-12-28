@@ -63,7 +63,7 @@ test.describe('Cierre V2 (NEXT_PUBLIC_CIERRE_V2)', () => {
     const entrega = page.getByLabel('Entrega ahora Paca de agua')
     await expect(entrega).toHaveValue('0')
     await entrega.fill('1')
-    await expect(page.getByTestId('estado-derivado')).toContainText('Parcial')
+    await expect(page.getByTestId('estado-derivado')).toContainText('Entrega parcial')
     await expect(page.getByTestId('decision-pendiente')).toBeVisible()
     await expect(page.getByTestId('siguiente-paso')).toBeDisabled()
 
