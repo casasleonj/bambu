@@ -388,6 +388,28 @@ describe('#1060 F5 · offline sin permiso y comisión por unidades', () => {
       expect(await db.pedido.count({ where: { offlineId: body.offlineId } })).toBe(1)
     })
 
+    it('una venta capturada con hora y referencia exactas no admite cambios de pago, hora ni tarifa en el replay', async () => {
+      auth.user.id = admin.id
+      auth.user.role = 'ADMIN'
+      const instante = new Date().toISOString()
+      const body = { ...cuerpo(await embarqueAbierto()), occurredAt: instante, capturedAt: instante, totalEsperado: 3000 }
+      expect((await ventaLibre(post('pedidos/venta-libre', body))).status).toBe(201)
+      expect((await ventaLibre(post('pedidos/venta-libre', body, { 'x-bambu-replay': 'offline' }))).status).toBe(201)
+      for (const cambiado of [
+        { ...body, totalEsperado: 2900 },
+        { ...body, pagos: [{ metodo: 'NEQUI', monto: 3000 }] },
+        { ...body, capturedAt: new Date(Date.now() + 1000).toISOString() },
+      ]) expect((await ventaLibre(post('pedidos/venta-libre', cambiado, { 'x-bambu-replay': 'offline' }))).status).toBe(409)
+      const filas = await db.pedido.findMany({ where: { offlineId: body.offlineId } })
+      expect(filas).toHaveLength(1)
+      expect(filas[0].occurredAt?.toISOString()).toBe(instante)
+      expect(filas[0].capturedAt?.toISOString()).toBe(instante)
+      expect(await db.pago.count({ where: { pedidoId: filas[0].id } })).toBe(1)
+      const sinGuardar = { ...body, offlineId: randomUUID(), totalEsperado: 2900 }
+      expect((await ventaLibre(post('pedidos/venta-libre', sinGuardar))).status).toBe(409)
+      expect(await db.pedido.count({ where: { offlineId: sinGuardar.offlineId } })).toBe(0)
+    })
+
     it('#1246: un reenvío con otro precio devuelve la venta guardada sin cambiarla y deja la diferencia registrada', async () => {
       auth.user.id = admin.id
       auth.user.role = 'ADMIN'

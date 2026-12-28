@@ -1,7 +1,7 @@
 'use client'
 import { etiquetaViajeJornada } from '@/lib/embarque-jornada'
 
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -23,6 +23,9 @@ import { startOfDayBogota } from '@/lib/dates'
 import { EmbarqueFormModal } from '../embarques-client/embarque-form-modal'
 import { ResumenCargaFisica, type EstadoLecturaCarga } from '../embarques-client/resumen-carga-fisica'
 import { useOnlineStatus } from '@/hooks/use-online-status'
+import { useAhora } from '@/hooks/use-ahora'
+import { agruparPedidosDetalleEmbarque } from '@/lib/barrios/agrupacion-embarque'
+import { esHoraValida } from '@/lib/pedidos-franja'
 import { LedgerTab } from './ledger-client/ledger-tab'
 import { EstadoOperativo } from './mission-detail/estado-operativo'
 import { ComandoRutaPendientePanel } from '@/components/comando-ruta-pendiente-panel'
@@ -251,6 +254,8 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const isEnRuta = embarque.estado === 'EN_RUTA'
   const isClosed = embarque.estado === 'CERRADO'
   const clientesUnicos = buildClientesResumen(pedidos)
+  const ahora = useAhora()
+  const gruposPedidos = useMemo(() => agruparPedidosDetalleEmbarque(pedidos, ahora), [pedidos, ahora])
 
   const marcarLecturaDesactualizada = useCallback(() => {
     ++secuenciaLectura.current
@@ -752,12 +757,12 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
           <div className="px-4 pt-4 pb-2 border-b">
             <h2 className="text-lg font-semibold text-gray-800">Pedidos asignados</h2>
           </div>
-          <div className="flex flex-col md:flex-row border-b">
+          <div className="grid grid-cols-3 border-b">
             <button
               data-testid="tab-pedidos"
               onClick={() => setActiveTab('pedidos')}
               aria-expanded={activeTab === 'pedidos'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'pedidos'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -769,7 +774,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
               data-testid="tab-clientes"
               onClick={() => setActiveTab('clientes')}
               aria-expanded={activeTab === 'clientes'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'clientes'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -781,7 +786,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
               data-testid="tab-fisico"
               onClick={() => setActiveTab('fisico')}
               aria-expanded={activeTab === 'fisico'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'fisico'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -824,8 +829,14 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                       <th className="px-4 py-3 text-right">Acciones</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {pedidos.map((pedido) => (
+                  {gruposPedidos.map(grupo => (
+                    <tbody key={grupo.clave} className="divide-y divide-gray-100" data-testid="grupo-barrio-pedidos-desktop">
+                      <tr className="bg-slate-50">
+                        <th scope="rowgroup" colSpan={7} className="px-4 py-2 text-sm font-semibold text-gray-700">
+                          {grupo.nombre} · {grupo.pedidos.length} {grupo.pedidos.length === 1 ? 'pedido' : 'pedidos'}
+                        </th>
+                      </tr>
+                    {grupo.pedidos.map((pedido) => (
                       <tr key={pedido.id} className="hover:bg-gray-50">
                         <td className="px-4 py-3 text-sm font-medium text-gray-500">#{pedido.numero}</td>
                         <td className="px-4 py-3">
@@ -851,9 +862,15 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                               linkUbicacion={pedido.linkUbicacionEfectivo}
                             />
                           )}
+                          {(pedido.direccionTexto || pedido.barrioTexto) && pedido.linkUbicacionEfectivo && (
+                            <a href={pedido.linkUbicacionEfectivo} target="_blank" rel="noopener noreferrer" className="inline-flex text-xs text-blue-700 underline">
+                              📍 Ver ubicación en Maps
+                            </a>
+                          )}
                           {pedido.cliente?.telefono && (
                             <p className="text-xs text-gray-400">{pedido.cliente.telefono}</p>
                           )}
+                          {esHoraValida(pedido.entregaNoAntesDe) && <p className="text-xs text-gray-600">Hora acordada: {pedido.entregaNoAntesDe}</p>}
                         </td>
                         <td className="px-4 py-3"><PedidoItems pedido={pedido} /></td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-800"><MoneyDisplay value={pedido.total} userRole={userRole} /></td>
@@ -891,20 +908,27 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                         </td>
                       </tr>
                     ))}
+                    </tbody>
+                  ))}
                     {pedidos.length === 0 && (
-                      <tr>
+                      <tbody><tr>
                         <td colSpan={7} className="px-4 py-8 text-center text-sm text-gray-500">
                           Sin pedidos asignados
                         </td>
-                      </tr>
+                      </tr></tbody>
                     )}
-                  </tbody>
                 </table>
               </div>
 
               {/* Mobile cards */}
-              <div className="md:hidden divide-y divide-gray-100">
-                {pedidos.map((pedido) => (
+              <div className="md:hidden divide-y divide-gray-200">
+                {gruposPedidos.map(grupo => (
+                  <section key={grupo.clave} data-testid="grupo-barrio-pedidos-mobile">
+                    <h3 className="bg-slate-50 px-4 py-3 text-sm font-semibold text-gray-700">
+                      {grupo.nombre} · {grupo.pedidos.length} {grupo.pedidos.length === 1 ? 'pedido' : 'pedidos'}
+                    </h3>
+                    <div className="divide-y divide-gray-100">
+                {grupo.pedidos.map((pedido) => (
                   <div key={pedido.id} className="p-4 hover:bg-gray-50">
                     <div className="flex justify-between items-start mb-2">
                       <div>
@@ -928,9 +952,15 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                             linkUbicacion={pedido.linkUbicacionEfectivo}
                           />
                         )}
+                        {(pedido.direccionTexto || pedido.barrioTexto) && pedido.linkUbicacionEfectivo && (
+                          <a href={pedido.linkUbicacionEfectivo} target="_blank" rel="noopener noreferrer" className="inline-flex text-xs text-blue-700 underline">
+                            📍 Ver ubicación en Maps
+                          </a>
+                        )}
                         {pedido.cliente?.telefono && (
                           <p className="text-xs text-gray-400">{pedido.cliente.telefono}</p>
                         )}
+                        {esHoraValida(pedido.entregaNoAntesDe) && <p className="text-xs text-gray-600">Hora acordada: {pedido.entregaNoAntesDe}</p>}
                       </div>
                       {getEstadoEntregaBadge(pedido.estadoEntrega)}
                     </div>
@@ -968,6 +998,9 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                       )}
                     </div>
                   </div>
+                ))}
+                    </div>
+                  </section>
                 ))}
                 {pedidos.length === 0 && (
                   <p className="p-6 text-center text-sm text-gray-500">Sin pedidos asignados</p>

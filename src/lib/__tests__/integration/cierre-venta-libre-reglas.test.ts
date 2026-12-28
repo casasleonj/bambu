@@ -63,6 +63,13 @@ describe('Cierre — reglas de la venta libre (ADR-CIERRE-002 §4)', () => {
     expect(m).toMatch(/^DEUDOR_REQUERIDO/)
   })
 
+  it('una venta con cotización distinta al precio vigente queda sin crear y exige revisión', async () => {
+    const e = await embarqueVacio()
+    const m = await msg(cerrar(e, [vl({ preciosVentaEsperados: [{ producto: 'PACA_AGUA', precio: 1 }] })]))
+    expect(m).toMatch(/^PREVIEW_CIERRE_OBSOLETO/)
+    expect(await testPrisma.pedido.count({ where: { embarqueOrigenId: e.id, origen: 'VENTA_LIBRE' } })).toBe(0)
+  })
+
   it('CONSUMIDOR_FINAL con pago completo se acepta (dry-run)', async () => {
     const e = await embarqueVacio()
     const r = await cerrar(e, [vl({ clienteId: 'CONSUMIDOR_FINAL', pagos: [{ metodo: 'EFECTIVO', monto: 5600 }] })], { dryRun: true })

@@ -19,6 +19,8 @@ export interface RegistrarRecargaInput {
   actorId: string
   offlineId: string
   maxUnidades: number
+  tipoRegistro?: 'RECARGA_FISICA' | 'CARGA_OMITIDA'
+  motivoRegistro?: string
 }
 
 const lineas = (carga: CargaData) => Object.entries(carga).filter(([, cantidad]) => cantidad > 0).map(([producto, cantidad]) => ({ producto, cantidad }))
@@ -34,6 +36,9 @@ export class RegistrarRecargaEmbarqueUseCase {
 
   async execute(input: RegistrarRecargaInput) {
     const productos = lineas(input.carga)
+    const motivo = input.motivoRegistro?.trim()
+    if (input.tipoRegistro === 'CARGA_OMITIDA' ? !motivo || motivo.length < 3 || motivo.length > 250 : !!motivo)
+      throw new RecargaEmbarqueError('REFERENCIA_DISTINTA', 'Indica el motivo de la mercancía omitida.')
     if (!input.actorId || !input.offlineId || !productos.length || Object.values(input.carga).some(n => !Number.isSafeInteger(n) || n < 0))
       throw new RecargaEmbarqueError('CAPACIDAD_INSUFICIENTE', 'Indica una cantidad de recarga válida y su referencia.')
     try {
@@ -42,7 +47,12 @@ export class RegistrarRecargaEmbarqueUseCase {
         const previa = await tx.embarqueCarga.findUnique({ where: { offlineId: input.offlineId }, include: { productos: true, movimientos: true } })
         if (previa) {
           if (previa.embarqueId !== input.embarqueId || !cargaIgual(input.carga, previa.productos) ||
-              previa.movimientos.length !== productos.length || previa.movimientos.some(m => m.tipo !== 'RECARGA' || m.userId !== input.actorId))
+              previa.movimientos.length !== productos.length || previa.movimientos.some(m => {
+                const md: Prisma.JsonObject = m.metadata && typeof m.metadata === 'object' && !Array.isArray(m.metadata) ? m.metadata : {}
+                return m.tipo !== 'RECARGA' || m.userId !== input.actorId ||
+                  (md.tipoRegistro ?? 'RECARGA_FISICA') !== (input.tipoRegistro ?? 'RECARGA_FISICA') ||
+                  (md.motivoRegistro ?? null) !== (motivo ?? null)
+              }))
             throw new RecargaEmbarqueError('REFERENCIA_DISTINTA', 'Esta referencia corresponde a otra recarga. Verifica antes de reintentar.')
           return { cargaId: previa.id, deduped: true }
         }
@@ -82,7 +92,10 @@ export class RegistrarRecargaEmbarqueUseCase {
         for (const p of productos) {
           await tx.embarqueMovimiento.create({ data: { embarqueId: input.embarqueId, cargaId: recarga.id, tipo: 'RECARGA',
             producto: p.producto, cantidad: p.cantidad, origen: 'ALMACEN', destino: 'VEHICULO', userId: input.actorId,
-            authorization: 'RECARGA_ADMIN', metadata: { estadoEnCarga: embarque.estado, tieneEstimado: estimado !== null } } })
+            authorization: 'RECARGA_ADMIN', metadata: { estadoEnCarga: embarque.estado, tieneEstimado: estimado !== null,
+              ...(input.tipoRegistro ? { tipoRegistro: input.tipoRegistro } : {}),
+              ...(motivo ? { motivoRegistro: motivo } : {}),
+            } } })
           await tx.embarqueProducto.upsert({ where: { embarqueId_producto: { embarqueId: input.embarqueId, producto: p.producto } },
             update: { cargadas: { increment: p.cantidad } }, create: { embarqueId: input.embarqueId, producto: p.producto, cargadas: p.cantidad } })
         }
@@ -93,7 +106,7 @@ export class RegistrarRecargaEmbarqueUseCase {
           pacasHielo: espejo.find(p => p.producto === 'PACA_HIELO')?.cargadas ?? 0,
         } })
         await logAudit({ entidad: 'Embarque', registroId: input.embarqueId, accion: 'UPDATE', usuarioId: input.actorId,
-          datos: { accion: 'RECARGA', cargaId: recarga.id, productos, custodiaAntes: fisica.custodia, custodiaDespues: neta.toJSON() } }, tx)
+          datos: { accion: 'RECARGA', cargaId: recarga.id, productos, tipoRegistro: input.tipoRegistro ?? 'RECARGA_FISICA', ...(motivo ? { motivoRegistro: motivo } : {}), custodiaAntes: fisica.custodia, custodiaDespues: neta.toJSON() } }, tx)
         return { cargaId: recarga.id, deduped: false }
       })
     } catch (error) {

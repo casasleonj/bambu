@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import { fetchResilient } from '@/lib/fetch-resilient'
 
 export interface UseAsignarEmbarqueOptions {
+  ownerId?: string
   onSuccess?: () => void
   onError?: (error: string) => void
 }
@@ -19,7 +20,10 @@ export function useAsignarEmbarque(options?: UseAsignarEmbarqueOptions) {
   const [submitting, setSubmitting] = useState(false)
   const [pendingOffline, setPendingOffline] = useState<string[]>([])
 
-  const asignar = useCallback(async (pedidoId: string, embarqueId: string): Promise<boolean> => {
+  const asignar = useCallback(async (pedidoId: string, embarqueId: string): Promise<
+    { status: 'ok' | 'offline' } | { status: 'error'; error: string; code?: string }
+  > => {
+    if (!options?.ownerId) return { status: 'error', error: 'No se pudo identificar tu sesión.' }
     setSubmitting(true)
     try {
       const result = await fetchResilient<{ success: boolean; error?: { message?: string } }>(
@@ -28,24 +32,26 @@ export function useAsignarEmbarque(options?: UseAsignarEmbarqueOptions) {
           method: 'POST',
           body: { embarqueId, offlineId: generateUUID() },
           localEndpoint: 'asignar-embarque',
+          ownerId: options.ownerId,
         }
       )
 
       if (result.status === 'ok') {
+        if (!result.data?.success) return { status: 'error', error: 'No se pudo confirmar la asignación. Revisa el estado del pedido.' }
         options?.onSuccess?.()
         toast.success('Pedido asignado al embarque')
-        return true
+        return { status: 'ok' }
       }
 
       if (result.status === 'offline') {
         setPendingOffline(prev => [...prev, result.localId])
         toast.info('Sin conexión. Asignación guardada, se enviará al recuperar la red.')
-        return false
+        return { status: 'offline' }
       }
 
       options?.onError?.(result.error)
       toast.error(result.error)
-      return false
+      return { status: 'error', error: result.error, code: result.code }
     } finally {
       setSubmitting(false)
     }

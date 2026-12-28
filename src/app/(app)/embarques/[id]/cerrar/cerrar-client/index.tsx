@@ -10,7 +10,7 @@ import { offlineDb, type FailedItem, type ComandoRutaPendiente } from '@/lib/db/
 import { useCierresPorRevisar, leerBorradorCierre, cuadresRestaurables, evidenciaPedidoCierre, guardarCierreObsoleto, type BorradorCierre } from './borrador-cierre'
 import { useComandoRuta } from '@/hooks/use-comando-ruta'
 import { conservarComandoRuta, resolverComandoRuta, resultadoInciertoRuta } from '@/lib/db/comando-ruta'
-import { CorreccionPrecioPanel, type ComandoCorreccionPrecio } from '@/components/correccion-precio/correccion-precio-panel'
+import { CorreccionPrecioPanel, type ComandoCorreccionPrecio, type CeldasPrecioInline } from '@/components/correccion-precio/correccion-precio-panel'
 import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio, correccionHistoricaExacta, revisionServidorPrecioVigente, actorAutorizadoPrecio } from './precio-inline'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
@@ -20,18 +20,20 @@ import { diferenciaCaja, montoCasoFaltanteCaja, formatMontoConciliacion } from '
 import { previewVigente, type ResultadoPreview, type PreviewCierre } from './preview-cierre'
 import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
 import { getCapacidadInfo, calcularPesoDesdeCarga, type CargaSnapshot, emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
-import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
+import { useProductosDomicilio } from '@/hooks/use-productos-domicilio'
 import type { Cliente, PagoItem, Embarque, EmbarqueAbierto, CuadrePedido, VentaLibre, ProductoRetorno, GastoItem } from './types'
 import { calcularMontoPagado } from './types'
 import { agruparPedidosCierre } from './tarjeta-pedido'
 import { PedidoCuadre } from './pedido-cuadre'
+import { ConciliacionProductos, filasConciliacionVisibles } from './conciliacion-productos'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, preciosAdicionales, motivosAdicionales } from './adicional-cierre'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
+import { VentasRutaResumen } from './ventas-ruta-resumen'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, CONSUMIDOR_FINAL_ID, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -69,11 +71,6 @@ export default function CerrarEmbarqueClient() {
 
 
   const { productos: productosDomicilio } = useProductosDomicilio()
-  const PRODUCTOS = productosDomicilio.map(p => ({
-    key: p.codigo,
-    label: p.nombre,
-    emoji: getProductoEmoji(p.codigo),
-  }))
 
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -161,75 +158,80 @@ export default function CerrarEmbarqueClient() {
     setConfirmKey(null)
     if (paso === 3) setPreviewEpoch(n => n + 1)
   }
-  const [precios, setPrecios] = useState<PreciosVentaLibre>({})
-
-  // V2: precios vigentes (+ sobrecosto de domicilio) para estimar el total de una venta libre.
-  useEffect(() => {
-    if (!v2) return
-    let cancelled = false
-    fetch('/api/precios', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { precios?: Array<{ producto: string; precio: number | string }> } | null) => {
-        if (cancelled || !data?.precios) return
-        const mapa: PreciosVentaLibre = {}
-        for (const p of data.precios) {
-          const sobre = productosDomicilio.find((x) => x.codigo === p.producto)?.sobreCostoDomicilio ?? 0
-          mapa[p.producto as keyof PreciosVentaLibre] = Number(p.precio) + Number(sobre)
-        }
-        setPrecios(mapa)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [v2, productosDomicilio])
-
-  // #447 (QA ronda 3, C3.2b): el precio real de cada venta libre (volumen y cliente) lo resuelve el servidor, igual
-  // que al guardar. Sin esto la venta al paso pedía pagar el precio base y no se podía cerrar.
   const [preciosVL, setPreciosVL] = useState<Record<string, PreciosVentaLibre>>({})
   const [fallidosVL, setFallidosVL] = useState<Record<string, true>>({})
+  // Resolve actual quantities plus each inactive product at quantity 1. The
+  // resolver prices each product independently, just as the server does.
+  const cotizacionVL = useCallback((v: VentaLibre) => {
+    const actual = pedidoPrecioVentaLibre(v)
+    const items = [...(actual?.items ?? [])]
+    for (const p of productosDomicilio) {
+      const codigo = p.codigo as keyof PreciosVentaLibre
+      if (!items.some(i => i.codigo === codigo)) items.push({ codigo, cantidad: 1 })
+    }
+    if (!items.length) return null
+    const anonima = v.anonima || v.clienteId === CONSUMIDOR_FINAL_ID || !v.clienteId
+    return { items, canal: 'DOMICILIO', ...(anonima ? {} : { clienteId: v.clienteId, ...(v.negocioId ? { negocioId: v.negocioId } : {}) }) }
+  }, [productosDomicilio])
   const clavesVL = useMemo(() => [...new Set(ventasLibres
-    .filter(v=>!esAdicional(v))
-    .map((v) => pedidoPrecioVentaLibre(v))
-    .filter((r): r is NonNullable<typeof r> => r !== null)
-    .map((r) => JSON.stringify(r)))], [ventasLibres])
+    .filter(v=>!esAdicional(v) && !v.seleccionClientePendiente)
+    .map(cotizacionVL).filter(Boolean).map(r => JSON.stringify(r)))], [ventasLibres, cotizacionVL])
   const pedidosVL = useRef(new Set<string>())
+  const [reintentoVL, setReintentoVL] = useState(0)
+  function reintentarPreciosVL() {
+    for (const k of clavesVL) pedidosVL.current.delete(k)
+    setPreciosVL(prev => Object.fromEntries(Object.entries(prev).filter(([k]) => !clavesVL.includes(k))))
+    setFallidosVL({})
+    setReintentoVL(n => n + 1)
+  }
   useEffect(() => {
     if (!v2) return
-    const faltan = clavesVL.filter((k) => !pedidosVL.current.has(k))
-    if (faltan.length === 0) return
+    const faltan = clavesVL.filter(k => !pedidosVL.current.has(k))
     const t = setTimeout(() => {
       for (const k of faltan) {
         pedidosVL.current.add(k)
         fetch('/api/precios/resolver', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: k })
-          .then((r) => (r.ok ? r.json() : null))
+          .then(r => r.ok ? r.json() : null)
           .then((data: { precios?: Record<string, { precio: number | string }> } | null) => {
             if (!data?.precios) throw new Error('sin precios')
             const resueltos = preciosDesdeResolver(data.precios)
-            setPreciosVL((prev) => ({ ...prev, [k]: resueltos }))
+            setPreciosVL(prev => ({ ...prev, [k]: resueltos }))
           })
-          // Sin respuesta queda el estimado (el servidor fija el precio al guardar) y la fila lo dice.
-          .catch(() => { setFallidosVL((prev) => ({ ...prev, [k]: true })) })
+          .catch(() => setFallidosVL(prev => ({ ...prev, [k]: true })))
       }
     }, 300)
     return () => clearTimeout(t)
-  }, [v2, clavesVL])
-  // QA ronda 4: mientras llega el precio real no se muestra ni se cobra el estimado (antes «Cobrar el total» fijaba
-  // $13.000 en una venta al paso de $5.600).
+  }, [v2, clavesVL, reintentoVL])
+
+  useEffect(() => {
+    const alReconectar = () => {
+      for (const k of Object.keys(fallidosVL)) pedidosVL.current.delete(k)
+      setFallidosVL({})
+      setReintentoVL(n => n + 1)
+    }
+    window.addEventListener('online', alReconectar)
+    return () => window.removeEventListener('online', alReconectar)
+  }, [fallidosVL])
+  const preciosDe = useCallback((v: VentaLibre): PreciosVentaLibre => {
+    if (esAdicional(v)) return preciosAdicionales(v)
+    const req = cotizacionVL(v)
+    return req && !v.seleccionClientePendiente ? preciosVL[JSON.stringify(req)] ?? {} : {}
+  }, [cotizacionVL, preciosVL])
   const precioPendienteDe = useCallback((v: VentaLibre): boolean => {
     if (esAdicional(v)) return !v.preciosAdicionalEsperados?.length
     if (!v2) return false
-    const req = pedidoPrecioVentaLibre(v)
+    if (v.seleccionClientePendiente) return true
+    const actual = pedidoPrecioVentaLibre(v)
+    if (!actual) return false
+    const p = preciosDe(v)
+    return actual.items.some(i => !p[i.codigo])
+  }, [v2, preciosDe])
+  const precioErrorDe = (v: VentaLibre) => {
+    const req = cotizacionVL(v)
     if (!req) return false
     const k = JSON.stringify(req)
-    return !(k in preciosVL) && !(k in fallidosVL)
-  }, [v2, preciosVL, fallidosVL])
-  const preciosDe = useCallback((v: VentaLibre): PreciosVentaLibre => {
-    if (esAdicional(v)) return preciosAdicionales(v)
-    const req = pedidoPrecioVentaLibre(v)
-    const resueltos = req ? preciosVL[JSON.stringify(req)] : undefined
-    return resueltos ? { ...precios, ...resueltos } : precios
-  }, [precios, preciosVL])
+    return !!fallidosVL[k] || (!!preciosVL[k] && pedidoPrecioVentaLibre(v)?.items.some(i => !preciosVL[k][i.codigo]))
+  }
 
   useEffect(() => {
     async function fetchData() {
@@ -370,7 +372,7 @@ export default function CerrarEmbarqueClient() {
   function agregarVentaLibre() {
     setVentasLibres((prev) => [
       ...prev,
-      { clienteId: '', clienteNombre: '', cPacaAgua: 0, cPacaHielo: 0, cBotellonFab: 0, cBotellonDom: 0, cBolsaAgua: 0, cBolsaHielo: 0, pagos: [{ metodo: 'EFECTIVO', monto: 0 }], obs: '' },
+      { clienteId: v2 ? CONSUMIDOR_FINAL_ID : '', clienteNombre: '', anonima: v2, cPacaAgua: 0, cPacaHielo: 0, cBotellonFab: 0, cBotellonDom: 0, cBolsaAgua: 0, cBolsaHielo: 0, pagos: v2 ? [] : [{ metodo: 'EFECTIVO', monto: 0 }], obs: '' },
     ])
   }
 
@@ -614,7 +616,9 @@ export default function CerrarEmbarqueClient() {
         .filter((v) => v.clienteId)
         .map((v) => ({
           clienteId: v.clienteId,
-          ...(esAdicional(v)?{pedidoOrigenId:v.pedidoOrigenId,negocioId:v.negocioId,preciosAdicionalEsperados:v.preciosAdicionalEsperados}:{}),
+          ...(v.negocioId ? { negocioId: v.negocioId } : {}),
+          ...(esAdicional(v)?{pedidoOrigenId:v.pedidoOrigenId,preciosAdicionalEsperados:v.preciosAdicionalEsperados}:
+            v2 ? { preciosVentaEsperados: (pedidoPrecioVentaLibre(v)?.items ?? []).map(i => ({ producto: i.codigo, precio: preciosDe(v)[i.codigo] ?? 0 })) } : {}),
           cPacaAgua: v.cPacaAgua,
           cPacaHielo: v.cPacaHielo,
           cBotellonFab: v.cBotellonFab,
@@ -928,7 +932,7 @@ export default function CerrarEmbarqueClient() {
       v2 ? pasoPedidosValidoV2(embarque.pedidos, cuadres, ruta?.deudas) : pasoPedidosValido(cuadres),
     erroresAdicional.length ? bloqueoAdicional : v2
       ? (ventasLibres.some(precioPendienteDe)
-        ? { valido: false, motivos: ['Calculando el precio de la venta libre…'] }
+        ? { valido: false, motivos: ['Revisa el cliente y verifica el precio de la venta libre antes de continuar.'] }
         : pasoVentasLibresValido(ventasLibres, ventasLibres.map((vl) => totalVentaLibre(vl, preciosDe(vl)))))
       : { valido: erroresFechaLegacy.length === 0, motivos: erroresFechaLegacy },
     { valido: true, motivos: [] },
@@ -959,8 +963,8 @@ export default function CerrarEmbarqueClient() {
   return (
     <div className="w-full min-w-0 max-w-5xl mx-auto">
       {/* Header sticky */}
-      <div className="sticky top-0 z-20 bg-white border-b shadow-sm">
-        <div className="max-w-5xl mx-auto px-4 py-3">
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 bg-white border-b shadow-sm">
+        <div className="max-w-5xl mx-auto px-3 py-2 sm:px-4 sm:py-3">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div>
               <button onClick={() => router.push('/embarques')} className="text-sm text-blue-600 hover:underline">← Embarques</button>
@@ -979,7 +983,7 @@ export default function CerrarEmbarqueClient() {
           </div>
 
           {/* Wizard steps (Fase 7): se puede retroceder, no saltar hacia adelante */}
-          <div className="flex min-w-0 max-w-full gap-1 overflow-x-auto">
+          <div className="grid min-w-0 w-full grid-cols-2 gap-1 sm:grid-cols-4" role="navigation" aria-label="Pasos del cierre">
             {sections.map((sec, i) => {
               const isPast = i < activeSection
               const isCurrent = i === activeSection
@@ -989,7 +993,8 @@ export default function CerrarEmbarqueClient() {
                   data-testid={`wizard-step-${i}`}
                   onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
-                  className={`px-4 py-2 rounded-t-lg text-sm font-medium whitespace-nowrap transition ${
+                  aria-current={isCurrent ? "step" : undefined}
+                  className={`min-w-0 min-h-11 px-1.5 py-2 rounded-lg text-xs sm:text-sm font-medium break-words transition ${
                     isCurrent
                       ? 'bg-blue-600 text-white'
                       : isPast
@@ -1060,9 +1065,9 @@ export default function CerrarEmbarqueClient() {
                 )
               }
               if (!cuadre) return null
-              const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? <CorreccionPrecioPanel
+              const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? { producto: editorPrecio.producto, render: (celdas: CeldasPrecioInline) => <CorreccionPrecioPanel
                 pedidoId={pedido.id} lineas={(pedido.items??[]).filter(i=>(i.cantPedido??0)>0).map(i=>({producto:i.producto,cantPedido:i.cantPedido??0,precio:Number(i.precio)}))}
-                userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> : null
+                userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,celdas,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> } : undefined
               const propsPrecio={
                 onEditarPrecio:puedeCorregirPrecio && !editorPrecio ? (producto:string)=>setEditorPrecio({pedidoId:pedido.id,producto}) : undefined,
                 editorPrecio:edicion,
@@ -1123,7 +1128,7 @@ export default function CerrarEmbarqueClient() {
         {activeSection === 1 && (
           <div className="min-w-0 bg-white rounded-lg shadow-sm border p-3 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="text-lg font-semibold">Ventas Libres ({ventasLibres.length})</h2>
+              <h2 className="text-lg font-semibold">Ventas Libres ({ventasLibres.length + embarque.pedidos.filter(p => p.origen === 'VENTA_LIBRE').length})</h2>
               <button
                 onClick={agregarVentaLibre}
                 className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 transition"
@@ -1131,7 +1136,8 @@ export default function CerrarEmbarqueClient() {
                 + Agregar venta
               </button>
             </div>
-            {ventasLibres.length === 0 && (
+            {embarque.pedidos.filter(p => p.origen === 'VENTA_LIBRE').map(pedido => <VentasRutaResumen key={pedido.id} pedido={pedido} recibido={ruta?.recibido.porPedido[pedido.id]} onGestionar={() => irPaso(0)} />)}
+            {ventasLibres.length === 0 && !embarque.pedidos.some(p => p.origen === 'VENTA_LIBRE') && (
               <p className="text-gray-400 text-sm py-4 text-center">No hay ventas libres registradas</p>
             )}
             {ventasLibres.map((venta, i) => esAdicional(venta) ? <div key={venta.pedidoOrigenId} className="mb-3 rounded-lg border p-3 text-sm" data-testid="resumen-adicional-cierre">
@@ -1147,6 +1153,9 @@ export default function CerrarEmbarqueClient() {
                 clientes={clientes}
                 precios={preciosDe(venta)}
                 precioPendiente={precioPendienteDe(venta)}
+                precioError={!!precioErrorDe(venta)}
+                onReintentarPrecio={reintentarPreciosVL}
+                puedeDeclararFecha={!!actorId}
                 onUpdate={updateVentaLibre}
                 onAgregarPago={agregarPagoVentaLibre}
                 onEliminarPago={eliminarPagoVentaLibre}
@@ -1241,76 +1250,16 @@ export default function CerrarEmbarqueClient() {
                 <button type="button" onClick={() => setPreviewEpoch(e => e + 1)} className="mt-2 ml-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">Volver a verificar</button>
               </div>
             )}
-          <div className="bg-white rounded-lg shadow-sm border p-4">
+          <div className="min-w-0 bg-white rounded-lg shadow-sm border p-3 sm:p-4">
             <h2 className="text-lg font-semibold mb-1">Conciliación de Productos</h2>
             <p className="text-xs text-gray-500 mb-3">{preview ? 'Cantidades verificadas con el servidor.' : 'Cantidades locales, pendientes de verificación.'}</p>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Producto</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Cargado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Entregado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-green-600">Devueltas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-amber-600">Cambios</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-red-600">Filtradas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Diferencia</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {PRODUCTOS.map(({ key, label, emoji }) => {
-                    const fila = preview?.conciliacion.productos?.find(p => p.producto === key)
-                    const cargado = fila?.cargadas ?? (calculos.carga[key as keyof StockSnapshot] || 0)
-                    const entregado = fila?.entregadas ?? (calculos.entregado[key as keyof StockSnapshot] || 0)
-                    const ret = retornos[key] || { devueltas: 0, cambios: 0, rotas: 0 }
-                    const disc = fila?.discrepancia ?? (calculos.discrepancias[key] || 0)
-                    return (
-                      <tr key={key} className="hover:bg-gray-50">
-                        <td className="px-3 py-2 font-medium">{emoji} {label}</td>
-                        <td className="px-3 py-2 text-center font-bold">{cargado}</td>
-                        <td className="px-3 py-2 text-center">{entregado}{!!fila?.promociones && <span className="block text-xs text-gray-600">+ {fila.promociones} promoción</span>}</td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.devueltas}
-                            onChange={(e) => updateRetorno(key, 'devueltas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className="px-3 py-2">
-                          {v2 ? (
-                            <span className="block w-16 text-center text-sm font-semibold" data-testid={`cambios-${key}`}>{ret.cambios}</span>
-                          ) : (
-                            <input type="number" min={0} value={ret.cambios}
-                              onChange={(e) => updateRetorno(key, 'cambios', parseInt(e.target.value) || 0)}
-                              className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.rotas}
-                            onChange={(e) => updateRetorno(key, 'rotas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className={`px-3 py-2 text-center font-bold ${disc > 0 ? 'text-red-600' : disc < 0 ? 'text-green-600' : 'text-gray-400'}`}>
-                          {disc > 0 ? `-${disc}` : disc < 0 ? `+${Math.abs(disc)}` : '0'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-                <tfoot className="bg-gray-50 font-bold">
-                  <tr>
-                    <td className="px-3 py-2">Total</td>
-                    <td className="px-3 py-2 text-center">{totalCargadoVerificado}</td>
-                    <td className="px-3 py-2 text-center">{totalEntregadoVerificado}{totalPromociones > 0 && <span className="block text-xs">+ {totalPromociones} promociones</span>}</td>
-                    <td className="px-3 py-2 text-center text-green-600">{calculos.totalDevueltas}</td>
-                    <td className="px-3 py-2 text-center text-amber-600">{calculos.totalCambios}</td>
-                    <td className="px-3 py-2 text-center text-red-600">{calculos.totalRotas}</td>
-                    <td className={`px-3 py-2 text-center ${authoritative.totalDiscrepancia > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                      {authoritative.totalDiscrepancia > 0 ? `${authoritative.totalDiscrepancia} sin cuadrar` : '0 ✅'}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+            <ConciliacionProductos
+              filas={filasConciliacionVisibles({ productos: productosDomicilio, carga: calculos.carga,
+                entregado: calculos.entregado, discrepancias: calculos.discrepancias, retornos, filasServidor: filasFisicas })}
+              totales={{ cargado: totalCargadoVerificado, entregado: totalEntregadoVerificado, promociones: totalPromociones,
+                devueltas: calculos.totalDevueltas, cambios: calculos.totalCambios, rotas: calculos.totalRotas, diferencia: authoritative.totalDiscrepancia }}
+              v2={v2} updateRetorno={updateRetorno} />
 
             {v2 && (
               <CambiosRegistrados
@@ -1610,7 +1559,7 @@ export default function CerrarEmbarqueClient() {
               </ul>
             </div>
           )}
-          <div className="flex gap-3">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-3">
             <button
               onClick={() => router.push('/embarques')}
               className="flex-1 px-4 py-3 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition font-medium"
@@ -1630,7 +1579,7 @@ export default function CerrarEmbarqueClient() {
                 data-testid="siguiente-paso"
                 onClick={() => irPaso(activeSection + 1)}
                 disabled={!pasoValidez[activeSection].valido}
-                className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className="col-span-2 min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Siguiente →
               </button>
@@ -1639,7 +1588,7 @@ export default function CerrarEmbarqueClient() {
                 data-testid="confirmar-cierre"
                 onClick={() => setConfirmKey(clavePreview)}
                 disabled={submitting || !pasoValidez[3].valido}
-                className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className="col-span-2 min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {submitting ? 'Cerrando...' : 'Confirmar Cierre'}
               </button>

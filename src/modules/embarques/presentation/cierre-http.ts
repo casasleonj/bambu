@@ -57,6 +57,7 @@ export function toCerrarInput(
       negocioId: v.negocioId,
       pedidoOrigenId: v.pedidoOrigenId,
       preciosAdicionalEsperados: v.preciosAdicionalEsperados,
+      preciosVentaEsperados: v.preciosVentaEsperados,
       excepcionId: v.excepcionId,
       fechaDeclaradaVenta: v.fechaDeclaradaVenta,
     })),

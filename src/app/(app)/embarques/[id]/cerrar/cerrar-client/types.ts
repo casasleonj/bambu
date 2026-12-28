@@ -17,8 +17,14 @@ export interface Pedido {
   estado?: string
   estadoEntrega?: string
   estadoPago?: string
+  origen?: string
+  occurredAt?: string | null
+  capturedAt?: string | null
+  createdAt?: string | null
+  createdBy?: { nombre: string; apellido: string; rol: string } | null
   pagos?: Array<{id:string; metodo:string; monto:number|string; confirmacion:string}>
   barrioCli?: string | null
+  grupoBarrio?: import('@/lib/barrios/grupo-barrio').GrupoBarrio
   ubicacionEntregaUrl?: string | null
   fechaEntrega?: string | null
   entregaNoAntesDe?: string | null
@@ -159,6 +165,8 @@ export interface VentaLibre {
   disponibleAdicional?: Record<string, number>
   clienteId: string
   clienteNombre: string
+  negocioNombre?: string
+  seleccionClientePendiente?: boolean
   cPacaAgua: number
   cPacaHielo: number
   cBotellonFab: number
