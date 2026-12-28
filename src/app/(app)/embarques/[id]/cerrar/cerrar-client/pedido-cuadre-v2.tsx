@@ -286,7 +286,8 @@ export function PedidoCuadreV2({
 
           {r.estado === 'NO_ENTREGADO' && cuadre.pagos.some(p => p.monto > 0) && <p className="text-red-700 text-sm">El servidor no registra cobros en este cierre cuando no hay entrega nueva. Retira el monto anotado y usa el flujo de cobros existente.</p>}
           {(r.estado !== 'NO_ENTREGADO' && (dinero.saldoPrevio > 0 || dinero.deudaAntes > 0)) || cuadre.pagos.some(p=>p.monto>0) ? <CobroPedidoEditor pagos={cuadre.pagos}
-            disabled={r.estado === 'NO_ENTREGADO'} onChange={pagos => onUpdateCuadre(pedido.id,{pagos})}/> : null}
+            disabled={r.estado === 'NO_ENTREGADO'} permitirQuitarBorrador={r.estado === 'NO_ENTREGADO'}
+            onChange={pagos => onUpdateCuadre(pedido.id,{pagos})}/> : null}
 
           {dinero.reparto && !estados.cobroNoAplicable && (
             <div className="mt-2 rounded-lg border bg-white p-2 text-sm" data-testid="cuadre-reparto">

@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { PedidoCuadre } from '../pedido-cuadre'
 import { PedidoCuadreV2 } from '../pedido-cuadre-v2'
+import { CobroPedidoEditor } from '../cobro-pedido-editor'
 import type { CuadrePedido, Pedido } from '../types'
 
 vi.mock('@/hooks/use-productos-domicilio', () => ({ useProductosDomicilio: () => ({ productos: ['PACA_AGUA','PACA_HIELO','BOTELLON','BOLSA_AGUA','BOLSA_HIELO'].map(codigo => ({codigo})), loading: false }) }))
@@ -166,6 +167,24 @@ describe('#1332 C1b revisión adversarial del estado visual', () => {
     fireEvent.click(screen.getByRole('button',{name:'Quitar pago EFECTIVO'}))
     expect(datos.onUpdateCuadre).toHaveBeenCalledWith('p1',{pagos:[]})
     expect(screen.queryByRole('button',{name:/Editar importe/})).toBeNull()
+  })
+  it('sin entrega retira solo el monto anotado, sin habilitar edición ni nuevos métodos', () => {
+    const pagos=[{metodo:'EFECTIVO',monto:1000},{metodo:'NEQUI',monto:2000}]
+    const datos=props({}, {productosEntregados:CERO,pagos})
+    render(<PedidoCuadreV2 {...datos}/>)
+    expect(screen.queryByRole('button',{name:/Editar importe/})).toBeNull()
+    expect(screen.queryByRole('button',{name:/Detalle \/ pagos mixtos/})).toBeNull()
+    expect(screen.queryByRole('button',{name:/Efectivo/})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Quitar pago EFECTIVO'}))
+    expect(datos.onUpdateCuadre).toHaveBeenCalledExactlyOnceWith('p1',{pagos:[pagos[1]]})
+    expect(datos.cuadre.pagos).toEqual(pagos)
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Cobro no aplicable')
+  })
+  it('el editor bloqueado normal conserva montos y no permite quitarlos', () => {
+    const onChange=vi.fn()
+    render(<CobroPedidoEditor pagos={[{metodo:'EFECTIVO',monto:1000}]} onChange={onChange} disabled />)
+    expect(screen.queryByRole('button',{name:/Quitar pago|Editar importe|Detalle \/ pagos mixtos/})).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
   })
   it('un saldo persistido solo es fiado si el corte real lo clasifica', () => {
     const base={cPacaAguaEnt:5,totalPagado:5000,saldo:7500,estadoEntrega:'ENTREGADO',estadoPago:'PARCIAL'}
