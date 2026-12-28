@@ -6,7 +6,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: {} }))
 vi.mock('@/lib/serializable', () => ({
   executeSerializableWithRetry: async (cb: (tx: unknown) => Promise<unknown>) => cb({
     $queryRaw: async () => [{ now: m.now }],
-    sesionActiva: { findUnique: async () => m.row, updateMany: m.update, deleteMany: m.remove },
+    sesionActiva: { findUnique: async () => m.row, updateMany: m.update, deleteMany: m.remove, findMany: async () => [] },
   }),
 }))
 vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }))
@@ -48,6 +48,22 @@ describe('ventana de sesión por rol', () => {
       where: expect.objectContaining({ usuarioId: 'actor', sessionId: 'sesion', expiresAt: { gt: m.now } }),
       data: { rol: role, lastActive: m.now, expiresAt: new Date(m.now.getTime() + 4 * HOUR) },
     }))
+  })
+  it('el primer gesto real durante el primer minuto sí modifica LRU', async () => {
+    m.row = row('ADMIN', 10000)
+    expect((await verifyActiveSession('sesion','actor',{humanActivity:true})).status).toBe('valid')
+    expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ data: {
+      rol: 'ADMIN', lastActive: m.now, expiresAt: new Date(m.now.getTime() + 4 * HOUR),
+    } }))
+  })
+  it('cambiar de rol a oficina en un poll no inventa actividad humana', async () => {
+    const anterior = row('REPARTIDOR', 2 * HOUR)
+    m.row = {...anterior, usuario: {...anterior.usuario, rol:'ADMIN'}}
+    const result = await verifyActiveSession('sesion','actor')
+    expect(result).toMatchObject({ status: 'valid', expiresAt: anterior.lastActive.getTime() + 4*HOUR })
+    expect(m.update).toHaveBeenCalledWith(expect.objectContaining({data: {
+      rol:'ADMIN',lastActive:anterior.lastActive,expiresAt:new Date(anterior.lastActive.getTime()+4*HOUR),
+    }}))
   })
   it('fila legado vigente adopta 4h desde actividad anterior, no desde polling', async () => {
     m.row = row('ADMIN', 15 * 60000, 30 * 60000)

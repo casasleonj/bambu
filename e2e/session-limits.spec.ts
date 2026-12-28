@@ -314,6 +314,9 @@ test('cuatro contextos ADMIN: C revoca A y D revoca B, otro usuario queda intact
     const aId = (await readSession(a)).user!.sessionId!
     await login(b, 'admin', 'admin123')
     const bId = (await readSession(b)).user!.sessionId!
+    // Desmontar listeners antes de ajustar las marcas del laboratorio.
+    await a.goto('/api/health')
+    await b.goto('/api/health')
     const now = Date.now()
     // Simular 15 y 14 minutos desde última interacción sin esperar en reloj real.
     for (const [id, minutos] of [[aId, 15], [bId, 14]] as const) {
@@ -329,6 +332,10 @@ test('cuatro contextos ADMIN: C revoca A y D revoca B, otro usuario queda intact
     await login(d, 'admin', 'admin123')
     const dId = (await readSession(d)).user!.sessionId!
     expect((await readSession(b)).authStatus).toBe('invalid')
+    await a.goto('/dashboard')
+    await expect(a).toHaveURL(/\/login/)
+    await b.goto('/dashboard')
+    await expect(b).toHaveURL(/\/login/)
     expect((await readSession(c)).user?.sessionId).toBe(cId)
     expect((await readSession(d)).user?.sessionId).toBe(dId)
     expect((await readSession(otro)).user?.sessionId).toBe(otroId)

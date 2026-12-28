@@ -161,19 +161,20 @@ export async function verifyActiveSession(sessionId: string, usuarioId: string, 
       // En oficina, leer/verificar (SSR, API, polling, SSE) no es actividad
       // humana. En los otros roles conservamos la renovación anterior.
       const office = isOfficeIdleRole(user.rol)
-      const canRenew = !office || options.humanActivity === true
       // Adopción de política: solo filas antiguas todavía vigentes que tienen
       // la ventana de 30min exacta. No mover lastActive ni resucitar expiradas.
       const legacyOffice = office && !changedRole &&
         row.expiresAt.getTime() - row.lastActive.getTime() === 30 * 60_000
-      if (office && !changedRole) {
+      if (office) {
         const deadline = row.lastActive.getTime() + maxAgeMs
-        expiresAt = new Date(legacyOffice ? deadline : Math.min(deadline, row.expiresAt.getTime()))
+        expiresAt = new Date(changedRole || legacyOffice ? deadline : Math.min(deadline, row.expiresAt.getTime()))
         if (expiresAt <= now) return { status: 'invalid' }
       }
-      // Bound writes without letting the token invent an independently renewed deadline.
-      if (changedRole || (canRenew && now.getTime() - row.lastActive.getTime() >= 60_000)) {
-        if (changedRole) await reconcileRoleInTransaction(tx, usuarioId, user.rol, sessionId, now)
+      // El primer gesto real de oficina cuenta incluso dentro del primer
+      // minuto; el cliente limita sus señales. Un cambio administrativo de
+      // rol reconcilia permisos/límite, pero no simula actividad humana.
+      if (changedRole) await reconcileRoleInTransaction(tx, usuarioId, user.rol, sessionId, now)
+      if ((office && options.humanActivity === true) || (!office && (changedRole || now.getTime() - row.lastActive.getTime() >= 60_000))) {
         expiresAt = new Date(changedRole || office
           ? now.getTime() + maxAgeMs
           : Math.max(row.expiresAt.getTime(), now.getTime() + maxAgeMs))

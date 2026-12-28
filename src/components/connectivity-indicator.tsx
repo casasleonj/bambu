@@ -250,7 +250,7 @@ export function ConnectivityIndicator() {
   const canSync = online && !syncing && pendingCount > 0
 
   const handleClick = () => {
-    if (canSync) void doSync(authRetryRequired)
+    if (canSync) void doSync(true)
   }
 
   // El botón es hover/clickeable SIEMPRE (aunque no haya syncing pendiente)

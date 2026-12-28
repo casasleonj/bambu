@@ -323,7 +323,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
         dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', r.reason)
         failedPermanently++
       } else {
-        await offlineDb.requestQueue.update(req.id!, { lastError: r.reason ?? 'retry' })
+        await offlineDb.requestQueue.update(req.id!, { lastError: r.reason ?? 'retry', ...(req.authRejections && r.reason?.startsWith('HTTP ') ? { authRejections: 0 } : {}) })
         failed++
       }
       continue
@@ -351,6 +351,11 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
           'Sync: 401 recibido, comprobación de sesión pendiente — cola conservada',
         )
         return pausarPor401(req)
+      }
+      if (req.authRejections && !res.ok) {
+        // Solo cuentan rechazos de autenticación consecutivos; otro status
+        // abre el régimen normal de reintentos/revisión de ese comando.
+        await offlineDb.requestQueue.update(req.id!, { authRejections: 0 })
       }
 
       const revisarRuta=async(motivo:string)=>{

@@ -322,6 +322,16 @@ describe('syncWithServer', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2)
   })
 
+  it('otro status corta la sucesión de 401 del mismo comando', async () => {
+    const req = { id: 1, url: '/api/pedidos', method: 'POST', body: '{}', offlineId: 'r1',
+      localEndpoint: 'crear-pedido', ownerId: 'actor', createdAt: new Date(), attempts: 0, authRejections: 1 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+    await syncWithServer('actor')
+    expect(mockDb.requestQueue.update).toHaveBeenCalledWith(1, { authRejections: 0 })
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+  })
+
   it('concurrente: devuelve alreadyRunning', async () => {
     mockOrderByToArray(mockDb.requestQueue, [])
     const first = syncWithServer()

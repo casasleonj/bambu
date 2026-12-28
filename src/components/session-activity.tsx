@@ -24,7 +24,7 @@ export function SessionActivity() {
     const activity = (event: Event) => {
       if (!event.isTrusted || cancelled || inFlight || isIntentionalSignOut ||
           !navigator.onLine || document.visibilityState !== 'visible') return
-      const now = Date.now()
+      const now = performance.now()
       if (now - lastSent < MIN_ACTIVITY_INTERVAL_MS) return
       lastSent = now
       inFlight = true
@@ -37,7 +37,7 @@ export function SessionActivity() {
         signal: controller.signal,
         body: JSON.stringify({ sessionId }),
       }).then(response => {
-        if (!cancelled && (response.status === 401 || response.status === 409)) {
+        if (!cancelled && !isIntentionalSignOut && (response.status === 401 || response.status === 409)) {
           window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT, { detail: { statusCode: response.status, url: '/api/session/activity' } }))
         }
       }).catch(() => { /* La desconexión no renueva ni revoca por sí sola. */ })

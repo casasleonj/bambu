@@ -10,6 +10,7 @@ export async function POST(request: NextRequest) {
   const session = await requireAuth()
   if (session instanceof Response) return session
   if (!isOfficeIdleRole(session.user.role)) return apiError('No permitido para este rol', 403)
+  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return apiError('Contenido JSON requerido', 415)
   const input: unknown = await request.json().catch(() => null)
   if (!input || typeof input !== 'object' || !('sessionId' in input) || typeof input.sessionId !== 'string') {
     return apiError('Sesión requerida', 400)
