@@ -2621,6 +2621,8 @@ model Gasto {
 
   // #755: medio declarado del gasto; NULL conserva los registros sin declaración.
   metodoPago MetodoPago?
+  // #755: pago de gasto operativo externo a la caja, sin atribuir medio.
+  fueraDeCaja Boolean @default(false)
   // Identidad y huella del comando original, no se modifican al corregir el gasto.
   altaId String? @unique
   altaHuella String?
@@ -2654,6 +2656,8 @@ model CorreccionGasto {
   montoNuevo      Decimal  @db.Decimal(10, 2)
   metodoAnterior  MetodoPago?
   metodoNuevo     MetodoPago?
+  fueraDeCajaAnterior Boolean @default(false)
+  fueraDeCajaNuevo Boolean @default(false)
   anuladoAnterior Boolean
   anuladoNuevo    Boolean
   motivo          String   @db.VarChar(450)

@@ -170,6 +170,7 @@ export interface CierreData {
   gastosCajaCalculados?: number
   gastosEfectivo?: number
   gastosDigitales?: number
+  gastosFueraDeCaja?: number
   gastosSinMedio?: number
   gastosSinMedioOperativos?: number
   gastosPorCategoria: GastoCategoria[]

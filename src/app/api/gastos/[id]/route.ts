@@ -1,3 +1,4 @@
+import { gastoParaDTO, persistirMedioGasto } from '@/lib/gastos-medios'
 import { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { MetodoPagoGastoSchema } from '@/lib/validators'
@@ -52,11 +53,12 @@ function esMovimientoDeOtroModulo(gasto: {
   esPagoPersonal: boolean
   trabajadorId: string | null
   embarqueId: string | null
+  nominaId?: string | null
 }): boolean {
   return gasto.categoria === 'NOMINA' ||
     gasto.esPagoPersonal ||
     gasto.trabajadorId !== null ||
-    gasto.embarqueId !== null ||
+    gasto.embarqueId !== null || Boolean(gasto.nominaId) ||
     gasto.descripcion.startsWith('Reversión nómina anulada -')
 }
 
@@ -81,7 +83,7 @@ export async function GET(
     const cierre = await prisma.cierreDia.findUnique({
       where: { fecha: dia }, select: { id: true },
     })
-    return apiSuccess({ gasto, diaCerrado: Boolean(cierre) })
+    return apiSuccess({ gasto: gastoParaDTO(gasto), diaCerrado: Boolean(cierre) })
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error al consultar gasto')
     return apiError('No fue posible consultar este gasto', 500)
@@ -134,6 +136,10 @@ export async function PATCH(
       if (!gasto) return { estado: 'NO_ENCONTRADO' } as const
       if (esMovimientoDeOtroModulo(gasto)) return { estado: 'OTRO_MODULO' } as const
       if (cierre) return { estado: 'DIA_CERRADO' } as const
+      if (input.accion === 'EDITAR' && input.descripcion.startsWith('Reversión nómina anulada -') &&
+          (input.metodoPago === 'FUERA_DE_CAJA' || (input.metodoPago === undefined && gasto.fueraDeCaja))) {
+        return { estado: 'OTRO_MODULO' } as const
+      }
       if (gasto.anuladoAt) return { estado: 'YA_ANULADO' } as const
 
       const update = await tx.gasto.updateMany({
@@ -143,7 +149,7 @@ export async function PATCH(
             categoria: input.categoria,
             descripcion: input.descripcion,
             monto: input.monto,
-            ...(input.metodoPago === undefined ? {} : { metodoPago: input.metodoPago }),
+            ...(input.metodoPago === undefined ? {} : persistirMedioGasto(input.metodoPago)),
             responsable: input.responsable || null,
             notas: input.notas || null,
             version: { increment: 1 },
@@ -172,14 +178,14 @@ export async function PATCH(
             categoria: gasto.categoria, descripcion: gasto.descripcion,
             monto: Number(gasto.monto), responsable: gasto.responsable,
             notas: gasto.notas, fecha: gasto.fecha.toISOString(),
-            metodoPago: gasto.metodoPago,
+            metodoPago: gastoParaDTO(gasto).metodoPago,
             version: gasto.version,
           },
           despues: {
             categoria: actualizado.categoria, descripcion: actualizado.descripcion,
             monto: Number(actualizado.monto), responsable: actualizado.responsable,
             notas: actualizado.notas, fecha: actualizado.fecha.toISOString(),
-            metodoPago: actualizado.metodoPago,
+            metodoPago: gastoParaDTO(actualizado).metodoPago,
             version: actualizado.version, anuladoAt: actualizado.anuladoAt?.toISOString() ?? null,
           },
         },
@@ -199,7 +205,7 @@ export async function PATCH(
         return apiError('Este gasto fue modificado por otra persona. Vuelve a cargarlo.', 409, { code: 'GASTO_CONFLICTO' })
       case 'OK':
         publishRealtimeEvent('gasto.updated', id).catch(() => {})
-        return apiSuccess({ gasto: result.gasto })
+        return apiSuccess({ gasto: gastoParaDTO(result.gasto) })
     }
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error al corregir gasto')

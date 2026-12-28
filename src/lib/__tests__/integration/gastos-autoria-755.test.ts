@@ -74,6 +74,25 @@ describe('#755: creador y trazabilidad real de gastos', () => {
     expect((await POST(request(fecha, { altaId }))).status).toBe(200)
   })
 
+  it('registra FUERA_DE_CAJA una vez, auditado y sin atribuir dinero ni medio bancario', async () => {
+    const altaId = randomUUID(), fecha = '2031-04-25', extra = { altaId, metodoPago: 'FUERA_DE_CAJA' }
+    expect((await POST(request(fecha, { ...extra, descripcion: 'Reversión nómina anulada - sintética' }))).status).toBe(422)
+    const respuestas = await Promise.all([POST(request(fecha, extra)), POST(request(fecha, extra))])
+    expect(respuestas.map(r => r.status).sort()).toEqual([200, 201])
+    for (const res of respuestas) expect((await res.json()).gasto.metodoPago).toBe('FUERA_DE_CAJA')
+    const guardado = await testPrisma.gasto.findUniqueOrThrow({ where: { altaId } })
+    expect(guardado).toMatchObject({ metodoPago: null, fueraDeCaja: true, createdById: actor.id })
+    expect(Number(guardado.monto)).toBe(12345.67)
+    const auditoria = await testPrisma.historial.findMany({ where: { entidad: 'Gasto', registroId: guardado.id, accion: 'CREATE' } })
+    expect(auditoria).toHaveLength(1)
+    expect(JSON.parse(auditoria[0].datos).metodoPago).toBe('FUERA_DE_CAJA')
+    expect((await POST(request(fecha, { altaId, metodoPago: 'EFECTIVO' }))).status).toBe(409)
+    await testPrisma.cierreDia.create({ data: { fecha: startOfDayInBogota(fecha), cerradoPor: actor.id } })
+    expect((await POST(request(fecha, extra))).status).toBe(200)
+    expect((await POST(request(fecha, { metodoPago: 'FUERA_DE_CAJA' }))).status).toBe(409)
+    await expect(testPrisma.gasto.update({ where: { id: guardado.id }, data: { metodoPago: 'NEQUI' } })).rejects.toThrow()
+  })
+
   it('no crea ni audita gastos si la jornada ya está cerrada', async () => {
     const dia = '2031-04-19'
     await testPrisma.cierreDia.create({ data: {

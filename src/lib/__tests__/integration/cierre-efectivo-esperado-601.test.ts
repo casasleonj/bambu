@@ -67,6 +67,24 @@ describe('#601 — efectivo esperado en el cierre de caja', () => {
     expect(c.netoCaja).toBeNull() // el neto total no cambia: el cierre lo calcula al guardar
   })
 
+  it('gasto externo afecta neto y gastos totales, no arqueo físico ni huella', async () => {
+    const dia = '2026-03-25'
+    await pedidoPagado(dia, 150000, [{ metodo: 'EFECTIVO', monto: 150000 }])
+    await registrarBaseDia(dia, 50000)
+    const antes = await leer(dia)
+    await testPrisma.gasto.create({ data: { categoria: 'OTRO', descripcion: 'Pago externo sintético', monto: 40000, metodoPago: null, fueraDeCaja: true, fecha: mediodia(dia) } })
+    const previo = await leer(dia)
+    expect(previo).toMatchObject({ totalGastos: 40000, gastosCajaCalculados: 0, gastosFueraDeCaja: 40000, gastosDigitales: 0, gastosSinMedio: 0 })
+    expect(previo.huellaEfectivo).toBe(antes.huellaEfectivo)
+    expect(previo.gastosDelDia).toEqual(expect.arrayContaining([expect.objectContaining({ metodoPago: 'FUERA_DE_CAJA', monto: 40000 })]))
+    const res = await cerrar(request(payload(dia, conteo({ 100000: 2 }), { efectivoEsperadoConfirmado: 200000, huellaEfectivoConfirmada: previo.huellaEfectivo })))
+    expect(res.status).toBe(201)
+    const guardado = await testPrisma.cierreDia.findUniqueOrThrow({ where: { fecha: startOfDayInBogota(dia) } })
+    expect(Number(guardado.gastos)).toBe(40000)
+    expect(Number(guardado.netoCaja)).toBe(160000)
+    expect(guardado.reporte).toMatchObject({ efectivoEsperado: 200000, totalContado: 200000, diferenciaArqueo: 0, gastosFueraDeCaja: 40000 })
+  })
+
   it('contar solo el efectivo cuadra aunque haya pagos digitales; antes figuraba como faltante', async () => {
     const dia = '2026-03-21'
     await pedidoPagado(dia, 200000, [{ metodo: 'EFECTIVO', monto: 150000 }, { metodo: 'NEQUI', monto: 50000 }])

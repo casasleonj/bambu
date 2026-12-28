@@ -296,6 +296,7 @@ function seccionCaja(c: CierreGuardadoParaReporte, r: Obj): SeccionReporte {
   bloques.push({ tipo: 'subtitulo', texto: 'Así se concilió la caja' }, { tipo: 'tabla', filas })
   if (gastosCaja === null) bloques.push({ tipo: 'nota', texto: 'Regla anterior: se restaba el total de gastos; este cierre no guardó el medio por separado.' })
   else if (n0(r.gastosSinMedio) !== 0) bloques.push({ tipo: 'nota', texto: `La resta guardada incluye ${pesos(n0(r.gastosSinMedio))} de gastos sin medio registrado.` })
+  if (n0(r.gastosFueraDeCaja) !== 0) bloques.push({ tipo: 'nota', texto: `Fuera de caja: ${pesos(n0(r.gastosFueraDeCaja))}; incluidos en gastos totales, no en el efectivo.` })
   if (diferencia === null || esperado === null) {
     bloques.push({ tipo: 'aviso', tono: 'neutro', texto: 'DIFERENCIA: SIN REGISTRAR', detalle: 'Este cierre se guardó antes de separar el efectivo esperado; no se recalcula.' })
   } else if (diferencia < 0) {

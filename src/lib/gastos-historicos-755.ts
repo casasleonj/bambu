@@ -1,4 +1,5 @@
 // Operación administrativa explícita #755. No se invoca desde la aplicación.
+import { clavesHuellaGasto } from './gastos-medios'
 import { createHash } from 'node:crypto'
 import type { Gasto, PrismaClient } from '@prisma/client'
 import { z } from 'zod'
@@ -44,14 +45,14 @@ export function identidadConexionGastos(url: string): string {
 function huellaGasto(gasto: Gasto): string {
   // Todos los campos escalares, incluido updatedAt. No publicar el contenido
   // del registro en el plan; tampoco aceptar una edición que no subió versión.
-  return sha256(JSON.stringify(gasto, Object.keys(gasto).sort()))
+  return sha256(JSON.stringify(gasto, clavesHuellaGasto(gasto)))
 }
 
 function motivoExclusion(gasto: Gasto): string | null {
-  if (gasto.metodoPago !== null) return 'MEDIO_DECLARADO'
+  if (gasto.fueraDeCaja || gasto.metodoPago !== null) return 'MEDIO_DECLARADO'
   if (gasto.anuladoAt !== null) return 'ANULADO'
   if (!gasto.monto.greaterThan(0)) return 'SIN_DESEMBOLSO_POSITIVO'
-  if (gasto.esPagoPersonal || gasto.trabajadorId || gasto.embarqueId ||
+  if (gasto.esPagoPersonal || gasto.trabajadorId || gasto.embarqueId || gasto.nominaId ||
       esCategoriaPersonal(gasto.categoria) || gasto.descripcion.startsWith('Reversión nómina anulada -')) return 'OTRO_MODULO'
   return null
 }
@@ -124,7 +125,7 @@ export async function conciliarGastosHistoricos(db: PrismaClient, entrada: unkno
       }
       if (soloValidar) continue
       const cambio = await tx.gasto.updateMany({
-        where: { id: gasto.id, version: previsto.version, metodoPago: null },
+        where: { id: gasto.id, version: previsto.version, metodoPago: null, fueraDeCaja: false },
         data: { metodoPago: 'EFECTIVO', version: { increment: 1 } },
       })
       if (cambio.count !== 1) throw new ConciliacionGastosError('Conflicto al conciliar el registro')
