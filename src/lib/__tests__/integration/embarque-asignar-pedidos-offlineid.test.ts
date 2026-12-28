@@ -21,6 +21,7 @@ vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefin
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { POST } from '@/app/api/embarques/route'
 import { PUT } from '@/app/api/embarques/[id]/route'
+import { POST as enviar } from '@/app/api/embarques/[id]/enviar/route'
 import { crearPedidoUseCase } from '@/modules/pedidos'
 
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -29,10 +30,10 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
   let adminId: string
   let seq = 0
 
-  /** Un trabajador por embarque: no puede tener dos abiertos a la vez. */
-  async function crearEmbarque(offlineId: string, unidades = 5) {
+  /** Por defecto aísla cada fixture en un trabajador; también admite varias preparaciones. */
+  async function crearEmbarque(offlineId: string, unidades = 5, trabajadorExistente?: string) {
     seq += 1
-    const trabajadorId = (await testPrisma.trabajador.create({
+    const trabajadorId = trabajadorExistente ?? (await testPrisma.trabajador.create({
       data: { nombre: `Rep Asignar ${seq}`, rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 },
     })).id
     const req = new NextRequest('http://localhost/api/embarques', {
@@ -93,6 +94,30 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect((await asignar(embarqueId, {pedidoIds:[pedidoId]})).status).toBe(200)
     expect(await embarqueDe(pedidoId)).toBe(embarqueId)
     expect((await testPrisma.embarqueProducto.findFirstOrThrow({where:{embarqueId,producto:'PACA_AGUA'}})).cargadas).toBe(5)
+  })
+
+  it('POST permite dos preparaciones del mismo repartidor, cada pedido se asigna a una sola', async () => {
+    const trabajador = await testPrisma.trabajador.create({ data: { nombre: 'Rep Preparaciones', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })
+    const a = await crearEmbarque('qa-prepara-a', 5, trabajador.id)
+    const b = await crearEmbarque('qa-prepara-b', 5, trabajador.id)
+    expect([a.status, b.status]).toEqual([201, 201])
+    expect(a.id).not.toBe(b.id)
+    const p = await pedidoNuevo(2), q = await pedidoNuevo(2)
+    expect((await asignar(a.id, { pedidoIds: [p] })).status).toBe(200)
+    expect((await asignar(b.id, { pedidoIds: [q] })).status).toBe(200)
+    expect((await asignar(b.id, { pedidoIds: [p] })).status).toBe(409)
+    expect(await embarqueDe(p)).toBe(a.id)
+    expect(await embarqueDe(q)).toBe(b.id)
+    expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ estado: 'ABIERTO', numeroViajeDia: null })
+    expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: b.id } })).toMatchObject({ estado: 'ABIERTO', numeroViajeDia: null })
+    const despacharA = () => enviar(new NextRequest('http://localhost/api/embarques/' + a.id + '/enviar', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }), { params: Promise.resolve({ id:a.id }) })
+    const resultados = await Promise.all([despacharA(), asignar(b.id, { estado: 'EN_RUTA' })])
+    expect(resultados.map(r=>r.status).sort()).toEqual([200, 400])
+    const filas = await testPrisma.embarque.findMany({ where: { trabajadorId: trabajador.id } })
+    expect(filas.filter(e=>e.estado==='EN_RUTA').map(e=>e.numeroViajeDia)).toEqual([1])
+    expect(filas.filter(e=>e.estado==='ABIERTO').map(e=>e.numeroViajeDia)).toEqual([null])
+    expect(await embarqueDe(p)).toBe(a.id)
+    expect(await embarqueDe(q)).toBe(b.id)
   })
 
   it('PUT con el MISMO offlineId del POST es un reintento: no asigna (por eso el wizard no debe enviarlo)', async () => {

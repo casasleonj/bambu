@@ -67,8 +67,7 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
       where: {
         trabajadorId,
         fecha: { gte: startOfDay, lt: inicioManana },
-        // Sólo un embarque ACTIVO bloquea uno nuevo el mismo día — CERRADO/
-        // CANCELADO no cuentan, así se habilitan recargas (2+ viajes/día).
+        // Consulta legada de activos; no es un bloqueo de nuevas preparaciones.
         estado: { in: ['ABIERTO', 'EN_RUTA'] },
       },
       include: {

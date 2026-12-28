@@ -29,10 +29,9 @@ export class CrearEmbarqueUseCase {
   private readonly validation = new EmbarqueValidationService()
 
   async execute(input: CrearEmbarqueInput): Promise<EmbarqueDetalleDTO> {
-    // FASE 0 (ADR-CONCURRENCIA-001, §6 "Carga activa"): lock por trabajador-día.
-    // `numeroDia` se genera con getNextNumeroDia (MAX+1 por trabajador+fecha),
-    // por lo que el agregado concurrente es el slot del trabajador en el día,
-    // no el embarque global. Distintos trabajadores ya no se serializan entre sí.
+    // FASE 0 (ADR-CONCURRENCIA-001, §6): lock por trabajador-día.
+    // Conserva el lock de altas/reintentos y la bodega compartida.
+    // numeroDia es el folio legado de creación; numeroViajeDia se asigna al despacho.
     const fechaStr = startOfDayBogota().toISOString().slice(0, 10)
     return this.txManager.executeWithLock('EMBARQUE_CARGA', `${input.trabajadorId}:${fechaStr}`, async (tx) => {
       // 0. Dedup offline-first (ADR-OFFLINE-001): si ya existe un embarque
@@ -80,14 +79,11 @@ export class CrearEmbarqueUseCase {
         }
       }
 
-      // 6. Check no duplicate embarque for worker today
-      // FIX Fase 2 §3.3: antes usaba setHours(0,0,0,0) naive (UTC en Vercel).
-      // Ahora usa zona Bogotá explícita.
-      const today = startOfDayBogota()
-      const existing = await this.embarqueRepo.findByTrabajadorAndFecha(input.trabajadorId, today, tx)
-      if (existing) {
-        throw new Error('El trabajador ya tiene un embarque abierto hoy')
-      }
+      // Decisión PO 2026-12-28: se pueden preparar varias cargas independientes
+      // de un mismo repartidor, incluso mientras una anterior esté en ruta.
+      // La creación sigue validando/reservando bodega y capacidad individual.
+      // El límite de UNA misión EN_RUTA lo aplica exclusivamente el despacho
+      // transaccional (prepararDespachoJornada); crear ABIERTO no es despachar.
 
       // 7. Get next sequence number
       const numeroDia = await this.embarqueRepo.getNextNumeroDia(new Date(), tx)

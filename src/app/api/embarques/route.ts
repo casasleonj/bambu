@@ -326,9 +326,6 @@ export async function POST(request: NextRequest) {
     if (message.includes('peso') || message.includes('capacidad')) {
       return apiError('La carga excede la capacidad de la moto', 400)
     }
-    if (message.includes('ya tiene un embarque')) {
-      return apiError('El trabajador ya tiene un embarque abierto hoy', 409)
-    }
     if (message.includes('P2002') || message.includes('unique constraint')) {
       return apiError('Ya existe un embarque con ese numero para este repartidor hoy', 409)
     }

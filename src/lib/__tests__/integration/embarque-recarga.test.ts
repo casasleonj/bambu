@@ -1,16 +1,12 @@
-// @tests Habilitar recargas — CrearEmbarqueUseCase + findByTrabajadorAndFecha
-// Hallazgo: findByTrabajadorAndFecha bloqueaba un segundo embarque del mismo
-// trabajador el mismo día sin importar el estado del primero (incluso ya
-// CERRADO), impidiendo que un repartidor hiciera 2+ viajes/día ("recargas").
-// Fix: el filtro ahora sólo considera ABIERTO/EN_RUTA como "bloqueante".
-// Verifica en ambas direcciones:
-//   1. Sigue bloqueando si el embarque previo está ABIERTO o EN_RUTA.
-//   2. Permite crear un segundo embarque si el previo está CERRADO o
-//      CANCELADO (recarga), sin chocar con el unique constraint de numeroDia.
-//   3. findByTrabajadorAndFecha devuelve null/embarque según el estado.
+// @tests Preparaciones independientes y recargas cerradas — CrearEmbarqueUseCase.
+// Decisión PO 28-dic: varios ABIERTO por repartidor; máximo una salida EN_RUTA.
+// Crear sigue reservando la carga, no consume el número visible de viaje.
+// El despacho POST/PUT se prueba en embarque-jornada-1347.test.ts.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { startOfDayBogota } from '@/lib/dates'
+import { getStockDisponible, setStockEstimadoHoy } from '@/lib/stock'
+import { randomUUID } from 'node:crypto'
 import { CrearEmbarqueUseCase } from '@/modules/embarques/application/use-cases/CrearEmbarqueUseCase'
 import { PrismaEmbarqueRepository } from '@/modules/embarques/infrastructure/repositories/PrismaEmbarqueRepository'
 import { PrismaEmbarqueProductoRepository } from '@/modules/embarques/infrastructure/repositories/PrismaEmbarqueProductoRepository'
@@ -18,7 +14,7 @@ import { PrismaTrabajadorEmbarqueRepository } from '@/modules/embarques/infrastr
 import { PrismaTransactionManager } from '@/modules/embarques/infrastructure/transactions/PrismaTransactionManager'
 import { StockValidator } from '@/modules/embarques/infrastructure/stock/StockValidator'
 
-describe('Recargas — CrearEmbarqueUseCase permite 2+ embarques/día si el previo no está activo', () => {
+describe('Preparaciones — CrearEmbarqueUseCase permite 2+ cargas independientes por día', () => {
   let useCase: CrearEmbarqueUseCase
   let embarqueRepo: PrismaEmbarqueRepository
   let adminId: string
@@ -50,14 +46,15 @@ describe('Recargas — CrearEmbarqueUseCase permite 2+ embarques/día si el prev
     )
   }
 
-  async function crearEmbarque(trabajadorId: string, unidades = 5) {
+  async function crearEmbarque(trabajadorId: string, unidades = 5, verificarStock = false, offlineId?: string) {
     return useCase.execute({
       trabajadorId,
       carga: { PACA_AGUA: unidades, PACA_HIELO: 0, BOTELLON: 0, BOLSA_AGUA: 0, BOLSA_HIELO: 0 },
       baseDinero: 50000,
       horaSalida: new Date(),
       createdById: adminId,
-      verificarStock: false,
+      verificarStock,
+      offlineId,
     })
   }
 
@@ -66,23 +63,53 @@ describe('Recargas — CrearEmbarqueUseCase permite 2+ embarques/día si el prev
     embarqueRepo = new PrismaEmbarqueRepository()
   })
 
-  it('NO REGRESIÓN: bloquea un segundo embarque si el primero sigue ABIERTO', async () => {
+  it('permite crear simultáneamente dos preparaciones independientes y deduplica el replay', async () => {
     const trabajadorId = await crearTrabajadorRepartidor('Test Repartidor Abierto')
-    await crearEmbarque(trabajadorId)
-
-    await expect(crearEmbarque(trabajadorId)).rejects.toThrow(
-      'El trabajador ya tiene un embarque abierto hoy',
-    )
+    const refA = randomUUID(), refB = randomUUID()
+    const [primero, segundo] = await Promise.all([
+      crearEmbarque(trabajadorId, 5, false, refA),
+      crearEmbarque(trabajadorId, 5, false, refB),
+    ])
+    expect(primero.id).not.toBe(segundo.id)
+    expect((await crearEmbarque(trabajadorId, 5, false, refA)).id).toBe(primero.id)
+    const filas = await testPrisma.embarque.findMany({ where: { trabajadorId } })
+    expect(filas).toHaveLength(2)
+    expect(filas.every(e => e.estado === 'ABIERTO' && e.numeroViajeDia === null)).toBe(true)
+    expect(await testPrisma.embarqueMovimiento.count({ where: { embarqueId: { in: filas.map(e=>e.id) }, tipo: 'CARGA' } })).toBe(2)
   })
 
-  it('NO REGRESIÓN: bloquea un segundo embarque si el primero está EN_RUTA', async () => {
+  it('permite preparar el segundo mientras el primero está EN_RUTA, sin cambiar su estado ni número', async () => {
     const trabajadorId = await crearTrabajadorRepartidor('Test Repartidor EnRuta')
     const primero = await crearEmbarque(trabajadorId)
     await testPrisma.embarque.update({ where: { id: primero.id }, data: { estado: 'EN_RUTA' } })
+    const segundo = await crearEmbarque(trabajadorId)
+    expect(segundo.id).not.toBe(primero.id)
+    expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: primero.id } })).toMatchObject({ estado: 'EN_RUTA' })
+    expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: segundo.id } })).toMatchObject({ estado: 'ABIERTO', numeroViajeDia: null })
+  })
 
-    await expect(crearEmbarque(trabajadorId)).rejects.toThrow(
-      'El trabajador ya tiene un embarque abierto hoy',
-    )
+  it('dos cargas simultáneas de 3 del mismo repartidor no pueden tomar las mismas 4 unidades de bodega', async () => {
+    const trabajadorId = await crearTrabajadorRepartidor('Test Repartidor Bodega')
+    const original = await testPrisma.config.findUnique({ where: { clave: 'stock_estimado_hoy' } })
+    try {
+      // Ajusta el estimado sintético por las cargas de los casos anteriores.
+      await setStockEstimadoHoy(100000, 0, 0)
+      const alto = (await getStockDisponible()).stock.PACA_AGUA
+      await setStockEstimadoHoy(100000 - alto + 4, 0, 0)
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(4)
+      const r = await Promise.allSettled([
+        crearEmbarque(trabajadorId, 3, true, randomUUID()),
+        crearEmbarque(trabajadorId, 3, true, randomUUID()),
+      ])
+      expect(r.filter(x=>x.status === 'fulfilled')).toHaveLength(1)
+      expect(r.find(x=>x.status === 'rejected')).toMatchObject({ reason: expect.objectContaining({ message: expect.stringContaining('STOCK_INSUFFICIENT') }) })
+      expect((await getStockDisponible()).stock.PACA_AGUA).toBe(1)
+      expect(await testPrisma.embarque.count({ where: { trabajadorId } })).toBe(1)
+      expect(await testPrisma.embarqueMovimiento.count({ where: { embarque: { trabajadorId }, tipo:'CARGA' } })).toBe(1)
+    } finally {
+      if (original) await testPrisma.config.update({ where: { clave: original.clave }, data: { valor: original.valor } })
+      else await testPrisma.config.deleteMany({ where: { clave: 'stock_estimado_hoy' } })
+    }
   })
 
   it('FIX: permite una recarga (segundo embarque) si el primero ya está CERRADO', async () => {
