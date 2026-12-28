@@ -162,9 +162,9 @@ export interface PedidosWorkspaceProps {
   /** modo edición: pedido existente a editar (cliente/negocio/canal inmutables). */
   pedidoInicial?: WorkspacePedidoInicial
   /**
-   * `nueva-demanda` (G11.B): el cliente y el canal vienen del pedido origen
+   * `nueva-demanda` (G11.B): el cliente, el negocio y el canal vienen del pedido origen
    * y son **inmutables**; los items nacen en blanco. `initialDraft` debe
-   * traer `clienteId`, `canal` y `pedidoOrigenId`.
+   * traer `clienteId`, `negocioId`, `canal` y `pedidoOrigenId`.
    */
   modo?: 'crear' | 'nueva-demanda'
   /**
@@ -175,6 +175,8 @@ export interface PedidosWorkspaceProps {
   offlineIdInicial?: string
   /** número del pedido origen — sólo para el encabezado en modo nueva-demanda. */
   pedidoOrigenNumero?: number
+  pedidoOrigenNombreNegocio?: string | null
+  pedidoOrigenNombreTitular?: string
   /**
    * mismo contrato que `PedidoFormUnified.onSubmit` — reusa `handlePedidoSubmit`
    * de pedidos-client. `false` = no se guardó: el workspace sale de COMMITTING
@@ -197,7 +199,7 @@ export interface PedidosWorkspaceProps {
  * "aplicada" del patrón) vive como `useState` local — igual que en el
  * monolito, no es parte del "draft" que se envía.
  */
-export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, rechazoServidorMinimo, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
+export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, puedeModificarPrecios = false, puedeAutorizarPrecioBajoMinimo = false, rechazoServidorMinimo, intent, ventaEnRuta, initialDraft, clientePrecargado, pedidoInicial, modo = 'crear', pedidoOrigenNumero, pedidoOrigenNombreNegocio, pedidoOrigenNombreTitular, offlineIdInicial, onSubmit, onCancel }: PedidosWorkspaceProps) {
   const modoEdicion = Boolean(pedidoInicial)
   const esNuevaDemanda = modo === 'nueva-demanda'
   // Clave de idempotencia del borrador (plan de integridad v1.2 §5.B): nace al
@@ -739,6 +741,11 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     dispatch({ type: 'ACKNOWLEDGE_REVIEW', motivo: reviewMotivo })
   }
 
+  const titularNuevaDemanda = pedidoOrigenNombreTitular || [clienteSeleccionado?.nombre, clienteSeleccionado?.apellido].filter(Boolean).join(' ')
+  const nombreNuevaDemanda = state.draft.negocioId
+    ? pedidoOrigenNombreNegocio || clienteSeleccionado?.negocios?.find(n => n.id === state.draft.negocioId)?.nombre || 'negocio del pedido original'
+    : titularNuevaDemanda
+
   // P1-4 (#419): lo guardado del comprador (no cambia al escribir otro destino)
   // y si el pedido lleva un destino propio (texto distinto o ubicación propia).
   const destinoGuardado = useMemo(() => {
@@ -746,6 +753,9 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
     const negocio = state.draft.negocioId
       ? clienteSeleccionado.negocios?.find((n) => n.id === state.draft.negocioId)
       : undefined
+    // Si la lista de clientes aún no contiene ese negocio, no se ofrece la
+    // casa del titular como dirección guardada de la nueva demanda.
+    if (esNuevaDemanda && state.draft.negocioId && !negocio) return null
     const fuente = negocio ?? clienteSeleccionado
     const direccion = (negocio ? negocio.direccion ?? clienteSeleccionado.direccion : fuente.direccion) ?? ''
     const barrio = (negocio ? negocio.barrio ?? clienteSeleccionado.barrio : fuente.barrio) ?? ''
@@ -755,7 +765,7 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
       barrio,
       texto: [direccion, barrio].filter(Boolean).join(' · '),
     }
-  }, [clienteSeleccionado, state.draft.negocioId])
+  }, [clienteSeleccionado, state.draft.negocioId, esNuevaDemanda])
   const textoDestinoCambiado = destinoGuardado
     ? (state.draft.direccionEntrega ?? '') !== destinoGuardado.direccion || (state.draft.barrioEntrega ?? '') !== destinoGuardado.barrio
     : false
@@ -908,11 +918,12 @@ export function PedidosWorkspace({ clientes, puedeAutorizarRegalos = false, pued
         {esNuevaDemanda ? (
           <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm" data-testid="workspace-nueva-demanda">
             <div className="font-medium text-blue-900">
-              Nueva demanda{clienteSeleccionado ? ` de ${clienteSeleccionado.nombre}` : ''}
+              Nueva demanda{nombreNuevaDemanda ? ` de ${nombreNuevaDemanda}` : ''}
             </div>
             <div className="text-[11px] text-blue-700">
               {pedidoOrigenNumero != null && <>Pedido origen #{pedidoOrigenNumero} · </>}
-              Cliente y canal ({state.draft.canal === 'DOMICILIO' ? 'Domicilio' : 'Punto'}) vienen del pedido original y no se cambian acá. Es un pedido nuevo e independiente.
+              {state.draft.negocioId && titularNuevaDemanda && <>Titular: {titularNuevaDemanda} · </>}
+              Cliente{state.draft.negocioId ? ', negocio' : ''} y canal ({state.draft.canal === 'DOMICILIO' ? 'Domicilio' : 'Punto'}) vienen del pedido original y no se cambian acá. Es un pedido nuevo e independiente.
             </div>
           </div>
         ) : modoEdicion && esVentaRapida ? (

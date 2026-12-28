@@ -531,6 +531,34 @@ describe('PedidosWorkspace (Composición)', () => {
     }))
   })
 
+  it('nueva demanda: el negocio exacto, titular y destino llegan a preview y commit', async () => {
+    const onSubmit = vi.fn()
+    const titular = { id: 'c1', nombre: 'Jorge', apellido: 'QA', telefono: '3001112222', direccion: 'Casa', barrio: 'Centro',
+      negocios: [{ id: 'otro', nombre: 'Otra tienda' }, { id: 'bravo', nombre: 'Tienda Bravo', direccion: 'Calle Bravo', barrio: 'Norte' }] }
+    render(<PedidosWorkspace clientes={[titular]} modo="nueva-demanda" pedidoOrigenNumero={42}
+      pedidoOrigenNombreNegocio="Tienda Bravo" pedidoOrigenNombreTitular="Jorge QA"
+      initialDraft={{ clienteId: 'c1', negocioId: 'bravo', canal: 'DOMICILIO', pedidoOrigenId: 'orig-1', direccionEntrega: 'Calle Bravo', barrioEntrega: 'Norte' }}
+      onSubmit={onSubmit} />)
+    const banner = screen.getByTestId('workspace-nueva-demanda')
+    expect(banner).toHaveTextContent('Nueva demanda de Tienda Bravo')
+    expect(banner).toHaveTextContent('Titular: Jorge QA')
+    expect(banner).not.toHaveTextContent('Otra tienda')
+    fireEvent.click(screen.getByTestId('workspace-inc-PACA_AGUA'))
+    await waitFor(() => expect(screen.getByTestId('workspace-commit')).toBeEnabled(), { timeout: 3000 })
+    const previewFetch = vi.mocked(fetch).mock.calls.find(([u]) => String(u).includes('/api/pedidos/preview'))
+    expect(previewFetch).toBeDefined()
+    expect(JSON.parse(String(previewFetch?.[1]?.body))).toMatchObject({ clienteId: 'c1', negocioId: 'bravo', canal: 'DOMICILIO', pedidoOrigenId: 'orig-1', direccionEntrega: 'Calle Bravo', barrioEntrega: 'Norte' })
+    fireEvent.click(screen.getByTestId('workspace-commit'))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ clienteId: 'c1', negocioId: 'bravo', canal: 'DOMICILIO', pedidoOrigenId: 'orig-1', direccionEntrega: 'Calle Bravo', barrioEntrega: 'Norte' }))
+  })
+
+  it('nueva demanda personal de un titular con tiendas conserva persona y punto', () => {
+    render(<PedidosWorkspace clientes={[{ id: 'c1', nombre: 'Jorge', telefono: '3001112222', negocios: [{ id: 'bravo', nombre: 'Tienda Bravo' }] }]}
+      modo="nueva-demanda" initialDraft={{ clienteId: 'c1', negocioId: null, canal: 'PUNTO', pedidoOrigenId: 'orig-1' }} onSubmit={vi.fn()} />)
+    expect(screen.getByTestId('workspace-nueva-demanda')).toHaveTextContent('Nueva demanda de Jorge')
+    expect(screen.getByTestId('workspace-nueva-demanda')).not.toHaveTextContent('Tienda Bravo')
+  })
+
   it('un cambio de cantidad tras el preview vuelve a deshabilitar el commit (preview stale)', async () => {
     render(<PedidosWorkspace clientes={clientes} onSubmit={vi.fn()} />)
     await elegirCliente()

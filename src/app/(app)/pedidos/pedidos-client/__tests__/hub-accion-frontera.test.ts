@@ -33,6 +33,8 @@ describe('frontera N2 ↔ Venta Libre — Pedidos NO crea Venta Libre', () => {
     expect(caso).toMatch(/setNuevaDemanda\(\{/)
     expect(caso).toMatch(/pedidoOrigenId:\s*pedido\.id/)
     expect(caso).toMatch(/clienteId:\s*pedido\.clienteId/)
+    expect(caso).toMatch(/negocioId:\s*pedido\.negocioId/)
+    expect(caso).toMatch(/direccionEntrega:\s*pedido\.zonaCli/)
     expect(caso).toMatch(/setShowModal\(true\)/)
     expect(caso).not.toMatch(/venta-libre|VENTA_LIBRE/)
   })
@@ -44,6 +46,7 @@ describe('frontera N2 ↔ Venta Libre — Pedidos NO crea Venta Libre', () => {
     )
     expect(nd).toMatch(/modo="nueva-demanda"/)
     expect(nd).toMatch(/pedidoOrigenId:\s*nuevaDemanda\.pedidoOrigenId/)
+    expect(nd).toMatch(/negocioId:\s*nuevaDemanda\.negocioId/)
   })
 
   it('ningún componente del pedido-hub llama al endpoint de creación de Venta Libre', () => {

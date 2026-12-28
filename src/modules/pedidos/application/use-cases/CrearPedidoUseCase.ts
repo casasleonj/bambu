@@ -1,6 +1,7 @@
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { validarBonoManualCreacion } from '@/lib/bono-saldo-favor'
 import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
+import { validarIdentidadNuevaDemanda, PEDIDO_ORIGEN_IDENTIDAD_INVALIDA } from '../services/nueva-demanda-identidad'
 import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * CrearPedidoUseCase.
@@ -132,6 +133,10 @@ export class CrearPedidoUseCase {
         const origenPedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoOrigenId), tx)
         if (!origenPedido) {
           throw new Error('PEDIDO_ORIGEN_NOT_FOUND')
+        }
+        validarIdentidadNuevaDemanda(origenPedido, input)
+        if (input.negocioId && !await this.clienteRepo.findNegocioById(input.negocioId, tx)) {
+          throw new Error(PEDIDO_ORIGEN_IDENTIDAD_INVALIDA)
         }
       }
 

@@ -316,10 +316,15 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
     return () => mq.removeEventListener('change', handler)
   }, [])
   const [pedidoInicial, setPedidoInicial] = useState<PedidoInicial | undefined>(undefined)
-  // G11.B (Fase 6-ii) — "nueva demanda": el workspace se monta con cliente +
+  // G11.B (Fase 6-ii) — "nueva demanda": el workspace se monta con cliente + negocio +
   // canal del pedido origen (inmutables) y `pedidoOrigenId` seteado.
   const [nuevaDemanda, setNuevaDemanda] = useState<
-    { pedidoOrigenId: string; numeroOrigen: number; clienteId: string; canal: 'PUNTO' | 'DOMICILIO' } | null
+    {
+      pedidoOrigenId: string; numeroOrigen: number; clienteId: string
+      negocioId: string | null; nombreNegocio: string | null; nombreTitular: string
+      canal: 'PUNTO' | 'DOMICILIO'; direccionEntrega: string; barrioEntrega: string
+      entregaLat: number | null; entregaLng: number | null
+    } | null
   >(null)
   const anularMotivoRef = useRef<string>('')
   const [gpsConfig, setGpsConfig] = useState({
@@ -1736,7 +1741,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
         break
       case 'nueva-demanda':
         // G11.B — pedido nuevo e independiente, vinculado por `pedidoOrigenId`
-        // (declaración explícita del usuario, no inferencia). Cliente y canal
+        // (declaración explícita del usuario, no inferencia). Cliente, negocio y canal
         // vienen del origen y son inmutables; items en blanco.
         setPedidoInicial(undefined)
         setPrecargaWorkspace(null)
@@ -1745,7 +1750,14 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
           pedidoOrigenId: pedido.id,
           numeroOrigen: pedido.numero,
           clienteId: pedido.clienteId,
+          negocioId: pedido.negocioId ?? null,
+          nombreNegocio: pedido.nombreNegocioCli ?? null,
+          nombreTitular: [pedido.nombreCli, pedido.apellidoCli].filter(Boolean).join(' '),
           canal: pedido.canal === 'PUNTO' ? 'PUNTO' : 'DOMICILIO',
+          direccionEntrega: pedido.zonaCli,
+          barrioEntrega: pedido.barrioCli,
+          entregaLat: pedido.entregaLat ?? null,
+          entregaLng: pedido.entregaLng ?? null,
         })
         setShowModal(true)
         break
@@ -2382,9 +2394,16 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
               clientes={clientes}
               modo="nueva-demanda"
               pedidoOrigenNumero={nuevaDemanda.numeroOrigen}
+              pedidoOrigenNombreNegocio={nuevaDemanda.nombreNegocio}
+              pedidoOrigenNombreTitular={nuevaDemanda.nombreTitular}
               initialDraft={{
                 clienteId: nuevaDemanda.clienteId,
+                negocioId: nuevaDemanda.negocioId,
                 canal: nuevaDemanda.canal,
+                direccionEntrega: nuevaDemanda.direccionEntrega,
+                barrioEntrega: nuevaDemanda.barrioEntrega,
+                entregaLat: nuevaDemanda.entregaLat,
+                entregaLng: nuevaDemanda.entregaLng,
                 pedidoOrigenId: nuevaDemanda.pedidoOrigenId,
               }}
               onSubmit={handlePedidoSubmit}

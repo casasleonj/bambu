@@ -1,6 +1,7 @@
 import { validarBonoManualCreacion } from '@/lib/bono-saldo-favor'
 import { validarRecogidaBotellon } from '../../domain/services/recogida-botellon'
 import { PRODUCTO_CON_RECOGIDA } from '../../domain/services/pricing-algorithm.service'
+import { validarIdentidadNuevaDemanda, PEDIDO_ORIGEN_IDENTIDAD_INVALIDA } from '../services/nueva-demanda-identidad'
 import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
  * PreviewPedidoUseCase — prepara una creación de Pedido SIN persistir ni
@@ -141,6 +142,8 @@ export class PreviewPedidoUseCase {
     if (input.pedidoOrigenId) {
       const origenPedido = await this.deps.pedidoRepo.findById(PedidoId.from(input.pedidoOrigenId))
       if (!origenPedido) throw new PedidoOrigenNotFoundError(input.pedidoOrigenId)
+      validarIdentidadNuevaDemanda(origenPedido, { ...input, canal })
+      if (input.negocioId && !negocio) throw new Error(PEDIDO_ORIGEN_IDENTIDAD_INVALIDA)
     }
 
     // ── Modo edición: el PUT /api/pedidos/[id] es declarativo de items y

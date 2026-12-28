@@ -555,6 +555,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (error instanceof Error) {
+      if (error.message === 'PEDIDO_ORIGEN_IDENTIDAD_INVALIDA') {
+        return apiError('El cliente, negocio o canal no coincide con el pedido de origen. Vuelve a abrir la nueva demanda.', 422, { code: 'PEDIDO_ORIGEN_IDENTIDAD_INVALIDA' })
+      }
       if (error.message === 'CLIENTE_NOT_FOUND') return apiError('Cliente no encontrado', 404)
       if (error.message.startsWith('CLIENTE_DEBE:')) return apiError(error.message.replace('CLIENTE_DEBE: ', ''), 400)
       if (error.message === 'DEUDOR_REQUERIDO') {
