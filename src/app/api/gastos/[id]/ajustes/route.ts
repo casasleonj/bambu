@@ -6,7 +6,8 @@ import { requireRole } from '@/lib/auth-check'
 import { apiError, apiSuccess } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { publishRealtimeEvent } from '@/lib/realtime'
-import { CorreccionGastoError, leerEstadoCorreccionGasto, registrarCorreccionGasto } from '@/lib/gastos-correcciones'
+import { gastoParaDTO } from '@/lib/gastos-medios'
+import { correccionGastoParaDTO, CorreccionGastoError, leerEstadoCorreccionGasto, registrarCorreccionGasto } from '@/lib/gastos-correcciones'
 
 function fallo(error: unknown) {
   if (error instanceof CorreccionGastoError) return apiError(error.message, error.status, { code: error.code })
@@ -31,10 +32,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           include: { autorizadoPor: { select: { nombre: true, username: true } } } }),
         tx.correccionGasto.count({ where: { gastoId: id } }),
       ])
-      return { original: estado.gasto, vigente: estado.vigente, evidenciaCierre: estado.evidenciaCierre,
+      return { original: gastoParaDTO(estado.gasto), vigente: estado.vigente, evidenciaCierre: estado.evidenciaCierre,
         diaCerrado: Boolean(estado.cierre), puedeAjustar: lector.rol === 'ADMIN' && Boolean(estado.cierre) && estado.origenVerificable && estado.originalCompatible,
         origenVerificable: estado.origenVerificable, originalCompatible: estado.originalCompatible,
-        historial, total, page, totalPages: Math.max(1, Math.ceil(total / 20)) }
+        historial: historial.map(correccionGastoParaDTO), total, page, totalPages: Math.max(1, Math.ceil(total / 20)) }
     }, { isolationLevel: 'RepeatableRead' })
     return apiSuccess(result)
   } catch (error) { return fallo(error) }
@@ -49,6 +50,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!auth.user.id) return apiError('Sesión no válida.', 401)
     const result = await registrarCorreccionGasto(prisma, id, raw, auth.user.id)
     if (!result.deduped) publishRealtimeEvent('gasto.updated', id).catch(() => {})
-    return apiSuccess(result, result.deduped ? 200 : 201)
+    return apiSuccess({ ...result, correccion: correccionGastoParaDTO(result.correccion) }, result.deduped ? 200 : 201)
   } catch (error) { return fallo(error) }
 }

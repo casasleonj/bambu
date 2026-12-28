@@ -90,6 +90,21 @@ describe('#755 ajustes de gastos cerrados · PostgreSQL sintético', () => {
     const r = await (await consulta(g.id)).json(); expect(r.vigente.metodoPago).toBe('NEQUI'); expect(Number(r.vigente.monto)).toBe(30000)
     expect(await db.cierreDia.findUnique({ where: { id: c.id } })).toEqual(c)
   })
+  it('reclasifica fuera de caja sin reescribir snapshot, preserva ajustes de importe y reintentos', async () => {
+    const g = await gasto(), c = await cerrado(g.id)
+    const { monto, ...p } = payload(); expect(monto).toBe('20000')
+    const medio = { ...p, tipo: 'MEDIO', metodoPago: 'FUERA_DE_CAJA' }
+    expect((await req(g.id, medio)).status).toBe(201)
+    expect((await req(g.id, medio)).status).toBe(200)
+    expect((await req(g.id, payload({ revision: 1, monto: '25000' }))).status).toBe(201)
+    const actual = await (await consulta(g.id)).json()
+    expect(actual.vigente).toMatchObject({ metodoPago: 'FUERA_DE_CAJA', revisionAjuste: 2 })
+    expect(actual.historial[0]).toMatchObject({ metodoAnterior: 'FUERA_DE_CAJA', metodoNuevo: 'FUERA_DE_CAJA' })
+    expect(actual.historial[1]).toMatchObject({ metodoAnterior: 'EFECTIVO', metodoNuevo: 'FUERA_DE_CAJA' })
+    expect((await total()).toFixed(2)).toBe('25000.00')
+    expect(await db.gasto.findUnique({ where: { id: g.id } })).toEqual(g)
+    expect(await db.cierreDia.findUnique({ where: { id: c.id } })).toEqual(c)
+  })
   it('anular un duplicado conserva su fila y no registra un reintegro', async () => {
     const g = await gasto(), c = await cerrado(g.id); const { monto, ...p } = payload(); expect(monto).toBe('20000')
     expect((await req(g.id, { ...p, tipo: 'ANULAR' })).status).toBe(201)

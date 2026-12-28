@@ -28,3 +28,10 @@ describe('#1029 huella monetaria', () => {
     expect(huellaEfectivoCierre(base)).toBe(huellaEfectivoCierre({ ...base, comisiones: [{...c, metodo:'NEQUI'}] }))
   })
 })
+
+it('excluye gasto externo y conserva huella tras editarlo; reclasificación a efectivo sí invalida', () => {
+  const externo = { id: 'g', monto: 2300, metodoPago: 'FUERA_DE_CAJA', fecha: '2026-12-24T12:00:00Z' }
+  expect(huellaEfectivoCierre({ ...base, gastos: [externo] })).toBe(huellaEfectivoCierre(base))
+  const movimiento = (id: string, antes: string, despues: string) => ({ id, datos: JSON.stringify({ antes: { metodoPago: antes, monto: 2300 }, despues: { metodoPago: despues, monto: 2300 } }) })
+  expect(cambiosMonetariosGastos([movimiento('digital', 'FUERA_DE_CAJA', 'NEQUI'), movimiento('caja', 'FUERA_DE_CAJA', 'EFECTIVO'), movimiento('externo', 'EFECTIVO', 'FUERA_DE_CAJA')])).toEqual(['caja', 'externo'])
+})

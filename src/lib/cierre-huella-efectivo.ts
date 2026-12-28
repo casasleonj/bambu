@@ -1,10 +1,10 @@
+import { gastoRestaCaja as esCaja } from './gastos-medios'
 import { createHash } from 'node:crypto'
 
 type Importe = unknown
 const centavos = (valor: Importe) => Math.round(Number(valor ?? 0) * 100)
 type Hecho = readonly (string | number | null)[]
 type Fecha = Date | string | null
-const esCaja = (medio: string | null | undefined) => !['NEQUI', 'DAVIPLATA', 'TRANSFERENCIA'].includes(medio ?? '')
 export function cambiosMonetariosGastos(historial: readonly { id: string; datos: string }[]): string[] {
   return historial.flatMap(h => {
     try {

@@ -1,3 +1,4 @@
+import { gastoParaDTO, persistirMedioGasto } from '@/lib/gastos-medios'
 import { formatZodError } from '@/lib/utils'
 import { proyectarGasto, resumenGastosVigentes } from '@/lib/gastos-correcciones'
 import { NextRequest } from 'next/server'
@@ -146,7 +147,7 @@ export async function POST(request: NextRequest) {
       const cerrado = await tx.cierreDia.findUnique({ where: { fecha: diaContable }, select: { id: true } })
       if (cerrado) return { estado: 'CERRADO' } as const
       const creado = await tx.gasto.create({
-        data: { categoria, descripcion, monto, responsable, notas, metodoPago, altaId, altaHuella, fecha: fechaEfectiva, createdById: actorId },
+        data: { categoria, descripcion, monto, responsable, notas, ...persistirMedioGasto(metodoPago), altaId, altaHuella, fecha: fechaEfectiva, createdById: actorId },
       })
       // #755: un gasto no queda registrado si falla su evidencia de autoría.
       // Misma transacción del cierre y del alta: sin auditorías fantasma.
@@ -160,7 +161,7 @@ export async function POST(request: NextRequest) {
       return { estado: 'CREADO', gasto: creado } as const
     }, { isolationLevel: 'ReadCommitted' })
     if (resultado.estado === 'CONFLICTO') return apiError('Esta solicitud ya se registró con otros datos. Comprueba el listado antes de crear otro gasto.', 409, { code: 'GASTO_ALTA_CONFLICTO' })
-    if (resultado.estado === 'REPETIDO') return apiSuccess({ gasto: resultado.gasto, deduped: true }, 200)
+    if (resultado.estado === 'REPETIDO') return apiSuccess({ gasto: gastoParaDTO(resultado.gasto), deduped: true }, 200)
     if (resultado.estado === 'CERRADO') {
       return apiError('Este día ya tiene cierre. Se requiere un ajuste contable autorizado.', 409, {
         code: 'GASTO_DIA_CERRADO',
@@ -177,7 +178,7 @@ export async function POST(request: NextRequest) {
       tag: `gasto-${gasto.id}`,
     })
 
-    return apiSuccess({ gasto }, 201)
+    return apiSuccess({ gasto: gastoParaDTO(gasto) }, 201)
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error creating gasto:')
     return apiError('Error creating gasto', 500)

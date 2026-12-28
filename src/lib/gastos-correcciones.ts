@@ -1,4 +1,5 @@
 // #755: correcciones documentadas de registros cerrados, sin mover dinero.
+import { clavesHuellaGasto, MEDIOS_GASTO, medioGastoDeclarado, persistirMedioGasto } from './gastos-medios'
 import { createHash } from 'node:crypto'
 import { Prisma, type CorreccionGasto, type Gasto, type PrismaClient } from '@prisma/client'
 import { z } from 'zod'
@@ -15,14 +16,14 @@ const comunes = {
 }
 export const CorreccionGastoSchema = z.discriminatedUnion('tipo', [
   z.object({ ...comunes, tipo: z.literal('IMPORTE'), monto: dinero }).strict(),
-  z.object({ ...comunes, tipo: z.literal('MEDIO'), metodoPago: z.enum(['EFECTIVO', 'NEQUI', 'DAVIPLATA', 'TRANSFERENCIA']) }).strict(),
+  z.object({ ...comunes, tipo: z.literal('MEDIO'), metodoPago: z.enum(MEDIOS_GASTO) }).strict(),
   z.object({ ...comunes, tipo: z.literal('ANULAR') }).strict(),
 ])
 export class CorreccionGastoError extends Error {
   constructor(readonly code: string, mensaje: string, readonly status = 409) { super(mensaje) }
 }
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
-const huellaOriginal = (g: Gasto) => hash(JSON.stringify(g, Object.keys(g).sort()))
+const huellaOriginal = (g: Gasto) => hash(JSON.stringify(g, clavesHuellaGasto(g)))
 export function esGastoProtegido(g: Pick<Gasto, 'categoria' | 'descripcion' | 'esPagoPersonal' | 'trabajadorId' | 'embarqueId'>) {
   return esCategoriaPersonal(g.categoria) || g.esPagoPersonal || g.trabajadorId !== null || g.embarqueId !== null || g.descripcion.startsWith('Reversión nómina anulada -')
 }
@@ -34,10 +35,13 @@ export async function ultimasCorreccionesGastos(db: LecturaGastos, where: Prisma
   for (const row of rows) if (!mapa.has(row.gastoId)) mapa.set(row.gastoId, row)
   return mapa
 }
-export function proyectarGasto<T extends { id: string; monto: unknown; metodoPago?: string | null }>(g: T, ajustes: ReadonlyMap<string, CorreccionGasto>) {
+export function proyectarGasto<T extends { id: string; monto: unknown; metodoPago?: string | null; fueraDeCaja?: boolean }>(g: T, ajustes: ReadonlyMap<string, CorreccionGasto>) {
   const a = ajustes.get(g.id)
-  return { ...g, monto: a?.montoNuevo ?? g.monto, metodoPago: a ? a.metodoNuevo : g.metodoPago,
-    montoOriginal: g.monto, metodoPagoOriginal: g.metodoPago ?? null,
+  const original = medioGastoDeclarado(g.metodoPago, g.fueraDeCaja)
+  return { ...g, monto: a?.montoNuevo ?? g.monto,
+    fueraDeCaja: a ? a.fueraDeCajaNuevo : Boolean(g.fueraDeCaja),
+    metodoPago: a ? medioGastoDeclarado(a.metodoNuevo, a.fueraDeCajaNuevo) : original,
+    montoOriginal: g.monto, metodoPagoOriginal: original ?? null,
     revisionAjuste: a?.revision ?? 0, anuladoPorAjuste: a?.anuladoNuevo ?? false }
 }
 /** Debe usarse en el mismo snapshot que lista/conteo; solo suma el delta de la ÚLTIMA revisión. */
@@ -108,15 +112,20 @@ export async function registrarCorreccionGasto(db: PrismaClient, id: string, raw
     }
     const montoAnterior = ultima?.montoNuevo ?? gasto.monto
     const metodoAnterior = ultima ? ultima.metodoNuevo : gasto.metodoPago
+    const fueraDeCajaAnterior = ultima ? ultima.fueraDeCajaNuevo : gasto.fueraDeCaja
+    const medioAnterior = medioGastoDeclarado(metodoAnterior, fueraDeCajaAnterior)
     const anuladoAnterior = ultima?.anuladoNuevo ?? false
     const montoNuevo = input.tipo === 'ANULAR' ? new Prisma.Decimal(0) : input.tipo === 'IMPORTE' ? input.monto : montoAnterior
-    const metodoNuevo = input.tipo === 'MEDIO' ? input.metodoPago : metodoAnterior
+    const medioCambio = input.tipo === 'MEDIO' ? persistirMedioGasto(input.metodoPago) : null
+    const metodoNuevo = medioCambio ? medioCambio.metodoPago : metodoAnterior
+    const fueraDeCajaNuevo = medioCambio ? medioCambio.fueraDeCaja : fueraDeCajaAnterior
+    const medioNuevo = medioGastoDeclarado(metodoNuevo, fueraDeCajaNuevo)
     const anuladoNuevo = input.tipo === 'ANULAR' || (input.tipo === 'MEDIO' && anuladoAnterior)
-    if (montoAnterior.eq(montoNuevo) && metodoAnterior === metodoNuevo && anuladoAnterior === anuladoNuevo) {
+    if (montoAnterior.eq(montoNuevo) && medioAnterior === medioNuevo && anuladoAnterior === anuladoNuevo) {
       throw new CorreccionGastoError('GASTO_AJUSTE_SIN_CAMBIOS', 'La corrección debe cambiar el registro vigente.', 422)
     }
     const correccion = await tx.correccionGasto.create({ data: {
-      gastoId: id, revision: input.revision + 1, tipo: input.tipo, montoAnterior, montoNuevo, metodoAnterior, metodoNuevo,
+      gastoId: id, revision: input.revision + 1, tipo: input.tipo, montoAnterior, montoNuevo, metodoAnterior, metodoNuevo, fueraDeCajaAnterior, fueraDeCajaNuevo,
       anuladoAnterior, anuladoNuevo, motivo: input.motivo, evidencia: input.evidencia,
       autorizadoPorId: actorId, solicitudId: input.solicitudId, solicitudHuella,
       versionGasto: gasto.version, huellaOriginal: huellaOriginal(gasto),
@@ -124,13 +133,17 @@ export async function registrarCorreccionGasto(db: PrismaClient, id: string, raw
     await logAudit({ entidad: 'CorreccionGasto', registroId: correccion.id, accion: 'CREATE', usuarioId: actorId,
       datos: { tipo: 'CORRECCION_GASTO_CERRADO', gastoId: id, cierreId: cierre.id, revision: correccion.revision,
         motivo: input.motivo, evidencia: input.evidencia, fechaEfectiva: gasto.fecha.toISOString(),
-        antes: { monto: montoAnterior.toFixed(2), metodoPago: metodoAnterior, anulado: anuladoAnterior },
-        despues: { monto: montoNuevo.toFixed(2), metodoPago: metodoNuevo, anulado: anuladoNuevo },
+        antes: { monto: montoAnterior.toFixed(2), metodoPago: medioAnterior, anulado: anuladoAnterior },
+        despues: { monto: montoNuevo.toFixed(2), metodoPago: medioNuevo, anulado: anuladoNuevo },
         evidenciaCierre: estado.evidenciaCierre, sinMovimientoDeDinero: true } }, tx)
     return { correccion, deduped: false, vigente: proyectarGasto(gasto, new Map([[id, correccion]])) }
   }, { isolationLevel: 'ReadCommitted', timeout: 15_000 })
 }
 
+export function correccionGastoParaDTO<T extends { metodoAnterior: string | null; metodoNuevo: string | null; fueraDeCajaAnterior?: boolean; fueraDeCajaNuevo?: boolean }>(a: T) {
+  return { ...a, metodoAnterior: medioGastoDeclarado(a.metodoAnterior, a.fueraDeCajaAnterior),
+    metodoNuevo: medioGastoDeclarado(a.metodoNuevo, a.fueraDeCajaNuevo) }
+}
 export async function leerNovedadesGastosCierre(db: PrismaClient, inicio: Date, fin: Date, corte: Date) {
   return db.$transaction(async tx => {
     const where = { gasto: { fecha: { gte: inicio, lt: fin } }, createdAt: { gt: corte } }
@@ -139,6 +152,6 @@ export async function leerNovedadesGastosCierre(db: PrismaClient, inicio: Date, 
         include: { gasto: { select: { descripcion: true, fecha: true } }, autorizadoPor: { select: { nombre: true, username: true } } } }),
       tx.correccionGasto.count({ where }),
     ])
-    return { filas, total }
+    return { filas: filas.map(correccionGastoParaDTO), total }
   }, { isolationLevel: 'RepeatableRead' })
 }
