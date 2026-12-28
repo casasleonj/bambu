@@ -331,6 +331,11 @@ test.describe('Embarques Stats — API Calculos con Datos Reales', () => {
     test('open embarque does not count in kpiGeneral', async ({ page }) => {
       const trabajadorId = await createStatsRepartidor(page)
       expect(trabajadorId, 'repartidor de este test creado').toBeTruthy()
+      const trabajador = await apiGet(page, `/api/trabajadores/${trabajadorId}`)
+      expect(trabajador.ok(), await trabajador.text()).toBe(true)
+      expect((await trabajador.json()).trabajador).toMatchObject({
+        id: trabajadorId, activo: true, usaMoto: true, capacidadKg: 500,
+      })
       const filtro = `/api/embarques/stats?trabajadorId=${trabajadorId}`
       const antes = await apiGet(page, filtro)
       expect(antes.ok()).toBe(true)
@@ -338,7 +343,11 @@ test.describe('Embarques Stats — API Calculos con Datos Reales', () => {
       expect((antesData.data ?? antesData).kpiGeneral.totalEmbarques).toBe(0)
       expect((antesData.data ?? antesData).embarquesDetalle).toEqual([])
 
-      const creado = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: new Date().toISOString(), baseDinero: 0, carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
+      // La API convierte HH:MM del día en Bogotá, no acepta una fecha ISO completa.
+      const horaSalida = new Intl.DateTimeFormat('es-CO', {
+        timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).format(new Date())
+      const creado = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida, baseDinero: 0, carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
       expect(creado.status(), await creado.text()).toBe(201)
       const body = await creado.json()
       const embarqueId = body.embarque?.id ?? body.data?.id
