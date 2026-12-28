@@ -1,3 +1,4 @@
+import { NotificationEventType } from '@prisma/client'
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 import { categoriaGastoValida, normalizarCategoriaGasto } from '@/lib/gastos-categorias'
 import { UnitPrice, MAX_UNIT_PRICE } from '@/shared/domain/unit-price'
@@ -1438,19 +1439,9 @@ export const CasoEventoCreateSchema = z.object({
 export const NotificationRulesUpdateSchema = z.object({
   rules: z.array(
     z.object({
-      eventType: z.enum([
-        'CLIENTE_CREADO',
-        'PEDIDO_CREADO',
-        'EMBARQUE_CERRADO',
-        'PEDIDO_ENTREGADO',
-        'PEDIDO_CULMINADO',
-        'FIADO_GENERADO',
-        'ABONO_APLICADO',
-        'CIERRE_DIA_COMPLETADO',
-        'GASTO_CREADO',
-        'COMPRA_CREADA',
-        'CASO_ALTA',
-      ]),
+      // Mismo enum persistente que usa la matriz de notificaciones. No mantener
+      // una segunda lista que deje de aceptar eventos incorporados al sistema.
+      eventType: z.enum(NotificationEventType),
       enabled: z.boolean(),
       roles: z.array(z.enum(['ADMIN', 'ASISTENTE', 'CONTADOR'])),
       targetUserIds: z.array(z.string().min(1)),

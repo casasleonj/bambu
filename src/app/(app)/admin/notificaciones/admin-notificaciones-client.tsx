@@ -79,6 +79,7 @@ export default function AdminNotificacionesClient({
       'Cierre',
       'Gastos/Compras',
       'Antifraude',
+      'Crédito',
     ]
     return orden.map((grupo) => ({
       grupo,
@@ -124,7 +125,16 @@ export default function AdminNotificacionesClient({
         body: JSON.stringify({ rules: Object.values(rules) }),
       })
       if (!res.ok) {
-        toast.error('No se pudieron guardar las reglas de notificación')
+        const mensaje = res.status === 400
+          ? 'Hay reglas no válidas. Revisa los cambios antes de guardar de nuevo.'
+          : res.status === 401
+            ? 'Tu sesión expiró. Inicia sesión nuevamente.'
+            : res.status === 403
+              ? 'No tienes permiso para guardar las reglas.'
+              : res.status === 429
+                ? 'Demasiados intentos. Espera un momento y vuelve a guardar.'
+                : 'No se pudieron guardar las reglas de notificación. Intenta de nuevo.'
+        toast.error(mensaje)
         return
       }
       toast.success('Reglas de notificación guardadas')
