@@ -78,6 +78,35 @@ describe("#853 balance operativo de hoy", () => {
     expect(agua(r).grupos.pedidosHoy).toEqual({ porGestionar: 30, ajustes: 0, entregadasHoy: 0, faltan: 30 });
   });
 
+  it("#836: 10 hoy + 5 anteriores + 20 mañana, 3 anticipadas: faltan 15 hoy y 17 son futuros", () => {
+    const r = calcularBalanceOperativoHoy(
+      [pedido("N", hoy, 10, 0), pedido("A", ayer, 5, 0), pedido("F", hoy, 20, 3, { fechaEntrega: manana })],
+      [entrega("F", 3)], rango,
+    );
+    expect(agua(r).total).toEqual({ porGestionar: 18, ajustes: 0, entregadasHoy: 3, faltan: 15 });
+    expect(agua(r).anticipadas).toEqual({ entregadasHoy: 3, faltanFuturas: 17 });
+  });
+
+  it("#836: anterior programado al límite de mañana no suma remanente ni ajustes de demanda futura", () => {
+    const r = calcularBalanceOperativoHoy(
+      [pedido("F", ayer, 20, 8, { fechaEntrega: rango.hasta, ajustesHoy: { PACA_AGUA: 4 } })],
+      [entrega("F", 3)], rango,
+    );
+    expect(agua(r).total).toEqual({ porGestionar: 3, ajustes: 0, entregadasHoy: 3, faltan: 0 });
+    expect(agua(r).anticipadas).toEqual({ entregadasHoy: 3, faltanFuturas: 12 });
+  });
+
+  it("#836: sin fecha, promesa atrasada y último instante de hoy siguen siendo exigibles; futuro sin entrega no entra", () => {
+    const r = calcularBalanceOperativoHoy([
+      pedido("N", hoy, 2, 0, { fechaEntrega: null }),
+      pedido("A", ayer, 4, 0, { fechaEntrega: ayer }),
+      pedido("H", hoy, 7, 0, { fechaEntrega: new Date(+rango.hasta - 1) }),
+      pedido("F", hoy, 99, 0, { fechaEntrega: rango.hasta }),
+    ], [], rango);
+    expect(agua(r).total.faltan).toBe(13);
+    expect(agua(r).anticipadas).toBeUndefined();
+  });
+
   it("pedidos futuros no entran a la cola de hoy", () => {
     const r = calcularBalanceOperativoHoy([pedido("F", manana, 30, 0)], [], rango);
     expect(r.pedidosUnicos.total).toBe(0);

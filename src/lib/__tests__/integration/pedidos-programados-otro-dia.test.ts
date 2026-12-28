@@ -123,15 +123,28 @@ describe("Pedidos de Hoy: lo programado para otro día cuenta en su día (Postgr
     expect(r.resumen!.importe).toBe(27000);
   });
 
-  it("«Operación de hoy» no suma la demanda de lo programado para mañana sin entregas hoy", async () => {
+  it("«Operación de hoy» solo cuenta la entrega anticipada, no los remanentes futuros", async () => {
     const { r } = await lista({ resumen: "1" });
     const b = r.resumen!.balanceOperativo!;
     const fila = b.productos.find((p) => p.producto === PRODUCTO)!;
-    // De hoy: sin fecha 3 + para hoy 3 + entregado hoy 3 + parcial hoy 3 = 12.
-    expect(fila.grupos.pedidosHoy.porGestionar).toBe(12);
+    // De hoy: sin fecha 3 + para hoy 3 + entrega anticipada 3 + parcial anticipada 1 = 10.
+    expect(fila.grupos.pedidosHoy.porGestionar).toBe(10);
+    expect(fila.grupos.pedidosHoy.faltan).toBe(6);
+    expect(fila.anticipadas).toEqual({ entregadasHoy: 4, faltanFuturas: 2 });
     expect(fila.grupos.pedidosHoy.entregadasHoy).toBe(4);
     // Anteriores: no entregado ayer 3 + ayer para hoy 3 (ayer para mañana queda fuera, #927).
     expect(fila.grupos.pendientesAnteriores.porGestionar).toBe(6);
     expect(b.pedidosUnicos.total).toBe(6);
+    expect(fila.total.faltan).toBe(12);
+    expect(r.resumen!.operacionDia!.productos.find(p => p.producto === PRODUCTO)?.entregadasHoy).toBe(4);
+
+    const agrupada = await consulta({ resumen: "1", agrupar: "barrio" });
+    expect(agrupada.resumen!.balanceOperativo).toEqual(b);
+    expect(agrupada.resumen!.importe).toBe(r.resumen!.importe);
+
+    // #836 es el foco por fecha prometida explícita, no toda la actividad de Hoy.
+    const prevista = await lista({ foco: "paraHoy", resumen: "1" });
+    expect(prevista.ids).not.toContain(ids.hoyParaMananaParcialHoy);
+    expect(prevista.r.resumen?.balanceOperativo).toBeUndefined();
   });
 });
