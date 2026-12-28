@@ -80,6 +80,7 @@ export function ResumenConsulta({
     }
     window.dispatchEvent(new Event(EVENTO));
   };
+  const porConciliarHoy = r.balanceOperativo ? pedidosPorConciliar(r.balanceOperativo) : 0;
   const base = baseEfectiva(f),
     cobros = base === "cobro",
     entregas = base === "entrega";
@@ -183,10 +184,11 @@ export function ResumenConsulta({
           )}
           {r.balanceOperativo?.productos.map(p => (
             <span key={p.producto} data-testid={`consulta-faltan-hoy-${p.producto}`}>
-              {getProductoIconConfig(p.producto).label}: faltan hoy <b>{p.total.faltan}</b>
+              {getProductoIconConfig(p.producto).label}: faltan hoy{porConciliarHoy > 0 ? " (verificadas)" : ""} <b>{p.total.faltan}</b>
               {!!p.anticipadas?.faltanFuturas && <> · {p.anticipadas.faltanFuturas} previstos después de hoy (de pedidos adelantados)</>}
             </span>
           ))}
+          {porConciliarHoy > 0 && <span role="status" data-testid="operacion-hoy-por-conciliar-linea">⚠ {textoPedidos(porConciliarHoy)} por conciliar; faltante parcial.</span>}
           {cobros && r.cobros ? (
             <span>
               Cobros{" "}
@@ -236,7 +238,7 @@ export function ResumenConsulta({
             <p className="mt-1 text-xs text-slate-600">Mismo criterio del Dashboard y del Cierre.</p>
             {r.balanceOperativo.productos.length === 0 && (
               <p className="mt-2 text-xs text-slate-600" data-testid="operacion-hoy-vacia">
-                Hoy no hay pedidos por gestionar ni entregas registradas.
+                {porConciliarHoy > 0 ? "Sin cantidades conciliadas para calcular el faltante." : "Hoy no hay pedidos por gestionar ni entregas registradas."}
               </p>
             )}
             {r.balanceOperativo.productos.map((p) => {
@@ -341,15 +343,15 @@ export function ResumenConsulta({
               );
             })}
             <EconomiaHoy economia={r.economiaHoy} error={r.economiaHoyError} onReintentar={onReintentar} />
-            {pedidosPorConciliar(r.balanceOperativo) > 0 && (
+            {porConciliarHoy > 0 && (
               <p
                 role="status"
                 className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900"
                 data-testid="operacion-hoy-por-conciliar"
               >
-                ⚠ {pedidosPorConciliar(r.balanceOperativo)}{" "}
-                {pedidosPorConciliar(r.balanceOperativo) === 1 ? "pedido" : "pedidos"} por conciliar. No se les asigna
-                pendiente inicial.
+                ⚠ {textoPedidos(porConciliarHoy)} por conciliar. No se les asigna
+                pendiente inicial; el faltante es parcial.
+                {r.operacionDia && <> Entregas físicas registradas del día: {r.operacionDia.total} productos, independientemente de la conciliación.</>}
               </p>
             )}
           </div>

@@ -96,6 +96,48 @@ describe("#853 balance operativo de hoy", () => {
     expect(agua(r).anticipadas).toEqual({ entregadasHoy: 3, faltanFuturas: 12 });
   });
 
+  it("#836: reprogramado para mañana después de una entrega de hoy y reducción: solo el hecho de hoy", () => {
+    const r = calcularBalanceOperativoHoy([
+      pedido("F", ayer, 20, 3, { fechaEntrega: manana, ajustesHoy: { PACA_AGUA: -5 } }),
+    ], [entrega("F", 3)], rango);
+    expect(agua(r).total).toEqual({ porGestionar: 3, ajustes: 0, entregadasHoy: 3, faltan: 0 });
+    expect(agua(r).anticipadas).toEqual({ entregadasHoy: 3, faltanFuturas: 17 });
+  });
+
+  it("#836: cancelado futuro sin entrega ni remanente efectivo no afecta la operación de hoy", () => {
+    const r = calcularBalanceOperativoHoy([
+      pedido("F", ayer, 0, 0, { fechaEntrega: manana, ajustesHoy: { PACA_AGUA: -20 } }),
+    ], [], rango);
+    expect(r.productos).toEqual([]);
+    expect(r.pedidosUnicos.total).toBe(0);
+    expect(r.porConciliar.pedidosSinDesglose).toBe(0);
+  });
+
+  it("#836: futuro parcial sin desglose fiable no se inventa ni desaparece de por conciliar", () => {
+    const r = calcularBalanceOperativoHoy([
+      pedido("F", ayer, 20, 8, { fechaEntrega: manana, desgloseConfiable: false }),
+      pedido("C", hoy, 3, 3, { fechaEntrega: manana, desgloseConfiable: false, ajustesHoy: { PACA_AGUA: -17 } }),
+    ], [entrega("F", 3)], rango);
+    expect(r.productos).toEqual([]);
+    expect(r.porConciliar.pedidosSinDesglose).toBe(2);
+  });
+
+  it("#836: futuro con hecho de hoy y cambios sin cantidades queda por conciliar", () => {
+    const r = calcularBalanceOperativoHoy([
+      pedido("F", hoy, 20, 3, { fechaEntrega: manana, ajusteDesconocido: true }),
+    ], [entrega("F", 3)], rango);
+    expect(r.productos).toEqual([]);
+    expect(r.porConciliar.edicionesSinCantidades).toBe(1);
+  });
+
+  it("#836: demanda futura imposible tras ajustar no se presenta como saldo confiable", () => {
+    const r = calcularBalanceOperativoHoy([
+      pedido("F", ayer, 20, 3, { fechaEntrega: manana, ajustesHoy: { PACA_AGUA: 21 } }),
+    ], [entrega("F", 3)], rango);
+    expect(r.productos).toEqual([]);
+    expect(r.porConciliar.pedidosInconsistentes).toBe(1);
+  });
+
   it("#836: sin fecha, promesa atrasada y último instante de hoy siguen siendo exigibles; futuro sin entrega no entra", () => {
     const r = calcularBalanceOperativoHoy([
       pedido("N", hoy, 2, 0, { fechaEntrega: null }),

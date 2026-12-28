@@ -326,6 +326,14 @@ describe("ResumenConsulta · Operación de hoy (#853 Fase 2)", () => {
   it("avisa los pedidos por conciliar sin asignarles pendiente inicial", () => {
     abrir();
     expect(screen.getByTestId("operacion-hoy-por-conciliar")).toHaveTextContent("2 pedidos por conciliar");
+    expect(screen.getByTestId("operacion-hoy-por-conciliar")).toHaveTextContent("Entregas físicas registradas del día: 340 productos");
+  });
+
+  it("el resumen colapsado identifica faltante parcial por conciliar, no lo presenta como completo", () => {
+    movil(true);
+    render(<ResumenConsulta resumen={conBalance()} filtros={dia} />);
+    expect(screen.getByTestId("operacion-hoy-por-conciliar-linea")).toHaveTextContent("2 pedidos por conciliar; faltante parcial.");
+    expect(screen.getByTestId("consulta-faltan-hoy-PACA_AGUA")).toHaveTextContent("faltan hoy (verificadas)");
   });
 
   it("sin nada por gestionar ni entregas: mensaje claro, sin ceros inventados", () => {

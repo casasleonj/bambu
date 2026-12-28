@@ -110,15 +110,27 @@ export function calcularBalanceOperativoHoy(
     // #836: la actividad física anticipada existe hoy, el saldo de demanda
     // sigue siendo futuro. No trasladar al hoy las cantidades aún no exigibles.
     if (pedido.fechaEntrega && pedido.fechaEntrega >= rango.hasta) {
-      if (!hoy.size) continue;
-      const claves = new Set([...Object.keys(pedido.demanda), ...Object.keys(pedido.entregado), ...hoy.keys()]);
+      const hayEntregaAcumulada = Object.values(pedido.entregado).some(n => n > 0);
+      if (!hoy.size && !(hayEntregaAcumulada && !pedido.desgloseConfiable)) continue;
+      if (pedido.ajusteDesconocido) {
+        edicionesSinCantidades += 1;
+        continue;
+      }
+      if (hayEntregaAcumulada && !pedido.desgloseConfiable) {
+        sinDesglose += 1;
+        continue;
+      }
+      const ajustes = pedido.ajustesHoy ?? {};
+      const claves = new Set([...Object.keys(pedido.demanda), ...Object.keys(pedido.entregado), ...hoy.keys(), ...Object.keys(ajustes)]);
       const filas = [...claves].map(producto => ({
         producto,
         demanda: pedido.demanda[producto] ?? 0,
         acumulado: pedido.entregado[producto] ?? 0,
         hoy: hoy.get(producto) ?? 0,
+        ajuste: ajustes[producto] ?? 0,
       }));
       if (filas.some(f => ![f.demanda, f.acumulado, f.hoy].every(entero) ||
+        !enteroConSigno(f.ajuste) || f.demanda - f.ajuste < f.acumulado - f.hoy ||
         f.acumulado > f.demanda || f.hoy > f.acumulado || (nuevos && f.hoy !== f.acumulado))) {
         inconsistentes += 1;
         continue;

@@ -147,4 +147,43 @@ describe("Pedidos de Hoy: lo programado para otro día cuenta en su día (Postgr
     expect(prevista.ids).not.toContain(ids.hoyParaMananaParcialHoy);
     expect(prevista.r.resumen?.balanceOperativo).toBeUndefined();
   });
+
+  it("reprogramar tras una entrega y reducir demanda preserva la actividad física y aplaza el remanente", async () => {
+    const id = await pedido({ creado: AYER, entrega: en(HOY, "11:00"), demanda: 25, entregadoHoy: 3 });
+    const antes = (await consulta({ resumen: "1" })).resumen!.balanceOperativo!.productos.find(p => p.producto === PRODUCTO)!;
+    expect(antes.total.faltan).toBe(34); // 12 existentes + 22 de este pedido.
+    await testPrisma.pedido.update({ where: { id }, data: { fechaEntrega: en(MANANA, "12:00") } });
+    await testPrisma.pedidoItem.updateMany({ where: { pedidoId: id }, data: { cantPedido: 20 } });
+    await testPrisma.historial.create({ data: {
+      entidad: "Pedido", registroId: id, accion: "UPDATE", fecha: en(HOY, "10:00"),
+      datos: JSON.stringify({ consultaDemanda: { version: 1, tipo: "EDICION",
+        antes: [{ producto: PRODUCTO, cantidad: 25 }], despues: [{ producto: PRODUCTO, cantidad: 20 }],
+      } }),
+    } });
+    const r = (await consulta({ resumen: "1" })).resumen!;
+    const fila = r.balanceOperativo!.productos.find(p => p.producto === PRODUCTO)!;
+    expect(fila.total.faltan).toBe(12);
+    expect(fila.total.ajustes).toBe(0);
+    expect(fila.total.entregadasHoy).toBe(7);
+    expect(fila.anticipadas).toEqual({ entregadasHoy: 7, faltanFuturas: 19 });
+    expect(r.operacionDia!.productos.find(p => p.producto === PRODUCTO)?.entregadasHoy).toBe(7);
+  });
+
+  it("cancelado futuro sin entregas no aumenta cola; cancelado parcial sin desglose queda por conciliar", async () => {
+    const vacio = await pedido({ creado: AYER, entrega: en(MANANA, "12:00"), demanda: 20 });
+    const parcial = await pedido({ creado: AYER, entrega: en(MANANA, "12:00"), demanda: 20, entregadoHoy: 3 });
+    for (const [id, entregado] of [[vacio, 0], [parcial, 3]] as const) {
+      await testPrisma.pedido.update({ where: { id }, data: { estado: "CANCELADO", estadoEntrega: "CANCELADO", estadoPago: "ANULADO", total: 0, totalPagado: 0, saldo: 0 } });
+      await testPrisma.historial.create({ data: {
+        entidad: "Pedido", registroId: id, accion: "UPDATE", fecha: en(HOY, "10:00"),
+        datos: JSON.stringify({ consultaDemanda: { version: 1, tipo: "CANCELACION",
+          antes: [{ producto: PRODUCTO, cantidad: 20 }], despues: [{ producto: PRODUCTO, cantidad: entregado }],
+        } }),
+      } });
+    }
+    const b = (await consulta({ resumen: "1" })).resumen!.balanceOperativo!;
+    expect(b.productos.find(p => p.producto === PRODUCTO)!.total.faltan).toBe(12);
+    expect(b.porConciliar.pedidosSinDesglose).toBe(1);
+  });
+
 });
