@@ -1,0 +1,64 @@
+// @tests #1029 — Caja: mercancía localizada en fábrica y embarque no es faltante.
+import { PrismaClient } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
+import { test, expect, loginAs, goto, BASE, resetTestDatabase } from './fixtures'
+const db=new PrismaClient()
+
+test.beforeAll(()=>{
+  // La preparación de historial sólo es válida en un laboratorio local.
+  expect(['localhost','127.0.0.1','[::1]']).toContain(new URL(process.env.DATABASE_URL??'').hostname)
+  expect(['localhost','127.0.0.1','[::1]']).toContain(new URL(BASE).hostname)
+  resetTestDatabase()
+})
+test.afterAll(()=>db.$disconnect())
+
+test('142=62+80: muestra las ubicaciones, conserva consulta y bloquea cerrar mientras está en ruta',async({page},info)=>{
+  const fecha=new Date().toLocaleDateString('en-CA',{timeZone:'America/Bogota'})
+  const inicio=new Date(fecha+'T00:00:00-05:00')
+  const hora=(n:number)=>new Date(+inicio+n)
+  await db.cierreDia.deleteMany({})
+  for(const [clave,valor] of [['STOCK_INI_AGUA','142'],['STOCK_INI_HIELO','0'],['STOCK_INI_BOTELLON','0'],[`BASE_DIA_${fecha}`,'50000']])
+    await db.config.upsert({where:{clave},update:{valor},create:{clave,valor}})
+  const admin=await db.user.findUniqueOrThrow({where:{username:'admin'}})
+  const rep=await db.trabajador.create({data:{nombre:'Repartidor QA '+randomUUID().slice(0,5),rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})
+  const sellador=await db.trabajador.create({data:{nombre:'Sellador QA '+randomUUID().slice(0,5),rol:'SELLADOR',tipoPago:'COMISION'}})
+  const m=await db.embarque.create({data:{trabajadorId:rep.id,createdById:admin.id,fecha:inicio,createdAt:hora(6),estado:'EN_RUTA',pacasAgua:80,
+    despachadoAt:hora(7),jornadaDespacho:new Date(fecha),numeroViajeDia:1,productos:{create:{producto:'PACA_AGUA',cargadas:80}}}})
+  const carga=await db.embarqueCarga.create({data:{embarqueId:m.id,createdAt:hora(6),productos:{create:{producto:'PACA_AGUA',cantidad:80}}}})
+  await db.embarqueMovimiento.create({data:{embarqueId:m.id,cargaId:carga.id,tipo:'CARGA',producto:'PACA_AGUA',cantidad:80,destino:'VEHICULO',createdAt:hora(6)}})
+  const produccion=await db.produccion.create({data:{fecha:inicio,trabajadorId:sellador.id,turno:'MANANA',createdAt:hora(10),comSellTotal:0,items:{create:[
+    {producto:'PACA_AGUA',conteoA:0,conteoB:0,producido:0,stockIni:142,comSellador:0,stockFinFisico:62,conteoFinalAt:hora(10)},
+    {producto:'PACA_HIELO',conteoA:0,conteoB:0,producido:0,stockIni:0,comSellador:0,stockFinFisico:0,conteoFinalAt:hora(10)},
+  ]}}})
+  await loginAs(page,'admin')
+  const res=await page.request.get(BASE+'/api/cierre?fecha='+fecha)
+  expect(res.ok()).toBe(true)
+  expect(await res.json()).toMatchObject({status:'INCOMPLETO',cierre:{produccion:{stockFinAgua:62},inventarioUbicaciones:{porProducto:{PACA_AGUA:{
+    esperado:142,fabrica:62,enRuta:80,localizado:142,diferencia:0,motivos:[]}}}}})
+  await goto(page,'/cierre?fecha='+fecha)
+  const tarjeta=page.getByTestId('stock-tarjeta').filter({has:page.getByRole('heading',{name:'Agua',exact:true})})
+  await expect(tarjeta).toHaveCount(1)
+  for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:900})
+    await expect(tarjeta.getByTestId('stock-esperado')).toContainText('142')
+    await expect(tarjeta.getByTestId('stock-fabrica')).toHaveText('62')
+    await expect(tarjeta.getByTestId('stock-ruta')).toHaveText('80')
+    await expect(tarjeta.getByTestId('stock-localizado')).toHaveText('142')
+    await expect(tarjeta.getByTestId('stock-diferencia-real')).toHaveText('Diferencia: 0')
+    await expect(tarjeta.getByText('Cuadra por ubicación')).toBeVisible()
+    await expect(tarjeta.getByRole('link',{name:rep.nombre+' · Embarque 1'})).toHaveAttribute('href','/embarques/'+m.id)
+    await expect(tarjeta.getByText('No cuadra',{exact:true})).toHaveCount(0)
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+    await tarjeta.screenshot({path:info.outputPath(`inventario-ubicaciones-${width}.png`)})
+  }
+  await expect(page.getByRole('button',{name:'Cerrar Día',exact:true})).toBeDisabled()
+  const input=tarjeta.getByLabel('Tu conteo de fábrica:')
+  await expect(input).toHaveValue('62')
+  await input.fill('61')
+  await expect(tarjeta.getByText('No cuadraría')).toBeVisible()
+  await expect(tarjeta.getByTestId('stock-diferencia-real')).toContainText('−1')
+  expect((await db.produccion.findUniqueOrThrow({where:{id:produccion.id},include:{items:true}})).items.find(i=>i.producto==='PACA_AGUA')?.stockFinFisico).toBe(62)
+  await input.fill('62');await input.blur()
+  await expect(tarjeta.getByText('Cuadra por ubicación')).toBeVisible()
+  expect(await db.cierreDia.count()).toBe(0)
+})
