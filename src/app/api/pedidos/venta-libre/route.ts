@@ -1,3 +1,4 @@
+import { BonoSaldoFavorError, consumirBonoDeSaldoFavor, montoBonoDePagos, idConsumoBonoPago, OPERACION_CONSUMO_BONO } from '@/lib/bono-saldo-favor'
 import { createHash } from 'node:crypto'
 import { aplicarEscasezExacta, deficitExtra } from '@/modules/embarques/domain/services/escasez-ruta.service'
 import { todayStringBogota, startOfDayBogota } from '@/lib/dates'
@@ -200,6 +201,10 @@ export async function POST(request: NextRequest) {
       pedidoAfectado = null
       // #1222 fase 2: los pagos de esta venta quedan registrados por el usuario de la sesión (lo pone la base).
       await fijarUsuarioDeCambio(tx, authResult.user?.id)
+      // BONO es crédito del cliente existente, no dinero de ruta. Mantener
+      // SECUENCIA → CARTERA → PEDIDO → CARGA para serializar con cobros y entregas.
+      if (pagosData.some(p => p.metodo === 'BONO' && p.monto > 0) && !isConsumidorFinalCanonical(clienteId))
+        await acquireAdvisoryLockTx(tx, 'CARTERA', clienteId)
       // #452: misma autoridad física que asignación/cierre, después de SECUENCIA.
       for (const pedidoId of [...new Set([pedidoOrigenId, reasignacionEscasez?.candidatoId].filter((v): v is string => Boolean(v)))].sort()) await acquireAdvisoryLockTx(tx, 'PEDIDO', pedidoId)
       await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', embarqueId)
@@ -346,6 +351,11 @@ export async function POST(request: NextRequest) {
       // el excedente — mismo patrón ya usado en `CrearPedidoUseCase`.
       const { pagosAplicados, excedente } = normalizarPagos(pagosData, total)
       const totalPagadoAplicado = pagosAplicados.reduce((sum, p) => sum + p.monto, 0)
+      const bonoSolicitado = montoBonoDePagos(pagosData)
+      const bonoAplicado = montoBonoDePagos(pagosAplicados)
+      // Un excedente de BONO no puede convertirse en saldo a favor nuevo.
+      if (bonoSolicitado !== bonoAplicado) throw new BonoSaldoFavorError('BONO_EXCEDE_TOTAL', 422, 'El BONO excede el valor pendiente de esta venta. Revisa los importes.')
+      if (bonoAplicado > 0) await consumirBonoDeSaldoFavor(tx, clienteId, bonoAplicado)
 
       // 6. Validar pagos según tipo de cliente
       if (esAnonimo || (cliente && !puedeFiar(cliente, esAnonimo))) {
@@ -512,7 +522,7 @@ export async function POST(request: NextRequest) {
       // nace REPORTADO (el escritorio verifica que el dinero entró); efectivo
       // nace CONFIRMADO (custodia física → cierre de embarque).
       for (const pago of pagosAplicados) {
-        await tx.pago.create({
+        const registrado = await tx.pago.create({
           data: {
             pedidoId: pedido.id,
             metodo: pago.metodo as MetodoPago,
@@ -523,6 +533,10 @@ export async function POST(request: NextRequest) {
             ...datosConfirmacionInicial(pago.metodo, metodosConfirmacion),
           },
         })
+        if (pago.metodo === 'BONO' && pago.monto > 0) await logAudit({
+          id: idConsumoBonoPago(registrado.id), entidad: 'Pago', registroId: registrado.id, accion: 'CREATE',
+          usuarioId: userId, datos: { operacion: OPERACION_CONSUMO_BONO, clienteId: clienteFinalId, metodo: 'BONO', monto: Number(registrado.monto) },
+        }, tx)
       }
 
       // FIX venta-libre-sobrepago: excedente sobre `total` (ej. pago con billete
@@ -602,6 +616,7 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ pedido: result }, 201)
   } catch (error) {
+    if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     const rechazoCliente = respuestaErrorCliente(error)
     if (rechazoCliente) return rechazoCliente
     if (error instanceof Error) {
