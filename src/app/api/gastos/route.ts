@@ -126,6 +126,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (metodoPago === 'FUERA_DE_CAJA' && descripcion.startsWith('Reversión nómina anulada -')) {
+      return apiError('Este movimiento se administra en Nómina, no como gasto operativo externo.', 422, { code: 'GASTO_OTRO_MODULO' })
+    }
+
     // Fecha efectiva validada: YYYY-MM-DD pertenece a Bogotá, no a UTC.
     const fechaEfectiva = fecha ? parseFechaGasto(fecha) : new Date()
     if (!fechaEfectiva) return apiError('Fecha de gasto inválida', 400)

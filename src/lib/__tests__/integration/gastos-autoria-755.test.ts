@@ -76,6 +76,7 @@ describe('#755: creador y trazabilidad real de gastos', () => {
 
   it('registra FUERA_DE_CAJA una vez, auditado y sin atribuir dinero ni medio bancario', async () => {
     const altaId = randomUUID(), fecha = '2031-04-25', extra = { altaId, metodoPago: 'FUERA_DE_CAJA' }
+    expect((await POST(request(fecha, { ...extra, descripcion: 'Reversión nómina anulada - sintética' }))).status).toBe(422)
     const respuestas = await Promise.all([POST(request(fecha, extra)), POST(request(fecha, extra))])
     expect(respuestas.map(r => r.status).sort()).toEqual([200, 201])
     for (const res of respuestas) expect((await res.json()).gasto.metodoPago).toBe('FUERA_DE_CAJA')

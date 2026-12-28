@@ -1,4 +1,4 @@
-import { gastoRestaCaja as esCaja } from './gastos-medios'
+import { gastoRestaCaja as esCaja, medioGastoDeclarado } from './gastos-medios'
 import { createHash } from 'node:crypto'
 
 type Importe = unknown
@@ -8,13 +8,14 @@ type Fecha = Date | string | null
 export function cambiosMonetariosGastos(historial: readonly { id: string; datos: string }[]): string[] {
   return historial.flatMap(h => {
     try {
-      const { antes, despues } = JSON.parse(h.datos) as { antes?: { monto?: number; metodoPago?: string | null }; despues?: { monto?: number; metodoPago?: string | null } }
+      const { antes, despues } = JSON.parse(h.datos) as { antes?: { monto?: number; metodoPago?: string | null; fueraDeCaja?: boolean }; despues?: { monto?: number; metodoPago?: string | null; fueraDeCaja?: boolean } }
       if (!antes || !despues) return []
       // Los registros de aclaración del medio pueden omitir el importe;
       // en ese caso el medio es suficiente evidencia de reclasificación.
-      const a = esCaja(antes.metodoPago), b = esCaja(despues.metodoPago)
+      const medioAntes = medioGastoDeclarado(antes.metodoPago, antes.fueraDeCaja), medioDespues = medioGastoDeclarado(despues.metodoPago, despues.fueraDeCaja)
+      const a = esCaja(medioAntes), b = esCaja(medioDespues)
       const montoCambio = antes.monto !== undefined && despues.monto !== undefined && centavos(antes.monto) !== centavos(despues.monto)
-      return (a || b) && (a !== b || antes.metodoPago !== despues.metodoPago || montoCambio) ? [h.id] : []
+      return (a || b) && (a !== b || medioAntes !== medioDespues || montoCambio) ? [h.id] : []
     } catch { return [] }
   })
 }
@@ -33,7 +34,7 @@ export function huellaEfectivoCierre(d: {
   abonos: readonly { abonoId: string; metodo: string; monto: Importe; fecha: string; corregido: Importe }[]
   correcciones: readonly { numero: string; metodo?: string; monto: Importe; fecha: string }[]
   abonosDeuda: readonly { id: string; metodo: string; monto: Importe; fecha: string }[]
-  gastos: readonly { id: string; metodoPago?: string | null; monto: Importe; fecha: Fecha; revisionAjuste?: number }[]
+  gastos: readonly { id: string; metodoPago?: string | null; fueraDeCaja?: boolean; monto: Importe; fecha: Fecha; revisionAjuste?: number }[]
   cambiosGastos?: readonly string[]
   comisiones: readonly { id: string; metodo: string; monto: Importe; descuentoDeuda: Importe; entregado?: number; registradoAt: string; fechaPagoReal: string | null; correccion?: { at: string } | null }[]
 }): string {
@@ -46,7 +47,7 @@ export function huellaEfectivoCierre(d: {
       .map(p => ['correccion', p.numero, centavos(p.monto), iso(p.fecha)] as const),
     ...d.abonosDeuda.filter(p => p.metodo === 'EFECTIVO' && centavos(p.monto) !== 0)
       .map(p => ['abonoDeuda', p.id, centavos(p.monto), iso(p.fecha)] as const),
-    ...d.gastos.filter(p => esCaja(p.metodoPago) && centavos(p.monto) !== 0)
+    ...d.gastos.filter(p => esCaja(p.metodoPago, p.fueraDeCaja) && centavos(p.monto) !== 0)
       .map(p => ['gasto', p.id, centavos(p.monto), p.metodoPago ?? null, iso(p.fecha), p.revisionAjuste ?? 0] as const),
     ...(d.cambiosGastos ?? []).map(id => ['gasto-historial', id] as const),
     ...d.comisiones.filter(p => p.metodo === 'EFECTIVO' && centavos(p.entregado ?? Number(p.monto) - Number(p.descuentoDeuda)) !== 0)

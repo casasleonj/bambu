@@ -24,8 +24,8 @@ export function gastoParaDTO<T extends { metodoPago?: string | null; fueraDeCaja
 export function clavesHuellaGasto<T extends { fueraDeCaja?: boolean }>(gasto: T) {
   return Object.keys(gasto).filter(k => k !== 'fueraDeCaja' || gasto.fueraDeCaja).sort()
 }
-export function gastoRestaCaja(medio?: string | null) {
-  return !['NEQUI', 'DAVIPLATA', 'TRANSFERENCIA', 'FUERA_DE_CAJA'].includes(medio ?? '')
+export function gastoRestaCaja(medio?: string | null, fueraDeCaja?: boolean) {
+  return !['NEQUI', 'DAVIPLATA', 'TRANSFERENCIA', 'FUERA_DE_CAJA'].includes(medioGastoDeclarado(medio, fueraDeCaja) ?? '')
 }
 
 // No atribuir un medio a movimientos históricos. La cifra provisional conserva

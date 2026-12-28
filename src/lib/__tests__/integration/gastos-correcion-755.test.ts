@@ -80,6 +80,7 @@ describe('#755 corrección y anulación de gastos operativos (PG real)', () => {
     const gasto = await crearGasto({})
     expect((await solicitud(gasto.id, { ...editar(0, 100), metodoPago: 'FUERA_DE_CAJA' })).status).toBe(200)
     expect(await testPrisma.gasto.findUniqueOrThrow({ where: { id: gasto.id } })).toMatchObject({ metodoPago: null, fueraDeCaja: true, version: 1 })
+    expect((await solicitud(gasto.id, { ...editar(1, 150), descripcion: 'Reversión nómina anulada - sintética' })).status).toBe(422)
     expect((await solicitud(gasto.id, editar(1, 150))).status).toBe(200)
     expect(await testPrisma.gasto.findUniqueOrThrow({ where: { id: gasto.id } })).toMatchObject({ metodoPago: null, fueraDeCaja: true, version: 2 })
     expect((await solicitud(gasto.id, { ...editar(2, 150), metodoPago: 'EFECTIVO' })).status).toBe(200)

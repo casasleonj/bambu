@@ -24,8 +24,8 @@ export class CorreccionGastoError extends Error {
 }
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 const huellaOriginal = (g: Gasto) => hash(JSON.stringify(g, clavesHuellaGasto(g)))
-export function esGastoProtegido(g: Pick<Gasto, 'categoria' | 'descripcion' | 'esPagoPersonal' | 'trabajadorId' | 'embarqueId'>) {
-  return esCategoriaPersonal(g.categoria) || g.esPagoPersonal || g.trabajadorId !== null || g.embarqueId !== null || g.descripcion.startsWith('Reversión nómina anulada -')
+export function esGastoProtegido(g: Pick<Gasto, 'categoria' | 'descripcion' | 'esPagoPersonal' | 'trabajadorId' | 'embarqueId'> & { nominaId?: string | null }) {
+  return esCategoriaPersonal(g.categoria) || g.esPagoPersonal || g.trabajadorId !== null || g.embarqueId !== null || Boolean(g.nominaId) || g.descripcion.startsWith('Reversión nómina anulada -')
 }
 export type LecturaGastos = Pick<Prisma.TransactionClient, 'gasto' | 'correccionGasto'>
 /** Una consulta por conjunto; nunca una por fila. Orden explícito, sin APIs de Prisma posteriores a v6. */

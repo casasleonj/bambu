@@ -53,11 +53,12 @@ function esMovimientoDeOtroModulo(gasto: {
   esPagoPersonal: boolean
   trabajadorId: string | null
   embarqueId: string | null
+  nominaId?: string | null
 }): boolean {
   return gasto.categoria === 'NOMINA' ||
     gasto.esPagoPersonal ||
     gasto.trabajadorId !== null ||
-    gasto.embarqueId !== null ||
+    gasto.embarqueId !== null || Boolean(gasto.nominaId) ||
     gasto.descripcion.startsWith('Reversión nómina anulada -')
 }
 
@@ -135,6 +136,10 @@ export async function PATCH(
       if (!gasto) return { estado: 'NO_ENCONTRADO' } as const
       if (esMovimientoDeOtroModulo(gasto)) return { estado: 'OTRO_MODULO' } as const
       if (cierre) return { estado: 'DIA_CERRADO' } as const
+      if (input.accion === 'EDITAR' && input.descripcion.startsWith('Reversión nómina anulada -') &&
+          (input.metodoPago === 'FUERA_DE_CAJA' || (input.metodoPago === undefined && gasto.fueraDeCaja))) {
+        return { estado: 'OTRO_MODULO' } as const
+      }
       if (gasto.anuladoAt) return { estado: 'YA_ANULADO' } as const
 
       const update = await tx.gasto.updateMany({

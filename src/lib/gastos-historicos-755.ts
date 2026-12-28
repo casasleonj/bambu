@@ -52,7 +52,7 @@ function motivoExclusion(gasto: Gasto): string | null {
   if (gasto.fueraDeCaja || gasto.metodoPago !== null) return 'MEDIO_DECLARADO'
   if (gasto.anuladoAt !== null) return 'ANULADO'
   if (!gasto.monto.greaterThan(0)) return 'SIN_DESEMBOLSO_POSITIVO'
-  if (gasto.esPagoPersonal || gasto.trabajadorId || gasto.embarqueId ||
+  if (gasto.esPagoPersonal || gasto.trabajadorId || gasto.embarqueId || gasto.nominaId ||
       esCategoriaPersonal(gasto.categoria) || gasto.descripcion.startsWith('Reversión nómina anulada -')) return 'OTRO_MODULO'
   return null
 }
