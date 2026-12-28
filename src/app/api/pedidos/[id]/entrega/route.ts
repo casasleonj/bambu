@@ -1,3 +1,4 @@
+import { BonoSaldoFavorError } from '@/lib/bono-saldo-favor'
 import { createHash } from 'node:crypto'
 import { mapReduccionComercialError } from '@/modules/pedidos/presentation/reduccion-comercial-http'
 import { generateUUID } from '@/lib/uuid'
@@ -380,6 +381,7 @@ export async function POST(
 
     return apiSuccess(result)
   } catch (error) {
+    if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
     if (error instanceof Error && error.message === 'EMBARQUE_ENTREGA_INVALIDO')

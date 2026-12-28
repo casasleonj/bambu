@@ -1,3 +1,5 @@
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { validarBonoManualCreacion } from '@/lib/bono-saldo-favor'
 import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
 /**
@@ -120,6 +122,8 @@ export class CrearPedidoUseCase {
         }
       }
 
+      validarBonoManualCreacion(input.pagos)
+
       // G11 (decisión PO 2026-09-06, "B. Nueva demanda"): si viene
       // `pedidoOrigenId`, debe referenciar un Pedido real — falla con un
       // mensaje claro en vez de dejar que la FK de Postgres tire un error
@@ -171,6 +175,8 @@ export class CrearPedidoUseCase {
       // edición real de la dirección propia del cliente (ver bug silencioso
       // donde la dirección del cliente quedaba pisada por la del negocio).
       if (input.actualizarCliente && !input.negocioId && !isConsumidorFinalCanonical(clienteId) && cliente) {
+        // CARTERA antes de escribir la fila Cliente, mismo orden que los cobros.
+        await acquireAdvisoryLockTx(tx, 'CARTERA', clienteId)
         await this.clienteRepo.updateDireccion(
           clienteId,
           input.actualizarCliente.direccion || '',
@@ -352,6 +358,10 @@ export class CrearPedidoUseCase {
       // antes de calcular lo que falta pagar. Si saldoFavor cubre
       // parcialmente el pedido, se acredita esa parte.
       const saldoFavorDisponible = esConsumidorFinal ? 0 : await this.clienteRepo.getSaldoFavor(clienteId, tx)
+      // La primera lectura puede quedar obsoleta (#561). Tomar CARTERA antes
+      // del débito y de cualquier posterior bloqueo PEDIDO, y aplicarSaldoFavor
+      // relee y descuenta únicamente el saldo real que quede disponible.
+      if (!esConsumidorFinal) await acquireAdvisoryLockTx(tx, 'CARTERA', clienteId)
       const creditoSolicitado = Math.min(saldoFavorDisponible, total)
       // El saldo puede cambiar por una devolución entre lectura y débito.
       // Solo el débito efectivo cuenta como crédito de este pedido.

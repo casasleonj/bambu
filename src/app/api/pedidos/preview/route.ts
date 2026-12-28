@@ -1,3 +1,4 @@
+import { BonoManualCreacionError } from '@/lib/bono-saldo-favor'
 import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
@@ -34,6 +35,7 @@ export async function POST(request: NextRequest) {
     const result = await previewPedidoUseCase.execute({ ...parsed.data, actorId, actorRol: role.user?.role ?? undefined })
     return apiSuccess(result)
   } catch (error) {
+    if (error instanceof BonoManualCreacionError) return apiError(error.message, error.status, { code: error.code })
     const rechazo = respuestaErrorCliente(error, auth.user?.role)
     if (rechazo) return rechazo
     const recogida = respuestaRecogidaBotellon(error)

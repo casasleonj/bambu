@@ -1,3 +1,5 @@
+import { logAudit } from '@/lib/audit'
+import { idConsumoBonoPago, OPERACION_CONSUMO_BONO } from '@/lib/bono-saldo-favor'
 /**
  * PrismaPagoRepository.
  */
@@ -27,7 +29,7 @@ export class PrismaPagoRepository implements IPagoRepository {
     tx?: TransactionClient,
     metodosRequieren?: string[],
     embarqueId?: string | null,
-    extras?: { recibidoPorId?: string | null; ocurridoAt?: Date | null },
+    extras?: { recibidoPorId?: string | null; ocurridoAt?: Date | null; bonoConsumido?: { clienteId: string; usuarioId?: string | null } },
   ): Promise<void> {
     const client = tx || prisma
     if (pagos.length === 0) return
@@ -35,8 +37,7 @@ export class PrismaPagoRepository implements IPagoRepository {
     // override configurable. El caller (use case) puede pasar la lista ya
     // resuelta para evitar una lectura de Config dentro de la tx.
     const metodosConfirmacion = metodosRequieren ?? (await leerMetodosRequierenConfirmacion(client))
-    await client.pago.createMany({
-      data: pagos.map(p => ({
+    const data = pagos.map(p => ({
         pedidoId,
         metodo: p.metodo,
         monto: p.monto,
@@ -48,7 +49,18 @@ export class PrismaPagoRepository implements IPagoRepository {
           ? { recibidoPorId: extras.recibidoPorId ?? null, ocurridoAt: extras.ocurridoAt ?? null }
           : {}),
         ...datosConfirmacionInicial(p.metodo, metodosConfirmacion),
-      })) as unknown as Prisma.PagoCreateManyInput[],
-    })
+      })) as unknown as Prisma.PagoCreateManyInput[]
+    if (extras?.bonoConsumido) {
+      if (!tx) throw new Error('BONO_TRANSACCION_REQUERIDA')
+      // La evidencia del débito debe existir por cada fila persistida, en la
+      // misma transacción. No atribuimos débito a los BONO históricos.
+      const escritos = await tx.pago.createManyAndReturn({ data, select: { id: true, metodo: true, monto: true } })
+      for (const pago of escritos) if (pago.metodo === 'BONO' && Number(pago.monto) > 0) {
+        await logAudit({ id: idConsumoBonoPago(pago.id), entidad: 'Pago', registroId: pago.id, accion: 'CREATE',
+          usuarioId: extras.bonoConsumido.usuarioId,
+          datos: { operacion: OPERACION_CONSUMO_BONO, clienteId: extras.bonoConsumido.clienteId, metodo: 'BONO', monto: Number(pago.monto) },
+        }, tx)
+      }
+    } else await client.pago.createMany({ data })
   }
 }

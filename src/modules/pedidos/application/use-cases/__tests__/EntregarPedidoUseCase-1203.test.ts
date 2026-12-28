@@ -30,16 +30,21 @@ describe('#1203 EntregarPedidoUseCase: camino de candados', () => {
     ['entrega con dinero sin embarque ni oficina', { ...base, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }] }],
     ['retiro del cliente con dinero', { ...base, pagos: [{ metodo: 'EFECTIVO', monto: 5000 }], embarqueId: 'e1', clienteRetiro: true }],
     ['repartidor en ruta sin dinero', { ...base, embarqueId: 'e1' }],
-    ['repartidor en ruta con BONO', { ...base, pagos: [{ metodo: 'BONO', monto: 5000 }], embarqueId: 'e1' }],
     ['oficina sin dinero', { ...base, oficina: OFICINA }],
     ['oficina con monto cero', { ...base, oficina: OFICINA, pagos: [{ metodo: 'EFECTIVO', monto: 0 }] }],
-    ['oficina con BONO', { ...base, oficina: OFICINA, pagos: [{ metodo: 'BONO', monto: 5000 }] }],
   ])('%s: candado PEDIDO como siempre, sin leer el cliente antes', async (_n, input) => {
     const { uc, execute, executeWithLock } = armar()
     await uc.execute(input)
     expect(execute).not.toHaveBeenCalled()
     expect(executeWithLock).toHaveBeenCalledTimes(1)
     expect(executeWithLock.mock.calls[0].slice(0, 2)).toEqual(['PEDIDO', 'p1'])
+  })
+
+  it.each([{...base,pagos:[{metodo:'BONO' as const,monto:5000}],embarqueId:'e1'},{...base,oficina:OFICINA,pagos:[{metodo:'BONO' as const,monto:5000}]}])('BONO usa CARTERA sin importar origen para no consumir crédito dos veces',async input=>{
+    const {uc,execute,executeWithLock}=armar()
+    await uc.execute(input)
+    expect(execute).toHaveBeenCalledOnce()
+    expect(executeWithLock.mock.calls[0].slice(0,2)).toEqual(['CARTERA','cli_1'])
   })
 
   it('con la función apagada (COBRO_ENTREGA_FIFO=false), la oficina con dinero sigue el camino anterior', async () => {

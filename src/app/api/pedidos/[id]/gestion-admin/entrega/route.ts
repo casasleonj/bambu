@@ -1,3 +1,4 @@
+import { BonoSaldoFavorError } from '@/lib/bono-saldo-favor'
 // TEMPORAL-SIN-EMBARQUE(#472): el administrador registra la entrega de un pedido
 // SIN pasar por un embarque (quién repartió, cuándo, cuánto se recibió). Existe
 // solo mientras la sección de Embarques no funciona; se apaga con
@@ -126,6 +127,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     return apiSuccess(result)
   } catch (error) {
+    if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
     if (error instanceof Error && error.message.startsWith('COBRO_CAMBIO_CONCURRENTE:'))

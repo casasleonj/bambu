@@ -1,3 +1,4 @@
+import { BonoManualCreacionError } from '@/lib/bono-saldo-favor'
 import { clienteIdDeLectura } from '@/lib/clientes-unificacion'
 import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { leerFiadosVigentes } from '@/lib/fiados-vigentes-db'
@@ -515,6 +516,7 @@ export async function POST(request: NextRequest) {
       // #1243: reparto del dinero recibido entre fiados anteriores y este pedido (aviso «Venta guardada»).
       ...(result.cobroFiadosAnteriores ? { cobroFiadosAnteriores: result.cobroFiadosAnteriores } : {}) }, result.deduped ? 200 : 201)
   } catch (error) {
+    if (error instanceof BonoManualCreacionError) return apiError(error.message, error.status, { code: error.code })
     const rechazo = respuestaErrorCliente(error, authResult.user?.role)
     if (rechazo) return rechazo
     if (error instanceof Error && error.message === 'PRECIO_CAMBIO_CONFIRMACION') {
