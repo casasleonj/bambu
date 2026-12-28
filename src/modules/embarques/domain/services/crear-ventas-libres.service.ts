@@ -15,7 +15,7 @@ import { errorDeclaracionFechaVentaLibre, metadataDeclaracionFechaVentaLibre } f
 import { resolverPreciosPedido, validarPreciosMinimos, type ProductCode } from '@/lib/pricing'
 import { productosSinPrecio } from '@/modules/pedidos/domain/services/precio-no-resuelto.service'
 import { importeLinea } from '@/shared/domain/unit-price'
-import { cotejarPreciosAdicional } from './adicionales-cierre.service'
+import { coincidenPreciosCotizados, cotejarPreciosAdicional } from './adicionales-cierre.service'
 import { calcularEstadoPago, puedeFiar } from '@/lib/pedido-utils'
 import { CANONICAL_CONSUMIDOR_FINAL_ID } from '@/lib/constants'
 import type { VentaLibreResumen } from './senales-cierre.service'
@@ -135,6 +135,10 @@ export class CrearVentasLibresService {
         venta.negocioId ?? null,
         client as unknown as PrismaClient,
       )
+      if (!venta.preciosAdicionalEsperados && productosSinPrecio(resueltos).length)
+        throw new Error('PREVIEW_CIERRE_OBSOLETO: Una venta libre no tiene precio vigente. Revisa el precio antes de cerrar.')
+      if (venta.preciosVentaEsperados && !coincidenPreciosCotizados(venta.preciosVentaEsperados, resueltos))
+        throw new Error('PREVIEW_CIERRE_OBSOLETO: Cambió el precio de la venta libre. Actualiza el precio y revisa el cobro antes de cerrar.')
       if (venta.preciosAdicionalEsperados) {
         if (productosSinPrecio(resueltos).length || (await validarPreciosMinimos(resueltos, 'DOMICILIO', client as unknown as PrismaClient)).length)
           throw new Error('ADICIONAL_PRECIO_CAMBIO: Revisa los precios vigentes del adicional.')

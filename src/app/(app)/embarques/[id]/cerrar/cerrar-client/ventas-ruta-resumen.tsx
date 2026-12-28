@@ -6,6 +6,7 @@ import type { Pedido } from './types'
 const fechaBogota = (value?: string | null) => value && Number.isFinite(new Date(value).getTime())
   ? new Date(value).toLocaleString('es-CO', { timeZone: 'America/Bogota' })
   : 'Sin información'
+const estadoPago: Record<string, string> = { REPORTADO: 'Por verificar', CONFIRMADO: 'Confirmado', DISCREPANTE: 'En revisión' }
 const nombres: Record<string, string> = { PACA_AGUA: 'pacas de agua', PACA_HIELO: 'pacas de hielo', BOTELLON: 'botellones', BOLSA_AGUA: 'bolsas de agua', BOLSA_HIELO: 'bolsas de hielo' }
 
 export function VentasRutaResumen({ pedido, recibido, onGestionar }: { pedido: Pedido; recibido?: RecibidoEnRuta; onGestionar: () => void }) {
@@ -23,7 +24,7 @@ export function VentasRutaResumen({ pedido, recibido, onGestionar }: { pedido: P
     {recibido && <p>Reportado en este embarque: {formatCurrency(recibido.total)} · Efectivo: {formatCurrency(recibido.efectivo)}</p>}
     {(pedido.pagos ?? []).length > 0 && <div>
       <p className="font-medium">Pagos del pedido</p>
-      <ul>{pedido.pagos?.map(p => <li key={p.id}>{p.metodo}: {formatCurrency(Number(p.monto))}{p.metodo !== 'EFECTIVO' ? ` · ${p.confirmacion}` : ''}</li>)}</ul>
+      <ul>{pedido.pagos?.map(p => <li key={p.id}>{p.metodo}: {formatCurrency(Number(p.monto))}{p.metodo !== 'EFECTIVO' ? ` · ${estadoPago[p.confirmacion] ?? 'Sin información'}` : ''}</li>)}</ul>
     </div>}
     <p className="text-xs text-gray-500">La conciliación usa esta venta existente. No vuelvas a registrarla.</p>
     <button type="button" onClick={onGestionar} className="min-h-11 text-blue-700 underline">Gestionar en Pedidos</button>

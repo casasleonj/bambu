@@ -69,6 +69,11 @@ describe('VentaLibreRowV2', () => {
     fireEvent.change(screen.getByLabelText('Paca de agua'), { target: { value: '2' } })
     expect(screen.getByTestId('vl-total')).toHaveTextContent('Por verificar')
     expect(screen.queryByTestId('vl-cobrar-total')).not.toBeInTheDocument()
+    // El pago físico se puede anotar sin inventar una tarifa ni darlo por confirmado.
+    fireEvent.click(screen.getByRole('button', { name: /efectivo/i }))
+    fireEvent.change(screen.getByLabelText('Monto cobrado'), { target: { value: '3000' } })
+    expect(screen.getByTestId('vl-total')).toHaveTextContent('Por verificar')
+    expect(screen.getByRole('button', { name: 'Editar importe EFECTIVO' })).toHaveTextContent('3,000')
     expect(screen.queryByTestId('vl-fecha-declarada-0')).not.toBeInTheDocument()
   })
 

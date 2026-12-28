@@ -65,6 +65,8 @@ export interface CerrarEmbarqueInput {
     pedidoOrigenId?: string
     /** #1332 C2: cotización por línea del adicional en la fila, no precio manual. */
     preciosAdicionalEsperados?: Array<{ producto: string; precio: number }>
+    /** Cotización de la venta libre V2; no habilita precio manual. */
+    preciosVentaEsperados?: Array<{ producto: string; precio: number }>
     /** F2: excepción de crédito ya autorizada para esta venta. */
     excepcionId?: string
     /** #630 F1-B1b: declaración del usuario, sin efecto contable. */

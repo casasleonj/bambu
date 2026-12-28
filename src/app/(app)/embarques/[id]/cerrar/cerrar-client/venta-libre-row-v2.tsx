@@ -176,16 +176,17 @@ export function VentaLibreRowV2({
               onChange={(e) => onUpdate(index, key, Math.max(0, parseInt(e.target.value, 10) || 0))}
               className="h-11 min-w-0 w-full rounded-lg border px-2 text-sm"
             />
-            <div className="text-[11px] text-gray-400">{precioPendiente && (venta[key] as number) > 0 ? 'calculando…' : precios[codigo as keyof PreciosVentaLibre] ? `${formatCurrency(precios[codigo as keyof PreciosVentaLibre] as number)} c/u` : 'precio al guardar'}</div>
+            <div className="text-[11px] text-gray-400">{precioPendiente && (venta[key] as number) > 0 ? (precioError ? 'por verificar' : 'calculando…') : precios[codigo as keyof PreciosVentaLibre] ? `${formatCurrency(precios[codigo as keyof PreciosVentaLibre] as number)} c/u` : 'precio al guardar'}</div>
           </div>
         ))}
       </div>
 
       <div className="space-y-2 rounded-lg bg-gray-50 p-3">
         <div className="flex justify-between text-sm"><span>Total</span><b data-testid="vl-total">{precioPendiente ? (precioError ? 'Por verificar' : 'Calculando…') : formatCurrency(total)}</b></div>
-        <p className="text-[11px] text-gray-500">Precio de domicilio con la cantidad y los precios especiales del cliente, el mismo que se guarda.</p>
-        <CobroPedidoEditor pagos={venta.pagos} onChange={pagos => onUpdate(index, 'pagos', pagos)} disabled={precioPendiente} titulo="Pago de la venta" />
+        <p className="text-[11px] text-gray-500">Precio de domicilio según cantidad y cliente. Se verifica al confirmar.</p>
+        <CobroPedidoEditor pagos={venta.pagos} onChange={pagos => onUpdate(index, 'pagos', pagos)} titulo="Pago de la venta" />
         {!precioPendiente && total > 0 && saldo > 0.01 && <button type="button" onClick={cobrarTotal} className="min-h-11 text-sm font-medium text-blue-600" data-testid="vl-cobrar-total">Cobrar saldo restante en efectivo</button>}
+        {onReintentarPrecio && !precioPendiente && total > 0 && <button type="button" className="min-h-11 text-xs text-blue-700 underline" onClick={onReintentarPrecio}>Actualizar precio</button>}
         {precioError && <p role="status" className="text-sm text-amber-700">Precio no disponible. Conserva las cantidades anotadas. <button type="button" onClick={onReintentarPrecio} className="underline">Reintentar</button></p>}
 
         <div className={`rounded-lg p-2 text-sm font-semibold ${saldo > 0.01 ? 'bg-amber-100 text-amber-900' : 'bg-green-100 text-green-800'}`} data-testid="vl-saldo">

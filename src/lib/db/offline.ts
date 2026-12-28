@@ -149,9 +149,9 @@ class BambuOfflineDB extends Dexie {
 
 export const offlineDb = new BambuOfflineDB()
 
-export async function queuePedidoOffline(data: Omit<OfflinePedido, 'id' | 'localId' | 'syncStatus' | 'createdAt' | 'updatedAt'>, ownerId?:string) {
-  const localId = generateUUID()
-  const now = new Date()
+export async function queuePedidoOffline(data: Omit<OfflinePedido, 'id' | 'localId' | 'syncStatus' | 'createdAt' | 'updatedAt'>, ownerId?:string, captura?: { offlineId: string; instante: string }) {
+  const localId = captura?.offlineId ?? generateUUID()
+  const now = captura ? new Date(captura.instante) : new Date()
 
   const pedido: OfflinePedido = {
     ...data,
@@ -176,12 +176,23 @@ export async function queuePedidoOffline(data: Omit<OfflinePedido, 'id' | 'local
     capturedAt: now.toISOString(),
   }
 
+  const serializado = JSON.stringify(body)
   await offlineDb.transaction('rw', offlineDb.pedidos, offlineDb.requestQueue, async () => {
+    if (captura) {
+      const anterior = await offlineDb.requestQueue.where('offlineId').equals(localId).first()
+      if (anterior) {
+        if (anterior.ownerId !== ownerId || anterior.body !== serializado)
+          throw new Error('Ya existe otra versión de esta venta pendiente de verificar.')
+        return
+      }
+      const previa = await offlineDb.pedidos.where('localId').equals(localId).first()
+      if (previa) throw new Error('La venta ya fue capturada. Verifica su estado antes de repetirla.')
+    }
     await offlineDb.pedidos.add(pedido)
     await offlineDb.requestQueue.add({
       url: '/api/pedidos/venta-libre',
       method: 'POST',
-      body: JSON.stringify(body),
+      body: serializado,
       offlineId: localId,
       localEndpoint: 'venta-libre',
       ownerId,

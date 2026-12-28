@@ -617,7 +617,8 @@ export default function CerrarEmbarqueClient() {
         .map((v) => ({
           clienteId: v.clienteId,
           ...(v.negocioId ? { negocioId: v.negocioId } : {}),
-          ...(esAdicional(v)?{pedidoOrigenId:v.pedidoOrigenId,preciosAdicionalEsperados:v.preciosAdicionalEsperados}:{}),
+          ...(esAdicional(v)?{pedidoOrigenId:v.pedidoOrigenId,preciosAdicionalEsperados:v.preciosAdicionalEsperados}:
+            v2 ? { preciosVentaEsperados: (pedidoPrecioVentaLibre(v)?.items ?? []).map(i => ({ producto: i.codigo, precio: preciosDe(v)[i.codigo] ?? 0 })) } : {}),
           cPacaAgua: v.cPacaAgua,
           cPacaHielo: v.cPacaHielo,
           cBotellonFab: v.cBotellonFab,

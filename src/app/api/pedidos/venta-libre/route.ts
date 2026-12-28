@@ -75,7 +75,10 @@ export async function POST(request: NextRequest) {
     // por flag durante el rollout: con el flag OFF, `entregado` se ignora.
     const ventaRutaPosteriorOn = process.env.NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR === 'true'
     const entregarAhora = (!ventaRutaPosteriorOn && !pedidoOrigenId) || parsed.data.entregado !== false
-    const huellaVentaRuta = pedidoOrigenId ? createHash('sha256').update(JSON.stringify({ actorId: authResult.user?.id, comando: parsed.data })).digest('hex') : null
+    // Los comandos actuales de ruta capturan ambos instantes antes de salir a la red.
+    // Vinculamos también la venta libre normal al cuerpo y actor originales.
+    // Las ventas legadas sin esa evidencia conservan el contrato histórico #1246.
+    const huellaVentaRuta = (pedidoOrigenId || (parsed.data.occurredAt && parsed.data.capturedAt)) ? createHash('sha256').update(JSON.stringify({ actorId: authResult.user?.id, comando: parsed.data })).digest('hex') : null
     if (pedidoOrigenId && !offlineId.trim()) return apiError('La referencia de la venta adicional es obligatoria.', 400)
     if (reasignacionEscasez && (!pedidoOrigenId || !entregarAhora || reasignacionEscasez.candidatoId === pedidoOrigenId)) return apiError('La reasignación requiere un pedido adicional en ruta.', 400)
     if ((fechaExtra || horaExtra) && (!pedidoOrigenId || entregarAhora || !fechaExtra ||
@@ -234,7 +237,7 @@ export async function POST(request: NextRequest) {
               (existente.embarqueOrigenId ?? existente.embarqueId) !== embarqueId)
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
-          if (pedidoOrigenId && (!existente.huellaVentaRuta || existente.huellaVentaRuta !== huellaVentaRuta))
+          if ((pedidoOrigenId && !existente.huellaVentaRuta) || (existente.huellaVentaRuta && existente.huellaVentaRuta !== huellaVentaRuta))
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
           // Ya existe, devolver el existente (upsert). #1246 (H-PREC-144): si el reenvío trae otro contenido,
@@ -333,8 +336,8 @@ export async function POST(request: NextRequest) {
 
       const total = preciosResueltos.reduce((sum, pr) => sum + Math.round(pr.subtotal * 100), 0) / 100
 
-      if (origen && ((!bloquearPrecios && totalEsperado === undefined) || (totalEsperado !== undefined && Math.round(totalEsperado * 100) !== Math.round(total * 100))))
-        throw new Error('EXTRA_PRECIO_CAMBIO')
+      if ((origen && !bloquearPrecios && totalEsperado === undefined) || (totalEsperado !== undefined && Math.round(totalEsperado * 100) !== Math.round(total * 100)))
+        throw new Error(origen ? 'EXTRA_PRECIO_CAMBIO' : 'VENTA_LIBRE_PRECIO_CAMBIO')
       // FIX venta-libre-sobrepago: `totalPagado` (arriba) es la suma cruda de
       // los pagos capturados y puede superar `total` (el cliente paga con un
       // billete grande). Sin normalizar, `Pedido.saldo`/`totalPagado` violaban
@@ -604,6 +607,7 @@ export async function POST(request: NextRequest) {
     if (error instanceof Error) {
       if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
       if (error.message === 'EXTRA_ORIGEN_INVALIDO') return apiError('El pedido de origen no pertenece a esta cuenta y ruta activa, o no admite adicionales.', 409)
+      if (error.message === 'VENTA_LIBRE_PRECIO_CAMBIO') return apiError('El precio de la venta cambió. Revisa el importe antes de registrarla.', 409)
       if (error.message === 'EXTRA_PRECIO_CAMBIO') return apiError('Cambió el precio de las unidades adicionales. Actualiza antes de cobrar.', 409)
       if (error.message === 'VENTA_LIBRE_FECHA_PASADA') return apiError('La fecha acordada ya pasó. Revisa la programación.', 400)
       if (error.message === 'VENTA_LIBRE_REFERENCIA_DISTINTA') return apiError('Esta referencia corresponde a otra operación. Verifica antes de reenviar.', 409)

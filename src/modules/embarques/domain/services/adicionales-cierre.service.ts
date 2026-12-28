@@ -49,9 +49,12 @@ function cantidadesVenta(v: NonNullable<CerrarEmbarqueInput['ventasLibres']>[num
 }
 
 /** Comparación cotización vs precios actuales, nunca usa el precio del cliente para escribir. */
-export function cotejarPreciosAdicional(esperados: readonly {producto:string;precio:number}[], reales: readonly {codigo:string;precio:number}[]) {
+export function coincidenPreciosCotizados(esperados: readonly {producto:string;precio:number}[], reales: readonly {codigo:string;precio:number}[]) {
   const map = new Map(esperados.map(p=>[p.producto,p.precio]))
-  if (map.size !== esperados.length || map.size !== reales.length || reales.some(r=>map.get(r.codigo)!==r.precio))
+  return map.size === esperados.length && map.size === reales.length && reales.every(r=>map.get(r.codigo)===r.precio)
+}
+export function cotejarPreciosAdicional(esperados: readonly {producto:string;precio:number}[], reales: readonly {codigo:string;precio:number}[]) {
+  if (!coincidenPreciosCotizados(esperados, reales))
     throw new Error('ADICIONAL_PRECIO_CAMBIO: Cambió el precio del adicional. Revisa los precios antes de cerrar.')
 }
 

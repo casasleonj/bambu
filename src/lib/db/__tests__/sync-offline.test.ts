@@ -117,6 +117,26 @@ describe('queuePedidoOffline', () => {
     expect(body).not.toHaveProperty('estado')
   })
 
+  it('la captura del repartidor conserva su ID, autor y hora al volver a intentar en la cola local', async () => {
+    const data = {
+      clienteId: 'cliente-real', items: [{ producto: 'PACA_AGUA' as const, cantidad: 1 }],
+      origen: 'VENTA_LIBRE' as const, estado: 'ENTREGADO', embarqueId: 'emb1',
+      pagos: [{ metodo: 'EFECTIVO' as const, monto: 3000 }], total: 0
+    }
+    const captura = { offlineId: 'venta-capturada', instante: '2032-04-12T04:59:00.000Z' }
+    expect(await queuePedidoOffline(data, 'actor', captura)).toBe(captura.offlineId)
+    const req = vi.mocked(mockDb.requestQueue.add).mock.calls[0][0]
+    expect(req.ownerId).toBe('actor')
+    expect(JSON.parse(req.body)).toMatchObject({ offlineId: captura.offlineId, occurredAt: captura.instante, capturedAt: captura.instante, clienteId: 'cliente-real' })
+    vi.mocked(mockDb.requestQueue.where).mockReturnValueOnce({ equals: vi.fn().mockReturnValue({ first: vi.fn().mockResolvedValue(req) }) } as never)
+    expect(await queuePedidoOffline(data, 'actor', captura)).toBe(captura.offlineId)
+    expect(mockDb.pedidos.add).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.add).toHaveBeenCalledTimes(1)
+    vi.mocked(mockDb.requestQueue.where).mockReturnValueOnce({ equals: vi.fn().mockReturnValue({ first: vi.fn().mockResolvedValue(req) }) } as never)
+    await expect(queuePedidoOffline({ ...data, clienteId: 'otro' }, 'actor', captura)).rejects.toThrow(/otra versión/)
+    expect(mockDb.requestQueue.add).toHaveBeenCalledTimes(1)
+  })
+
   it('usa transacción: si requestQueue.add falla, pedidos.add no persiste', async () => {
     vi.mocked(mockDb.requestQueue.add).mockRejectedValue(new Error('fail'))
 
