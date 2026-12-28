@@ -17,8 +17,14 @@ export interface Pedido {
   estado?: string
   estadoEntrega?: string
   estadoPago?: string
+  origen?: string
+  occurredAt?: string | null
+  capturedAt?: string | null
+  createdAt?: string | null
+  createdBy?: { nombre: string; apellido: string; rol: string } | null
   pagos?: Array<{id:string; metodo:string; monto:number|string; confirmacion:string}>
   barrioCli?: string | null
+  grupoBarrio?: import('@/lib/barrios/grupo-barrio').GrupoBarrio
   ubicacionEntregaUrl?: string | null
   fechaEntrega?: string | null
   entregaNoAntesDe?: string | null
@@ -64,6 +70,8 @@ export interface Embarque {
   estado?: string
   numero: number
   numeroDia: number
+  numeroViajeDia?: number | null
+  jornadaDespacho?: string | null
   trabajador: { nombre: string; comPacaAgua?: number; comPacaHielo?: number; comBotellon?: number; comRepartAgua?: number; comRepartHielo?: number; comRepartBotellon?: number }
   ruta?: { nombre: string } | null
   pedidos: Pedido[]
@@ -150,8 +158,15 @@ export interface CuadrePedido {
 }
 
 export interface VentaLibre {
+  /** Solo adicional desde una fila: vínculo exacto e immutable en el borrador. */
+  pedidoOrigenId?: string
+  negocioId?: string
+  preciosAdicionalEsperados?: Array<{ producto: string; precio: number }>
+  disponibleAdicional?: Record<string, number>
   clienteId: string
   clienteNombre: string
+  negocioNombre?: string
+  seleccionClientePendiente?: boolean
   cPacaAgua: number
   cPacaHielo: number
   cBotellonFab: number

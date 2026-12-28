@@ -28,6 +28,6 @@ export interface IPagoRepository {
      * TEMPORAL-SIN-EMBARQUE(#472): quién recibió el dinero (`null` = oficina) y
      * la fecha del hecho cuando difiere del registro (`Pago.ocurridoAt`).
      */
-    extras?: { recibidoPorId?: string | null; ocurridoAt?: Date | null },
+    extras?: { recibidoPorId?: string | null; ocurridoAt?: Date | null; bonoConsumido?: { clienteId: string; usuarioId?: string | null } },
   ): Promise<void>
 }

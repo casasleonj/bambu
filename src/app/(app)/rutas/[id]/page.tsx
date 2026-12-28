@@ -8,6 +8,7 @@ export default async function EditarRutaPage({ params }: { params: Promise<{ id:
 
   const ruta = await prisma.ruta.findUnique({
     where: { id },
+    include: { repartidor: { select: { id: true, nombre: true } }, repartidorRespaldo: { select: { id: true, nombre: true } } },
   })
 
   if (!ruta) {
@@ -27,7 +28,7 @@ export default async function EditarRutaPage({ params }: { params: Promise<{ id:
     <div className="max-w-2xl mx-auto">
       <h1 className="text-2xl font-bold text-gray-900 mb-6">Editar ruta habitual</h1>
       <div className="bg-white rounded-lg shadow-sm border p-6">
-        <RutaForm initialData={initialData} rutaId={ruta.id} />
+        <RutaForm initialData={initialData} repartidoresActuales={[ruta.repartidor, ruta.repartidorRespaldo].filter((t): t is NonNullable<typeof t> => t !== null)} rutaId={ruta.id} />
       </div>
       <RutaResumen rutaId={ruta.id} repartidorId={ruta.repartidorId} />
     </div>

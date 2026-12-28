@@ -67,7 +67,14 @@ export async function leerEntregadoMisionesAnteriores(
     select: { registroId: true, accion: true, datos: true, fecha: true },
     orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
   })
-  const porPedido = agrupar(filas)
+  return proyectarPrevias(embarqueId, pedidos, agrupar(filas), botellonFisico)
+}
+
+function proyectarPrevias(
+  embarqueId: string, pedidos: Array<{ id: string } & Partial<Record<CampoEntrega, unknown>>>,
+  porPedido: Map<string, Fila[]>, botellonFisico: boolean,
+): Map<string, EntregadoPorCampo> {
+  const res = new Map<string, EntregadoPorCampo>()
   for (const p of pedidos) {
     const base = baseDesdeFilas(porPedido.get(p.id) ?? [], embarqueId, leerCampos(p), botellonFisico)
     if (base) res.set(p.id, base)
@@ -79,7 +86,11 @@ type Fila = { registroId: string; accion: string; datos: string; fecha: Date }
 
 function agrupar<T extends Fila>(filas: T[]): Map<string, T[]> {
   const m = new Map<string, T[]>()
-  for (const f of filas) m.set(f.registroId, [...(m.get(f.registroId) ?? []), f])
+  for (const f of filas) {
+    const grupo = m.get(f.registroId)
+    if (grupo) grupo.push(f)
+    else m.set(f.registroId, [f])
+  }
   return m
 }
 
@@ -143,6 +154,14 @@ export async function leerEntregadoPedidosSoltados(
     select: { registroId: true, accion: true, datos: true, fecha: true },
     orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
   }))
+  return proyectarSoltados(embarqueId, ultima, conRegalo, anteriores, botellonFisico)
+}
+
+function proyectarSoltados(
+  embarqueId: string, ultima: Map<string, Fila>, conRegalo: Set<string>,
+  anteriores: Map<string, Fila[]>, botellonFisico: boolean,
+): EntregadoPorCampo {
+  const total = ceroEntregado()
   for (const [pedidoId, f] of ultima) {
     if (conRegalo.has(pedidoId)) continue
     const alSoltarse = leerCampos(((parse(f.datos)?.acumulado) ?? {}) as Record<string, unknown>)
@@ -151,6 +170,52 @@ export async function leerEntregadoPedidosSoltados(
     for (const c of CAMPOS_ENTREGA) total[c] += Math.max(0, alSoltarse[c] - base[c])
   }
   return total
+}
+
+/** #1347: la misma atribución previa/soltada, para misiones de una página.
+ * Las consultas de historial son por lote; el JSON legado se contrasta por
+ * identidad exacta (no se atribuye por coincidencia textual parcial). */
+export async function leerEntregasLegadasMisiones(
+  client: Cliente & Pick<Prisma.TransactionClient, 'pedidoItem'>,
+  misiones: ReadonlyArray<{
+    embarqueId: string
+    pedidos: Array<{ id: string } & Partial<Record<CampoEntrega, unknown>>>
+    idsEnEmbarque: string[]
+  }>,
+  botellonFisico = false,
+) {
+  if (!misiones.length) return new Map<string, { previas: Map<string, EntregadoPorCampo>; soltados: EntregadoPorCampo }>()
+  const actuales = new Map(misiones.map(m => [m.embarqueId, new Set(m.idsEnEmbarque)]))
+  const propias = await client.historial.findMany({
+    where: { entidad: 'Pedido', accion: ACCION_ACUMULADO_SALIDA,
+      OR: misiones.map(m => ({ datos: { contains: m.embarqueId } })) },
+    select: { registroId: true, accion: true, datos: true, fecha: true },
+    orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+  })
+  const porMision = new Map<string, Map<string, Fila>>()
+  for (const f of propias) {
+    const id = parse(f.datos)?.embarqueId
+    if (typeof id !== 'string' || !actuales.has(id) || actuales.get(id)!.has(f.registroId)) continue
+    const ultima = porMision.get(id) ?? new Map<string, Fila>()
+    if (!ultima.has(f.registroId)) ultima.set(f.registroId, f)
+    porMision.set(id, ultima)
+  }
+  const soltados = [...new Set([...porMision.values()].flatMap(m => [...m.keys()]))]
+  const ids = [...new Set([...soltados, ...misiones.flatMap(m => m.pedidos.map(p => p.id))])]
+  const [regalos, filas] = await Promise.all([
+    soltados.length ? client.pedidoItem.findMany({ where: { pedidoId: { in: soltados }, cantRegaloPedido: { gt: 0 } }, select: { pedidoId: true } }) : [],
+    ids.length ? client.historial.findMany({
+      where: { entidad: 'Pedido', registroId: { in: ids }, accion: { in: [ACCION_ACUMULADO_SALIDA, ACCION_PARCIAL_VIEJA] } },
+      select: { registroId: true, accion: true, datos: true, fecha: true },
+      orderBy: [{ fecha: 'desc' }, { id: 'desc' }],
+    }) : [],
+  ])
+  const conRegalo = new Set(regalos.map(g => g.pedidoId))
+  const hechos = agrupar(filas)
+  return new Map(misiones.map(m => [m.embarqueId, {
+    previas: proyectarPrevias(m.embarqueId, m.pedidos, hechos, botellonFisico),
+    soltados: proyectarSoltados(m.embarqueId, porMision.get(m.embarqueId) ?? new Map(), conRegalo, hechos, botellonFisico),
+  }]))
 }
 
 /** El pedido con su acumulado menos lo de misiones anteriores (lo que cuenta para ESTA misión). */

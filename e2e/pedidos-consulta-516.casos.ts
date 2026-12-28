@@ -234,7 +234,7 @@ test.describe("Consulta V6 de Pedidos (#516)", () => {
       .getByRole("dialog")
       .filter({
         has: page.getByRole("heading", {
-          name: "Asignar a Embarque",
+          name: "Planificar en embarque",
           exact: true,
         }),
       });

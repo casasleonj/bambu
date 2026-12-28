@@ -406,7 +406,7 @@ export function unidadesVentaLibre(v: VentaLibre): number {
  * especiales); el servidor lo resuelve al guardar con `resolverPreciosPedido(…, 'DOMICILIO', cliente)`. La pantalla
  * pide el mismo cálculo a `/api/precios/resolver` por cada venta libre. Venta al paso: sin cliente, como el servidor.
  */
-export function pedidoPrecioVentaLibre(v: VentaLibre): { items: Array<{ codigo: keyof PreciosVentaLibre; cantidad: number }>; canal: 'DOMICILIO'; clienteId?: string } | null {
+export function pedidoPrecioVentaLibre(v: VentaLibre): { items: Array<{ codigo: keyof PreciosVentaLibre; cantidad: number }>; canal: 'DOMICILIO'; clienteId?: string; negocioId?: string } | null {
   const items = ([
     ['PACA_AGUA', v.cPacaAgua], ['PACA_HIELO', v.cPacaHielo], ['BOTELLON', v.cBotellonFab + v.cBotellonDom],
     ['BOLSA_AGUA', v.cBolsaAgua], ['BOLSA_HIELO', v.cBolsaHielo],
@@ -415,7 +415,7 @@ export function pedidoPrecioVentaLibre(v: VentaLibre): { items: Array<{ codigo: 
     .map(([codigo, cantidad]) => ({ codigo, cantidad: Number(cantidad) }))
   if (items.length === 0) return null
   const anonima = v.anonima || v.clienteId === CANONICAL_CONSUMIDOR_FINAL_ID || !v.clienteId
-  return { items, canal: 'DOMICILIO', ...(anonima ? {} : { clienteId: v.clienteId }) }
+  return { items, canal: 'DOMICILIO', ...(anonima ? {} : { clienteId: v.clienteId, ...(v.negocioId ? { negocioId: v.negocioId } : {}) }) }
 }
 
 /** Respuesta de `/api/precios/resolver` (modo lote) → precios por producto para la fila y el cuadre. */
@@ -431,6 +431,10 @@ export function preciosDesdeResolver(precios: Record<string, { precio: number | 
 /** Total con los precios que resolverá el servidor (o el estimado mientras llegan). */
 export function totalVentaLibre(v: VentaLibre, precios: PreciosVentaLibre): number {
   const p = (c: keyof PreciosVentaLibre) => precios[c] ?? 0
+  if(v.preciosAdicionalEsperados!==undefined) return [
+    [p('PACA_AGUA'),v.cPacaAgua],[p('PACA_HIELO'),v.cPacaHielo], [p('BOTELLON'),v.cBotellonFab+v.cBotellonDom],
+    [p('BOLSA_AGUA'),v.cBolsaAgua],[p('BOLSA_HIELO'),v.cBolsaHielo],
+  ].reduce((s,[precio,cantidad])=>s+importeLineaCentavos(precio,cantidad),0)/100
   return (
     v.cPacaAgua * p('PACA_AGUA') +
     v.cPacaHielo * p('PACA_HIELO') +
@@ -465,7 +469,7 @@ export function validarVentaLibre(v: VentaLibre, total: number): string[] {
   const errorFecha = errorDeclaracionFechaVentaLibre(v.fechaDeclaradaVenta)
   if (errorFecha) motivos.push(errorFecha)
 
-  if (!v.clienteId) motivos.push('Elige un cliente o marca «Venta al paso (sin cliente)».')
+  if (!v.clienteId || v.seleccionClientePendiente) motivos.push('Selecciona el cliente o cancela la búsqueda.')
   if (unidades === 0) {
     motivos.push(pagado > 0 ? 'Registraste un pago sin productos: agrega los productos o quita el pago.' : 'La venta no tiene productos.')
     return motivos
@@ -474,7 +478,7 @@ export function validarVentaLibre(v: VentaLibre, total: number): string[] {
     motivos.push(`El pago (${pagado}) excede el total de la venta (${total}).`)
   }
   const saldo = total - pagado
-  if (v.anonima && saldo > 0.01) {
+  if ((v.anonima || v.clienteId === CONSUMIDOR_FINAL_ID) && saldo > 0.01) {
     motivos.push('La venta al paso exige pago completo: sin cliente no hay a quién cobrarle después.')
   }
   if (v.clienteBloqueado && saldo > 0.01) {

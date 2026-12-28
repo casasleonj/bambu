@@ -31,6 +31,11 @@ export interface PedidoResumen {
   /** Dirección/barrio efectivos (negocio gana, fallback cliente) — ver pickDireccionTexto(). */
   direccionTexto?: string
   barrioTexto?: string
+  /** Identidad territorial canónica (misma agrupación que Pedidos). */
+  grupoBarrio?: import('@/lib/barrios/grupo-barrio').GrupoBarrio
+  createdAt?: string | null
+  fechaEntrega?: string | null
+  entregaNoAntesDe?: string | null
   linkUbicacionEfectivo?: string | null
   cliente?: { id: string; nombre: string; apellido?: string | null; direccion?: string | null; barrio: string | null; telefono: string | null; linkUbicacion?: string | null } | null
 }
@@ -73,6 +78,9 @@ export interface EmbarqueDetalle {
   id: string
   numero: number
   numeroDia: number
+  numeroViajeDia?: number | null
+  jornadaDespacho?: string | null
+  despachadoAt?: string | null
   fecha: string
   horaSalida: string | null
   horaLlegada: string | null
@@ -99,6 +107,7 @@ export interface EmbarqueDetalle {
   ruta?: { id: string; nombre: string } | null
   pedidos: PedidoResumen[]
   productos: Array<{ producto: string; cargadas: number; devueltas?: number; cambios?: number; rotas?: number }>
+  resumenFisico?: import('@/modules/embarques/domain/services/resumen-fisico.service').ResumenFisicoEmbarque | null
   totalPacas?: number
   pesoKg?: number
   capacidadKg?: number

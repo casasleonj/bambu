@@ -1,3 +1,4 @@
+import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import type { Prisma } from '@prisma/client'
 import { clienteIdDeLectura, exigirClienteNoUnificado } from '@/lib/clientes-unificacion'
 import { respuestaErrorCliente } from '@/lib/clientes-error'
@@ -145,8 +146,8 @@ export async function POST(request: NextRequest) {
         let nombreReceptor = 'Oficina'
         if (recibioDinero === 'REPARTIDOR') {
           if (!repartidorId) throw new EntregaOficinaError('QUIEN_RECIBIO_REQUERIDO', 'Para decir que lo recibió el repartidor, elige primero quién fue.')
-          const trabajador = await tx.trabajador.findUnique({ where: { id: repartidorId }, select: { activo: true, usaMoto: true, nombre: true } })
-          if (!trabajador?.activo || !trabajador.usaMoto) throw new EntregaOficinaError('REPARTIDOR_INVALIDO', 'Ese trabajador no aparece en la lista: solo se pueden elegir trabajadores activos con moto.')
+          const trabajador = await tx.trabajador.findUnique({ where: { id: repartidorId }, select: { activo: true, usaMoto: true, capacidadKg: true, nombre: true } })
+          if (!trabajadorAptoReparto(trabajador)) throw new EntregaOficinaError('REPARTIDOR_INVALIDO', 'Ese trabajador no aparece en la lista: solo se pueden elegir trabajadores activos con moto y capacidad válida.')
           if (await nominaQueCubre(tx, repartidorId, fecha)) throw new EntregaOficinaError('NOMINA_EXISTENTE', 'La nómina de ese repartidor para esa fecha ya está hecha. Elige una fecha de un período abierto o habla con quien liquida la nómina.')
           recibidoPorId = repartidorId
           nombreReceptor = trabajador.nombre

@@ -3,10 +3,13 @@ import { ChipsMetodosPago, EditorMontoPago, FilasPagosAnotados } from '@/compone
 import type { PagoItem } from './types'
 
 /** A chosen method and amount are local drafts, not a saved payment. */
-export function CobroPedidoEditor({ pagos, onChange, disabled = false }: {
+export function CobroPedidoEditor({ pagos, onChange, disabled = false, permitirQuitarBorrador = false, titulo = 'Cobro nuevo' }: {
   pagos: PagoItem[]
   onChange: (pagos: PagoItem[]) => void
   disabled?: boolean
+  /** Permite retirar anotaciones locales incluso si no se puede agregar ni editar. */
+  permitirQuitarBorrador?: boolean
+  titulo?: string
 }) {
   const [activo, setActivo] = useState<{ metodo: string; anterior: number | null } | null>(null)
   const [texto, setTexto] = useState('')
@@ -29,7 +32,7 @@ export function CobroPedidoEditor({ pagos, onChange, disabled = false }: {
   }
   return (
     <div className="bg-white border rounded-xl p-3 shadow-sm">
-      <h3 className="font-semibold text-gray-700 text-sm mb-2">💳 Cobro nuevo</h3>
+      <h3 className="font-semibold text-gray-700 text-sm mb-2">💳 {titulo}</h3>
       {!disabled && !positivos.length && !activo && <ChipsMetodosPago pagos={positivos} onSelect={editar} bloqueados={['BONO']} />}
       {!disabled && activo && <EditorMontoPago metodo={activo.metodo} monto={texto} onChange={valor => {
         setTexto(valor)
@@ -40,8 +43,8 @@ export function CobroPedidoEditor({ pagos, onChange, disabled = false }: {
         onCancel={cancelar} preventCancelBlur />}
       <FilasPagosAnotados pagos={positivos}
         onEdit={disabled ? undefined : i => editar(positivos[i].metodo)}
-        onRemove={i => escribir(positivos[i].metodo, 0, true)}
-        nota={p => <small className="block text-xs text-gray-500">{p.metodo === 'EFECTIVO' ? 'Monto anotado' : 'Por verificar al guardar'}</small>} />
+        onRemove={disabled && !permitirQuitarBorrador ? undefined : i => escribir(positivos[i].metodo, 0, true)}
+        nota={p => <small className="block text-xs text-gray-500">{p.metodo === 'BONO' ? 'Quita este BONO: el saldo a favor no es cobro nuevo del embarque.' : p.metodo === 'EFECTIVO' ? 'Monto anotado' : 'Por verificar al guardar'}</small>} />
       {!disabled && positivos.length > 0 && <button type="button" onClick={() => setDetalle(v => !v)} aria-expanded={detalle}
         className="mt-2 min-h-11 text-sm font-medium text-blue-700">{detalle ? 'Ocultar métodos' : 'Detalle / pagos mixtos'}</button>}
       {!disabled && detalle && !activo && positivos.length > 0 && <ChipsMetodosPago pagos={positivos} onSelect={editar} bloqueados={['BONO']} />}

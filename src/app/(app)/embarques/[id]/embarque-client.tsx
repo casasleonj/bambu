@@ -1,6 +1,7 @@
 'use client'
+import { etiquetaViajeJornada } from '@/lib/embarque-jornada'
 
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
@@ -20,6 +21,11 @@ import { getPedidoClienteDisplay } from '@/lib/pedido-display'
 import { derivarSiguientePaso, BADGES, LABELS } from '@/lib/embarque-ui-estado'
 import { startOfDayBogota } from '@/lib/dates'
 import { EmbarqueFormModal } from '../embarques-client/embarque-form-modal'
+import { ResumenCargaFisica, type EstadoLecturaCarga } from '../embarques-client/resumen-carga-fisica'
+import { useOnlineStatus } from '@/hooks/use-online-status'
+import { useAhora } from '@/hooks/use-ahora'
+import { agruparPedidosDetalleEmbarque } from '@/lib/barrios/agrupacion-embarque'
+import { esHoraValida } from '@/lib/pedidos-franja'
 import { LedgerTab } from './ledger-client/ledger-tab'
 import { EstadoOperativo } from './mission-detail/estado-operativo'
 import { ComandoRutaPendientePanel } from '@/components/comando-ruta-pendiente-panel'
@@ -62,17 +68,6 @@ interface EmbarqueClientProps {
   rutas: Ruta[]
   userRole?: string | null
   userId?: string | null
-}
-
-function pacasCount(p: PedidoResumen | Pedido) {
-  return (
-    (p.cPacaAguaPed || 0) +
-    (p.cPacaHieloPed || 0) +
-    (p.cBotellonFabPed || 0) +
-    (p.cBotellonDomPed || 0) +
-    (p.cBolsaAguaPed || 0) +
-    (p.cBolsaHieloPed || 0)
-  )
 }
 
 function getEstadoEntregaBadge(estado: string) {
@@ -196,6 +191,10 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const { confirm, modal } = useConfirm()
   const [embarque, setEmbarque] = useState(initialEmbarque)
   const [pedidos, setPedidos] = useState(embarque.pedidos)
+  const [estadoLecturaCarga, setEstadoLecturaCarga] = useState<EstadoLecturaCarga>('actualizada')
+  const secuenciaLectura = useRef(0)
+  const online = useOnlineStatus()
+  const onlineAnterior = useRef(online)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [submittingAction, setSubmittingAction] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'pedidos' | 'clientes' | 'fisico'>('pedidos')
@@ -255,20 +254,36 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const isEnRuta = embarque.estado === 'EN_RUTA'
   const isClosed = embarque.estado === 'CERRADO'
   const clientesUnicos = buildClientesResumen(pedidos)
+  const ahora = useAhora()
+  const gruposPedidos = useMemo(() => agruparPedidosDetalleEmbarque(pedidos, ahora), [pedidos, ahora])
+
+  const marcarLecturaDesactualizada = useCallback(() => {
+    ++secuenciaLectura.current
+    setEstadoLecturaCarga('desactualizada')
+  }, [])
 
   const refresh = useCallback(async () => {
+    const secuencia = ++secuenciaLectura.current
+    setEstadoLecturaCarga('actualizando')
     try {
-      const res = await fetch(`/api/embarques/${embarque.id}?full=true`, { credentials: 'include' })
-      if (!res.ok) return
+      const res = await fetch(`/api/embarques/${embarque.id}?full=true&resumenFisico=true`, { credentials: 'include' })
+      if (!res.ok) throw new Error('Lectura no disponible')
       const data = await res.json()
-      if (data.success && data.embarque) {
-        setEmbarque(data.embarque)
-        setPedidos(data.embarque.pedidos || [])
-      }
+      if (!data.success || !data.embarque) throw new Error('Lectura no disponible')
+      if (secuencia !== secuenciaLectura.current) return
+      setEmbarque(data.embarque)
+      setPedidos(data.embarque.pedidos || [])
+      setEstadoLecturaCarga('actualizada')
     } catch {
-      // Silently ignore refresh failures; the page remains usable
+      if (secuencia === secuenciaLectura.current) setEstadoLecturaCarga('desactualizada')
     }
   }, [embarque.id])
+
+  useEffect(() => {
+    const seReconecto = online && !onlineAnterior.current
+    onlineAnterior.current = online
+    if (seReconecto) void refresh()
+  }, [online, refresh])
 
   // Realtime en detalle (Fase 5): antes solo la lista escuchaba embarque.*.
   // El detalle refresca cuando este embarque cambia (estado, asignación, etc.)
@@ -317,7 +332,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     if (!canManage || !isEditable) return
     const ok = await confirm({
       title: 'Quitar pedido del embarque',
-      message: `¿Quitar el pedido #${pedido.numero} del embarque #${embarque.numeroDia || embarque.numero}?`,
+      message: `¿Quitar el pedido #${pedido.numero} del embarque (ID #${embarque.numero})?`,
       description: 'El pedido volverá a estado PENDIENTE y podrá asignarse a otro embarque.',
       variant: 'warning',
       confirmLabel: 'Quitar',
@@ -332,15 +347,17 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     )
     if (result.status === 'offline') {
       toast.info('Sin conexión. La remoción se guardó y se aplicará al recuperar la red.')
+      marcarLecturaDesactualizada()
       setPedidos((prev) => prev.filter((p) => p.id !== pedido.id))
     } else if (result.status === 'error') {
       toast.error(result.error)
     } else {
       toast.success(`Pedido #${pedido.numero} removido del embarque`)
       setPedidos((prev) => prev.filter((p) => p.id !== pedido.id))
+      await refresh()
     }
     setRemovingId(null)
-  }, [canManage, isEditable, confirm, embarque.id, embarque.numero, embarque.numeroDia])
+  }, [canManage, isEditable, confirm, embarque.id, embarque.numero, refresh, marcarLecturaDesactualizada])
 
   const handleEnviar = async () => {
     if (!canManage || !isOpen) return
@@ -348,7 +365,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     const ok = await confirm({
       title: 'Enviar embarque en ruta',
       message: tienePedidos
-        ? `¿Enviar el embarque #${embarque.numeroDia || embarque.numero} en ruta? Se registrará la hora de salida.`
+        ? `¿Enviar el embarque (ID #${embarque.numero}) en ruta? Se registrará la hora de salida.`
         : 'Este embarque no tiene pedidos. ¿Enviar en ruta para venta libre?',
       variant: 'warning',
       confirmLabel: 'Enviar en Ruta',
@@ -367,6 +384,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     )
     if (result.status === 'offline') {
       toast.info('Sin conexión. El envío se guardó y se aplicará al recuperar la red.')
+      marcarLecturaDesactualizada()
     } else if (result.status === 'error') {
       toast.error(result.error)
     } else {
@@ -380,7 +398,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     if (!canManage || !isOpen) return
     const ok = await confirm({
       title: 'Cancelar embarque',
-      message: `¿Cancelar el embarque #${embarque.numeroDia || embarque.numero}?`,
+      message: `¿Cancelar el embarque (ID #${embarque.numero})?`,
       description: 'Los pedidos volverán a estado PENDIENTE. Esta acción no se puede deshacer.',
       variant: 'destructive',
       confirmLabel: 'Cancelar Embarque',
@@ -471,6 +489,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     )
     if (result.status === 'offline') {
       toast.info('Sin conexión. Asignación guardada, se enviará al recuperar la red.')
+      marcarLecturaDesactualizada()
       setShowAssignModal(false)
     } else if (result.status === 'error') {
       toast.error(result.error)
@@ -482,15 +501,8 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
     setSubmittingAction(null)
   }
 
-  const totalPacas = pedidos.reduce((s, p) => s + pacasCount(p), 0)
   const normales = pedidos.filter((p) => p.origen !== 'VENTA_LIBRE')
   const libres = pedidos.filter((p) => p.origen === 'VENTA_LIBRE')
-
-  const primaryAction = isOpen
-    ? { label: 'Enviar en Ruta →', action: handleEnviar, testId: 'enviar-embarque-button' }
-    : isEnRuta
-    ? { label: 'Cerrar y Cuadrar →', action: () => router.push(`/embarques/${embarque.id}/cerrar`), testId: 'cerrar-embarque-button' }
-    : null
 
   const siguientePaso = derivarSiguientePaso({
     estado: embarque.estado,
@@ -533,14 +545,14 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
             </Link>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-bold text-gray-800">
-                Embarque #{embarque.numeroDia > 0 ? embarque.numeroDia : embarque.numero}
+                {embarque.trabajador.nombre} · {etiquetaViajeJornada(embarque)}
               </h1>
               <span className={`px-2 py-1 rounded-full text-xs font-medium ${BADGES[siguientePaso.fase]}`}>
                 {LABELS[siguientePaso.fase]}
               </span>
             </div>
             <p className="text-gray-500 mt-1">
-              {embarque.trabajador.nombre}
+              ID #{embarque.numero}{embarque.jornadaDespacho && ` · ${embarque.jornadaDespacho.slice(0, 10)}`}
               {embarque.ruta && <span className="text-blue-600 font-medium"> · {embarque.ruta.nombre}</span>}
               {embarque.tipoMoto && <span className="text-gray-400"> · {embarque.tipoMoto}</span>}
             </p>
@@ -593,15 +605,15 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
         {showRecargaModal && userRole === 'ADMIN' && isEnRuta && <RecargaModal userId={userId ?? ''} embarqueId={embarque.id} onClose={() => setShowRecargaModal(false)} onDone={() => { setShowRecargaModal(false); void refresh() }} />}
 
         {/* Action bar */}
-        {canManage && primaryAction && (
+        {canManage && (isOpen || isEnRuta) && (
           <div className="flex items-center gap-2">
             <button
-              data-testid={primaryAction.testId}
-              onClick={primaryAction.action}
+              data-testid={isOpen ? 'enviar-embarque-button' : 'cerrar-embarque-button'}
+              onClick={() => { if (isOpen) void handleEnviar(); else router.push(`/embarques/${embarque.id}/cerrar`) }}
               disabled={submittingAction === 'enviar'}
               className="flex-1 md:flex-none px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50"
             >
-              {submittingAction === 'enviar' ? 'Enviando...' : primaryAction.label}
+              {submittingAction === 'enviar' ? 'Enviando...' : isOpen ? 'Enviar en Ruta →' : 'Cerrar y Cuadrar →'}
             </button>
             <div className="relative" ref={actionsRef}>
               <button
@@ -723,7 +735,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
         )}
 
         {/* Meta */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
           <div className="bg-white p-3 rounded-xl shadow">
             <p className="text-xs text-gray-500">Pedidos</p>
             <p className="text-xl font-bold text-gray-800">{pedidos.length}</p>
@@ -736,23 +748,21 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
             <p className="text-xs text-gray-500">Ventas libres</p>
             <p className="text-xl font-bold text-purple-600">{libres.length}</p>
           </div>
-          <div className="bg-white p-3 rounded-xl shadow">
-            <p className="text-xs text-gray-500">Pacas totales</p>
-            <p className="text-xl font-bold text-gray-800">{totalPacas}</p>
-          </div>
         </div>
+
+        <ResumenCargaFisica resumen={embarque.resumenFisico} estadoLectura={online ? estadoLecturaCarga : 'desactualizada'} />
 
         {/* Tabs */}
         <div className="bg-white rounded-xl shadow overflow-hidden">
           <div className="px-4 pt-4 pb-2 border-b">
             <h2 className="text-lg font-semibold text-gray-800">Pedidos asignados</h2>
           </div>
-          <div className="flex flex-col md:flex-row border-b">
+          <div className="grid grid-cols-3 border-b">
             <button
               data-testid="tab-pedidos"
               onClick={() => setActiveTab('pedidos')}
               aria-expanded={activeTab === 'pedidos'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'pedidos'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -764,7 +774,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
               data-testid="tab-clientes"
               onClick={() => setActiveTab('clientes')}
               aria-expanded={activeTab === 'clientes'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'clientes'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -776,7 +786,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
               data-testid="tab-fisico"
               onClick={() => setActiveTab('fisico')}
               aria-expanded={activeTab === 'fisico'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'fisico'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -819,8 +829,14 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                       <th className="px-4 py-3 text-right">Acciones</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {pedidos.map((pedido) => (
+                  {gruposPedidos.map(grupo => (
+                    <tbody key={grupo.clave} className="divide-y divide-gray-100" data-testid="grupo-barrio-pedidos-desktop">
+                      <tr className="bg-slate-50">
+                        <th scope="rowgroup" colSpan={7} className="px-4 py-2 text-sm font-semibold text-gray-700">
+                          {grupo.nombre} · {grupo.pedidos.length} {grupo.pedidos.length === 1 ? 'pedido' : 'pedidos'}
+                        </th>
+                      </tr>
+                    {grupo.pedidos.map((pedido) => (
                       <tr key={pedido.id} className="hover:bg-gray-50">
                         <td className="px-4 py-3 text-sm font-medium text-gray-500">#{pedido.numero}</td>
                         <td className="px-4 py-3">
@@ -846,9 +862,15 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                               linkUbicacion={pedido.linkUbicacionEfectivo}
                             />
                           )}
+                          {(pedido.direccionTexto || pedido.barrioTexto) && pedido.linkUbicacionEfectivo && (
+                            <a href={pedido.linkUbicacionEfectivo} target="_blank" rel="noopener noreferrer" className="inline-flex text-xs text-blue-700 underline">
+                              📍 Ver ubicación en Maps
+                            </a>
+                          )}
                           {pedido.cliente?.telefono && (
                             <p className="text-xs text-gray-400">{pedido.cliente.telefono}</p>
                           )}
+                          {esHoraValida(pedido.entregaNoAntesDe) && <p className="text-xs text-gray-600">Hora acordada: {pedido.entregaNoAntesDe}</p>}
                         </td>
                         <td className="px-4 py-3"><PedidoItems pedido={pedido} /></td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-800"><MoneyDisplay value={pedido.total} userRole={userRole} /></td>
@@ -886,20 +908,27 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                         </td>
                       </tr>
                     ))}
+                    </tbody>
+                  ))}
                     {pedidos.length === 0 && (
-                      <tr>
+                      <tbody><tr>
                         <td colSpan={7} className="px-4 py-8 text-center text-sm text-gray-500">
                           Sin pedidos asignados
                         </td>
-                      </tr>
+                      </tr></tbody>
                     )}
-                  </tbody>
                 </table>
               </div>
 
               {/* Mobile cards */}
-              <div className="md:hidden divide-y divide-gray-100">
-                {pedidos.map((pedido) => (
+              <div className="md:hidden divide-y divide-gray-200">
+                {gruposPedidos.map(grupo => (
+                  <section key={grupo.clave} data-testid="grupo-barrio-pedidos-mobile">
+                    <h3 className="bg-slate-50 px-4 py-3 text-sm font-semibold text-gray-700">
+                      {grupo.nombre} · {grupo.pedidos.length} {grupo.pedidos.length === 1 ? 'pedido' : 'pedidos'}
+                    </h3>
+                    <div className="divide-y divide-gray-100">
+                {grupo.pedidos.map((pedido) => (
                   <div key={pedido.id} className="p-4 hover:bg-gray-50">
                     <div className="flex justify-between items-start mb-2">
                       <div>
@@ -923,9 +952,15 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                             linkUbicacion={pedido.linkUbicacionEfectivo}
                           />
                         )}
+                        {(pedido.direccionTexto || pedido.barrioTexto) && pedido.linkUbicacionEfectivo && (
+                          <a href={pedido.linkUbicacionEfectivo} target="_blank" rel="noopener noreferrer" className="inline-flex text-xs text-blue-700 underline">
+                            📍 Ver ubicación en Maps
+                          </a>
+                        )}
                         {pedido.cliente?.telefono && (
                           <p className="text-xs text-gray-400">{pedido.cliente.telefono}</p>
                         )}
+                        {esHoraValida(pedido.entregaNoAntesDe) && <p className="text-xs text-gray-600">Hora acordada: {pedido.entregaNoAntesDe}</p>}
                       </div>
                       {getEstadoEntregaBadge(pedido.estadoEntrega)}
                     </div>
@@ -963,6 +998,9 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
                       )}
                     </div>
                   </div>
+                ))}
+                    </div>
+                  </section>
                 ))}
                 {pedidos.length === 0 && (
                   <p className="p-6 text-center text-sm text-gray-500">Sin pedidos asignados</p>

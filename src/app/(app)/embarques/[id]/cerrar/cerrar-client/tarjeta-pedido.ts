@@ -1,6 +1,8 @@
 import type { Pedido, CuadrePedido } from './types'
 import { estadoEntregaVisible, lineasEntrega, comandoEntregaCierre, type ResumenDinero } from './cierre-logic'
 import { calcularEstadoPagoVisual } from '@/modules/pedidos/presentation/visual-states'
+import { agruparPedidosVisuales } from '@/lib/barrios/agrupacion-embarque'
+import type { GrupoBarrio } from '@/lib/barrios/grupo-barrio'
 
 /** Tolerancia visual de un centavo, sin modificar el saldo persistido. */
 export const saldoCubiertoVisual = (saldo:number)=>Math.round(saldo*100)<=1
@@ -44,14 +46,12 @@ export function estadosTarjeta(pedido: Pedido, cuadre: CuadrePedido, dinero: Res
 }
 
 /** Visual grouping only; keep first appearance and original order inside each group. */
-export function agruparPedidosCierre<T extends {barrioCli?: string | null}>(pedidos: readonly T[]) {
-  const grupos = new Map<string,{clave:string;nombre:string;pedidos:T[]}>()
-  for (const pedido of pedidos) {
+export function agruparPedidosCierre<T extends {barrioCli?: string | null; grupoBarrio?: GrupoBarrio}>(pedidos: readonly T[]) {
+  return agruparPedidosVisuales(pedidos, pedido => {
+    // Las lecturas actuales comparten identidad canónica con el detalle.
+    // Los borradores antiguos conservan su agrupación visual original.
+    if (pedido.grupoBarrio) return pedido.grupoBarrio
     const barrio = pedido.barrioCli?.trim().replace(/\s+/g,' ') ?? ''
-    const clave = barrio ? 'barrio:'+barrio.toLocaleLowerCase('es-CO') : 'sin-barrio'
-    const grupo = grupos.get(clave) ?? {clave,nombre:barrio || 'Sin barrio',pedidos:[]}
-    grupo.pedidos.push(pedido)
-    grupos.set(clave,grupo)
-  }
-  return [...grupos.values()]
+    return { clave: barrio ? 'barrio:'+barrio.toLocaleLowerCase('es-CO') : 'sin-barrio', etiqueta: barrio || 'Sin barrio' }
+  })
 }

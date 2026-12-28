@@ -195,6 +195,58 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(await embarqueDe(primero)).toBe(e.id)
   })
 
+
+  it('planificar en ruta: estimado de bodega no reemplaza carga, regularizar la omitida y asignar sin duplicar inventario', async () => {
+    const claves = ['stock_estimado_hoy', 'MAX_UNIDADES_EMBARQUE']
+    const anteriores = await testPrisma.config.findMany({ where: { clave: { in: claves } } })
+    try {
+      const { setStockEstimadoHoy } = await import('@/lib/stock')
+      await setStockEstimadoHoy(1000, 100, 0)
+      await testPrisma.config.upsert({ where: { clave: 'MAX_UNIDADES_EMBARQUE' }, create: { clave: 'MAX_UNIDADES_EMBARQUE', valor: '86' }, update: { valor: '86' } })
+      const e = await crearEmbarque(`qa-planificar-omitida-${Date.now()}`, 20)
+      expect(e.status).toBe(201)
+      const previo = await pedidoNuevo(20), nuevo = await pedidoNuevo(10)
+      expect((await asignar(e.id, { pedidoIds: [previo] })).status).toBe(200)
+      await testPrisma.embarque.update({ where: { id: e.id }, data: { estado: 'EN_RUTA' } })
+      const { entregarPedidoUseCase } = await import('@/modules/pedidos')
+      await entregarPedidoUseCase.execute({ pedidoId: previo, itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 20 }], pagos: [], actorId: adminId })
+      const { GET: leer, POST: enviar } = await import('@/app/api/pedidos/[id]/enviar/route')
+      const args = { params: Promise.resolve({ id: nuevo }) }
+      const consultar = async () => {
+        const r = await leer(new NextRequest(`http://localhost/api/pedidos/${nuevo}/enviar`), args)
+        expect(r.status).toBe(200)
+        return (await r.json()) as Json
+      }
+      const antes = await consultar()
+      expect(antes.maxUnidades).toBe(86)
+      expect(antes.tieneStockEstimado).toBe(true)
+      expect(antes.stockDisponible.PACA_AGUA).toBeGreaterThanOrEqual(10)
+      expect(antes.embarques.find((f: Json) => f.id === e.id).proyeccion.faltantesParaCargar.PACA_AGUA).toBe(10)
+      const enviarReq = () => new NextRequest(`http://localhost/api/pedidos/${nuevo}/enviar`, { method: 'POST', body: JSON.stringify({ embarqueId: e.id, offlineId: `asignar-${nuevo}` }) })
+      expect((await enviar(enviarReq(), args)).status).toBe(409)
+      expect(await embarqueDe(nuevo)).toBeNull()
+      const { POST: recargar } = await import('@/app/api/embarques/[id]/recarga/route')
+      const recarga = { mercanciaCargada: true, tipoRegistro: 'CARGA_OMITIDA', motivoRegistro: 'La mercancía iba en el vehículo pero faltó registrarla', offlineId: `regularizar-${e.id}`, carga: [{ producto: 'PACA_AGUA', cantidad: 10 }] }
+      const recargarCon = (data: unknown) => recargar(new NextRequest(`http://localhost/api/embarques/${e.id}/recarga`, { method: 'POST', body: JSON.stringify(data) }), { params: Promise.resolve({ id: e.id }) })
+      expect((await recargarCon({ ...recarga, motivoRegistro: undefined })).status).toBe(400)
+      expect((await recargarCon(recarga)).status).toBe(201)
+      expect((await recargarCon(recarga)).status).toBe(200)
+      expect((await recargarCon({ ...recarga, motivoRegistro: 'Otro motivo' })).status).toBe(409)
+      const despues = await consultar()
+      expect(despues.embarques.find((f: Json) => f.id === e.id).proyeccion.faltantesParaCargar.PACA_AGUA).toBe(0)
+      expect(despues.stockDisponible.PACA_AGUA).toBe(antes.stockDisponible.PACA_AGUA - 10)
+      expect((await enviar(enviarReq(), args)).status).toBe(201)
+      expect((await enviar(enviarReq(), args)).status).toBe(200)
+      expect(await embarqueDe(nuevo)).toBe(e.id)
+      const movimientos = await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: e.id, tipo: 'RECARGA' } })
+      expect(movimientos).toHaveLength(1)
+      expect(movimientos[0]).toMatchObject({ cantidad: 10, metadata: { tipoRegistro: 'CARGA_OMITIDA', motivoRegistro: recarga.motivoRegistro } })
+    } finally {
+      await testPrisma.config.deleteMany({ where: { clave: { in: claves } } })
+      if (anteriores.length) await testPrisma.config.createMany({ data: anteriores })
+    }
+  })
+
   it.each([3, 7])('#452: carga editada conserva una autoridad coherente (%i)', async unidades => {
     const e = await crearEmbarque(`qa452-editar-${unidades}-${Date.now()}`)
     expect(e.status).toBe(201)

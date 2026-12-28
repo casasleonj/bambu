@@ -26,6 +26,8 @@ import { getFechaOffset, getTodayString } from '@/lib/dates'
 
 interface InitialData {
   embarques: Embarque[]
+  total?: number
+  repartidoresRango?: Array<{ id: string; nombre: string }>
   trabajadores: Trabajador[]
   rutas: Ruta[]
   stockEstimado: { agua: number; hielo: number; botellon: number } | null
@@ -45,6 +47,14 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
   const actorId = useSession().data?.user?.id ?? undefined
   const cierresRevisables = useCierresPorRevisar(puedeRevisarCasos ? actorId : undefined)
   const [embarques, setEmbarques] = useState<Embarque[]>(initialData?.embarques || [])
+  const [total, setTotal] = useState(initialData?.total ?? initialData?.embarques.length ?? 0)
+  const [repartidoresRango, setRepartidoresRango] = useState(initialData?.repartidoresRango ?? [])
+  const [repartidorId, setRepartidorId] = useState('')
+  const [pagina, setPagina] = useState(1)
+  const [claveLeida, setClaveLeida] = useState<string | null>(initialData ? JSON.stringify([null,null,'',1]) : null)
+  const [rangoLeido, setRangoLeido] = useState<string | null>(initialData ? JSON.stringify([null,null]) : null)
+  const [refrescando, setRefrescando] = useState(false)
+  const secuenciaFetch = useRef(0)
   const router = useRouter()
   const shallowParams = useShallowSearchParams()
 
@@ -63,7 +73,11 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
   const [loading, setLoading] = useState(!initialData)
   const [showWizard, setShowWizard] = useState(false)
   const [fetchError, setFetchError] = useState<string | null>(null)
-  const [dateRange, setDateRange] = useState<{ desde: string | null; hasta: string | null }>({ desde: null, hasta: null })
+  const [dateRange, setDateRange] = useState<{ desde: string | null; hasta: string | null }>(() => ({ desde: shallowParams.get('desde') || null, hasta: shallowParams.get('hasta') || null }))
+  const rangoElegido = useRef(dateRange)
+  const claveRango = JSON.stringify([dateRange.desde,dateRange.hasta])
+  const claveConsulta = JSON.stringify([dateRange.desde,dateRange.hasta,repartidorId,pagina])
+  const claveSolicitada = useRef(claveConsulta)
   const [activeTab, setActiveTab] = useState<'embarques' | 'stats'>('embarques')
   const [stockEstimado, setStockEstimado] = useState<{ agua: number; hielo: number; botellon: number } | null>(initialData?.stockEstimado || null)
   const [showStockModal, setShowStockModal] = useState(false)
@@ -78,53 +92,65 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
   const isFirstRun = useRef(true)
 
   const fetchData = useCallback(async () => {
+    if (claveSolicitada.current !== claveConsulta) return
+    const secuencia = ++secuenciaFetch.current
+    setRefrescando(true)
+    setFetchError(null)
     try {
-      setFetchError(null)
-      const params = new URLSearchParams()
+      const params = new URLSearchParams({ resumenFisico: 'true', pagina: String(pagina) })
       if (dateRange.desde) params.set('desde', dateRange.desde)
       if (dateRange.hasta) params.set('hasta', dateRange.hasta)
-      // FIX prod-performance: evitar la llamada pesada `all=true&stock=true` en
-      // cada cambio de filtro. El stock bajo solo importa para la vista default
-      // (hoy); se recalcula cuando no hay rango activo (initial load + polling).
+      if (repartidorId) params.set('trabajadorId', repartidorId)
       const showStock = !dateRange.desde && !dateRange.hasta
-
-      // FIX UX: estos 3 fetches son independientes entre sí (ninguno depende
-      // del resultado de otro), pero antes se esperaban en serie, sumando
-      // latencia en cada cambio de filtro. Corren en paralelo con
-      // Promise.all — mismo resultado final, sin la espera acumulada.
-      const [embarquesJson, stockJson, stockData] = await Promise.all([
-        fetch(`/api/embarques?${params.toString()}`, { credentials: 'include' }).then(r => r.json()),
-        fetch('/api/stock-estimado', { credentials: 'include' }).then(r => r.json()),
-        showStock
-          ? fetch('/api/embarques?all=true&stock=true', { credentials: 'include' }).then(r => r.json())
-          : Promise.resolve(null),
+      if (showStock) params.set('incluirStock', 'true')
+      const [embarquesJson, stockJson] = await Promise.all([
+        fetch(`/api/embarques?${params.toString()}`, { credentials: 'include' }).then(r => {
+          if (!r.ok) throw new Error('Error cargando embarques')
+          return r.json()
+        }),
+        fetch('/api/stock-estimado', { credentials: 'include' }).then(r => r.json()).catch(() => null),
       ])
-
-      if (stockData?.stock) {
-        const totalStock = (stockData.stock.PACA_AGUA || 0) + (stockData.stock.PACA_HIELO || 0)
+      if (secuencia !== secuenciaFetch.current) return
+      if (!embarquesJson.success || !Array.isArray(embarquesJson.embarques) ||
+          !Number.isSafeInteger(embarquesJson.total) || !Array.isArray(embarquesJson.repartidoresRango)) {
+        throw new Error('Respuesta de embarques incompleta')
+      }
+      const ultimaPagina = Math.max(1, Math.ceil(embarquesJson.total / 100))
+      if (pagina > ultimaPagina) {
+        claveSolicitada.current = JSON.stringify([dateRange.desde,dateRange.hasta,repartidorId,ultimaPagina])
+        setPagina(ultimaPagina); return
+      }
+      if (repartidorId && !embarquesJson.repartidoresRango.some((r: { id: string }) => r.id === repartidorId)) {
+        claveSolicitada.current = JSON.stringify([dateRange.desde,dateRange.hasta,'',1])
+        setRepartidorId(''); setPagina(1); return
+      }
+      setEmbarques(embarquesJson.embarques)
+      setTotal(embarquesJson.total)
+      setRepartidoresRango(embarquesJson.repartidoresRango)
+      setClaveLeida(claveConsulta)
+      setRangoLeido(claveRango)
+      if (embarquesJson.stock) {
+        const totalStock = (embarquesJson.stock.PACA_AGUA || 0) + (embarquesJson.stock.PACA_HIELO || 0)
         setStockBajo(totalStock < 50)
       }
-
-      setEmbarques(embarquesJson.embarques || embarquesJson.data || [])
-      if (stockJson.data?.estimado) {
+      if (stockJson?.data?.estimado) {
         setStockEstimado(stockJson.data.estimado)
         setBannerDismissed(false)
       }
     } catch {
-      setFetchError('No se pudieron cargar los embarques')
-      toast.error('Error cargando embarques')
+      if (secuencia === secuenciaFetch.current) setFetchError('No se pudieron cargar los embarques')
     } finally {
-      setLoading(false)
+      if (secuencia === secuenciaFetch.current) { setLoading(false); setRefrescando(false) }
     }
-  }, [dateRange])
+  }, [dateRange, repartidorId, pagina, claveConsulta, claveRango])
 
   useEffect(() => {
     if (isFirstRun.current) {
       isFirstRun.current = false
-      return
+      if (initialData && claveSolicitada.current === JSON.stringify([null,null,'',1])) return
     }
-    fetchData()
-  }, [fetchData])
+    void fetchData()
+  }, [fetchData, initialData])
 
   // Polling: refresh embarques every 60s.
   usePollingRefetch(fetchData, 60_000)
@@ -132,7 +158,10 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
   // Wire-up de realtime (aditivo sobre el polling de 60s, que queda intacto
   // como fallback para cuando SSE está apagado: 2G, circuit breaker, tab
   // oculta, offline). Mismo patrón que clientes-client/pedidos-client.
-  useRealtimeListener(['embarque.*'], () => {
+  // La tarjeta también depende de pedidos, pagos y gastos que pueden
+  // cambiar desde oficina sin mutar el embarque. El hook agrupa eventos
+  // en 500 ms; no filtramos por la muestra truncada de 50 pedidos.
+  useRealtimeListener(['embarque.*', 'pedido.*', 'pago.*', 'gasto.*'], () => {
     fetchData()
   })
 
@@ -143,10 +172,12 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
   const handleDateChange = useCallback((desde: string | null, hasta: string | null) => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(() => {
-      setDateRange(prev => {
-        if (prev.desde === desde && prev.hasta === hasta) return prev
-        return { desde, hasta }
-      })
+      if (rangoElegido.current.desde === desde && rangoElegido.current.hasta === hasta) return
+      rangoElegido.current = { desde, hasta }
+      claveSolicitada.current = JSON.stringify([desde,hasta,'',1])
+      ++secuenciaFetch.current
+      setRepartidorId(''); setPagina(1)
+      setDateRange({ desde, hasta })
     }, 300)
   }, [])
 
@@ -158,7 +189,12 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
   // pedir all=true, que en este endpoint no tiene límite de resultados.
   const handleVerUltimosDias = useCallback((dias: number) => {
     if (debounceRef.current) clearTimeout(debounceRef.current)
-    setDateRange({ desde: getFechaOffset(-dias), hasta: getTodayString() })
+    ++secuenciaFetch.current
+    setRepartidorId(''); setPagina(1)
+    const rango = { desde: getFechaOffset(-dias), hasta: getTodayString() }
+    rangoElegido.current = rango
+    claveSolicitada.current = JSON.stringify([rango.desde,rango.hasta,'',1])
+    setDateRange(rango)
   }, [])
 
   const openStockModal = () => {
@@ -224,7 +260,7 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
     }
   }
 
-  if (fetchError) {
+  if (fetchError && claveLeida === null) {
     return (
       <ErrorState
         title="No se pudieron cargar los embarques"
@@ -288,6 +324,15 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
       <div className="bg-white p-4 rounded-xl shadow mb-4">
         <div className="flex items-center gap-2 flex-wrap">
           <DateRangeFilter onDateChange={handleDateChange} />
+          <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+            Repartidor
+            <select aria-label="Filtrar por repartidor" value={repartidorId} disabled={rangoLeido !== claveRango}
+              onChange={e => { claveSolicitada.current = JSON.stringify([dateRange.desde,dateRange.hasta,e.target.value,1]); ++secuenciaFetch.current; setRepartidorId(e.target.value); setPagina(1) }}
+              className="min-h-10 rounded-lg border bg-white px-2 py-1 text-sm disabled:opacity-50">
+              <option value="">Todos</option>
+              {rangoLeido === claveRango && repartidoresRango.map(r => <option key={r.id} value={r.id}>{r.nombre}</option>)}
+            </select>
+          </label>
           {!dateRange.desde && !dateRange.hasta && (
             <>
               {/* FIX UX: sin un rango explícito, la vista muestra "hoy" por
@@ -441,7 +486,7 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
       ))}
 
       <InfoBanner type="info" className="mb-4">
-        <p><strong>Capacidad máxima:</strong> 70 pacas por embarque. Los colores indican el nivel de carga:</p>
+        <p><strong>Capacidad máxima:</strong> el límite de unidades se ajusta en Configuración. Los colores indican el nivel de carga según la capacidad de peso:</p>
         <div className="flex flex-wrap gap-3 mt-2">
           <span className="text-xs">🟢 ≤75% Ideal</span>
           <span className="text-xs">🟡 75-87% Pesado</span>
@@ -456,10 +501,23 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
         <p className="font-semibold">Cierres por revisar en este dispositivo</p>
         {cierresRevisables.map(item=><Link key={item.id} className="block min-h-11 py-2 underline" href={item.url.replace(/^\/api/,'')}>Revisar cierre{leerBorradorCierre(item)?.numero ? ` del embarque #${leerBorradorCierre(item)?.numero}` : ''}</Link>)}
       </div>}
-      <CommandCenter
-        embarques={embarques}
-        onNuevo={() => setShowWizard(true)}
-      />
+      {fetchError && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        {claveLeida === claveConsulta ? 'No se pudo actualizar · última lectura' : fetchError}
+        <button className="font-medium underline" onClick={() => void fetchData()}>Reintentar</button>
+      </div>}
+      {claveLeida === claveConsulta ? <>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600" aria-live="polite">
+          <span>{total === 0 ? '0 embarques' : `Mostrando ${(pagina - 1) * 100 + 1}–${(pagina - 1) * 100 + embarques.length} de ${total} embarques`}</span>
+          {refrescando && <span>Actualizando…</span>}
+        </div>
+        {total > 100 && <p className="text-xs font-medium text-gray-500 mb-2">Indicadores de esta página</p>}
+        <CommandCenter embarques={embarques} onNuevo={() => setShowWizard(true)} />
+        {total > 100 && <nav aria-label="Páginas de embarques" className="my-4 flex items-center justify-center gap-3 text-sm">
+          <button disabled={pagina === 1} onClick={() => { claveSolicitada.current = JSON.stringify([dateRange.desde,dateRange.hasta,repartidorId,pagina - 1]); ++secuenciaFetch.current; setPagina(pagina - 1) }} className="rounded-lg border px-3 py-2 disabled:opacity-40">Anterior</button>
+          <span>Página {pagina} de {Math.ceil(total / 100)}</span>
+          <button disabled={pagina * 100 >= total} onClick={() => { claveSolicitada.current = JSON.stringify([dateRange.desde,dateRange.hasta,repartidorId,pagina + 1]); ++secuenciaFetch.current; setPagina(pagina + 1) }} className="rounded-lg border px-3 py-2 disabled:opacity-40">Siguiente</button>
+        </nav>}
+      </> : !fetchError && <p role="status" className="rounded-lg bg-white p-4 text-sm text-gray-600">Cargando embarques del filtro seleccionado…</p>}
       </>
       ) : (
         <StatsTab dateRange={dateRange} />

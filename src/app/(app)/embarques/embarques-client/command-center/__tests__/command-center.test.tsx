@@ -62,7 +62,7 @@ describe('CommandCenter — agrupación por fase derivada', () => {
     render(<CommandCenter embarques={embarques} onNuevo={vi.fn()} />)
 
     const grid = screen.getByTestId('command-center-grid')
-    expect(within(within(grid).getByTestId('fase-section-BORRADOR')).getByText('#1')).toBeInTheDocument()
+    expect(within(within(grid).getByTestId('fase-section-BORRADOR')).getByText('ID #1')).toBeInTheDocument()
     expect(within(grid).getByTestId('fase-section-CONFIRMADO')).toBeInTheDocument()
     expect(within(grid).getByTestId('fase-section-EN_RUTA')).toBeInTheDocument()
     expect(within(grid).getByTestId('fase-section-CERRADO')).toBeInTheDocument()
@@ -103,6 +103,18 @@ describe('CommandCenter — agrupación por fase derivada', () => {
 })
 
 describe('CommandCard', () => {
+  it('encabeza por repartidor y viaje registrado, no por folio global ni consecutivo legado', () => {
+    const { rerender } = render(<CommandCard embarque={mkEmbarque({ estado: 'EN_RUTA', numero: 187, numeroDia: 9, numeroViajeDia: 2 })}/>)
+    expect(screen.getByText('Repartidor Uno')).toBeVisible()
+    expect(screen.getByText('Embarque 2')).toBeVisible()
+    expect(screen.getByText('ID #187')).toBeVisible()
+    expect(screen.queryByText('#9')).toBeNull()
+    rerender(<CommandCard embarque={mkEmbarque({ estado: 'CERRADO', numeroDia: 9 })}/>)
+    expect(screen.getByText('Sin consecutivo registrado')).toBeVisible()
+    rerender(<CommandCard embarque={mkEmbarque()}/>)
+    expect(screen.getByText('Por despachar')).toBeVisible()
+  })
+
   it('muestra la fila de actividad solo si _count > 0', () => {
     const { rerender } = render(<CommandCard embarque={mkEmbarque()} />)
     expect(screen.queryByTestId('command-card-actividad')).toBeNull()
@@ -111,13 +123,13 @@ describe('CommandCard', () => {
     expect(screen.getByTestId('command-card-actividad')).toHaveTextContent('2 movimientos')
   })
 
-  it('muestra el CTA de siguiente paso y enlaza al detalle con ?step=', () => {
+  it('en ruta abre el detalle y no salta al cierre, para poder gestionar pedidos', () => {
     render(<CommandCard embarque={mkEmbarque({ estado: 'EN_RUTA' })} />)
-    expect(screen.getByTestId('command-card-cta')).toHaveTextContent(/cierra el embarque/i)
-    // Fase 4: la tarjeta enlaza a ejecutar el siguiente paso (EN_RUTA → cerrar).
+    expect(screen.getByTestId('command-card-cta')).toHaveTextContent(/ver y gestionar embarque/i)
+    // El cierre sigue disponible desde el detalle, no se fuerza al tocar la tarjeta.
     expect(screen.getByTestId('embarque-card').closest('a')).toHaveAttribute(
       'href',
-      '/embarques/e1?step=cerrar',
+      '/embarques/e1',
     )
   })
 

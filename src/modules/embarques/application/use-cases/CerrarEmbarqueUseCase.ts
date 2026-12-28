@@ -1,22 +1,11 @@
 /**
- * CerrarEmbarqueUseCase.
- *
- * Closes an embarque: processes pedidos, creates child pedidos for partials,
- * creates ventas libres, reconciles products, calculates discrepancies,
- * creates descuentos, creates gastos, and updates facturas.
- *
- * Architecture notes (F4.10 refactor):
- * - ProcesarPedidoService handles per-pedido delivery logic.
- * - CrearVentasLibresService handles free-sale pedido creation.
- * - CierreEmbarqueService holds pure domain logic for reconciliation and cash.
- * - CrearDescuentoDiscrepanciaService creates worker discounts.
- * - CerrarEmbarqueSideEffectsService creates gastos and updates returned products.
- * - Cash-collection helpers live in cerrar-embarque-caja.helper.ts.
- *
- * This keeps the use case as an orchestrator rather than a 500-line god method.
- * It formerly was a 582-line route handler, then a 398-line use case, and is now
- * kept intentionally compact by delegating responsibilities to domain services.
+ * Orquesta el cierre de embarque: entregas, ventas libres, conciliación,
+ * diferencias, gastos y facturas. Delega la lógica en los servicios de
+ * dominio (F4.10) y los cobros en cerrar-embarque-caja.helper.ts.
  */
+
+import { validarAdicionalesCierre, huellaAdicionalCierre, verificarReplayAdicional } from '../../domain/services/adicionales-cierre.service'
+import { validarPagosNuevosCierre } from '../../domain/services/pagos-nuevos-cierre.service'
 
 import { revisionDelCuadre } from './cerrar-embarque-revision.helper'
 import { comisionDeEmbarque } from '@/lib/comision-repartidor'
@@ -135,11 +124,15 @@ export class CerrarEmbarqueUseCase {
       if (!embarque) throw new Error('EMBARQUE_NOT_FOUND')
 
       if (this.dedupService.esReplay(embarque.estado, embarque.offlineId, input.offlineId)) {
+        await verificarReplayAdicional(client,input,this.userId)
         return this.dedupService.buildResult(client, input.id)
       }
       const transitionResult = this.transitions.cerrar(embarque.estado)
       if (!transitionResult.success) throw new Error(transitionResult.error)
 
+      // #1348: la vista previa y el cierre real comparten esta barrera antes
+      // de repartir o registrar cobros nuevos. Un replay histórico no escribe.
+      validarPagosNuevosCierre(input)
       const cobroCierre = await prepararCobroCierre(client, input, embarque.trabajadorId) // #1224: CARTERA antes que PEDIDO
       const { actual, pedidosBloqueados } = await bloquearContextoCierre(
         client, input, embarque, this.salidasMision, cobroCierre, () => this.embarqueRepo.findById(input.id, tx),
@@ -158,6 +151,7 @@ export class CerrarEmbarqueUseCase {
         pedidosRaw.map((p) => ({ id: p.id, numero: p.numero, estadoEntrega: p.estadoEntrega, estado: p.estado })),
         input.pedidos.map((p) => p.pedidoId),
       )
+      await validarAdicionalesCierre(client, input, pedidosRaw, this.userRole)
       const entregasDelCierre: EntregaDelCierre[] = []
 
       // #446: «cambios» = Σ sustituciones registradas. Un número tecleado que no
@@ -309,6 +303,7 @@ export class CerrarEmbarqueUseCase {
         accion: 'UPDATE',
         datos: {
           accion: 'CERRAR',
+          huellaAdicionalCierre: huellaAdicionalCierre(input,this.userId),
           pedidosProcesados: pedidosActualizados.length,
           hijosCreados: pedidosHijosCreados.length,
           ventasLibres: ventasLibresCount,

@@ -117,6 +117,26 @@ describe('queuePedidoOffline', () => {
     expect(body).not.toHaveProperty('estado')
   })
 
+  it('la captura del repartidor conserva su ID, autor y hora al volver a intentar en la cola local', async () => {
+    const data = {
+      clienteId: 'cliente-real', items: [{ producto: 'PACA_AGUA' as const, cantidad: 1 }],
+      origen: 'VENTA_LIBRE' as const, estado: 'ENTREGADO', embarqueId: 'emb1',
+      pagos: [{ metodo: 'EFECTIVO' as const, monto: 3000 }], total: 0
+    }
+    const captura = { offlineId: 'venta-capturada', instante: '2032-04-12T04:59:00.000Z' }
+    expect(await queuePedidoOffline(data, 'actor', captura)).toBe(captura.offlineId)
+    const req = vi.mocked(mockDb.requestQueue.add).mock.calls[0][0]
+    expect(req.ownerId).toBe('actor')
+    expect(JSON.parse(req.body)).toMatchObject({ offlineId: captura.offlineId, occurredAt: captura.instante, capturedAt: captura.instante, clienteId: 'cliente-real' })
+    vi.mocked(mockDb.requestQueue.where).mockReturnValueOnce({ equals: vi.fn().mockReturnValue({ first: vi.fn().mockResolvedValue(req) }) } as never)
+    expect(await queuePedidoOffline(data, 'actor', captura)).toBe(captura.offlineId)
+    expect(mockDb.pedidos.add).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.add).toHaveBeenCalledTimes(1)
+    vi.mocked(mockDb.requestQueue.where).mockReturnValueOnce({ equals: vi.fn().mockReturnValue({ first: vi.fn().mockResolvedValue(req) }) } as never)
+    await expect(queuePedidoOffline({ ...data, clienteId: 'otro' }, 'actor', captura)).rejects.toThrow(/otra versión/)
+    expect(mockDb.requestQueue.add).toHaveBeenCalledTimes(1)
+  })
+
   it('usa transacción: si requestQueue.add falla, pedidos.add no persiste', async () => {
     vi.mocked(mockDb.requestQueue.add).mockRejectedValue(new Error('fail'))
 
@@ -450,7 +470,7 @@ describe('syncWithServer', () => {
     }finally{window.removeEventListener('bambu:sync-item-done',listener)}
   })
 
-  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
+  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO','BONO_NO_ADMITIDO_CIERRE',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
     const req={id:1335,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre4"}',offlineId:'qa-cierre4',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
     mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code,message:'Revisar antes de cerrar'}})})

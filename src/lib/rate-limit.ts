@@ -1,24 +1,26 @@
-import { RateLimiterMemory, RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible'
+import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible'
 import { logger } from './logger'
 
-// Configuration:
-// - Local/dev: uses in-memory limiter (per-process, fine for single instance)
-// - Production (serverless, multi-instance): requires REDIS_URL for distributed rate limit
-//   Without Redis in prod, rate limits are per-instance, effectively bypassable.
+// Limitador en memoria por instancia (sin Redis).
 //
-// NOTE: solo dos buckets están activos en producción:
-//   - 'api'    → aplicado por src/proxy.ts a todas las rutas /api/* (excepto health/cron).
-//   - 'realtime' → aplicado por src/app/api/realtime/route.ts por user.id.
-// Los buckets 'auth' y 'page' existían históricamente pero nunca fueron
-// ejecutados por proxy.ts (el matcher excluye /api/auth/* y el proxy nunca
-// rate limitó rutas de página). Se eliminaron para reducir deuda técnica.
-
-const redisUrl = process.env.REDIS_URL
+// Por qué no Redis: con rate-limiter-flexible cada consumo es un EVAL que
+// Upstash cobra como 4 comandos (EVAL + set + incrby + pttl). Con un consumo
+// por cada request /api/* y por cada reconexión SSE, el plan gratis de
+// 500K comandos/mes se agotó el 2026-12-23 y el resto de la app (tiempo real)
+// quedó sin Redis. El PO decidió no pagar plan (2026-12-28).
+//
+// Qué se pierde: el límite deja de ser global entre instancias; queda por
+// instancia. Es aceptable porque src/proxy.ts exige sesión (y CSRF) ANTES de
+// consumir, así que el limitador solo frena a usuarios ya autenticados que se
+// desbocan (pestañas, reconexiones), no a tráfico anónimo.
+//
+// Buckets activos:
+//   - 'api'      → src/proxy.ts, todas las rutas /api/* (excepto health/cron/realtime).
+//   - 'realtime' → src/app/api/realtime/route.ts por user.id.
 
 export const LIMITS = {
   // Configurable via env (mismo patrón que 'realtime' abajo): en producción
-  // el default (300/60s) protege el presupuesto de comandos Redis por IP real
-  // (ver AGENTS.md Known Issue #21). En E2E, checkRateLimit(ip, 'api') usa la
+  // el default (300/60s) limita por IP real a usuarios autenticados. En E2E, checkRateLimit(ip, 'api') usa la
   // IP del runner de CI (127.0.0.1) como key -- TODOS los tests de un shard
   // comparten ese único balde, sin relación con cuántos usuarios reales
   // habría en producción. Confirmado en CI de PR #127 (shard 4/8, commit
@@ -46,102 +48,17 @@ export const LIMITS = {
 
 export type RateLimitType = keyof typeof LIMITS
 
-type AnyLimiter = RateLimiterMemory | RateLimiterRedis
-const limiters = new Map<string, AnyLimiter>()
+const limiters = new Map<RateLimitType, RateLimiterMemory>()
 
-// Fallback usado específicamente cuando getLimiter() no resuelve dentro de
-// TIMEOUT_MS (ver checkRateLimit). Debe ser un singleton por type -- si se
-// crea una instancia nueva en cada request, cada una arranca con el bucket
-// lleno y el límite nunca se aplica de verdad durante la ventana en que
-// Redis está lento/inalcanzable.
-const timeoutFallbackLimiters = new Map<string, RateLimiterMemory>()
-function getTimeoutFallbackLimiter(type: RateLimitType): RateLimiterMemory {
-  const cached = timeoutFallbackLimiters.get(type)
-  if (cached) return cached
-  const cfg = LIMITS[type]
-  const limiter = new RateLimiterMemory({
-    keyPrefix: `rl_${type}_fallback`,
-    points: cfg.points,
-    duration: cfg.duration,
-  })
-  timeoutFallbackLimiters.set(type, limiter)
-  return limiter
-}
-
-// Lazy Redis client — only imported when REDIS_URL is set
-// Using a minimal interface that matches what rate-limiter-flexible needs
-type RedisStoreClient = {
-  on: (event: string, listener: (err: Error) => void) => void
-  connect: () => Promise<void>
-}
-let redisClient: RedisStoreClient | null = null
-async function getRedisClient() {
-  if (redisClient !== null) return redisClient
-  if (!redisUrl) return null
-  try {
-    // Dynamic import avoids bundling redis in edge runtime
-    const { createClient } = await import('redis')
-    const client = createClient({
-      url: redisUrl,
-      // Disable offline queue per rate-limiter-flexible docs:
-      // prevents request storms when Redis reconnects after downtime
-      disableOfflineQueue: true,
-      socket: {
-        connectTimeout: 5000,
-      },
-    })
-    client.on('error', (err: Error) => logger.error({ err }, 'Redis error'))
-    await client.connect()
-    redisClient = client as unknown as RedisStoreClient
-    return client
-  } catch (err) {
-    logger.error({ err }, 'Failed to connect to Redis, falling back to memory')
-    redisClient = null
-    return null
-  }
-}
-
-async function getLimiter(type: RateLimitType): Promise<AnyLimiter> {
+function getLimiter(type: RateLimitType): RateLimiterMemory {
   const cached = limiters.get(type)
   if (cached) return cached
-
   const cfg = LIMITS[type]
-
-  // Try Redis first if configured
-  if (redisUrl) {
-    const client = await getRedisClient()
-    if (client) {
-      const opts = {
-        storeClient: client,
-        keyPrefix: `rl_${type}`,
-        points: cfg.points,
-        duration: cfg.duration,
-        blockDuration: cfg.blockDuration,
-        // useRedisPackage: true — required for redis v5+ package
-        // (auto-detection fails because constructor name is "Class" not "Commander")
-        useRedisPackage: true,
-        // insuranceLimiter: memory fallback when Redis is unreachable
-        insuranceLimiter: new RateLimiterMemory({
-          keyPrefix: `rl_${type}_backup`,
-          points: cfg.points,
-          duration: cfg.duration,
-        }),
-        // Fail-open on Redis errors (network hiccup shouldn't block legit traffic)
-        // Block in memory once points are fully consumed to avoid extra Redis round-trips
-        inMemoryBlockOnConsumed: cfg.points,
-        inMemoryBlockDuration: cfg.blockDuration || 60,
-      } as const
-      const limiter = new RateLimiterRedis(opts)
-      limiters.set(type, limiter)
-      return limiter
-    }
-  }
-
-  // Fallback: in-memory (dev or Redis unreachable)
   const limiter = new RateLimiterMemory({
     keyPrefix: `rl_${type}`,
     points: cfg.points,
     duration: cfg.duration,
+    blockDuration: cfg.blockDuration,
   })
   limiters.set(type, limiter)
   return limiter
@@ -160,22 +77,8 @@ export async function checkRateLimit(
   type: RateLimitType = 'api'
 ): Promise<RateLimitResult> {
   const cfg = LIMITS[type]
-
-  // FIX: timeout global de 3s para checkRateLimit. En Vercel serverless,
-  // cada cold start crea una nueva conexión a Redis. Si el TLS handshake
-  // + auth tarda >3s (Upstash en otro datacenter, cold start severo),
-  // el proxy se cuelga y el request nunca llega al endpoint. Con timeout
-  // 3s, fallamos rápido y usamos el fallback de memoria (insuranceLimiter)
-  // en lugar de colgar el proxy. El insuranceLimiter ya existe como
-  // fallback de RateLimiterRedis.
-  const TIMEOUT_MS = 3_000
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    setTimeout(() => reject(new Error('REDIS_TIMEOUT')), TIMEOUT_MS)
-  })
-
   try {
-    const limiter = await Promise.race([getLimiter(type), timeoutPromise])
-    const res = await limiter.consume(identifier, 1)
+    const res = await getLimiter(type).consume(identifier, 1)
     return {
       allowed: true,
       limit: cfg.points,
@@ -192,35 +95,8 @@ export async function checkRateLimit(
         retryAfter: Math.ceil(rej.msBeforeNext / 1000),
       }
     }
-    if (rej instanceof Error && rej.message === 'REDIS_TIMEOUT') {
-      // Redis no respondió en 3s. Usar fallback de memoria para no colgar
-      // el proxy. El usuario no nota diferencia (memoria tiene los mismos
-      // límites). Log para monitoreo.
-      logger.warn({ type }, 'checkRateLimit: Redis timeout, usando fallback de memoria')
-      const fallback = getTimeoutFallbackLimiter(type)
-      try {
-        const res = await fallback.consume(identifier, 1)
-        return {
-          allowed: true,
-          limit: cfg.points,
-          remaining: res.remainingPoints,
-          resetTime: new Date(Date.now() + res.msBeforeNext),
-        }
-      } catch (fallbackRej) {
-        if (fallbackRej instanceof RateLimiterRes) {
-          return {
-            allowed: false,
-            limit: cfg.points,
-            remaining: 0,
-            resetTime: new Date(Date.now() + fallbackRej.msBeforeNext),
-            retryAfter: Math.ceil(fallbackRej.msBeforeNext / 1000),
-          }
-        }
-        throw fallbackRej
-      }
-    }
-    // Redis down / error interno del limiter: fall-open degradado para no
-    // tumbar toda la app. Se mantiene 10% capacity como circuit breaker.
+    // Error interno inesperado del limitador: fall-open degradado para no
+    // tumbar la app (mismo contrato que antes).
     logger.error('[RATE-LIMIT] Internal error — circuit breaker engaged with 10% capacity')
     return {
       allowed: true,
@@ -232,9 +108,8 @@ export async function checkRateLimit(
 }
 
 export async function resetRateLimit(identifier: string, type: RateLimitType): Promise<void> {
-  const limiter = await getLimiter(type)
   try {
-    await limiter.delete(identifier)
+    await getLimiter(type).delete(identifier)
   } catch {
     // Key may not exist
   }

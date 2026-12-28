@@ -57,7 +57,7 @@ export function ChipsMetodosPago({ pagos, onSelect, bloqueados = [] }: {
 
 export function FilasPagosAnotados({ pagos, onRemove, onEdit, nota }: {
   pagos: readonly PagoVista[]
-  onRemove: (index: number) => void
+  onRemove?: (index: number) => void
   onEdit?: (index: number) => void
   nota?: (pago: PagoVista) => ReactNode
 }) {
@@ -74,9 +74,9 @@ export function FilasPagosAnotados({ pagos, onRemove, onEdit, nota }: {
             {onEdit
               ? <button type="button" className="font-semibold text-sm underline decoration-dotted" onClick={() => onEdit(idx)} aria-label={`Editar importe ${pago.metodo}`}>${pago.monto.toLocaleString()}</button>
               : <span className="font-semibold text-sm">${pago.monto.toLocaleString()}</span>}
-            <button type="button" onClick={() => onRemove(idx)} aria-label={`Quitar pago ${pago.metodo}`} className="text-gray-400 hover:text-red-500 p-0.5">
+            {onRemove && <button type="button" onClick={() => onRemove(idx)} aria-label={`Quitar pago ${pago.metodo}`} className="text-gray-400 hover:text-red-500 p-0.5">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-            </button>
+            </button>}
           </div>
         </div>
       ))}

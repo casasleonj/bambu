@@ -149,6 +149,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
   const [fechaExtra, setFechaExtra] = useState('')
   const [horaExtra, setHoraExtra] = useState('')
   const ventaOfflineId = useRef(generateUUID())
+  const ventaInstanteRef = useRef<string | null>(null)
   const ventaEnviando = useRef(false)
   const ventaInciertaRef = useRef<unknown>(null)
   const [ventaIncierta, setVentaIncierta] = useState(false)
@@ -336,7 +337,8 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     setSubmitting(true)
 
     // #630 B1a: hora capturada en el momento de confirmar la venta.
-    const instanteCaptura = new Date().toISOString()
+    const instanteCaptura = ventaInstanteRef.current ?? new Date().toISOString()
+    ventaInstanteRef.current = instanteCaptura
     const items = Object.entries(cantidades)
       .filter(([, cant]) => cant > 0)
       .map(([producto, cantidad]) => ({ producto, cantidad }))
@@ -398,7 +400,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
         // Error de transporte/5xx: preservar el comando, no se conoce el resultado.
         if (ventaPendiente && !resultadoInciertoRuta(result.statusCode)) await marcarRevisionComandoRuta(registro,'Venta pendiente de revisión; no repitas el mismo cobro.')
         else if (ventaPendiente || resultadoInciertoRuta(result.statusCode)) setVentaIncierta(true)
-        else { await resolverComandoRuta(registro); ventaInciertaRef.current = null; ventaOfflineId.current=generateUUID() }
+        else { await resolverComandoRuta(registro); ventaInciertaRef.current = null; ventaOfflineId.current=generateUUID(); ventaInstanteRef.current=null }
         toast.error(result.error || 'Error registrando venta')
         return
       } else {
@@ -417,7 +419,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
           gpsLat: coordinates?.lat,
           gpsLng: coordinates?.lng,
           obs,
-        },userId)
+        },userId,{offlineId:ventaOfflineId.current,instante:instanteCaptura})
         await liberarVentaCorregida()
         toast.success('Venta guardada offline. Se sincronizará al recuperar conexión.')
         setShowVentaLibre(false)
@@ -476,6 +478,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     corrigiendoFallidoIdRef.current = null
     setClienteId('CONSUMIDOR_FINAL')
     ventaOfflineId.current = generateUUID()
+    ventaInstanteRef.current = null
     ventaInciertaRef.current = null
     setVentaIncierta(false)
     setExtraOrigen(null)

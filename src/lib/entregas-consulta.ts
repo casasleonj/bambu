@@ -113,7 +113,7 @@ export async function leerEntregasConsulta(
   const [auditoriaInicial, movimientos, historicos] = await Promise.all([
     tx.historial.findMany({
       where: whereAudit,
-      select: { id: true, registroId: true, fecha: true, datos: true },
+      select: { id: true, registroId: true, fecha: true, datos: true, usuarioId: true },
     }),
     tx.embarqueMovimiento.findMany({
       where: {
@@ -213,16 +213,49 @@ export async function leerEntregasConsulta(
       rango,
     );
   }
-  const auditorias = auditoriaInicial;
+  // La ruta /entrega guarda el hecho en la transacción y, después, un
+  // resumen forense (estado/GPS) sin cantidades. No es una segunda entrega.
+  // Las filas anteriores al marcador se reconocen solo con una pareja única,
+  // del mismo actor, estado y pedido, registrada inmediatamente después.
+  const auditorias = auditoriaInicial.flatMap(a => {
+    try {
+      const datos = objeto(JSON.parse(a.datos));
+      return datos ? [{ ...a, datos }] : [];
+    } catch { return []; }
+  });
+  const clavesResumen = new Set(['accion', 'estadoEntrega', 'estadoPago', 'sinGps', 'gpsJustificacion', 'resumenEntrega']);
+  const esResumen = (a: typeof auditorias[number]) => a.datos.accion === 'ENTREGA' &&
+    typeof a.datos.estadoEntrega === 'string' && typeof a.datos.estadoPago === 'string' &&
+    Object.keys(a.datos).every(k => clavesResumen.has(k));
+  const canonicas = auditorias.filter(a => {
+    const d = objeto(a.datos.consultaEntrega);
+    return a.datos.accion === 'ENTREGA' && typeof a.datos.parcial === 'boolean' &&
+      d?.version === 1 && fechaValida(d.fecha) && Array.isArray(d.cantidades) &&
+      d.cantidades.some(l => { const x = objeto(l); return x && Number.isSafeInteger(x.cantidad) && Number(x.cantidad) > 0; });
+  });
+  const canonicasPorPedido = new Map<string, typeof canonicas>();
+  for (const c of canonicas) {
+    const filas = canonicasPorPedido.get(c.registroId) ?? [];
+    filas.push(c);
+    canonicasPorPedido.set(c.registroId, filas);
+  }
+  const parejaPorResumen = new Map<string,string>();
+  const cantidadPorCanonica = new Map<string,number>();
+  for (const a of auditorias.filter(esResumen)) {
+    if (a.datos.resumenEntrega === true || !a.usuarioId) continue;
+    const parejas = (canonicasPorPedido.get(a.registroId) ?? []).filter(c => c.usuarioId === a.usuarioId &&
+      c.datos.estadoEntrega === a.datos.estadoEntrega && c.datos.estadoPago === a.datos.estadoPago &&
+      +a.fecha >= +c.fecha && +a.fecha - +c.fecha <= 1000);
+    if (parejas.length !== 1) continue;
+    parejaPorResumen.set(a.id, parejas[0].id);
+    cantidadPorCanonica.set(parejas[0].id, (cantidadPorCanonica.get(parejas[0].id) ?? 0) + 1);
+  }
   const resultado: EntregaConsulta[] = [],
     espejos = new Set<string>();
   for (const a of auditorias) {
-    let datos: Record<string, unknown> | null = null;
-    try {
-      datos = objeto(JSON.parse(a.datos));
-    } catch {
-      continue;
-    }
+    const datos = a.datos;
+    const pareja = parejaPorResumen.get(a.id);
+    if (esResumen(a) && (datos.resumenEntrega === true || (pareja && cantidadPorCanonica.get(pareja) === 1))) continue;
     if (
       !datos ||
       !["ENTREGA", "ENTREGA_OFICINA"].includes(String(datos.accion))

@@ -88,7 +88,7 @@ export function PagoSection({
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
-            {METODOS_PAGO.map(m => {
+            {METODOS_PAGO.filter(m => m.id !== 'BONO').map(m => {
               const usado = metodosUsados.has(m.id)
               const pagoExistente = pagos.find(p => p.metodo === m.id)
               return (

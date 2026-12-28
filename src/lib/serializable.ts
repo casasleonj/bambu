@@ -35,6 +35,7 @@ export const SERIALIZABLE_MAX_RETRIES = 3
 export async function executeSerializableWithRetry<T>(
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   context: string,
+  conflictoAdicional?: (error: unknown) => boolean,
 ): Promise<T> {
   let lastError: Error | null = null
 
@@ -53,7 +54,7 @@ export async function executeSerializableWithRetry<T>(
       // custom (no siempre es una PrismaClientKnownRequestError directa).
       const isSerializableConflict =
         (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2034') ||
-        lastError.message.includes('P2034')
+        lastError.message.includes('P2034') || conflictoAdicional?.(err) === true
       if (isSerializableConflict && attempt < SERIALIZABLE_MAX_RETRIES - 1) {
         logger.warn(
           { attempt: attempt + 1, context, err: lastError.message },

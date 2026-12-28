@@ -1,3 +1,4 @@
+import { validarBonoManualCreacion } from '@/lib/bono-saldo-favor'
 import { validarRecogidaBotellon } from '../../domain/services/recogida-botellon'
 import { PRODUCTO_CON_RECOGIDA } from '../../domain/services/pricing-algorithm.service'
 import { TelefonoClienteOcupadoError } from '@/lib/clientes-telefono'
@@ -97,6 +98,7 @@ export class PreviewPedidoUseCase {
     const canal = input.canal ?? 'DOMICILIO'
     const origen = input.origen ?? 'PEDIDO'
     const esEdicion = Boolean(input.pedidoId)
+    if (!esEdicion) validarBonoManualCreacion(input.pagos)
 
     // #759: un teléfono ocupado requiere seleccionar explícitamente la
     // ficha existente. El preview no atribuye identidad por coincidencia.

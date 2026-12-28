@@ -82,6 +82,12 @@ export function userCan(role: Role | undefined, permission: Permission): boolean
   return perms.includes(permission)
 }
 
+/** Importes agregados nuevos en Embarques: mismos roles privilegiados de
+ * MoneyDisplay. No amplía acceso ni altera el flujo de conciliación existente. */
+export function canVerImportesEmbarque(role: string | null | undefined): boolean {
+  return role === ROLES.ADMIN || role === ROLES.CONTADOR
+}
+
 /**
  * ¿Puede el rol crear pedidos? Misma regla que `POST /api/pedidos`
  * (ADMIN o ASISTENTE). La UI la usa para no ofrecer lo que el servidor va a

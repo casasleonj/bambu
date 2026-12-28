@@ -1,10 +1,15 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pendientes'
 import { prisma } from '@/lib/prisma'
 import { requireAuth } from '@/lib/auth-check'
 import EmbarquesClient from './embarques-client'
-import { canRevisarCasos } from '@/lib/permissions'
+import { canRevisarCasos, userCan, canVerImportesEmbarque } from '@/lib/permissions'
+import type { Role } from '@/lib/constants'
+import type { Prisma } from '@prisma/client'
+import { leerConResumenFisico, leerRepartidoresRango } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularPacasEmbarque, calcularPesoEmbarque, getCapacidadInfo, PESOS_KG } from '@/lib/embarque-capacidad'
 import { getStockEstimadoHoy, getStockDisponible } from '@/lib/stock'
+import { filtroJornadaEmbarque } from '@/lib/embarque-jornada'
 import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
 
 export default async function EmbarquesPage() {
@@ -15,6 +20,7 @@ export default async function EmbarquesPage() {
   const isAdmin = session.user?.role === 'ADMIN'
   const verBotellonesEnPlanta = isAdmin || session.user?.role === 'ASISTENTE'
   const puedeRevisarCasos = canRevisarCasos(session.user?.role)
+  const vistaOperativa = userCan(session.user?.role as Role | undefined, 'view:embarques')
 
   // FIX prod-performance: limitar listado inicial a 100 embarques recientes.
   // El detalle de un embarque específico carga sus pedidos completos en su
@@ -26,14 +32,12 @@ export default async function EmbarquesPage() {
   // #746: mismo día Bogotá semiabierto que GET /api/embarques sin fechas. Con `lt` 23:59:59.999 la primera
   // carga perdía el embarque guardado en el último milisegundo de hoy.
   const hoy = todayStringBogota()
-  const where = {
-    fecha: rangoFechasBogota(hoy, hoy),
-  }
+  const rango = rangoFechasBogota(hoy, hoy)!
+  const where = vistaOperativa ? filtroJornadaEmbarque(rango) : { fecha: rango }
 
-  const [embarques, trabajadores, rutas, stockEstimado, stockDisponible] = await Promise.all([
-    prisma.embarque.findMany({
+  const leerFilas = (db: Prisma.TransactionClient) => Promise.all([db.embarque.findMany({
       where,
-      orderBy: [{ fecha: 'desc' }, { numeroDia: 'desc' }],
+      orderBy: [{ fecha: 'desc' }, { numeroDia: 'desc' }, { numero: 'desc' }, { id: 'desc' }],
       take: 100,
       include: {
         trabajador: true,
@@ -41,6 +45,8 @@ export default async function EmbarquesPage() {
         pedidos: {
           select: {
             id: true,
+            origen: true,
+            estadoEntrega: true,
             cPacaAguaPed: true,
             cPacaHieloPed: true,
             cBotellonFabPed: true,
@@ -62,15 +68,20 @@ export default async function EmbarquesPage() {
           },
         },
       },
-    }),
+    }), db.embarque.count({ where }), vistaOperativa ? leerRepartidoresRango(db, where) : Promise.resolve([])])
+  const [lectura, trabajadores, rutas, stockEstimado, stockDisponible] = await Promise.all([
+    vistaOperativa
+      ? leerConResumenFisico(prisma, leerFilas, ([filas]) => filas.map(e => e.id), canVerImportesEmbarque(session.user?.role))
+      : leerFilas(prisma).then(value => ({ value, resumenes: null })),
     prisma.trabajador.findMany({
-      where: { rol: 'REPARTIDOR', activo: true, usaMoto: true },
+      where: WHERE_TRABAJADOR_REPARTO,
     }),
     prisma.ruta.findMany(),
     getStockEstimadoHoy(),
     getStockDisponible(),
   ])
 
+  const [embarques, total, repartidoresRango] = lectura.value
   const casosPendientes = await cargarResumenCasosPendientesEmbarques(prisma, embarques.map(e => e.id), session.user?.role)
 
   const totalStockAguaHielo = (stockDisponible.stock.PACA_AGUA || 0) + (stockDisponible.stock.PACA_HIELO || 0)
@@ -94,6 +105,7 @@ export default async function EmbarquesPage() {
       return {
         ...e,
         casosPendientes: casosPendientes.get(e.id),
+        ...(lectura.resumenes ? { resumenFisico: lectura.resumenes.get(e.id) ?? null } : {}),
         totalPacas,
         pesoKg,
         capacidadKg,
@@ -101,6 +113,8 @@ export default async function EmbarquesPage() {
         baseDinero: Number(e.baseDinero || 0),
       }
     }),
+    total,
+    repartidoresRango,
     trabajadores,
     rutas,
     stockEstimado,

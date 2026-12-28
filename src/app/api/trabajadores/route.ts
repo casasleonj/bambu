@@ -1,3 +1,4 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
     const rol = searchParams.get('rol')
     const activo = searchParams.get('activo')
     const usaMoto = searchParams.get('usaMoto')
+    const paraReparto = searchParams.get('paraReparto') === 'true'
 
     const where: Record<string, unknown> = {}
     if (rol) where.rol = rol
@@ -38,7 +40,7 @@ export async function GET(request: NextRequest) {
     }
 
     const trabajadores = await prisma.trabajador.findMany({
-      where,
+      where: paraReparto ? { AND: [where, WHERE_TRABAJADOR_REPARTO] } : where,
       orderBy: { nombre: 'asc' },
     })
     // #566: la deuda pendiente solo se expone a quien ya puede ver deudas

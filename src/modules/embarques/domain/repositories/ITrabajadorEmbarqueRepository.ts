@@ -8,6 +8,7 @@ export interface TrabajadorEmbarqueData {
   id: string
   nombre: string
   telefono?: string
+  activo: boolean
   usaMoto: boolean
   rutaDefaultId?: string
   capacidadKg: number

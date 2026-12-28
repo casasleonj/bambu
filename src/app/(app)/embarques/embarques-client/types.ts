@@ -59,6 +59,9 @@ export interface Embarque {
   id: string
   numero: number
   numeroDia: number
+  numeroViajeDia?: number | null
+  jornadaDespacho?: string | null
+  despachadoAt?: string | null
   fecha: string
   horaSalida: string | null
   horaLlegada: string | null
@@ -70,6 +73,7 @@ export interface Embarque {
   ruta?: Ruta | null
   pedidos: Pedido[]
   productos: EmbarqueProducto[]
+  resumenFisico?: import('@/modules/embarques/domain/services/resumen-fisico.service').ResumenFisicoEmbarque | null
   totalPacas?: number
   pesoKg?: number
   capacidadKg?: number

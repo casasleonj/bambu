@@ -1,3 +1,4 @@
+import { WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 import { prisma } from './prisma'
 
 export interface BarrioAnalysis {
@@ -199,10 +200,7 @@ export async function analizarPatronesEntrega(): Promise<{
 
 export async function obtenerRepartidoresActivos() {
   return prisma.trabajador.findMany({
-    where: {
-      activo: true,
-      rol: 'REPARTIDOR',
-    },
+    where: WHERE_TRABAJADOR_REPARTO,
     select: {
       id: true,
       nombre: true,

@@ -52,7 +52,7 @@ export function evidenciaPedidoCierre(p: Pedido): string | null {
 }
 
 export function cuadresRestaurables(original: BorradorCierre, actuales: Record<string, CuadrePedido>, pedidos: Pedido[], errorCode: string | undefined) {
-  return errorCode === 'PREVIEW_CIERRE_OBSOLETO' && !!original.evidenciaPedidos && Object.keys(original.cuadres).length === Object.keys(actuales).length
+  return (errorCode === 'PREVIEW_CIERRE_OBSOLETO' || errorCode === 'BONO_NO_ADMITIDO_CIERRE') && !!original.evidenciaPedidos && Object.keys(original.cuadres).length === Object.keys(actuales).length
     && Object.keys(original.cuadres).every(id => {
       const pedido=pedidos.find(p=>p.id===id)
       return id in actuales && !!original.evidenciaPedidos[id] && !!pedido && evidenciaPedidoCierre(pedido)===original.evidenciaPedidos[id]

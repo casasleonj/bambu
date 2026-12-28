@@ -16,6 +16,8 @@ describe('#1332 recuperar cierre obsoleto',()=>{
   expect(d.efectivoAnotado).toBe(true)
   expect(d.dineroEntregado).toBe(0)
   expect(cuadresRestaurables(d,{p1:{} as never},[pedido],item.errorCode)).toBe(true)
+  expect(cuadresRestaurables(d,{p1:{} as never},[pedido],'BONO_NO_ADMITIDO_CIERRE')).toBe(true)
+  expect(cuadresRestaurables(d,{p1:{} as never},[{...pedido,totalPagado:12000}],'BONO_NO_ADMITIDO_CIERRE')).toBe(false)
   expect(cuadresRestaurables(d,{p1:{} as never,p2:{} as never},[pedido],item.errorCode)).toBe(false)
   expect(cuadresRestaurables(d,{},[pedido],item.errorCode)).toBe(false)
   expect(cuadresRestaurables(d,{p1:{} as never},[pedido],'PEDIDOS_SIN_RESOLVER')).toBe(false)

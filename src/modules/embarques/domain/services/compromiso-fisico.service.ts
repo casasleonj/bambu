@@ -1,4 +1,6 @@
 import type { Prisma } from '@prisma/client'
+import { executeSerializableWithRetry } from '@/lib/serializable'
+import { colisionConsecutivoDespacho } from './despacho-jornada.service'
 import { acquireAdvisoryLockTx, withAdvisoryLock } from '@/lib/locks'
 import { calcularDisponibilidadFisicaPrisma, PRODUCTOS_DISPONIBILIDAD, type DisponibilidadFisica } from './disponibilidad-fisica.service'
 
@@ -23,8 +25,13 @@ export async function leerCapacidadComprometida(tx: Prisma.TransactionClient, em
 
 /** Orden compartido con edición/entrega: PEDIDO(s) ordenados, después CARGA.
  * Nunca se abre otra transacción dentro de un candado. */
-export function conPedidosYEmbarque<T>(embarqueId: string, pedidoIds: readonly string[], fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+export function conPedidosYEmbarque<T>(embarqueId: string, pedidoIds: readonly string[], fn: (tx: Prisma.TransactionClient) => Promise<T>, despacho = false): Promise<T> {
   const ids = [...new Set(pedidoIds)].sort()
+  if (despacho) return executeSerializableWithRetry(async tx => {
+    for (const id of ids) await acquireAdvisoryLockTx(tx, 'PEDIDO', id)
+    await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', embarqueId)
+    return fn(tx)
+  }, `embarque-despacho:${embarqueId}`, colisionConsecutivoDespacho)
   if (ids.length === 0) return withAdvisoryLock('EMBARQUE_CARGA', embarqueId, fn)
   return withAdvisoryLock('PEDIDO', ids[0], async tx => {
     for (const id of ids.slice(1)) await acquireAdvisoryLockTx(tx, 'PEDIDO', id)

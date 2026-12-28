@@ -4,7 +4,7 @@
 // real por pasos, el "Siguiente" deshabilitado, el gate del preview y su
 // degradación best-effort cuando la red falla.
 import type { Page } from '@playwright/test'
-import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico } from './fixtures'
+import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico, appMain } from './fixtures'
 
 async function cierreLogin(page: Page) {
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
@@ -78,6 +78,66 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     await expect(page.getByTestId('confirmar-cierre')).toBeVisible()
     // Ahora sí se puede volver a un paso ya visitado.
     await expect(page.getByTestId('wizard-step-1')).toBeEnabled()
+  })
+
+  test('un embarque en ruta se abre para gestionar, con asignación y recarga disponibles al administrador', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await cierreLogin(page)
+    const { embarqueId } = await seedEmbarqueEnRuta(page)
+    await page.goto(`${BASE}/embarques`, { waitUntil: 'domcontentloaded' })
+    // El stream de Next puede mantener una copia oculta fuera del <main>.
+    const tarjeta = appMain(page).getByTestId('fase-section-EN_RUTA')
+      .locator(`[data-testid="embarque-card"][href="/embarques/${embarqueId}"]`)
+      .filter({ visible: true })
+    await expect(tarjeta).toHaveCount(1)
+    await expect(tarjeta).toBeVisible()
+    await tarjeta.click()
+    await expect(page).toHaveURL(new RegExp(`/embarques/${embarqueId}$`))
+    await expect(page.getByTestId('cerrar-embarque-button')).toBeVisible()
+    await page.getByTestId('embarque-actions-menu').click()
+    await expect(page.getByTestId('asignar-pedidos-button')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Registrar recarga' })).toBeVisible()
+  })
+
+  test('móvil: las cuatro pestañas y todos los controles de producto caben sin scroll horizontal', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await cierreLogin(page)
+    const { embarqueId } = await seedEmbarqueEnRuta(page)
+    await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`, { waitUntil: 'domcontentloaded' })
+    const entrega = page.getByLabel('Entrega ahora Paca de agua')
+    await expect(entrega).toBeVisible()
+    await entrega.fill('3')
+    const pasos = page.getByRole('navigation', { name: 'Pasos del cierre' })
+    await expect(pasos.getByRole('button')).toHaveCount(4)
+    for (const ancho of [320, 390]) {
+      await page.setViewportSize({ width: ancho, height: 844 })
+      await expect(pasos).toBeVisible()
+      for (let i = 0; i < 4; i++) {
+        const paso = page.getByTestId(`wizard-step-${i}`)
+        const bounds = await paso.boundingBox()
+        expect(bounds).not.toBeNull()
+        expect(bounds!.x).toBeGreaterThanOrEqual(0)
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(ancho)
+      }
+    }
+    for (let i = 0; i < 3; i++) await page.getByTestId('siguiente-paso').click()
+    const productos = page.getByTestId('conciliacion-productos')
+    await expect(productos.getByTestId('conciliacion-fila-PACA_AGUA')).toBeVisible()
+    await expect(productos.getByTestId('conciliacion-fila-BOTELLON')).toHaveCount(0)
+    await expect(productos.getByTestId('conciliacion-fila-PACA_HIELO')).toHaveCount(0)
+    for (const ancho of [320, 390, 1280]) {
+      await page.setViewportSize({ width: ancho, height: 844 })
+      await expect(productos).toBeVisible()
+      const inputs = productos.getByRole('spinbutton')
+      expect(await inputs.count()).toBeGreaterThanOrEqual(2)
+      for (const input of await inputs.all()) {
+        const bounds = await input.boundingBox()
+        expect(bounds).not.toBeNull()
+        expect(bounds!.x).toBeGreaterThanOrEqual(0)
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(ancho)
+      }
+      expect(await productos.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    }
   })
 
   test('paso Conciliación bloquea el avance ante discrepancia sin justificar', async ({ page }) => {

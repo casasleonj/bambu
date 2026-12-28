@@ -12,12 +12,36 @@ import { logAudit } from '@/lib/audit'
  */
 export class BonoSaldoFavorError extends Error {
   constructor(
-    readonly code: 'SALDO_FAVOR_INSUFICIENTE' | 'BONO_SIN_CLIENTE',
+    readonly code: 'SALDO_FAVOR_INSUFICIENTE' | 'BONO_SIN_CLIENTE' | 'MONTO_BONO_INVALIDO' | 'BONO_EXCEDE_TOTAL',
     readonly status: 409 | 422,
     message: string,
   ) {
     super(message)
   }
+}
+
+/** CrearPedido ya aplica el crédito automáticamente; un BONO manual sería un segundo cobro. */
+export class BonoManualCreacionError extends Error {
+  readonly code = 'BONO_MANUAL_NO_ADMITIDO'
+  readonly status = 422
+  constructor() { super('El saldo a favor se aplica automáticamente al crear el pedido. Quita el BONO manual y revisa el saldo.') }
+}
+export function validarBonoManualCreacion(pagos: readonly { metodo: string; monto: number }[] = []): void {
+  if (pagos.some(p => p.metodo === 'BONO' && p.monto > 0)) throw new BonoManualCreacionError()
+}
+
+/** Suma exclusivamente líneas de crédito, validando precisión antes del débito. */
+export function montoBonoDePagos(pagos: readonly { metodo: string; monto: number }[]): number {
+  let centavos = 0
+  for (const p of pagos) if (p.metodo === 'BONO' && p.monto > 0) {
+    const n = Math.round(p.monto * 100)
+    if (!Number.isSafeInteger(n) || n <= 0 || Math.abs(n - p.monto * 100) > 0.000001) {
+      throw new BonoSaldoFavorError('MONTO_BONO_INVALIDO', 422, 'El BONO debe tener un importe válido de máximo dos decimales.')
+    }
+    centavos += n
+  }
+  if (!Number.isSafeInteger(centavos)) throw new BonoSaldoFavorError('MONTO_BONO_INVALIDO', 422, 'El importe total del BONO no es válido.')
+  return centavos / 100
 }
 
 export async function consumirBonoDeSaldoFavor(
@@ -55,6 +79,25 @@ export const idConsumoBonoPago = (pagoId: string): string => 'bono-pago:' + pago
 
 type LectorBono = Pick<Prisma.TransactionClient, 'historial'>
 
+/** Misma prueba para lector unitario y para lotes; no interpreta un BONO
+ * registrado, ni una diferencia en totalPagado, como prueba de débito. */
+export function comprobarEvidenciaConsumoBono(
+  registro: { entidad: string; registroId: string; datos: string } | null | undefined,
+  entidad: 'Pago' | 'Abono', movimiento: { id: string; clienteId: string; monto: unknown },
+): boolean {
+  if (!registro) return false
+  let raw: unknown
+  try { raw = JSON.parse(registro.datos) as unknown } catch { throw new Error('BONO_AUDITORIA_INVALIDA') }
+  if (!raw || typeof raw !== 'object') throw new Error('BONO_AUDITORIA_INVALIDA')
+  const datos = raw as Record<string, unknown>
+  if (registro.entidad !== entidad || registro.registroId !== movimiento.id ||
+    datos.operacion !== OPERACION_CONSUMO_BONO || datos.clienteId !== movimiento.clienteId ||
+    datos.metodo !== 'BONO' || Number(datos.monto) !== Number(movimiento.monto)) {
+    throw new Error('BONO_AUDITORIA_INVALIDA')
+  }
+  return true
+}
+
 /** Comprueba el débito previo de crédito sin atribuirlo a Abonos BONO legados. */
 export async function verificarConsumoBonoAbono(
   tx: LectorBono,
@@ -65,17 +108,7 @@ export async function verificarConsumoBonoAbono(
     where: { id: idConsumoBonoAbono(abono.id) },
     select: { entidad: true, registroId: true, datos: true },
   })
-  if (!registro) return false // histórico: no prueba descuento real
-  let raw: unknown
-  try { raw = JSON.parse(registro.datos) as unknown } catch { throw new Error('BONO_AUDITORIA_INVALIDA') }
-  if (!raw || typeof raw !== 'object') throw new Error('BONO_AUDITORIA_INVALIDA')
-  const datos = raw as Record<string, unknown>
-  if (registro.entidad !== 'Abono' || registro.registroId !== abono.id ||
-    datos.operacion !== OPERACION_CONSUMO_BONO || datos.clienteId !== abono.clienteId ||
-    datos.metodo !== 'BONO' || Number(datos.monto) !== Number(abono.monto)) {
-    throw new Error('BONO_AUDITORIA_INVALIDA')
-  }
-  return true
+  return comprobarEvidenciaConsumoBono(registro, 'Abono', abono)
 }
 
 /** Solo se restituyen Pagos BONO con evidencia propia de descuento. */
@@ -88,17 +121,7 @@ export async function verificarConsumoBonoPago(
     where: { id: idConsumoBonoPago(pago.id) },
     select: { entidad: true, registroId: true, datos: true },
   })
-  if (!registro) return false
-  let raw: unknown
-  try { raw = JSON.parse(registro.datos) as unknown } catch { throw new Error('BONO_AUDITORIA_INVALIDA') }
-  if (!raw || typeof raw !== 'object') throw new Error('BONO_AUDITORIA_INVALIDA')
-  const datos = raw as Record<string, unknown>
-  if (registro.entidad !== 'Pago' || registro.registroId !== pago.id ||
-    datos.operacion !== OPERACION_CONSUMO_BONO || datos.clienteId !== pago.clienteId ||
-    datos.metodo !== 'BONO' || Number(datos.monto) !== Number(pago.monto)) {
-    throw new Error('BONO_AUDITORIA_INVALIDA')
-  }
-  return true
+  return comprobarEvidenciaConsumoBono(registro, 'Pago', pago)
 }
 
 /**

@@ -8,10 +8,11 @@ import { DIAS_SEMANA } from './ruta-form-types'
 
 export { type RutaFormData, type RutaFormProps } from './ruta-form-types'
 
-export default function RutaForm({ initialData, rutaId, onSuccess }: RutaFormProps) {
+export default function RutaForm({ initialData, repartidoresActuales = [], rutaId, onSuccess }: RutaFormProps) {
   const router = useRouter()
   const [submitting, setSubmitting] = useState(false)
   const [repartidores, setRepartidores] = useState<Array<{ id: string; nombre: string }>>([])
+  const [repartidoresCargados, setRepartidoresCargados] = useState(false)
   const [formData, setFormData] = useState<RutaFormData>({
     nombre: initialData?.nombre || '',
     dias: initialData?.dias || '',
@@ -24,9 +25,11 @@ export default function RutaForm({ initialData, rutaId, onSuccess }: RutaFormPro
   useEffect(() => {
     async function fetchRepartidores() {
       try {
-        const res = await fetch('/api/trabajadores?rol=REPARTIDOR&activo=true')
+        const res = await fetch('/api/trabajadores?paraReparto=true')
+        if (!res.ok) return
         const data = await res.json()
         setRepartidores(data.trabajadores || [])
+        setRepartidoresCargados(true)
       } catch (error) {
         console.error('Error fetching repartidores:', error)
       }
@@ -141,6 +144,12 @@ export default function RutaForm({ initialData, rutaId, onSuccess }: RutaFormPro
             className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
             <option value="">Sin asignar</option>
+            {formData.repartidorId && formData.repartidorId === initialData?.repartidorId && !repartidores.some(r => r.id === formData.repartidorId) && (
+              <option value={formData.repartidorId} disabled>
+                {repartidoresActuales.find(r => r.id === formData.repartidorId)?.nombre || 'Asignado actual'}
+                {repartidoresCargados ? ' · No disponible para nueva asignación' : ''}
+              </option>
+            )}
             {repartidores.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.nombre}
@@ -162,6 +171,12 @@ export default function RutaForm({ initialData, rutaId, onSuccess }: RutaFormPro
             className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
             <option value="">Sin asignar</option>
+            {formData.repartidorRespaldoId && formData.repartidorRespaldoId === initialData?.repartidorRespaldoId && !repartidores.some(r => r.id === formData.repartidorRespaldoId) && (
+              <option value={formData.repartidorRespaldoId} disabled>
+                {repartidoresActuales.find(r => r.id === formData.repartidorRespaldoId)?.nombre || 'Asignado actual'}
+                {repartidoresCargados ? ' · No disponible para nueva asignación' : ''}
+              </option>
+            )}
             {repartidores.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.nombre}

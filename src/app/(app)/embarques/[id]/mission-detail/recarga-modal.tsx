@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { Modal } from '@/components/modal'
 import { generateUUID } from '@/lib/uuid'
 import { PRODUCT_CODES } from '@/modules/embarques/domain/value-objects/Carga'
+import type { StockSnapshot } from '@/lib/embarque-capacidad'
 import { toast } from 'sonner'
 import { conservarComandoRuta,resolverComandoRuta,resultadoInciertoRuta,marcarRevisionComandoRuta } from '@/lib/db/comando-ruta'
 import { useComandoRuta } from '@/hooks/use-comando-ruta'
@@ -13,8 +14,12 @@ const etiquetas: Record<(typeof PRODUCT_CODES)[number], string> = {
   BOTELLON: 'Botellones', BOLSA_AGUA: 'Bolsas de agua', BOLSA_HIELO: 'Bolsas de hielo',
 }
 
-export function RecargaModal({ embarqueId, userId, onClose, onDone }: { embarqueId: string; userId:string; onClose: () => void; onDone: () => void }) {
-  const [cantidades, setCantidades] = useState<Record<string, string>>({})
+export function RecargaModal({ embarqueId, userId, onClose, onDone, propuestaCarga }: { embarqueId: string; userId:string; onClose: () => void; onDone: () => void; propuestaCarga?: StockSnapshot }) {
+  const [cantidades, setCantidades] = useState<Record<string, string>>(() => Object.fromEntries(
+    PRODUCT_CODES.filter(p => (propuestaCarga?.[p] ?? 0) > 0).map(p => [p, String(propuestaCarga![p])]),
+  ))
+  const [tipoRegistro, setTipoRegistro] = useState<'RECARGA_FISICA' | 'CARGA_OMITIDA'>('CARGA_OMITIDA')
+  const [motivoRegistro, setMotivoRegistro] = useState('')
   const [confirmada, setConfirmada] = useState(false)
   const [cargando, setCargando] = useState(false)
   const [incierto, setIncierto] = useState(false)
@@ -26,7 +31,8 @@ export function RecargaModal({ embarqueId, userId, onClose, onDone }: { embarque
   const pendiente=incierto||Boolean(guardada)
   const ajena=lectura.estado==='ajeno'
   const carga = PRODUCT_CODES.map(producto => ({ producto, cantidad: Number(cantidades[producto] || 0) }))
-  const valida = carga.some(i => i.cantidad > 0) && carga.every(i => Number.isSafeInteger(i.cantidad) && i.cantidad >= 0 && i.cantidad <= 10000)
+  const motivoValido = !propuestaCarga || tipoRegistro !== 'CARGA_OMITIDA' || motivoRegistro.trim().length >= 3
+  const valida = motivoValido && carga.some(i => i.cantidad > 0) && carga.every(i => Number.isSafeInteger(i.cantidad) && i.cantidad >= 0 && i.cantidad <= 10000)
 
   const registrar = async () => {
     if ((!guardada && (!valida || !confirmada)) || enviando.current || guardada?.enRevisionAt || ajena || lectura.estado==='error' || lectura.estado==='cargando') return
@@ -34,7 +40,9 @@ export function RecargaModal({ embarqueId, userId, onClose, onDone }: { embarque
     setCargando(true)
     setError('')
     try {
-      const registro=guardada ?? await conservarComandoRuta({ownerId:userId,embarqueId,accion:'recarga',url:`/api/embarques/${embarqueId}/recarga`,offlineId:offlineId.current,body:{offlineId:offlineId.current,carga:carga.filter(i=>i.cantidad>0),mercanciaCargada:true},etiqueta:'Recarga física'})
+      const registro=guardada ?? await conservarComandoRuta({ownerId:userId,embarqueId,accion:'recarga',url:`/api/embarques/${embarqueId}/recarga`,offlineId:offlineId.current,body:{offlineId:offlineId.current,carga:carga.filter(i=>i.cantidad>0),mercanciaCargada:true,
+        ...(propuestaCarga ? { tipoRegistro, ...(tipoRegistro === 'CARGA_OMITIDA' ? { motivoRegistro: motivoRegistro.trim() } : {}) } : {}),
+      },etiqueta:'Recarga física'})
       const r = await fetch(registro.url, {
         method: 'POST', headers: { 'Content-Type': 'application/json','X-Bambu-Owner-Id':userId },
         body: registro.body, credentials:'include', signal:AbortSignal.timeout(10000),
@@ -53,9 +61,21 @@ export function RecargaModal({ embarqueId, userId, onClose, onDone }: { embarque
     finally { enviando.current = false; setCargando(false) }
   }
 
-  return <Modal open onClose={() => { if (!cargando && !pendiente) onClose() }} title="Registrar recarga">
+  return <Modal open onClose={() => { if (!cargando && !pendiente) onClose() }} title={propuestaCarga ? 'Registrar mercancía físicamente cargada' : 'Registrar recarga'}>
     <div className="space-y-4">
       <p className="text-sm text-gray-700">Registra lo que realmente se cargó en este vehículo, no lo que solicita el repartidor. El sistema revisa el espacio disponible y conserva el mismo embarque.</p>
+      {propuestaCarga && <div className="space-y-2 text-sm">
+        <p className="rounded-lg bg-amber-50 p-2">Sugerencia según lo que falta para el pedido. Modifica las cantidades para indicar únicamente las unidades que están físicamente en el vehículo y aún no figuran en su carga.</p>
+        <label className="block">¿Qué ocurrió?
+          <select className="w-full rounded-lg border p-2" value={tipoRegistro} disabled={cargando || pendiente || ajena} onChange={e => { setConfirmada(false); setTipoRegistro(e.target.value as typeof tipoRegistro) }}>
+            <option value="CARGA_OMITIDA">Ya estaba cargada, faltó registrar</option>
+            <option value="RECARGA_FISICA">Se acaba de recargar el vehículo</option>
+          </select>
+        </label>
+        {tipoRegistro === 'CARGA_OMITIDA' && <label className="block">Motivo de la omisión
+          <textarea className="w-full rounded-lg border p-2" value={motivoRegistro} maxLength={250} rows={2} disabled={cargando || pendiente || ajena} onChange={e => { setConfirmada(false); setMotivoRegistro(e.target.value) }} />
+        </label>}
+      </div>}
       {PRODUCT_CODES.map(producto => <label key={producto} className="flex items-center justify-between gap-3 text-sm">
         {etiquetas[producto]}
         <input type="number" min={0} max={10000} step={1} value={cantidades[producto] ?? ''} disabled={cargando || pendiente || ajena} onChange={e => {
@@ -64,7 +84,7 @@ export function RecargaModal({ embarqueId, userId, onClose, onDone }: { embarque
       </label>)}
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" className="mt-1" checked={confirmada} disabled={cargando || pendiente || ajena} onChange={e => setConfirmada(e.target.checked)} />
-        Confirmo que estas unidades ya están cargadas en el vehículo.
+        Confirmo que estas unidades ya están cargadas en el vehículo{propuestaCarga ? ' y no estaban registradas en la carga.' : '.'}
       </label>
       {guardada?.enRevisionAt && <p role="alert" className="text-sm text-amber-800">Recarga en revisión. Comprueba la carga física con la oficina antes de registrar otra.</p>}
       {pendiente && !guardada?.enRevisionAt && <p role="status" className="text-amber-800 text-sm">Resultado sin confirmar. Reintenta exactamente esta recarga; no registres otra.</p>}

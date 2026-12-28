@@ -8,6 +8,7 @@ import { join } from 'path'
 
 const routePath = join(process.cwd(), 'src/app/api/embarques/[id]/enviar/route.ts')
 const source = readFileSync(routePath, 'utf-8')
+const despacho = readFileSync(join(process.cwd(), 'src/modules/embarques/domain/services/despacho-jornada.service.ts'), 'utf-8')
 
 describe('F-N1: race condition fix en embarques/[id]/enviar', () => {
   it('FIX F-N1: el route usa executeSerializableWithRetry', () => {
@@ -23,7 +24,7 @@ describe('F-N1: race condition fix en embarques/[id]/enviar', () => {
   })
 
   it('FIX F-N1: el findFirst del otro embarque EN_RUTA está DENTRO del callback', () => {
-    const findFirstMatch = source.match(/(\w+)\.embarque\.findFirst\(\s*\{\s*where:\s*\{[\s\S]*?id:\s*\{\s*not:\s*id\s*\}/)
+    const findFirstMatch = despacho.match(/(\w+)\.embarque\.findFirst\(\s*\{\s*where:\s*\{[\s\S]*?id:\s*\{\s*not:\s*id\s*\}/)
     expect(findFirstMatch).not.toBeNull()
     expect(findFirstMatch![1]).toBe('tx')
   })
@@ -71,8 +72,8 @@ describe('F-N1: respuestas kind-based correctas', () => {
   })
 
   it('retorna 400 cuando repartidor ya tiene otro embarque EN_RUTA', () => {
-    expect(source).toMatch(/repartidor_en_ruta/)
-    expect(source).toMatch(/ya tiene el embarque/)
+    expect(source).toMatch(/OtroEmbarqueEnRutaError.*apiError\(error.message, 400\)/)
+    expect(despacho).toMatch(/ya tiene el embarque/)
   })
 
   it('retorna 200 con embarque cuando se envía correctamente', () => {

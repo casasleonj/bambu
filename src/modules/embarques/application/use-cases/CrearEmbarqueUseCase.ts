@@ -1,3 +1,4 @@
+import { exigirTrabajadorAptoReparto } from '@/lib/trabajador-reparto'
 /**
  * CrearEmbarqueUseCase.
  *
@@ -50,10 +51,7 @@ export class CrearEmbarqueUseCase {
         throw new Error('TRABAJADOR_NOT_FOUND')
       }
 
-      const motoValidation = this.validation.validarTrabajadorMoto(trabajador.usaMoto)
-      if (!motoValidation.valid) {
-        throw new Error(motoValidation.errors.join(', '))
-      }
+      exigirTrabajadorAptoReparto(trabajador)
 
       // 2. Build carga
       const carga = new Carga(input.carga)
@@ -65,7 +63,7 @@ export class CrearEmbarqueUseCase {
       }
 
       // 4. Validate weight capacity
-      const capacidadKg = trabajador.capacidadMotoKg ?? trabajador.capacidadKg ?? 500
+      const capacidadKg = trabajador.capacidadKg
       const weightValidation = this.validation.validarCapacidadPeso(carga, capacidadKg)
       if (!weightValidation.valid) {
         throw new Error(weightValidation.errors.join(', '))

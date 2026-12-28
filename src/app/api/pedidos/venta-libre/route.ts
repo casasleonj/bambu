@@ -1,3 +1,4 @@
+import { BonoSaldoFavorError, consumirBonoDeSaldoFavor, montoBonoDePagos, idConsumoBonoPago, OPERACION_CONSUMO_BONO } from '@/lib/bono-saldo-favor'
 import { createHash } from 'node:crypto'
 import { aplicarEscasezExacta, deficitExtra } from '@/modules/embarques/domain/services/escasez-ruta.service'
 import { todayStringBogota, startOfDayBogota } from '@/lib/dates'
@@ -75,7 +76,10 @@ export async function POST(request: NextRequest) {
     // por flag durante el rollout: con el flag OFF, `entregado` se ignora.
     const ventaRutaPosteriorOn = process.env.NEXT_PUBLIC_VENTA_RUTA_ENTREGA_POSTERIOR === 'true'
     const entregarAhora = (!ventaRutaPosteriorOn && !pedidoOrigenId) || parsed.data.entregado !== false
-    const huellaVentaRuta = pedidoOrigenId ? createHash('sha256').update(JSON.stringify({ actorId: authResult.user?.id, comando: parsed.data })).digest('hex') : null
+    // Los comandos actuales de ruta capturan ambos instantes antes de salir a la red.
+    // Vinculamos también la venta libre normal al cuerpo y actor originales.
+    // Las ventas legadas sin esa evidencia conservan el contrato histórico #1246.
+    const huellaVentaRuta = (pedidoOrigenId || (parsed.data.occurredAt && parsed.data.capturedAt)) ? createHash('sha256').update(JSON.stringify({ actorId: authResult.user?.id, comando: parsed.data })).digest('hex') : null
     if (pedidoOrigenId && !offlineId.trim()) return apiError('La referencia de la venta adicional es obligatoria.', 400)
     if (reasignacionEscasez && (!pedidoOrigenId || !entregarAhora || reasignacionEscasez.candidatoId === pedidoOrigenId)) return apiError('La reasignación requiere un pedido adicional en ruta.', 400)
     if ((fechaExtra || horaExtra) && (!pedidoOrigenId || entregarAhora || !fechaExtra ||
@@ -197,6 +201,10 @@ export async function POST(request: NextRequest) {
       pedidoAfectado = null
       // #1222 fase 2: los pagos de esta venta quedan registrados por el usuario de la sesión (lo pone la base).
       await fijarUsuarioDeCambio(tx, authResult.user?.id)
+      // BONO es crédito del cliente existente, no dinero de ruta. Mantener
+      // SECUENCIA → CARTERA → PEDIDO → CARGA para serializar con cobros y entregas.
+      if (pagosData.some(p => p.metodo === 'BONO' && p.monto > 0) && !isConsumidorFinalCanonical(clienteId))
+        await acquireAdvisoryLockTx(tx, 'CARTERA', clienteId)
       // #452: misma autoridad física que asignación/cierre, después de SECUENCIA.
       for (const pedidoId of [...new Set([pedidoOrigenId, reasignacionEscasez?.candidatoId].filter((v): v is string => Boolean(v)))].sort()) await acquireAdvisoryLockTx(tx, 'PEDIDO', pedidoId)
       await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', embarqueId)
@@ -234,7 +242,7 @@ export async function POST(request: NextRequest) {
               (existente.embarqueOrigenId ?? existente.embarqueId) !== embarqueId)
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
-          if (pedidoOrigenId && (!existente.huellaVentaRuta || existente.huellaVentaRuta !== huellaVentaRuta))
+          if ((pedidoOrigenId && !existente.huellaVentaRuta) || (existente.huellaVentaRuta && existente.huellaVentaRuta !== huellaVentaRuta))
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
           // Ya existe, devolver el existente (upsert). #1246 (H-PREC-144): si el reenvío trae otro contenido,
@@ -333,8 +341,8 @@ export async function POST(request: NextRequest) {
 
       const total = preciosResueltos.reduce((sum, pr) => sum + Math.round(pr.subtotal * 100), 0) / 100
 
-      if (origen && ((!bloquearPrecios && totalEsperado === undefined) || (totalEsperado !== undefined && Math.round(totalEsperado * 100) !== Math.round(total * 100))))
-        throw new Error('EXTRA_PRECIO_CAMBIO')
+      if ((origen && !bloquearPrecios && totalEsperado === undefined) || (totalEsperado !== undefined && Math.round(totalEsperado * 100) !== Math.round(total * 100)))
+        throw new Error(origen ? 'EXTRA_PRECIO_CAMBIO' : 'VENTA_LIBRE_PRECIO_CAMBIO')
       // FIX venta-libre-sobrepago: `totalPagado` (arriba) es la suma cruda de
       // los pagos capturados y puede superar `total` (el cliente paga con un
       // billete grande). Sin normalizar, `Pedido.saldo`/`totalPagado` violaban
@@ -343,6 +351,11 @@ export async function POST(request: NextRequest) {
       // el excedente — mismo patrón ya usado en `CrearPedidoUseCase`.
       const { pagosAplicados, excedente } = normalizarPagos(pagosData, total)
       const totalPagadoAplicado = pagosAplicados.reduce((sum, p) => sum + p.monto, 0)
+      const bonoSolicitado = montoBonoDePagos(pagosData)
+      const bonoAplicado = montoBonoDePagos(pagosAplicados)
+      // Un excedente de BONO no puede convertirse en saldo a favor nuevo.
+      if (bonoSolicitado !== bonoAplicado) throw new BonoSaldoFavorError('BONO_EXCEDE_TOTAL', 422, 'El BONO excede el valor pendiente de esta venta. Revisa los importes.')
+      if (bonoAplicado > 0) await consumirBonoDeSaldoFavor(tx, clienteId, bonoAplicado)
 
       // 6. Validar pagos según tipo de cliente
       if (esAnonimo || (cliente && !puedeFiar(cliente, esAnonimo))) {
@@ -509,7 +522,7 @@ export async function POST(request: NextRequest) {
       // nace REPORTADO (el escritorio verifica que el dinero entró); efectivo
       // nace CONFIRMADO (custodia física → cierre de embarque).
       for (const pago of pagosAplicados) {
-        await tx.pago.create({
+        const registrado = await tx.pago.create({
           data: {
             pedidoId: pedido.id,
             metodo: pago.metodo as MetodoPago,
@@ -520,6 +533,10 @@ export async function POST(request: NextRequest) {
             ...datosConfirmacionInicial(pago.metodo, metodosConfirmacion),
           },
         })
+        if (pago.metodo === 'BONO' && pago.monto > 0) await logAudit({
+          id: idConsumoBonoPago(registrado.id), entidad: 'Pago', registroId: registrado.id, accion: 'CREATE',
+          usuarioId: userId, datos: { operacion: OPERACION_CONSUMO_BONO, clienteId: clienteFinalId, metodo: 'BONO', monto: Number(registrado.monto) },
+        }, tx)
       }
 
       // FIX venta-libre-sobrepago: excedente sobre `total` (ej. pago con billete
@@ -599,11 +616,13 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ pedido: result }, 201)
   } catch (error) {
+    if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     const rechazoCliente = respuestaErrorCliente(error)
     if (rechazoCliente) return rechazoCliente
     if (error instanceof Error) {
       if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
       if (error.message === 'EXTRA_ORIGEN_INVALIDO') return apiError('El pedido de origen no pertenece a esta cuenta y ruta activa, o no admite adicionales.', 409)
+      if (error.message === 'VENTA_LIBRE_PRECIO_CAMBIO') return apiError('El precio de la venta cambió. Revisa el importe antes de registrarla.', 409)
       if (error.message === 'EXTRA_PRECIO_CAMBIO') return apiError('Cambió el precio de las unidades adicionales. Actualiza antes de cobrar.', 409)
       if (error.message === 'VENTA_LIBRE_FECHA_PASADA') return apiError('La fecha acordada ya pasó. Revisa la programación.', 400)
       if (error.message === 'VENTA_LIBRE_REFERENCIA_DISTINTA') return apiError('Esta referencia corresponde a otra operación. Verifica antes de reenviar.', 409)

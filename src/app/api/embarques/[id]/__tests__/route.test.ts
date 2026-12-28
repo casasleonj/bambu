@@ -70,9 +70,9 @@ describe('F-N12: TODOS los checks pre-tx están DENTRO del lock EMBARQUE', () =>
     expect(stockCheck).toBeLessThan(lockClose)
   })
 
-  it('FIX: la validación de trabajadorId (moto) está dentro del lock', () => {
+  it('FIX: la validación de trabajadorId (habilitación física) está dentro del lock', () => {
     const lockOpen = source.indexOf("conPedidosYEmbarque(id, pedidoIds ?? []")
-    const motoCheck = source.indexOf('TRABAJADOR_SIN_MOTO')
+    const motoCheck = source.indexOf('exigirTrabajadorAptoReparto(targetTrabajador)')
     const lockClose = source.lastIndexOf('})')
 
     expect(motoCheck).toBeGreaterThan(lockOpen)
@@ -123,9 +123,9 @@ describe('F-N12: los errores thrown se mapean a HTTP responses (en PUT)', () => 
     expect(putCatch).toMatch(/404/)
   })
 
-  it('FIX: TRABAJADOR_NOT_FOUND y TRABAJADOR_SIN_MOTO → 400', () => {
+  it('FIX: TRABAJADOR_NOT_FOUND y trabajador no apto → 400', () => {
     expect(putCatch).toMatch(/TRABAJADOR_NOT_FOUND/)
-    expect(putCatch).toMatch(/TRABAJADOR_SIN_MOTO/)
+    expect(putCatch).toMatch(/TrabajadorNoAptoRepartoError[\s\S]*?400/)
   })
 
   it('FIX: MAX_UNIDADES → 400 con mensaje específico', () => {

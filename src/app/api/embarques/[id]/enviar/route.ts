@@ -1,3 +1,5 @@
+import { prepararDespachoJornada, OtroEmbarqueEnRutaError, colisionConsecutivoDespacho } from '@/modules/embarques/domain/services/despacho-jornada.service'
+import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { CompromisoFisicoError, exigirDespachoFisico } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { NextRequest } from 'next/server'
@@ -22,7 +24,6 @@ type EnviarResult =
   | { kind: 'deduped'; embarque: EmbarqueConRelaciones }
   | { kind: 'not_abierto'; estado: EstadoEmbarque }
   | { kind: 'empty_embarque_repartidor' }
-  | { kind: 'repartidor_en_ruta'; numero: number; nombre: string }
   | { kind: 'enviado'; embarque: EmbarqueConRelaciones; pedidoIds: string[] }
 
 /**
@@ -85,6 +86,10 @@ export async function POST(
           return { kind: 'not_abierto', estado: embarque.estado }
         }
 
+        await bloquearTrabajadoresRepartoTx(tx, [embarque.trabajadorId])
+        const trabajador = await tx.trabajador.findUniqueOrThrow({ where: { id: embarque.trabajadorId } })
+        exigirTrabajadorAptoReparto(trabajador)
+
         // 2. count pedidos (dentro de tx)
         const pedidosCount = await tx.pedido.count({
           where: { embarqueId: id },
@@ -94,35 +99,15 @@ export async function POST(
           return { kind: 'empty_embarque_repartidor' }
         }
 
-        // 3. Verificar otro embarque EN_RUTA del mismo repartidor (dentro de tx)
-        // FIX F-N1: ahora corre dentro de Serializable. Aunque el findFirst
-        // use `id: { not: id }`, dos requests simultáneos a embarques
-        // DISTINTOS del mismo repartidor NO se ven entre sí hasta que
-        // uno commitea. Serializable previene la race al detectar el
-        // write-write conflict.
-        const embarqueEnRuta = await tx.embarque.findFirst({
-          where: {
-            trabajadorId: embarque.trabajadorId,
-            estado: EstadoEmbarque.EN_RUTA,
-            id: { not: id },
-          },
-        })
-
-        if (embarqueEnRuta) {
-          return {
-            kind: 'repartidor_en_ruta',
-            numero: embarqueEnRuta.numero,
-            nombre: embarque.trabajador.nombre,
-          }
-        }
-
         await exigirDespachoFisico(tx, id)
+        const jornada = await prepararDespachoJornada(tx, id, embarque.trabajadorId)
 
         // 4. update embarque → EN_RUTA
         const updated = await tx.embarque.update({
           where: { id },
           data: {
             estado: EstadoEmbarque.EN_RUTA,
+            ...jornada,
             horaSalida: embarque.horaSalida || new Date(),
             ...(offlineId ? { offlineId } : {}),
           },
@@ -146,6 +131,7 @@ export async function POST(
         return { kind: 'enviado', embarque: updated, pedidoIds: pedidosPendientes.map((p) => p.id) }
       },
       `embarques/enviar:${id}`,
+      colisionConsecutivoDespacho,
     )
 
     // Mapear kind-based result a HTTP response
@@ -162,13 +148,6 @@ export async function POST(
     if (result.kind === 'empty_embarque_repartidor') {
       return apiError('Solo ADMIN o ASISTENTE pueden enviar embarques sin pedidos', 403)
     }
-    if (result.kind === 'repartidor_en_ruta') {
-      return apiError(
-        `El repartidor "${result.nombre}" ya tiene el embarque #${result.numero} en ruta. Ciérralo antes de enviar otro.`,
-        400,
-      )
-    }
-
     // result.kind === 'enviado'
     const embarque = result.embarque
     logAudit({
@@ -197,6 +176,8 @@ export async function POST(
 
     return apiSuccess({ embarque })
   } catch (error) {
+    if (error instanceof OtroEmbarqueEnRutaError) return apiError(error.message, 400)
+    if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
     if (error instanceof CompromisoFisicoError) return apiError(error.message, 409, { code: error.code })
     const msg = error instanceof Error ? error.message : 'Unknown'
     logger.error({ err: msg }, 'Error enviando embarque:')

@@ -1,3 +1,5 @@
+import { consumirBonoDeSaldoFavor, montoBonoDePagos } from '@/lib/bono-saldo-favor'
+import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import { registrarSolicitudReduccion } from './ReduccionComercialUseCases'
 import { exigiblesActivos } from '@/lib/exigibles-flag'
 import { createHash } from 'node:crypto'
@@ -37,6 +39,8 @@ import { aplicarCobroEntregaFifo, listarPedidosCobro, type CobroEntregaFifoResul
 import type { RegaloPedidoItem } from '../../domain/entities/PedidoItem'
 import { fijarUsuarioDeCambio } from '@/lib/usuario-transaccion'
 
+
+const tieneBono = (input: EntregarPedidoInput): boolean => (input.pagos ?? []).some(p => p.metodo === 'BONO' && p.monto > 0)
 
 const tieneCobro = (input: EntregarPedidoInput): boolean => (input.pagos ?? []).some((p) => p.monto > 0)
 
@@ -85,12 +89,12 @@ export class EntregarPedidoUseCase {
     // #1203: si el cobro de la oficina puede pagar otras deudas, el orden de candados es el de «Cobrar fiado»:
     // CARTERA del cliente primero y luego PEDIDO; así ambos caminos nunca se esperan en sentidos opuestos. El
     // cliente se lee antes; si cambió antes de obtener PEDIDO, se rechaza el cobro obsoleto para revisar el reparto.
-    const clienteFifo = cobroRepartible(input)
+    const clienteFifo = (cobroRepartible(input) || tieneBono(input))
       ? await this.txManager.execute(async (tx) => (await tx.pedido.findUnique({ where: { id: input.pedidoId }, select: { clienteId: true } }))?.clienteId ?? null)
       : null
     if (clienteFifo && clienteFifo !== CANONICAL_CONSUMIDOR_FINAL_ID) {
       return this.txManager.executeWithLock('CARTERA', clienteFifo, async (tx) => {
-        const pedidosBloqueados = new Set([input.pedidoId, ...await listarPedidosCobro(tx, [clienteFifo])])
+        const pedidosBloqueados = new Set([input.pedidoId, ...(cobroRepartible(input) ? await listarPedidosCobro(tx, [clienteFifo]) : [])])
         for (const id of [...pedidosBloqueados].sort()) await acquireAdvisoryLockTx(tx, 'PEDIDO', id)
         return this.entregarBajoCandado(tx, input, clienteFifo, pedidosBloqueados)
       })
@@ -206,7 +210,7 @@ export class EntregarPedidoUseCase {
       // Si durante la espera cambió el titular, no hay CARTERA válida para el
       // nuevo cliente. No degradar silenciosamente el FIFO ni tocar Caja.
       // Un replay exacto ya deduplicado arriba sigue devolviendo su resultado.
-      if (clienteFifo && pedido.clienteId !== clienteFifo)
+      if ((clienteFifo || tieneBono(input)) && pedido.clienteId !== clienteFifo)
         throw new Error('COBRO_CAMBIO_CONCURRENTE: Cambió el titular del pedido. Revisa el cobro antes de registrar.')
 
       // TEMPORAL-SIN-EMBARQUE(#472): la entrega de oficina es la única vía que
@@ -324,7 +328,7 @@ export class EntregarPedidoUseCase {
       // total del cliente no crece aunque el dinero pague primero fiados más antiguos (#1224, regla antifraude #318).
       const saldoAntesDelCobroCentavos = pedido.saldo.cents
       let cobroFifo: CobroEntregaFifoResultado | null = null
-      if (clienteFifo && clienteFifo !== CANONICAL_CONSUMIDOR_FINAL_ID && pagosPedido.length > 0) {
+      if (cobroRepartible(input) && clienteFifo && clienteFifo !== CANONICAL_CONSUMIDOR_FINAL_ID && pagosPedido.length > 0) {
         cobroFifo = await aplicarCobroEntregaFifo(tx, {
           clienteId: clienteFifo,
           pedidosBloqueados,
@@ -346,6 +350,10 @@ export class EntregarPedidoUseCase {
         for (const p of pagosPedido) {
           pedido.registrarPago(p)
         }
+        const montoBono = montoBonoDePagos(pagosPedido)
+        // BONO no es dinero nuevo: debitamos saldo real de este cliente, sin FIFO,
+        // bajo CARTERA→PEDIDO y después de deduplicar la entrega.
+        if (montoBono > 0) await consumirBonoDeSaldoFavor(tx, pedido.clienteId, montoBono)
         // ADR-PAGO-REPORTADO-CONFIRMADO-001 §2: una lectura de Config por
         // entrega (helper vía tx — `getConfig`/`unstable_cache` no funciona
         // fuera de un request context, rompe los unit tests del use case).
@@ -363,7 +371,7 @@ export class EntregarPedidoUseCase {
           tx,
           metodosConfirmacion,
           input.embarqueId ?? null,
-          extrasPago,
+          montoBono > 0 ? { ...extrasPago, bonoConsumido: { clienteId: pedido.clienteId, usuarioId: input.actorId } } : extrasPago,
         )
       }
 
@@ -621,12 +629,12 @@ export class EntregarPedidoUseCase {
     } else if (repartidorId) {
       const t = await tx.trabajador.findUnique({
         where: { id: repartidorId },
-        select: { activo: true, usaMoto: true },
+        select: { activo: true, usaMoto: true, capacidadKg: true },
       })
-      if (!t || !t.activo || !t.usaMoto) {
+      if (!trabajadorAptoReparto(t)) {
         throw new EntregaOficinaError(
           'REPARTIDOR_INVALIDO',
-          'Ese trabajador no aparece en la lista: solo se pueden elegir trabajadores activos con moto.',
+          'Ese trabajador no aparece en la lista: solo se pueden elegir trabajadores activos con moto y capacidad válida.',
         )
       }
     } else if (esDomicilio) {

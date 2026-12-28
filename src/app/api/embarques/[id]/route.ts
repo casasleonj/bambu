@@ -1,3 +1,5 @@
+import { prepararDespachoJornada, OtroEmbarqueEnRutaError } from '@/modules/embarques/domain/services/despacho-jornada.service'
+import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { ajustarCargaAbierta, CargaBodegaError } from '@/modules/embarques/domain/services/carga-bodega.service'
 import { conPedidosYEmbarque, CompromisoFisicoError, exigirCompromisoFisico, exigirDespachoFisico, leerCapacidadComprometida } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { exigirSinBotellonEnPunto, respuestaBotellonEnPunto } from '@/lib/botellon-en-punto'
@@ -9,12 +11,14 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { EmbarqueUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
-import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, type CargaSnapshot } from '@/lib/embarque-capacidad'
+import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, mismaCargaFisica, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { withAdvisoryLock } from '@/lib/locks'
 import { emptyStock, bloquearStockBodegaTx, getStockDisponible, evaluarStock } from '@/lib/stock'
 import { Carga } from '@/modules/embarques/domain/value-objects/Carga'
 import { EmbarqueValidationService } from '@/modules/embarques/domain/services/embarque-validation.service'
-import { ROLES } from '@/lib/constants'
+import { ROLES, type Role } from '@/lib/constants'
+import { userCan } from '@/lib/permissions'
+import { leerConResumenFisico } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -22,6 +26,8 @@ import { sendPushToUser } from '@/lib/push'
 import { leerAvisosCobroPendiente } from '@/lib/fiados-anteriores-db'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
+import { construirCatalogoBarrios } from '@/lib/barrios/grupo-barrio'
+import { fuenteTextoBarrioCanonico, resolverGrupoBarrioEmbarque } from '@/lib/barrios/agrupacion-embarque'
 import { mapsLinkParaCompartirPedido } from '@/lib/geo/pedido-coords'
 import { enrichPedidosWithNegocio } from '@/lib/embarque-pedido-enrich'
 import { getConfigInt } from '@/lib/config'
@@ -38,8 +44,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const { searchParams } = new URL(request.url)
     const full = searchParams.get('full') === 'true'
+    const detalleOficina = full && userCan(session.user?.role as Role | undefined, 'view:embarques')
     const gastosParaCierre = full && (session.user?.role === 'ADMIN' || session.user?.role === 'ASISTENTE')
-    const embarqueRaw = await prisma.embarque.findUnique({
+    const leerDetalle = (db: Prisma.TransactionClient) => db.embarque.findUnique({
       where: { id },
       include: {
         trabajador: true,
@@ -95,12 +102,19 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
                   },
                 }
               : {}),
-            ...(gastosParaCierre ? {
-              fechaEntrega: true, entregaNoAntesDe: true,
+            ...(detalleOficina || gastosParaCierre ? {
+              createdAt: true, fechaEntrega: true, entregaNoAntesDe: true,
               direccionEntrega: true, barrioEntrega: true, entregaLat: true, entregaLng: true,
-              negocio: { select: { direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true } },
-              pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } } } : {}),
-            cliente: { select: { id: true, nombre: true, apellido: true, barrio: true, telefono: true, direccion: true, lat: true, lng: true, linkUbicacion: true } },
+              negocio: { select: { direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true, ...(detalleOficina ? { barrioCanonico: { select: { id: true, nombre: true } } } : {}) } },
+            } : {}),
+            ...(gastosParaCierre ? {
+              occurredAt: true, capturedAt: true,
+              createdBy: { select: { nombre: true, apellido: true, rol: true } },
+              pagos: { select: { id: true, metodo: true, monto: true, confirmacion: true } },
+            } : {}),
+            cliente: { select: { id: true, nombre: true, apellido: true, barrio: true, telefono: true, direccion: true, lat: true, lng: true, linkUbicacion: true,
+              ...(detalleOficina ? { barrioCanonico: { select: { id: true, nombre: true } } } : {}),
+            } },
           },
           orderBy: { numero: 'asc' },
         },
@@ -108,6 +122,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         ...(gastosParaCierre ? { gastos: { where: { anuladoAt: null }, select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true }, orderBy: { createdAt: 'asc' } } } : {}),
       },
     })
+    const vistaOperativa = full && searchParams.get('resumenFisico') === 'true' &&
+      userCan(session.user?.role as Role | undefined, 'view:embarques')
+    const lectura = vistaOperativa
+      ? await leerConResumenFisico(prisma, leerDetalle, fila => fila ? [fila.id] : [])
+      : { value: await leerDetalle(prisma), resumenes: null }
+    const embarqueRaw = lectura.value
     if (!embarqueRaw) return apiError('Not found', 404)
     const pedidosEnriquecidos = await enrichPedidosWithNegocio(embarqueRaw.pedidos)
     const consultaAvisos = gastosParaCierre
@@ -116,7 +136,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         return {snapshot:null,error:true}
       })
       : Promise.resolve(null)
-    const [deudas, casos, avisos] = await Promise.all([
+    const [deudas, casos, avisos, barrios] = await Promise.all([
       prisma.deudaTrabajador.findMany({
         where: { embarqueId: id },
         select: { id: true, montoOriginal: true, montoPendiente: true, tipo: true, descripcion: true },
@@ -125,22 +145,38 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       // #1319: sin esto, el refresco del detalle borraba los casos abiertos y el historial.
       cargarCasosEmbarque(prisma, id),
       consultaAvisos,
+      detalleOficina ? prisma.barrio.findMany({
+        select: { id: true, nombre: true, nombreNormalizado: true, aliases: { select: { textoNormalizado: true } } },
+      }) : Promise.resolve([]),
     ])
+    const catalogo = construirCatalogoBarrios(barrios)
     const embarque = {
       ...embarqueRaw,
+      ...(lectura.resumenes ? { resumenFisico: lectura.resumenes.get(id) ?? null } : {}),
       pedidos: pedidosEnriquecidos.map((p) => {
         const { negocio, direccionEntrega, barrioEntrega, entregaLat, entregaLng, ...resto } = p
-        const direccion = pickDireccionTexto({ cliente:p.cliente, negocio, overrideDireccion:direccionEntrega, overrideBarrio:barrioEntrega })
-        const guardada = pickDireccionTexto({ cliente:p.cliente, negocio })
+        const clienteDestino = fuenteTextoBarrioCanonico(p.cliente)
+        const negocioDestino = negocio ? fuenteTextoBarrioCanonico(negocio) : undefined
+        const direccion = pickDireccionTexto({ cliente:clienteDestino, negocio:negocioDestino, overrideDireccion:direccionEntrega, overrideBarrio:barrioEntrega })
+        const guardada = pickDireccionTexto({ cliente:clienteDestino, negocio:negocioDestino })
         const normalizar = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
         const mapa = mapsLinkParaCompartirPedido({
-          pedido:{lat:entregaLat,lng:entregaLng}, cliente:p.cliente, negocio,
+          pedido:{lat:entregaLat,lng:entregaLng}, cliente:clienteDestino, negocio:negocioDestino,
           destinoDistintoSinPin: (Boolean(p.negocioId) && !negocio) ||
             normalizar(direccion.direccion)!==normalizar(guardada.direccion) ||
             normalizar(direccion.barrio)!==normalizar(guardada.barrio),
         })
         return {
           ...resto,
+          ...(detalleOficina ? {
+            grupoBarrio: resolverGrupoBarrioEmbarque({
+              clienteId: p.clienteId, origen: p.origen, cliente: p.cliente, negocio,
+              overrideDireccion: direccionEntrega, overrideBarrio: barrioEntrega,
+            }, catalogo),
+            direccionTexto: direccion.direccion,
+            barrioTexto: direccion.barrio,
+            linkUbicacionEfectivo: mapa,
+          } : {}),
           ...(gastosParaCierre ? {
             barrioCli:direccion.barrio,
             ubicacionEntregaUrl:mapa,
@@ -191,7 +227,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    const { pedidoIds, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga, offlineId, ...rest } = parsed.data
+    const { pedidoIds, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga: cargaSolicitada, offlineId, ...rest } = parsed.data
 
     // Prevent closing via PUT — must use cierre flow (validación estática, no necesita lock)
     if (estado === 'CERRADO') {
@@ -259,6 +295,40 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
+      // El formulario antiguo reenvía toda la carga incluso al editar una nota.
+      // No registrar un movimiento ni exigir nueva habilitación si no hay cambio físico.
+      const cargaActualLineas = currentEmbarque.productos.length ? currentEmbarque.productos : [
+        { producto: 'PACA_AGUA', cargadas: currentEmbarque.pacasAgua },
+        { producto: 'PACA_HIELO', cargadas: currentEmbarque.pacasHielo },
+      ]
+      const carga = cargaSolicitada && mismaCargaFisica(cargaActualLineas, cargaSolicitada) ? undefined : cargaSolicitada
+
+      // #474: validar el conductor nuevo bajo el mismo lock de la asignación.
+      // No invalidar un histórico ni impedir cerrar una misión ya despachada.
+      const cambiaTrabajador = !!trabajadorId && trabajadorId !== currentEmbarque.trabajadorId
+      const requiereTrabajadorApto = cambiaTrabajador || (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO') ||
+        (!!carga?.length && currentEmbarque.estado === 'ABIERTO')
+      const targetId = trabajadorId || currentEmbarque.trabajadorId
+      if (requiereTrabajadorApto) await bloquearTrabajadoresRepartoTx(tx, [targetId])
+      const targetTrabajador = requiereTrabajadorApto
+        ? await tx.trabajador.findUnique({ where: { id: targetId } })
+        : currentEmbarque.trabajador
+      if (!targetTrabajador) throw new Error('TRABAJADOR_NOT_FOUND')
+      if (cambiaTrabajador || (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO'))
+        exigirTrabajadorAptoReparto(targetTrabajador)
+      // Al cambiar el vehículo sin editar carga, la capacidad real también debe alcanzar.
+      if (cambiaTrabajador && !carga?.length) {
+        const cargaActual = emptyStock()
+        for (const p of currentEmbarque.productos) if (p.producto in cargaActual)
+          cargaActual[p.producto as keyof typeof cargaActual] = p.cargadas
+        if (!currentEmbarque.productos.length) {
+          cargaActual.PACA_AGUA = currentEmbarque.pacasAgua
+          cargaActual.PACA_HIELO = currentEmbarque.pacasHielo
+        }
+        const peso = calcularPesoDesdeCarga(cargaActual)
+        if (peso > targetTrabajador.capacidadKg * 1.1) throw new Error(`PESO_EXCEDIDO:${peso.toFixed(0)}:${targetTrabajador.capacidadKg}`)
+      }
+
       // Validate carga if it's being updated (only for ABIERTO)
       if (carga && currentEmbarque.estado === 'ABIERTO' && carga.length > 0) {
         const cargaSnapshot: CargaSnapshot = emptyStock() as CargaSnapshot
@@ -274,15 +344,9 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           throw new Error(`MAX_UNIDADES:${totalUnidades}:${maxUnidades}`)
         }
 
-        // Check weight capacity with current or new trabajador
-        const targetTrabajadorId = trabajadorId || currentEmbarque.trabajadorId
-        let targetTrabajador = currentEmbarque.trabajador
-        if (targetTrabajadorId !== currentEmbarque.trabajadorId) {
-          const fetched = await tx.trabajador.findUnique({ where: { id: targetTrabajadorId } })
-          if (!fetched) throw new Error('TRABAJADOR_NOT_FOUND')
-          targetTrabajador = fetched
-        }
-        const capacidadKg = targetTrabajador.capacidadKg || 500
+        // No inventar una capacidad de 500 kg cuando la configuración es inválida.
+        exigirTrabajadorAptoReparto(targetTrabajador)
+        const capacidadKg = targetTrabajador.capacidadKg
         const pesoKg = calcularPesoDesdeCarga(cargaSnapshot)
         if (pesoKg > capacidadKg * 1.1) {
           throw new Error(`PESO_EXCEDIDO:${pesoKg.toFixed(0)}:${capacidadKg}`)
@@ -323,20 +387,6 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
-      // Validate trabajadorId if changing
-      if (trabajadorId && trabajadorId !== currentEmbarque.trabajadorId) {
-        const newTrabajador = await tx.trabajador.findUnique({
-          where: { id: trabajadorId },
-          select: { id: true, nombre: true, capacidadKg: true, usaMoto: true },
-        })
-        if (!newTrabajador) {
-          throw new Error('TRABAJADOR_NOT_FOUND')
-        }
-        if (!newTrabajador.usaMoto) {
-          throw new Error('TRABAJADOR_SIN_MOTO')
-        }
-      }
-
       // Validate pedido assignment — check total units don't exceed 70
       if (pedidoIds && Array.isArray(pedidoIds) && pedidoIds.length > 0) {
         const pedidosActuales = await tx.pedido.findMany({
@@ -374,7 +424,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // Handle carga update: preservar la carga inicial y registrar su ajuste.
       if (carga && currentEmbarque.estado === 'ABIERTO') {
         const actorId=(authResult.user as {id?:string}|undefined)?.id ?? ''
-        cambioCarga=await ajustarCargaAbierta(tx,id,currentEmbarque.productos,carga,actorId,currentEmbarque.trabajador.capacidadKg||500)
+        cambioCarga=await ajustarCargaAbierta(tx,id,currentEmbarque.productos,carga,actorId,targetTrabajador.capacidadKg)
         await tx.embarqueProducto.deleteMany({ where: { embarqueId: id } })
         if (carga.length > 0) {
           await tx.embarqueProducto.createMany({
@@ -456,9 +506,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         updateData.optimizadoEn = null
       }
 
-      if (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO')
+      if (estado === 'EN_RUTA' && currentEmbarque.estado === 'ABIERTO') {
         await exigirDespachoFisico(tx, id)
-      else if (cambioCarga || cantidadAsignada > 0)
+        Object.assign(updateData, await prepararDespachoJornada(tx, id, targetId))
+      } else if (cambioCarga || cantidadAsignada > 0)
         await exigirCompromisoFisico(tx, id, currentEmbarque.estado, capacidadAntes)
       const updated = await tx.embarque.update({
         where: { id },
@@ -480,7 +531,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // vía /api/embarques/[id]/enviar — no es una "modificación a una
       // ruta ya en curso".
       return { ...updated, estadoAntes: currentEmbarque.estado }
-    })
+    }, estado === 'EN_RUTA')
 
     // Manejar el caso deduped: retorna el embarque pre-construido dentro del lock
     if ('deduped' in embarque && embarque.deduped) {
@@ -541,6 +592,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
     return apiSuccess({ embarque: serialized })
   } catch (error) {
+    if (error instanceof OtroEmbarqueEnRutaError) return apiError(error.message, 400)
     if (error instanceof CargaBodegaError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof CompromisoFisicoError) return apiError(error.message,409,{code:error.code})
     const enPunto = respuestaBotellonEnPunto(error)
@@ -558,8 +610,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         )
       }
       if (msg === 'EMBARQUE_NOT_FOUND') return apiError('Embarque no encontrado', 404)
+      if (error instanceof TrabajadorNoAptoRepartoError) return apiError(error.message, 400, { code: error.code })
       if (msg === 'TRABAJADOR_NOT_FOUND') return apiError('Trabajador no encontrado', 400)
-      if (msg === 'TRABAJADOR_SIN_MOTO') return apiError('Este trabajador no tiene moto asignada', 400)
       if (msg.startsWith('MAX_UNIDADES:')) {
         const [, totalUnidades, limite] = msg.split(':')
         return apiError(`Excede máximo de ${limite} unidades: ${totalUnidades}`, 400)
