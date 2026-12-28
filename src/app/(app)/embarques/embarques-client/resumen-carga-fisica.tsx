@@ -1,10 +1,18 @@
 import type { StockSnapshot } from '@/lib/embarque-capacidad'
-import type { ResumenFisicoEmbarque } from '@/modules/embarques/domain/services/resumen-fisico.service'
+import type { MotivoNoVerificacionFisica, ResumenFisicoEmbarque } from '@/modules/embarques/domain/services/resumen-fisico.service'
 
 const PRODUCTOS: ReadonlyArray<[keyof StockSnapshot, string]> = [
   ['PACA_AGUA', 'Pacas de agua'], ['PACA_HIELO', 'Pacas de hielo'],
   ['BOTELLON', 'Botellones'], ['BOLSA_AGUA', 'Bolsas de agua'], ['BOLSA_HIELO', 'Bolsas de hielo'],
 ]
+const MOTIVOS: Record<MotivoNoVerificacionFisica, string> = {
+  CARGA_SIN_REGISTRO: 'No hay registro de carga física.',
+  CARGA_INCONSISTENTE: 'Los registros de carga no coinciden.',
+  PEDIDO_SIN_DETALLE: 'Hay pedidos sin detalle de productos.',
+  RETORNO_PENDIENTE: 'Hay mercancía devuelta pendiente de conciliación.',
+  ENTREGA_SIN_EVIDENCIA: 'Hay entregas cuyo origen no se puede confirmar.',
+  CUSTODIA_INCONSISTENTE: 'Las entradas y salidas del vehículo no coinciden.',
+}
 export type EstadoLecturaCarga = 'actualizada' | 'actualizando' | 'desactualizada'
 
 function total(carga: StockSnapshot | null): number | null {
@@ -37,6 +45,9 @@ export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada', com
     ? <><span aria-hidden="true">—</span><span className="sr-only">No verificado</span></>
     : String(n)
   const hayDesconocidos = columnas.some(c => c.valores === null)
+  const motivos = resumen?.verificacion === 'NO_VERIFICADA'
+    ? [...new Set(resumen.motivosNoVerificacion ?? [])].map(m => MOTIVOS[m]).filter(Boolean)
+    : []
   // La tarjeta general prioriza carga, asignación y disponibilidad; el detalle
   // conserva todos los indicadores. Los demás datos de ruta no ocupan tarjetas.
   const principal = terminal ? columnas.slice(0, 2)
@@ -52,10 +63,17 @@ export function ResumenCargaFisica({ resumen, estadoLectura = 'actualizada', com
         </span>}
       </header>
       {(!resumen || resumen.verificacion === 'NO_VERIFICADA' || hayDesconocidos) && (
-        <p className="rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900" data-testid="resumen-carga-verificacion">
+        <div className="rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900" data-testid="resumen-carga-verificacion">
+          <p>
           {(!resumen || resumen.verificacion === 'NO_VERIFICADA') && <strong>Carga física no verificada. </strong>}
           {hayDesconocidos ? '— Sin verificar (no significa cero).' : 'Se muestran las cantidades que constan en el registro.'}
-        </p>
+          </p>
+          {motivos.length === 1 && <p className="mt-1">{motivos[0]}</p>}
+          {motivos.length > 1 && <details className="mt-1">
+            <summary className="cursor-pointer font-medium">Ver motivos ({motivos.length})</summary>
+            <ul className="mt-1 list-disc pl-4">{motivos.map(m => <li key={m}>{m}</li>)}</ul>
+          </details>}
+        </div>
       )}
       <dl className={`grid min-w-0 gap-2 ${terminal ? 'grid-cols-2' : 'grid-cols-3'}`}>
         {principal.map(c => <div key={c.titulo} className="min-w-0 rounded-md bg-slate-50 px-2 py-1.5">

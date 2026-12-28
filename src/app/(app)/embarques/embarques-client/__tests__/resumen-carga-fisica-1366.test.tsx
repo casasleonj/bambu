@@ -53,6 +53,16 @@ describe('#1366 resumen físico compartido', () => {
     expect(cifra('Entregadas de pedidos')).toHaveTextContent('0')
     expect(screen.queryByTestId('resumen-carga-desglose')).toBeNull()
   })
+  it('explica motivos sin convertir incertidumbre en stock ni repetirlos', () => {
+    const { rerender } = render(<ResumenCargaFisica resumen={resumen({custodia:null,disponibles:null,verificacion:'NO_VERIFICADA',motivosNoVerificacion:['ENTREGA_SIN_EVIDENCIA','ENTREGA_SIN_EVIDENCIA','CARGA_INCONSISTENTE']})} />)
+    expect(screen.getByText('Ver motivos (2)')).toBeInTheDocument()
+    expect(screen.getAllByText('Hay entregas cuyo origen no se puede confirmar.')).toHaveLength(1)
+    expect(cifra('Disponible para venta libre')).toHaveTextContent('No verificado')
+    rerender(<ResumenCargaFisica resumen={resumen({entregadasPedidos:null})} />)
+    expect(screen.queryByText(/Ver motivos/)).toBeNull()
+    expect(cifra('Entregadas de pedidos')).toHaveTextContent('No verificado')
+    expect(cifra('Disponible para venta libre')).toHaveTextContent('20')
+  })
   it('usa el saldo físico de la misión, no la cantidad originalmente pedida', () => {
     render(<ResumenCargaFisica resumen={resumen({estado:'EN_RUTA', cargadas:agua(30), asignadasPedidos:agua(26), entregadasPedidos:agua(6), comprometidas:agua(20), custodia:agua(24), disponibles:agua(4)})} />)
     expect(cifra('Cargadas')).toHaveTextContent('30')
