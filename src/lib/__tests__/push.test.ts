@@ -1,4 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createECDH } from 'node:crypto'
+
+// Par VAPID real (P-256) para que la validación de formato y de pareja pase.
+function makeVapidPair(): { publicKey: string; privateKey: string } {
+  const ecdh = createECDH('prime256v1')
+  ecdh.generateKeys()
+  return {
+    publicKey: ecdh.getPublicKey().toString('base64url'),
+    // Relleno a 32 bytes como hace web-push (getPrivateKey puede omitir ceros a la izquierda).
+    privateKey: Buffer.concat([Buffer.alloc(32), ecdh.getPrivateKey()]).subarray(-32).toString('base64url'),
+  }
+}
+const PAIR = makeVapidPair()
+const OTHER_PAIR = makeVapidPair()
 
 // Mock prisma
 vi.mock('@/lib/prisma', () => ({
@@ -58,8 +72,8 @@ beforeEach(() => {
   // Reset internal init state
   __resetPushInitForTests()
   // Set VAPID env vars
-  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = 'BTest_Pub'
-  process.env.VAPID_PRIVATE_KEY = 'TestPriv'
+  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = PAIR.publicKey
+  process.env.VAPID_PRIVATE_KEY = PAIR.privateKey
   process.env.VAPID_SUBJECT = 'mailto:test@example.com'
 })
 
@@ -95,8 +109,8 @@ describe('broadcastPush', () => {
 
     expect(mockWebpush.setVapidDetails).toHaveBeenCalledWith(
       'mailto:test@example.com',
-      'BTest_Pub',
-      'TestPriv',
+      PAIR.publicKey,
+      PAIR.privateKey,
     )
     expect(mockWebpush.sendNotification).toHaveBeenCalledTimes(1)
   })
@@ -200,5 +214,48 @@ describe('initialization', () => {
     await broadcastPush({ title: 'X', body: 'Y' })
     await broadcastPush({ title: 'X', body: 'Y' })
     expect(mockWebpush.setVapidDetails).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('formato de la clave VAPID (producción: "must be a URL safe Base 64 (without =)")', () => {
+  async function initWith(priv: string, pub = PAIR.publicKey) {
+    process.env.VAPID_PRIVATE_KEY = priv
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = pub
+    mockPrisma.pushSubscription.findMany.mockResolvedValueOnce([])
+    await broadcastPush({ title: 'X', body: 'Y' })
+  }
+
+  const stdBase64 = Buffer.from(PAIR.privateKey, 'base64url').toString('base64')
+
+  it.each([
+    ['con relleno =', `${PAIR.privateKey}=`],
+    ['con espacios o salto de línea', `  ${PAIR.privateKey}\n`],
+    ['entre comillas', `"${PAIR.privateKey}"`],
+    ['en base64 estándar (+ / =)', stdBase64],
+  ])('limpia la clave %s sin cambiarla', async (_caso, raw) => {
+    await initWith(raw)
+    expect(mockWebpush.setVapidDetails).toHaveBeenCalledWith(
+      'mailto:test@example.com',
+      PAIR.publicKey,
+      PAIR.privateKey,
+    )
+  })
+
+  it('no inicializa si la clave privada no corresponde a la pública', async () => {
+    await initWith(OTHER_PAIR.privateKey)
+    expect(mockWebpush.setVapidDetails).not.toHaveBeenCalled()
+  })
+
+  it('no inicializa si la clave no mide 32 bytes', async () => {
+    await initWith(PAIR.privateKey.slice(0, 20))
+    expect(mockWebpush.setVapidDetails).not.toHaveBeenCalled()
+  })
+
+  it('el diagnóstico nunca incluye la clave', async () => {
+    const { logger } = await import('@/lib/logger')
+    await initWith(OTHER_PAIR.privateKey)
+    const logged = JSON.stringify(vi.mocked(logger.error).mock.calls) + JSON.stringify(vi.mocked(logger.warn).mock.calls)
+    expect(logged).not.toContain(OTHER_PAIR.privateKey)
+    expect(logged).not.toContain(PAIR.publicKey)
   })
 })

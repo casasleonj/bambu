@@ -14,26 +14,107 @@
  * @see scripts/gen-vapid-keys.ts para generar keys
  */
 
+import { createECDH } from 'node:crypto'
 import webpush, { type PushSubscription as WebPushSub } from 'web-push'
 import { prisma } from './prisma'
 import { logger } from './logger'
 
 let initialized = false
+// Si la configuración es inválida no reintentamos en cada envío (la variable
+// solo cambia con un nuevo despliegue) y evitamos llenar el log.
+let initFailed = false
+
+/**
+ * Normaliza una clave VAPID sin cambiar su valor: quita espacios/saltos de
+ * línea y comillas que se cuelan al pegarla en Vercel, pasa base64 estándar
+ * (+ /) a base64url (- _) y quita el relleno "=". web-push exige base64url
+ * sin "=", y en producción rechazaba la clave privada por ese formato.
+ */
+export function normalizeVapidKey(raw: string): string {
+  let key = raw.trim()
+  if (key.length >= 2 && (key[0] === '"' || key[0] === "'") && key[key.length - 1] === key[0]) {
+    key = key.slice(1, -1).trim()
+  }
+  return key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+const BASE64URL = /^[A-Za-z0-9\-_]+$/
+
+/** Diagnóstico de formato SIN el valor de la clave. */
+function describeKeyFormat(raw: string, normalized: string): Record<string, unknown> {
+  return {
+    rawLength: raw.length,
+    hadSurroundingWhitespace: raw !== raw.trim(),
+    hadQuotes: /^\s*["']/.test(raw),
+    hadPadding: /=\s*["']?\s*$/.test(raw),
+    hadStandardBase64Chars: /[+/]/.test(raw),
+    invalidCharsAfterCleanup: !BASE64URL.test(normalized),
+    decodedBytes: BASE64URL.test(normalized) ? Buffer.from(normalized, 'base64url').length : null,
+  }
+}
+
+function privateKeyMatchesPublic(privateKey: string, publicKey: string): boolean {
+  try {
+    const ecdh = createECDH('prime256v1')
+    ecdh.setPrivateKey(Buffer.from(privateKey, 'base64url'))
+    return ecdh.getPublicKey().equals(Buffer.from(publicKey, 'base64url'))
+  } catch {
+    return false
+  }
+}
 
 function ensureInit(): boolean {
   if (initialized) return true
-  const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
-  const privateKey = process.env.VAPID_PRIVATE_KEY
-  const subject = process.env.VAPID_SUBJECT
-  if (!publicKey || !privateKey || !subject) {
+  if (initFailed) return false
+  const rawPublic = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
+  const rawPrivate = process.env.VAPID_PRIVATE_KEY
+  const subject = process.env.VAPID_SUBJECT?.trim()
+  if (!rawPublic || !rawPrivate || !subject) {
     logger.warn('[push] VAPID keys no configuradas. Push notifications deshabilitadas.')
     return false
   }
+
+  const publicKey = normalizeVapidKey(rawPublic)
+  const privateKey = normalizeVapidKey(rawPrivate)
+
+  const privateBytes = BASE64URL.test(privateKey) ? Buffer.from(privateKey, 'base64url').length : 0
+  if (privateBytes !== 32) {
+    initFailed = true
+    logger.error(
+      { privateKey: describeKeyFormat(rawPrivate, privateKey) },
+      '[push] VAPID_PRIVATE_KEY inválida: no son 32 bytes en base64url. Hay que revisar la variable.',
+    )
+    return false
+  }
+
+  if (!privateKeyMatchesPublic(privateKey, publicKey)) {
+    initFailed = true
+    logger.error(
+      {
+        privateKey: describeKeyFormat(rawPrivate, privateKey),
+        publicKey: describeKeyFormat(rawPublic, publicKey),
+      },
+      '[push] VAPID_PRIVATE_KEY no corresponde a NEXT_PUBLIC_VAPID_PUBLIC_KEY. Push deshabilitado.',
+    )
+    return false
+  }
+
+  if (privateKey !== rawPrivate || publicKey !== rawPublic) {
+    logger.warn(
+      {
+        privateKey: describeKeyFormat(rawPrivate, privateKey),
+        publicKey: describeKeyFormat(rawPublic, publicKey),
+      },
+      '[push] Clave VAPID con formato corregido al iniciar (mismo valor).',
+    )
+  }
+
   try {
     webpush.setVapidDetails(subject, publicKey, privateKey)
     initialized = true
     return true
   } catch (e) {
+    initFailed = true
     logger.error({ err: e instanceof Error ? e.message : 'Unknown' }, '[push] Error setVapidDetails')
     return false
   }
@@ -189,4 +270,5 @@ export async function sendPushToUser(
  */
 export function __resetPushInitForTests(): void {
   initialized = false
+  initFailed = false
 }
