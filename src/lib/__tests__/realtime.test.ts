@@ -4,6 +4,7 @@ const createClientMock = vi.fn()
 const publishMock = vi.fn()
 const onMock = vi.fn()
 const connectMock = vi.fn().mockResolvedValue(undefined)
+const destroyMock = vi.fn()
 
 vi.mock('redis', () => ({
   createClient: (...args: unknown[]) => {
@@ -12,6 +13,7 @@ vi.mock('redis', () => ({
       on: onMock,
       connect: connectMock,
       publish: publishMock,
+      destroy: destroyMock,
     }
   },
 }))
@@ -40,6 +42,7 @@ describe('realtime publisher', () => {
     expect(createClientMock).toHaveBeenCalledWith(expect.objectContaining({
       url: 'redis://localhost:6380',
       disableOfflineQueue: true,
+      disableClientInfo: true,
     }))
     expect(publishMock).toHaveBeenCalledWith(
       getRealtimeChannel(),
@@ -98,5 +101,20 @@ describe('realtime publisher', () => {
     expect(publishedPayload).toHaveProperty('timestamp')
     expect(typeof publishedPayload.timestamp).toBe('string')
     expect(new Date(publishedPayload.timestamp).toISOString()).toBe(publishedPayload.timestamp)
+  })
+
+  it('si Redis no responde al conectar, no deja colgada la mutación que publica', async () => {
+    vi.useFakeTimers()
+    try {
+      connectMock.mockReturnValueOnce(new Promise(() => {}))
+      const { publishRealtimeEvent } = await import('@/lib/realtime')
+      const pending = publishRealtimeEvent('pedido.created', 'pedido-123')
+      await vi.advanceTimersByTimeAsync(6_000)
+      await expect(pending).resolves.toBeUndefined()
+      expect(publishMock).not.toHaveBeenCalled()
+      expect(destroyMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

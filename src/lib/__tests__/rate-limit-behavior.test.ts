@@ -58,48 +58,44 @@ describe('M5: rate-limit behavior', () => {
   })
 })
 
-describe('M5: fallback de memoria en timeout de Redis comparte estado entre requests', () => {
+describe('Cupo Redis: el limitador no gasta comandos de Redis', () => {
   const ORIGINAL_ENV = process.env
 
   beforeEach(() => {
     vi.resetModules()
-    vi.useFakeTimers()
   })
 
   afterEach(() => {
     process.env = ORIGINAL_ENV
-    vi.useRealTimers()
     vi.doUnmock('redis')
   })
 
-  it('dos requests durante el mismo timeout de Redis decrementan el mismo bucket (no crean un limiter nuevo cada vez)', async () => {
-    process.env.REDIS_URL = 'redis://fake-host:6379'
-
-    // Simula un connect() de Redis que nunca resuelve (cold start severo /
-    // datacenter lento) para forzar la rama REDIS_TIMEOUT de checkRateLimit.
-    vi.doMock('redis', () => ({
-      createClient: () => ({
-        on: () => {},
-        connect: () => new Promise(() => {}),
-      }),
+  it('con REDIS_URL configurado no abre conexión a Redis y sigue limitando en memoria', async () => {
+    process.env = { ...ORIGINAL_ENV, REDIS_URL: 'redis://fake-host:6379' }
+    const createClient = vi.fn(() => ({
+      on: () => {},
+      connect: () => Promise.resolve(),
     }))
+    vi.doMock('redis', () => ({ createClient }))
 
     const { checkRateLimit } = await import('@/lib/rate-limit')
 
-    const firstPromise = checkRateLimit('740.740.740.740', 'api')
-    await vi.advanceTimersByTimeAsync(3000)
-    const first = await firstPromise
-    expect(first.allowed).toBe(true)
-    expect(first.remaining).toBe(299)
+    const first = await checkRateLimit('740.740.740.740', 'api')
+    const second = await checkRateLimit('740.740.740.740', 'api')
+    const rt = await checkRateLimit('user-1', 'realtime')
 
-    const secondPromise = checkRateLimit('740.740.740.740', 'api')
-    await vi.advanceTimersByTimeAsync(3000)
-    const second = await secondPromise
-    expect(second.allowed).toBe(true)
-    // Antes del fix esto también daba 299 (cada request creaba su propio
-    // RateLimiterMemory sin estado compartido, así que el límite nunca se
-    // aplicaba de verdad durante el timeout).
+    expect(first.remaining).toBe(299)
     expect(second.remaining).toBe(298)
+    expect(rt.allowed).toBe(true)
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
+  it('el bucket es compartido entre requests de la misma instancia (no se reinicia por request)', async () => {
+    const { checkRateLimit } = await import('@/lib/rate-limit')
+    for (let i = 0; i < 6; i++) await checkRateLimit('user-9', 'realtime')
+    const blocked = await checkRateLimit('user-9', 'realtime')
+    expect(blocked.allowed).toBe(false)
+    expect(blocked.retryAfter).toBeGreaterThan(0)
   })
 })
 

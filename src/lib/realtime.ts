@@ -45,6 +45,8 @@ const REALTIME_CHANNEL = 'bambu:events'
 // If realtime is disabled, never open a Redis connection from the server.
 const isRealtimeEnabled = process.env.NEXT_PUBLIC_REALTIME_ENABLED !== 'false'
 
+const PUBLISHER_CONNECT_TIMEOUT_MS = 5_000
+
 let publisherClient: ReturnType<typeof import('redis').createClient> | null = null
 
 async function getPublisherClient(): Promise<ReturnType<typeof import('redis').createClient> | null> {
@@ -57,6 +59,8 @@ async function getPublisherClient(): Promise<ReturnType<typeof import('redis').c
     const client = createClient({
       url: process.env.REDIS_URL,
       disableOfflineQueue: true,
+      // Evita CLIENT SETINFO en cada conexión (cupo de comandos de Upstash).
+      disableClientInfo: true,
       socket: {
         connectTimeout: 5000,
       },
@@ -64,7 +68,26 @@ async function getPublisherClient(): Promise<ReturnType<typeof import('redis').c
     client.on('error', (err: Error) => {
       logger.error({ err }, 'Realtime Redis publisher error')
     })
-    await client.connect()
+    // node-redis reintenta conectar sin fin si Redis no responde: con tope,
+    // una mutación que espera la publicación no se queda colgada.
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      await Promise.race([
+        client.connect(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('REALTIME_PUBLISHER_CONNECT_TIMEOUT')), PUBLISHER_CONNECT_TIMEOUT_MS)
+        }),
+      ])
+    } catch (err) {
+      try {
+        client.destroy()
+      } catch {
+        // Ignorar: el cliente puede no haber llegado a conectar.
+      }
+      throw err
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
     publisherClient = client
     return client
   } catch (err) {
