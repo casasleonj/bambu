@@ -752,12 +752,12 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
           <div className="px-4 pt-4 pb-2 border-b">
             <h2 className="text-lg font-semibold text-gray-800">Pedidos asignados</h2>
           </div>
-          <div className="flex flex-col md:flex-row border-b">
+          <div className="grid grid-cols-3 border-b">
             <button
               data-testid="tab-pedidos"
               onClick={() => setActiveTab('pedidos')}
               aria-expanded={activeTab === 'pedidos'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'pedidos'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -769,7 +769,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
               data-testid="tab-clientes"
               onClick={() => setActiveTab('clientes')}
               aria-expanded={activeTab === 'clientes'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'clientes'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'
@@ -781,7 +781,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
               data-testid="tab-fisico"
               onClick={() => setActiveTab('fisico')}
               aria-expanded={activeTab === 'fisico'}
-              className={`min-h-[44px] px-6 py-3 text-sm font-medium text-left transition border-l-4 md:border-l-0 md:border-b-2 ${
+              className={`min-h-11 min-w-0 px-1.5 sm:px-3 py-3 text-xs sm:text-sm font-medium text-center break-words transition border-b-2 ${
                 activeTab === 'fisico'
                   ? 'text-blue-600 border-blue-600 bg-blue-50/50'
                   : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50 border-transparent'

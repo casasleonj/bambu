@@ -161,3 +161,25 @@ it('#1332 inline abre directamente la línea, conserva confirmación y delega un
  await waitFor(()=>expect(enviar).toHaveBeenCalledTimes(1))
  expect(enviar.mock.calls[0]).toEqual([expect.objectContaining({producto:'PACA_AGUA',precioNuevo:2300,motivo:'precio acordado',offlineId:expect.any(String)})])
 })
+
+it('edición en celda: precio original, motivo solo al cambiar y confirmación obligatoria', async () => {
+  mockFetch([])
+  const enviar = vi.fn(async (_cmd: import('../correccion-precio-panel').ComandoCorreccionPrecio) => {})
+  render(<CorreccionPrecioPanel pedidoId="p1" lineas={lineas} userRole="ADMIN" corregible inline={{
+    producto: 'PACA_AGUA', onCancelar: vi.fn(), onEnviar: enviar,
+    celdas: { producto: <span>Paca agua en fila</span>, cantidad: <span>10/10</span>, subtotal: <strong>Subtotal actual</strong> }
+  }} />)
+  expect(screen.getByTestId('correccion-precio')).toHaveValue(lineas.find(l => l.producto === 'PACA_AGUA')!.precio)
+  expect(screen.queryByTestId('correccion-producto')).toBeNull()
+  expect(screen.queryByTestId('correccion-motivo')).toBeNull()
+  expect(screen.getByTestId('correccion-enviar')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('correccion-precio'), { target: { value: '2300' } })
+  expect(screen.getByTestId('correccion-motivo')).toBeVisible()
+  expect(screen.getByTestId('correccion-enviar')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('correccion-motivo'), { target: { value: 'Acuerdo cliente' } })
+  fireEvent.click(screen.getByTestId('correccion-enviar'))
+  expect(enviar).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByTestId('correccion-confirmar'))
+  await waitFor(() => expect(enviar).toHaveBeenCalledTimes(1))
+  expect(enviar.mock.calls[0][0]).toMatchObject({ producto: 'PACA_AGUA', precioNuevo: 2300, motivo: 'Acuerdo cliente' })
+})

@@ -9,7 +9,7 @@ interface PedidoCuadreProps {
   enlacesPermitidos?: boolean
   repartoVerificado?: boolean
   onEditarPrecio?: (producto:string)=>void
-  editorPrecio?: import('react').ReactNode
+  editorPrecio?: { producto: string; render: (celdas: import('@/components/correccion-precio/correccion-precio-panel').CeldasPrecioInline) => import('react').ReactNode }
   editorAdicional?: import('react').ReactNode
   deudas?: import('@/lib/cobro-entrega').DeudasRuta | null
   recibidoEnRuta?: import('@/lib/cierre-recibido-ruta').RecibidoEnRuta | null

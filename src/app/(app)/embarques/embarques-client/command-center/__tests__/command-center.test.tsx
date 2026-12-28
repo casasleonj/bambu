@@ -123,13 +123,13 @@ describe('CommandCard', () => {
     expect(screen.getByTestId('command-card-actividad')).toHaveTextContent('2 movimientos')
   })
 
-  it('muestra el CTA de siguiente paso y enlaza al detalle con ?step=', () => {
+  it('en ruta abre el detalle y no salta al cierre, para poder gestionar pedidos', () => {
     render(<CommandCard embarque={mkEmbarque({ estado: 'EN_RUTA' })} />)
-    expect(screen.getByTestId('command-card-cta')).toHaveTextContent(/cierra el embarque/i)
-    // Fase 4: la tarjeta enlaza a ejecutar el siguiente paso (EN_RUTA → cerrar).
+    expect(screen.getByTestId('command-card-cta')).toHaveTextContent(/ver y gestionar embarque/i)
+    // El cierre sigue disponible desde el detalle, no se fuerza al tocar la tarjeta.
     expect(screen.getByTestId('embarque-card').closest('a')).toHaveAttribute(
       'href',
-      '/embarques/e1?step=cerrar',
+      '/embarques/e1',
     )
   })
 

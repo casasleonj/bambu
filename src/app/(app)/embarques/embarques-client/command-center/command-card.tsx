@@ -23,8 +23,9 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
   const actividad = derivarActividad(embarque)
 
   // Preparation Flow (Fase 4): la tarjeta enlaza directo a ejecutar el
-  // siguiente paso (`?step=`). Sin acción pendiente → link plano al detalle.
-  const step = stepParaAccion(siguiente.accion)
+  // siguiente paso (`?step=`) durante preparación. En ruta la tarjeta
+  // abre el detalle para gestionar pedidos/recargas; cerrar es una acción explícita.
+  const step = siguiente.accion === 'CERRAR' ? null : stepParaAccion(siguiente.accion)
   const href = step ? `/embarques/${embarque.id}?step=${step}` : `/embarques/${embarque.id}`
 
   return (
@@ -87,7 +88,7 @@ export function CommandCard({ embarque }: { embarque: Embarque }) {
           className="mt-3 flex items-center gap-1.5 text-sm font-medium text-blue-700"
         >
           <span aria-hidden="true">➜</span>
-          <span>{siguiente.label}</span>
+          <span>{siguiente.accion === 'CERRAR' ? 'Ver y gestionar embarque' : siguiente.label}</span>
         </div>
       )}
       <p className="mt-2 text-xs text-gray-500">ID #{embarque.numero}{embarque.jornadaDespacho && ` · ${embarque.jornadaDespacho.slice(0, 10)}`}</p>

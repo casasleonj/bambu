@@ -221,3 +221,10 @@ describe('#1332 C1b nombre y enlaces reales, no mocks', () => {
     } finally {vi.unstubAllEnvs()}
   })
 })
+
+it.each([false,true])('el editor se monta dentro de la línea seleccionada, no después de la tabla (V2=%s)', v2 => {
+  const Wrapper = v2 ? PedidoCuadreV2 : PedidoCuadre
+  render(<Wrapper {...props({items:[{producto:'PACA_AGUA',cantPedido:5,precio:2500}]},{})}
+    isAdmin editorPrecio={{ producto:'PACA_AGUA', render: celdas => <div data-testid="editor-en-fila">{celdas.producto}{celdas.cantidad}{celdas.subtotal}</div> }} />)
+  expect(screen.getByTestId('linea-PACA_AGUA')).toContainElement(screen.getByTestId('editor-en-fila'))
+})

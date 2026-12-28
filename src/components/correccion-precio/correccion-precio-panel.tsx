@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { formatImportePedido as formatCurrency, formatPrecioUnitario, importeLineaEditable } from '@/lib/precio-formato'
 import { MAX_UNIT_PRICE } from '@/shared/domain/unit-price'
@@ -31,6 +31,8 @@ interface Correccion {
   totalDespues: number | null
 }
 
+export interface CeldasPrecioInline { producto: ReactNode; cantidad: ReactNode; subtotal: ReactNode }
+
 export interface ComandoCorreccionPrecio {
   producto: string
   precioNuevo: number
@@ -46,6 +48,7 @@ interface Props {
   /** Al editar una línea en cierre, reutilizar el formulario y la confirmación de Pedidos. */
   inline?: {
     producto: string
+    celdas?: CeldasPrecioInline
     onCancelar: () => void
     onEnviar: (comando: ComandoCorreccionPrecio) => Promise<void>
   }
@@ -75,7 +78,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
   // Paso de confirmación antes de aplicar: el cambio queda en el historial y no se puede borrar.
   const [confirmando, setConfirmando] = useState(false)
   const [producto, setProducto] = useState(inline?.producto ?? lineas[0]?.producto ?? '')
-  const [precio, setPrecio] = useState('')
+  const [precio, setPrecio] = useState(() => inline?.celdas ? String(lineas.find(l => l.producto === inline.producto)?.precio ?? '') : '')
   const [motivo, setMotivo] = useState('')
   const [enviando, setEnviando] = useState(false)
   // Una clave por borrador: un reintento no duplica la solicitud.
@@ -107,7 +110,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
   const nuevoTotalDelta = linea && precioNum > 0
     ? (Math.round(importeLineaEditable(precioNum, linea.cantPedido) * 100) - Math.round(importeLineaEditable(linea.precio, linea.cantPedido) * 100)) / 100
     : 0
-  const valido = Boolean(linea) && Number.isFinite(nuevoTotalDelta) && precioNum > 0 && precioNum !== linea?.precio && motivo.trim().length >= 3
+  const valido = Boolean(linea) && Number.isFinite(nuevoTotalDelta) && precioNum > 0 && precioNum <= MAX_UNIT_PRICE && precioNum !== linea?.precio && motivo.trim().length >= 3
 
   const recargar = useCallback(() => {
     setCargando(true)
@@ -172,8 +175,8 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
   if (!puedePedir && !esAsistente && !cargando && filas.length === 0) return null
 
   return (
-    <div className="rounded-lg border bg-white p-3" data-testid="correccion-precio-panel">
-      <div className="flex items-center justify-between gap-2">
+    <div className={inline?.celdas ? "min-w-0 py-1" : "rounded-lg border bg-white p-3"} data-testid="correccion-precio-panel">
+      <div className={inline?.celdas ? "sr-only" : "flex items-center justify-between gap-2"}>
         <h3 className="text-sm font-semibold text-gray-800">Corrección de precio</h3>
         {puedePedir && !abierto && (
           <button
@@ -194,8 +197,9 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
       )}
 
       {abierto && (
-        <div className="mt-3 space-y-3" data-testid="correccion-form">
-          <div className="grid grid-cols-2 gap-2">
+        <div className={inline?.celdas ? "space-y-2" : "mt-3 space-y-3"} data-testid="correccion-form">
+          <div className={inline?.celdas ? "grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] items-center gap-1 py-2 text-xs sm:text-sm" : "grid grid-cols-2 gap-2"}>
+            {inline?.celdas ? <>{inline.celdas.producto}{inline.celdas.cantidad}</> : (
             <label className="text-xs text-gray-600">
               Producto
               <select
@@ -211,9 +215,9 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="text-xs text-gray-600">
-              Precio nuevo (c/u)
+            </label>)}
+            <label className="text-xs text-gray-600 min-w-0">
+              <span className={inline?.celdas ? "block sm:sr-only" : undefined}>Precio nuevo (c/u)</span>
               <input
                 type="number"
                 inputMode="decimal"
@@ -223,10 +227,13 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
                 value={precio}
                 disabled={enviando || confirmando}
                 onChange={(e) => setPrecio(e.target.value)}
-                className="mt-1 h-11 w-full rounded-lg border px-2 text-sm"
+                className="mt-1 h-11 w-full min-w-0 rounded-lg border px-1 text-sm"
+                autoFocus={!!inline?.celdas}
+                onFocus={e => { if (inline?.celdas) e.currentTarget.select() }}
                 data-testid="correccion-precio"
               />
             </label>
+            {inline?.celdas?.subtotal}
           </div>
           {linea && precioNum > 0 && precioNum !== linea.precio && (
             <p className="text-sm text-gray-700" data-testid="correccion-efecto">
@@ -238,7 +245,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
               Precio muy bajo: solo un administrador puede aplicarlo.
             </p>
           )}
-          <label className="block text-xs text-gray-600">
+          {(!inline?.celdas || (linea && precioNum > 0 && precioNum !== linea.precio)) && <label className="block text-xs text-gray-600">
             Motivo (obligatorio)
             <textarea
               value={motivo}
@@ -249,7 +256,7 @@ export function CorreccionPrecioPanel({ pedidoId, lineas, userRole, corregible, 
               className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
               data-testid="correccion-motivo"
             />
-          </label>
+          </label>}
           {confirmando && linea ? (
             <div className="space-y-2 rounded-lg border-[1.5px] border-amber-400 bg-amber-50 p-3" role="alertdialog" aria-label="Confirmar corrección de precio" data-testid="correccion-confirmar-bloque">
               <p className="text-sm font-semibold text-amber-900">¿Aplicar la corrección?</p>

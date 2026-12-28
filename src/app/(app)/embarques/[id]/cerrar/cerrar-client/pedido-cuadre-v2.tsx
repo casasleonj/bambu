@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { CeldasPrecioInline } from '@/components/correccion-precio/correccion-precio-panel'
 import Link from 'next/link'
 import { estadosTarjeta, saldoCubiertoVisual } from './tarjeta-pedido'
 import { FiadosAnterioresBadge } from '@/app/(app)/pedidos/pedido-hub/fiados-anteriores-badge'
@@ -33,7 +34,7 @@ interface PedidoCuadreV2Props {
   legacy?: boolean
   isAdmin?: boolean
   onEditarPrecio?: (producto: string) => void
-  editorPrecio?: ReactNode
+  editorPrecio?: { producto: string; render: (celdas: CeldasPrecioInline) => ReactNode }
   editorAdicional?: ReactNode
   enlacesPermitidos?: boolean
   repartoVerificado?: boolean
@@ -71,19 +72,19 @@ function cantidadTexto(codigo: string, cantidad: number) {
   const singular = codigo === 'BOTELLON' ? 'botellón' : (plural[codigo] ?? codigo).replace(/^pacas/, 'paca').replace(/^bolsas/, 'bolsa')
   return `${cantidad} ${cantidad === 1 ? singular : plural[codigo] ?? codigo}`
 }
-function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio }: {
+function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio, renderEditor }: {
   linea: LineaEntrega
   onCambiar: (valor: number) => void
   precio: number
   regalo: boolean
   onEditarPrecio?: () => void
+  renderEditor?: (celdas: CeldasPrecioInline) => ReactNode
 }) {
   const Icon = getProductoIconConfig(CODIGO_ICONO[linea.codigo]).Icon
   const set = (v: number) => onCambiar(Math.min(linea.pendiente, Math.max(0, Number.isFinite(v) ? Math.trunc(v) : 0)))
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] items-center gap-1 py-2 text-xs sm:text-sm" data-testid={`linea-${linea.codigo}`}>
-      <span className="flex flex-wrap items-center gap-1"><Icon size={14} />{linea.label}</span>
-      <div className="text-center">
+  const celdas = {
+    producto: (<span className="flex flex-wrap items-center gap-1"><Icon size={14} />{linea.label}</span>),
+    cantidad: (<div className="text-center">
         <span className="block font-medium">{linea.yaEntregado + linea.ahora}/{linea.pidio}</span>
         {linea.yaEntregado > 0 && <span className="text-gray-500 text-xs">Ya {linea.yaEntregado}</span>}
         <label className="block">Por registrar
@@ -93,9 +94,16 @@ function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio }: {
             className="block w-full min-w-0 max-w-24 mx-auto h-10 rounded-lg border bg-white text-center font-bold disabled:bg-gray-100" />
         </label>
         {linea.falta > 0 && <span className="text-amber-700" data-testid="linea-falta">Faltan {linea.falta}</span>}
-      </div>
-      {onEditarPrecio ? <button type="button" className="text-right min-h-11 text-blue-700 underline" aria-label={`Corregir precio de ${linea.label}`} data-testid={`cuadre-precio-${linea.codigo}`} onClick={onEditarPrecio}>{formatCurrency(precio)}</button> : <span className="text-right">{formatCurrency(precio)}</span>}
-      <strong className="text-right">{formatCurrency(importeLinea(precio,linea.yaEntregado + linea.ahora))}</strong>
+      </div>),
+    subtotal: (<strong className="text-right"><span className="block text-xs font-normal text-gray-500 sm:hidden">Subtotal</span>{formatCurrency(importeLinea(precio,linea.yaEntregado + linea.ahora))}</strong>),
+  }
+  if (renderEditor) return <div className="min-w-0" data-testid={`linea-${linea.codigo}`}>{renderEditor(celdas)}</div>
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] items-center gap-1 py-2 text-xs sm:text-sm" data-testid={`linea-${linea.codigo}`}>
+      {celdas.producto}
+      {celdas.cantidad}
+      {onEditarPrecio ? <button type="button" className="text-right min-h-11 text-blue-700 underline" aria-label={`Corregir precio de ${linea.label}`} data-testid={`cuadre-precio-${linea.codigo}`} onClick={onEditarPrecio}><span className="block text-xs text-gray-500 sm:hidden">Precio unidad</span>{formatCurrency(precio)}</button> : <span className="text-right"><span className="block text-xs text-gray-500 sm:hidden">Precio unidad</span>{formatCurrency(precio)}</span>}
+      {celdas.subtotal}
     </div>
   )
 }
@@ -184,12 +192,13 @@ export function PedidoCuadreV2({
       </div>
 
       <div className="mb-3 rounded-lg border divide-y px-2">
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] gap-1 py-2 text-[11px] text-gray-500">
+        <div className="hidden sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] gap-1 py-2 text-[11px] text-gray-500">
           <span>Producto</span><span className="text-center">Entregado / Pedido</span><span className="text-right">Precio unidad</span><span className="text-right">Subtotal</span>
         </div>
         {lineas.map(l => <LineaFila key={l.key} linea={l} precio={cuadre.preciosReales[PRECIO_KEY[l.key]]}
           regalo={regalos.some(g => g.producto === l.codigo)}
           onEditarPrecio={onEditarPrecio && pedido.items?.some(i=>i.producto===l.codigo && (i.cantPedido??0)>0 && Number.isFinite(Number(i.precio))) ? ()=>onEditarPrecio(l.codigo) : undefined}
+          renderEditor={editorPrecio?.producto === l.codigo && lineas.find(x => x.codigo === l.codigo)?.key === l.key ? editorPrecio.render : undefined}
           onCambiar={v => cambiarLinea(l,v)} />)}
         {regalos.map(g => <div key={g.producto} className="flex justify-between gap-2 py-2 text-xs" data-testid="regalo-registrado">
           <span>Regalo · {cantidadTexto(g.producto,g.pedido)}</span><span>{cantidadTexto(g.producto,g.entregado)} entregadas de {g.pedido}</span><strong>$0</strong>
@@ -199,7 +208,6 @@ export function PedidoCuadreV2({
           <strong>Valor de productos: {formatCurrency(valorEntregado)}</strong>
         </div>
       </div>
-      {editorPrecio}
       {editorAdicional}
       {(regalosPendientes || regalos.some(g => lineas.some(l=>l.codigo===g.producto && l.pendiente>0))) && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">Este pedido tiene regalos. Para registrar nuevas unidades de ese producto, usa el desglose de Pedidos. <a className="underline" href={`/pedidos?openPedido=${pedido.id}`} target="_blank" rel="noreferrer">Abrir pedido</a>.</p>}
       {precioComparado.porcentaje > 5 && <p className="mb-3 rounded bg-amber-50 p-2 text-sm text-amber-900">

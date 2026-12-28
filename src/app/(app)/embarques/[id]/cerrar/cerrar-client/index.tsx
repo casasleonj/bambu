@@ -10,7 +10,7 @@ import { offlineDb, type FailedItem, type ComandoRutaPendiente } from '@/lib/db/
 import { useCierresPorRevisar, leerBorradorCierre, cuadresRestaurables, evidenciaPedidoCierre, guardarCierreObsoleto, type BorradorCierre } from './borrador-cierre'
 import { useComandoRuta } from '@/hooks/use-comando-ruta'
 import { conservarComandoRuta, resolverComandoRuta, resultadoInciertoRuta } from '@/lib/db/comando-ruta'
-import { CorreccionPrecioPanel, type ComandoCorreccionPrecio } from '@/components/correccion-precio/correccion-precio-panel'
+import { CorreccionPrecioPanel, type ComandoCorreccionPrecio, type CeldasPrecioInline } from '@/components/correccion-precio/correccion-precio-panel'
 import { normalizarPedidoCierre, preciosDePedido, refrescarCuadresPrecio, correccionHistoricaExacta, revisionServidorPrecioVigente, actorAutorizadoPrecio } from './precio-inline'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
@@ -20,11 +20,12 @@ import { diferenciaCaja, montoCasoFaltanteCaja, formatMontoConciliacion } from '
 import { previewVigente, type ResultadoPreview, type PreviewCierre } from './preview-cierre'
 import { UMBRAL_MINIMO_FALTANTE_CAJA } from '@/lib/constants'
 import { getCapacidadInfo, calcularPesoDesdeCarga, type CargaSnapshot, emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
-import { useProductosDomicilio, getProductoEmoji } from '@/hooks/use-productos-domicilio'
+import { useProductosDomicilio } from '@/hooks/use-productos-domicilio'
 import type { Cliente, PagoItem, Embarque, EmbarqueAbierto, CuadrePedido, VentaLibre, ProductoRetorno, GastoItem } from './types'
 import { calcularMontoPagado } from './types'
 import { agruparPedidosCierre } from './tarjeta-pedido'
 import { PedidoCuadre } from './pedido-cuadre'
+import { ConciliacionProductos, filasConciliacionVisibles } from './conciliacion-productos'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
 import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, preciosAdicionales, motivosAdicionales } from './adicional-cierre'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
@@ -69,11 +70,6 @@ export default function CerrarEmbarqueClient() {
 
 
   const { productos: productosDomicilio } = useProductosDomicilio()
-  const PRODUCTOS = productosDomicilio.map(p => ({
-    key: p.codigo,
-    label: p.nombre,
-    emoji: getProductoEmoji(p.codigo),
-  }))
 
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -959,8 +955,8 @@ export default function CerrarEmbarqueClient() {
   return (
     <div className="w-full min-w-0 max-w-5xl mx-auto">
       {/* Header sticky */}
-      <div className="sticky top-0 z-20 bg-white border-b shadow-sm">
-        <div className="max-w-5xl mx-auto px-4 py-3">
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 bg-white border-b shadow-sm">
+        <div className="max-w-5xl mx-auto px-3 py-2 sm:px-4 sm:py-3">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div>
               <button onClick={() => router.push('/embarques')} className="text-sm text-blue-600 hover:underline">← Embarques</button>
@@ -979,7 +975,7 @@ export default function CerrarEmbarqueClient() {
           </div>
 
           {/* Wizard steps (Fase 7): se puede retroceder, no saltar hacia adelante */}
-          <div className="flex min-w-0 max-w-full gap-1 overflow-x-auto">
+          <div className="grid min-w-0 w-full grid-cols-2 gap-1 sm:grid-cols-4" role="navigation" aria-label="Pasos del cierre">
             {sections.map((sec, i) => {
               const isPast = i < activeSection
               const isCurrent = i === activeSection
@@ -989,7 +985,8 @@ export default function CerrarEmbarqueClient() {
                   data-testid={`wizard-step-${i}`}
                   onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
-                  className={`px-4 py-2 rounded-t-lg text-sm font-medium whitespace-nowrap transition ${
+                  aria-current={isCurrent ? "step" : undefined}
+                  className={`min-w-0 min-h-11 px-1.5 py-2 rounded-lg text-xs sm:text-sm font-medium break-words transition ${
                     isCurrent
                       ? 'bg-blue-600 text-white'
                       : isPast
@@ -1060,9 +1057,9 @@ export default function CerrarEmbarqueClient() {
                 )
               }
               if (!cuadre) return null
-              const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? <CorreccionPrecioPanel
+              const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? { producto: editorPrecio.producto, render: (celdas: CeldasPrecioInline) => <CorreccionPrecioPanel
                 pedidoId={pedido.id} lineas={(pedido.items??[]).filter(i=>(i.cantPedido??0)>0).map(i=>({producto:i.producto,cantPedido:i.cantPedido??0,precio:Number(i.precio)}))}
-                userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> : null
+                userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,celdas,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> } : undefined
               const propsPrecio={
                 onEditarPrecio:puedeCorregirPrecio && !editorPrecio ? (producto:string)=>setEditorPrecio({pedidoId:pedido.id,producto}) : undefined,
                 editorPrecio:edicion,
@@ -1241,76 +1238,16 @@ export default function CerrarEmbarqueClient() {
                 <button type="button" onClick={() => setPreviewEpoch(e => e + 1)} className="mt-2 ml-2 min-h-11 rounded-lg border border-red-300 bg-white px-4 text-sm font-medium text-red-800">Volver a verificar</button>
               </div>
             )}
-          <div className="bg-white rounded-lg shadow-sm border p-4">
+          <div className="min-w-0 bg-white rounded-lg shadow-sm border p-3 sm:p-4">
             <h2 className="text-lg font-semibold mb-1">Conciliación de Productos</h2>
             <p className="text-xs text-gray-500 mb-3">{preview ? 'Cantidades verificadas con el servidor.' : 'Cantidades locales, pendientes de verificación.'}</p>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Producto</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Cargado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Entregado</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-green-600">Devueltas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-amber-600">Cambios</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-red-600">Filtradas</th>
-                    <th className="px-3 py-2 text-center text-xs font-medium text-gray-500">Diferencia</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {PRODUCTOS.map(({ key, label, emoji }) => {
-                    const fila = preview?.conciliacion.productos?.find(p => p.producto === key)
-                    const cargado = fila?.cargadas ?? (calculos.carga[key as keyof StockSnapshot] || 0)
-                    const entregado = fila?.entregadas ?? (calculos.entregado[key as keyof StockSnapshot] || 0)
-                    const ret = retornos[key] || { devueltas: 0, cambios: 0, rotas: 0 }
-                    const disc = fila?.discrepancia ?? (calculos.discrepancias[key] || 0)
-                    return (
-                      <tr key={key} className="hover:bg-gray-50">
-                        <td className="px-3 py-2 font-medium">{emoji} {label}</td>
-                        <td className="px-3 py-2 text-center font-bold">{cargado}</td>
-                        <td className="px-3 py-2 text-center">{entregado}{!!fila?.promociones && <span className="block text-xs text-gray-600">+ {fila.promociones} promoción</span>}</td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.devueltas}
-                            onChange={(e) => updateRetorno(key, 'devueltas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className="px-3 py-2">
-                          {v2 ? (
-                            <span className="block w-16 text-center text-sm font-semibold" data-testid={`cambios-${key}`}>{ret.cambios}</span>
-                          ) : (
-                            <input type="number" min={0} value={ret.cambios}
-                              onChange={(e) => updateRetorno(key, 'cambios', parseInt(e.target.value) || 0)}
-                              className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <input type="number" min={0} value={ret.rotas}
-                            onChange={(e) => updateRetorno(key, 'rotas', parseInt(e.target.value) || 0)}
-                            className="w-16 text-center px-1 py-0.5 border rounded text-sm" />
-                        </td>
-                        <td className={`px-3 py-2 text-center font-bold ${disc > 0 ? 'text-red-600' : disc < 0 ? 'text-green-600' : 'text-gray-400'}`}>
-                          {disc > 0 ? `-${disc}` : disc < 0 ? `+${Math.abs(disc)}` : '0'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-                <tfoot className="bg-gray-50 font-bold">
-                  <tr>
-                    <td className="px-3 py-2">Total</td>
-                    <td className="px-3 py-2 text-center">{totalCargadoVerificado}</td>
-                    <td className="px-3 py-2 text-center">{totalEntregadoVerificado}{totalPromociones > 0 && <span className="block text-xs">+ {totalPromociones} promociones</span>}</td>
-                    <td className="px-3 py-2 text-center text-green-600">{calculos.totalDevueltas}</td>
-                    <td className="px-3 py-2 text-center text-amber-600">{calculos.totalCambios}</td>
-                    <td className="px-3 py-2 text-center text-red-600">{calculos.totalRotas}</td>
-                    <td className={`px-3 py-2 text-center ${authoritative.totalDiscrepancia > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                      {authoritative.totalDiscrepancia > 0 ? `${authoritative.totalDiscrepancia} sin cuadrar` : '0 ✅'}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+            <ConciliacionProductos
+              filas={filasConciliacionVisibles({ productos: productosDomicilio, carga: calculos.carga,
+                entregado: calculos.entregado, discrepancias: calculos.discrepancias, retornos, filasServidor: filasFisicas })}
+              totales={{ cargado: totalCargadoVerificado, entregado: totalEntregadoVerificado, promociones: totalPromociones,
+                devueltas: calculos.totalDevueltas, cambios: calculos.totalCambios, rotas: calculos.totalRotas, diferencia: authoritative.totalDiscrepancia }}
+              v2={v2} updateRetorno={updateRetorno} />
 
             {v2 && (
               <CambiosRegistrados
@@ -1610,7 +1547,7 @@ export default function CerrarEmbarqueClient() {
               </ul>
             </div>
           )}
-          <div className="flex gap-3">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-3">
             <button
               onClick={() => router.push('/embarques')}
               className="flex-1 px-4 py-3 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition font-medium"
@@ -1630,7 +1567,7 @@ export default function CerrarEmbarqueClient() {
                 data-testid="siguiente-paso"
                 onClick={() => irPaso(activeSection + 1)}
                 disabled={!pasoValidez[activeSection].valido}
-                className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className="col-span-2 min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Siguiente →
               </button>
@@ -1639,7 +1576,7 @@ export default function CerrarEmbarqueClient() {
                 data-testid="confirmar-cierre"
                 onClick={() => setConfirmKey(clavePreview)}
                 disabled={submitting || !pasoValidez[3].valido}
-                className="flex-1 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className="col-span-2 min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {submitting ? 'Cerrando...' : 'Confirmar Cierre'}
               </button>
