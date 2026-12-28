@@ -1,6 +1,6 @@
 // @tests embarques stats module - comprehensive E2E coverage
 import type { Page } from '@playwright/test'
-import { test, expect, loginAs, apiPost, apiPut, apiGet, apiDelete, createCliente, BASE } from './fixtures'
+import { test, expect, loginAs, apiPost, apiPut, apiGet, apiDelete, createCliente, BASE, usarStockSintetico } from './fixtures'
 
 async function embarquesLogin(page: Page) {
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
@@ -325,18 +325,34 @@ test.describe('Embarques Stats — API Calculos con Datos Reales', () => {
     expect(afterCount).toBeGreaterThan(beforeCount)
   })
 
-  test('open embarque does not count in kpiGeneral', async ({ page }) => {
-    await loginAs(page, 'admin')
-    const trabajadorId = await createStatsRepartidor(page)
-    if (!trabajadorId) { test.skip(); return }
-    await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: new Date().toISOString(), baseDinero: 0, carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
-    const res = await apiGet(page, '/api/embarques/stats')
-    const data = await res.json()
-    const kpi = (data.data ?? data).kpiGeneral
-    expect(kpi.totalEmbarques).toBe(0)
-    const detalles = (data.data ?? data).embarquesDetalle as Array<{ estado: string }>
-    const openOnes = detalles.filter((d) => d.estado === 'ABIERTO')
-    expect(openOnes.length).toBeGreaterThanOrEqual(1)
+  test.describe('KPI aislado por trabajador', () => {
+    usarStockSintetico()
+
+    test('open embarque does not count in kpiGeneral', async ({ page }) => {
+      const trabajadorId = await createStatsRepartidor(page)
+      expect(trabajadorId, 'repartidor de este test creado').toBeTruthy()
+      const filtro = `/api/embarques/stats?trabajadorId=${trabajadorId}`
+      const antes = await apiGet(page, filtro)
+      expect(antes.ok()).toBe(true)
+      const antesData = await antes.json()
+      expect((antesData.data ?? antesData).kpiGeneral.totalEmbarques).toBe(0)
+      expect((antesData.data ?? antesData).embarquesDetalle).toEqual([])
+
+      const creado = await apiPost(page, '/api/embarques', { trabajadorId, horaSalida: new Date().toISOString(), baseDinero: 0, carga: [{ producto: 'PACA_AGUA', cargadas: 1 }] })
+      expect(creado.status(), await creado.text()).toBe(201)
+      const body = await creado.json()
+      const embarqueId = body.embarque?.id ?? body.data?.id
+      expect(embarqueId, 'embarque creado').toBeTruthy()
+
+      const res = await apiGet(page, filtro)
+      expect(res.ok()).toBe(true)
+      const data = await res.json()
+      const kpi = (data.data ?? data).kpiGeneral
+      expect(kpi.totalEmbarques).toBe(0)
+      const detalles = (data.data ?? data).embarquesDetalle as Array<{ id: string; estado: string }>
+      expect(detalles).toHaveLength(1)
+      expect(detalles[0]).toMatchObject({ id: embarqueId, estado: 'ABIERTO' })
+    })
   })
 
   test('cancelled embarque does not count in stats', async ({ page }) => {

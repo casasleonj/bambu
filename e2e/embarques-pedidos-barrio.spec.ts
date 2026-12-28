@@ -1,5 +1,5 @@
 // @tests Embarques — Pedidos agrupados por barrio efectivo y FIFO en escritorio y móvil.
-import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico } from './fixtures'
+import { test, expect, loginAs, apiPost, createTrabajador, createCliente, BASE, usarStockSintetico, appMain } from './fixtures'
 
 usarStockSintetico()
 
@@ -55,21 +55,34 @@ test('detalle de embarque: agrupa tres pedidos en dos barrios y mantiene FIFO en
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto(`${BASE}/embarques/${embarqueId}`, { waitUntil: 'domcontentloaded' })
 
-  const desktop = page.getByTestId('grupo-barrio-pedidos-desktop')
+  // App Router puede conservar temporalmente copias de streaming ocultas.
+  const app = appMain(page)
+  await expect(app).toHaveCount(1)
+  await expect(app).toBeVisible()
+  const desktop = app.getByTestId('grupo-barrio-pedidos-desktop').filter({ visible: true })
   await expect(desktop).toHaveCount(2)
-  const centro = desktop.filter({ hasText: 'Centro · 2 pedidos' })
-  await expect(centro.getByText('Centro · 2 pedidos', { exact: true })).toBeVisible()
+  const centro = desktop.filter({ has: page.getByRole('rowheader', { name: 'Centro · 2 pedidos', exact: true }) })
+  await expect(centro).toHaveCount(1)
+  await expect(centro.getByRole('rowheader', { name: 'Centro · 2 pedidos', exact: true })).toBeVisible()
   await expect(centro.locator('tr')).toHaveCount(3) // encabezado y exactamente dos pedidos
   await expect(centro.locator('tr').nth(1)).toContainText('QA Centro primero')
   await expect(centro.locator('tr').nth(2)).toContainText('QA Centro segundo')
-  const sanJose = desktop.filter({ hasText: 'San José · 1 pedido' })
-  await expect(sanJose.getByText('San José · 1 pedido', { exact: true })).toBeVisible()
+  const sanJose = desktop.filter({ has: page.getByRole('rowheader', { name: 'San José · 1 pedido', exact: true }) })
+  await expect(sanJose).toHaveCount(1)
+  await expect(sanJose.getByRole('rowheader', { name: 'San José · 1 pedido', exact: true })).toBeVisible()
   await expect(sanJose.locator('tr')).toHaveCount(2)
   await expect(sanJose.locator('tr').nth(1)).toContainText('QA San José')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  const mobile = page.getByTestId('grupo-barrio-pedidos-mobile')
+  const mobile = app.getByTestId('grupo-barrio-pedidos-mobile').filter({ visible: true })
   await expect(mobile).toHaveCount(2)
-  await expect(mobile.filter({ hasText: 'Centro · 2 pedidos' }).getByText('Centro · 2 pedidos', { exact: true })).toBeVisible()
-  await expect(mobile.filter({ hasText: 'San José · 1 pedido' }).getByText('San José · 1 pedido', { exact: true })).toBeVisible()
+  await expect(desktop).toHaveCount(0)
+  const centroMovil = mobile.filter({ has: page.getByRole('heading', { name: 'Centro · 2 pedidos', exact: true }) })
+  const sanJoseMovil = mobile.filter({ has: page.getByRole('heading', { name: 'San José · 1 pedido', exact: true }) })
+  await expect(centroMovil).toHaveCount(1)
+  await expect(sanJoseMovil).toHaveCount(1)
+  await expect(centroMovil.getByRole('heading', { name: 'Centro · 2 pedidos', exact: true })).toBeVisible()
+  await expect(sanJoseMovil.getByRole('heading', { name: 'San José · 1 pedido', exact: true })).toBeVisible()
+  await expect(centroMovil.getByRole('heading', { name: /^QA Centro / })).toHaveText(['QA Centro primero', 'QA Centro segundo'])
+  await expect(sanJoseMovil.getByRole('heading', { name: 'QA San José', exact: true })).toHaveCount(1)
 })
