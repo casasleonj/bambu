@@ -336,8 +336,9 @@ jobs:
     runs-on: ubuntu-latest
     #766/#630 F1-A: Vitest pasó 1401/1401 pruebas, pero el job agotó
     # los 20m justo al finalizar y Actions lo marcó cancelado (run 45051653827).
-    # +5m de margen para variación del runner, setup y cleanup; sin omitir tests.
-    timeout-minutes: 25
+    # #896: run 52396494224 agotó 25m en ambos intentos; el segundo completó 2375/2377.
+    # 40m de margen total para variación del runner, setup y cleanup; sin omitir tests.
+    timeout-minutes: 40
     # No bloquea merges todavía -- es la primera vez que este suite corre
     # en CI (antes solo se ejecutaba localmente contra Postgres real, si
     # el desarrollador lo hacía). Igual que Lint cuando se introdujo:
