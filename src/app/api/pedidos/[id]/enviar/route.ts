@@ -8,7 +8,12 @@ import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
 import { z } from 'zod'
 import { logAudit } from '@/lib/audit'
-import { calcularPesoEmbarque, pedidoParaCargaPendiente } from '@/lib/embarque-capacidad'
+import { esEstadoAsignableEmbarque, proyectarCompromisosAsignacion } from '@/lib/embarque-capacidad'
+import { getConfigInt } from '@/lib/config'
+import { MAX_UNIDADES } from '@/modules/embarques/domain/services/embarque-validation.service'
+import { leerResumenFisicoEmbarques } from '@/modules/embarques/domain/services/resumen-fisico.service'
+import { proyectarPlanificacionEmbarque } from '@/lib/planificar-embarque'
+import { getStockDisponible } from '@/lib/stock'
 import { logger } from '@/lib/logger'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { publishRealtimeEvent } from '@/lib/realtime'
@@ -20,6 +25,56 @@ const EnviarPedidoSchema = z.object({
   offlineId: z.string().optional(),
 })
 
+// Consultar la capacidad proyectada no modifica asignaciones ni inventario.
+export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await requireAuth()
+  if (auth instanceof Response) return auth
+  const rol = await requireRole([ROLES.ADMIN, ROLES.ASISTENTE], auth)
+  if (rol instanceof Response) return rol
+  const user = (auth as { user?: { id?: string; role?: string } }).user
+  if (!user?.id) return apiError('No se pudo identificar la sesión.', 403)
+  const { id } = await params
+  try {
+    const maxUnidades = await getConfigInt('MAX_UNIDADES_EMBARQUE', MAX_UNIDADES)
+    const resultado = await prisma.$transaction(async tx => {
+      const pedido = await tx.pedido.findUnique({ where: { id }, include: { items: true } })
+      if (!pedido) return null
+      if (pedido.embarqueId || !esEstadoAsignableEmbarque(pedido.estadoEntrega)) return { noAsignable: true as const }
+      exigirSinBotellonEnPunto([pedido])
+      const embarques = await tx.embarque.findMany({
+        where: { estado: { in: ['ABIERTO', 'EN_RUTA'] } },
+        select: {
+          id: true, numero: true, numeroDia: true, numeroViajeDia: true, estado: true, horaSalida: true,
+          trabajador: { select: { nombre: true, capacidadKg: true } },
+          ruta: { select: { nombre: true } },
+          pedidos: { include: { items: true } },
+          _count: { select: { cargas: true } },
+        },
+        orderBy: [{ horaSalida: 'asc' }, { numero: 'asc' }],
+      })
+      const [resumenes, bodega] = await Promise.all([
+        leerResumenFisicoEmbarques(tx, embarques.map(e => e.id)),
+        getStockDisponible(tx),
+      ])
+      return {
+        maxUnidades, stockDisponible: bodega?.stock ?? null, tieneStockEstimado: bodega?.tieneEstimado ?? false,
+        embarques: embarques.map(({ pedidos, _count, ...e }) => ({
+          ...e,
+          proyeccion: proyectarPlanificacionEmbarque(pedido, pedidos, resumenes.get(e.id) ?? null, e.estado, _count.cargas, maxUnidades, e.trabajador.capacidadKg),
+        })),
+      }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 })
+    if (!resultado) return apiError('Pedido no encontrado', 404)
+    if ('noAsignable' in resultado) return apiError('Este pedido ya no está disponible para asignarlo.', 409)
+    return apiSuccess(resultado)
+  } catch (error) {
+    const enPunto = respuestaBotellonEnPunto(error)
+    if (enPunto) return enPunto
+    logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error consultando planificación')
+    return apiError('No se pudo consultar la disponibilidad para planificar.', 500)
+  }
+}
+
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
@@ -28,6 +83,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (roleCheck instanceof Response) return roleCheck
 
   const { id } = await params
+  const ownerId = request.headers?.get('X-Bambu-Owner-Id')
+  if (ownerId && ownerId !== (authResult as { user?: { id?: string } }).user?.id)
+    return apiError('Inicia sesión como el autor de esta asignación pendiente.', 403)
 
   // FIX HIGH (C-SEC-9): REPARTIDOR can only attach pedidos to their own embarques.
   // Previously: any REPARTIDOR with a valid JWT could attach any pedido to any embarque.
@@ -45,6 +103,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
 
     const { embarqueId, offlineId } = parsed.data
+    const maxUnidades = await getConfigInt('MAX_UNIDADES_EMBARQUE', MAX_UNIDADES)
 
     // FIX HIGH (C-SEC-9): REPARTIDOR can only attach pedidos to their own embarques.
     // Previously: any REPARTIDOR with a valid JWT could attach any pedido to any embarque.
@@ -110,7 +169,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         }
       }
 
-      if (current.estadoEntrega !== 'PENDIENTE') {
+      if (!esEstadoAsignableEmbarque(current.estadoEntrega)) {
         throw new Error('PEDIDO_NOT_PENDIENTE')
       }
       if (current.embarqueId) {
@@ -130,17 +189,18 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         throw new Error('EMBARQUE_NOT_OPEN')
       }
 
-      const pesoActual = calcularPesoEmbarque(embarque.pedidos.map(pedidoParaCargaPendiente))
+      const proyeccion = proyectarCompromisosAsignacion(embarque.pedidos, [current])
 
       const embarqueData = await tx.trabajador.findUnique({
         where: { id: embarque.trabajadorId },
         select: { capacidadKg: true },
       })
 
-      const pesoPedido = calcularPesoEmbarque([pedidoParaCargaPendiente(current)])
-
-      const capacidadKg = embarqueData?.capacidadKg || 500
-      if (pesoActual + pesoPedido > capacidadKg) {
+      const capacidadKg = embarqueData?.capacidadKg ?? 0
+      if (proyeccion.unidades > maxUnidades) {
+        throw new Error('EMBARQUE_UNIDADES_EXCEDIDAS')
+      }
+      if (!Number.isSafeInteger(capacidadKg) || capacidadKg <= 0 || proyeccion.pesoKg > capacidadKg) {
         throw new Error('EMBARQUE_CAPACIDAD_EXCEDIDA')
       }
 
@@ -246,6 +306,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         EMBARQUE_NOT_FOUND: ['Embarque no encontrado', 404],
         EMBARQUE_NOT_OPEN: ['El embarque no está abierto', 400],
         EMBARQUE_CAPACIDAD_EXCEDIDA: ['El embarque excede la capacidad de carga', 400],
+        EMBARQUE_UNIDADES_EXCEDIDAS: ['El pedido supera el máximo de unidades configurado. Revisa el límite en Configuración.', 400],
       }
       const [msg, status] = messages[error.message] || ['Error enviando pedido', 500]
       return apiError(msg, status)

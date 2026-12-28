@@ -12,7 +12,6 @@ import { useSession } from 'next-auth/react'
 import { canCreatePedidos, canEditPedidos } from '@/lib/permissions'
 import { toast } from 'sonner'
 import { formatCurrency } from '@/lib/utils'
-import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { Modal } from '@/components/modal'
 import { PedidoDetalle } from '../pedido-detalle/pedido-detalle'
 import { ErrorState } from '@/components/error-state'
@@ -47,7 +46,7 @@ import { SYNC_ITEM_DONE_EVENT } from '@/lib/db/sync'
 import { useAnularPedido } from '@/hooks/use-anular-pedido'
 import { SaldoFavorAnulacionAviso } from '@/components/saldo-favor/saldo-favor-anulacion-aviso'
 import { useCancelarPedido } from '@/hooks/use-cancelar-pedido'
-import { useAsignarEmbarque } from '@/hooks/use-asignar-embarque'
+import { PlanificarEmbarqueModal } from './planificar-embarque-modal'
 import { useEntregarPedido } from '@/hooks/use-entregar-pedido'
 import { useGestionAdmin } from '@/hooks/use-gestion-admin'
 import { RegistrarEntregaDialog } from '../registrar-entrega/registrar-entrega-dialog'
@@ -275,6 +274,7 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   }, [])
 
   const [embarques, setEmbarques] = useState<Embarque[]>([])
+  const [embarquesCacheActorId, setEmbarquesCacheActorId] = useState<string | null>(null)
   const [showEmbarqueModal, setShowEmbarqueModal] = useState(false)
   const [selectedPedidoForEmbarque, setSelectedPedidoForEmbarque] = useState<string | null>(null)
   const [pedidoEditando, setPedidoEditando] = useState<Pedido | null>(null)
@@ -288,7 +288,6 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
   // #1225: lo mismo al crear. Va atado al formulario abierto (`modalKey`): al abrir otro formulario de
   // crear, `modalKey` cambia y el rechazo viejo deja de aplicarse sin tener que borrarlo en cada salida.
   const [rechazoMinimoCreacion, setRechazoMinimoCreacion] = useState<{ modalKey: number; violaciones: VioladorPrecioMinimo[] } | null>(null)
-  const [selectedEmbarqueId, setSelectedEmbarqueId] = useState('')
   const tabFromUrl = shallowParams.get('tab')
   const activeTab = tabFromUrl === 'fiados' || tabFromUrl === 'alertas' ? tabFromUrl : 'hoy'
   const volverConsulta = activeTab === 'alertas' ? 'Volver a Alertas' : activeTab === 'fiados' ? 'Volver a Fiados' : 'Volver a Pedidos'
@@ -815,7 +814,9 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
       const res = await fetch('/api/embarques', { credentials: 'include', signal: AbortSignal.timeout(8_000) })
       if (redirectIfAuthError(res)) return
       const data = await res.json()
+      if (!res.ok || !data.success) return
       setEmbarques((data.embarques || data.data || []).filter((e: Embarque) => e.estado === 'ABIERTO' || e.estado === 'EN_RUTA'))
+      setEmbarquesCacheActorId(session?.user?.id ?? null)
     } catch (error) {
       console.error('Error fetching embarques:', error)
     }
@@ -1112,13 +1113,6 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
       refetchFiados()
       refetchAlertas()
       refetchCounts()
-    },
-  })
-
-  const { asignar: asignarEmbarque } = useAsignarEmbarque({
-    onSuccess: () => {
-      refreshPedidos()
-      fetchEmbarques()
     },
   })
 
@@ -1594,7 +1588,6 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
     if (nuevoEstado === 'EN_RUTA') {
       setShowDetailModal(false)
       setSelectedPedidoForEmbarque(id)
-      setSelectedEmbarqueId('')
       setShowEmbarqueModal(true)
       return
     }
@@ -1700,25 +1693,6 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
       toast.error('Error de conexión. Verifica tu internet e intenta de nuevo.')
     } finally {
       setUpdatingId(null)
-    }
-  }
-
-  async function handleAsignarEmbarque() {
-    if (!selectedPedidoForEmbarque || !selectedEmbarqueId) return
-    setUpdatingId(selectedPedidoForEmbarque)
-    try {
-      const success = await asignarEmbarque(selectedPedidoForEmbarque, selectedEmbarqueId)
-      if (success) {
-        toast.success('Pedido enviado y asignado a embarque')
-      }
-    } catch (error) {
-      console.error('Error asignando embarque:', error)
-      toast.error('Error asignando embarque')
-    } finally {
-      setUpdatingId(null)
-      setShowEmbarqueModal(false)
-      setSelectedPedidoForEmbarque(null)
-      setSelectedEmbarqueId('')
     }
   }
 
@@ -2447,175 +2421,14 @@ export function PedidosClient({ initialPedidos,initialConsulta,initialActorId }:
         </div>
       </Modal>
 
-      {/* Modal Asignar Embarque */}
-      <Modal open={showEmbarqueModal} onClose={() => { setShowEmbarqueModal(false); setSelectedPedidoForEmbarque(null); setSelectedEmbarqueId('') }} className="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
-        <h2 className="text-lg font-bold mb-4">Asignar a Embarque</h2>
-        <p className="text-sm text-gray-500 mb-2">Selecciona un embarque abierto o en ruta para este pedido:</p>
-        {(() => {
-          const pedidoPacas = selectedPedidoForEmbarque ? pedidos.find((p) => p.id === selectedPedidoForEmbarque) ?? (selectedPedido?.id===selectedPedidoForEmbarque?selectedPedido:null) : null
-          const pedidoPacaCount = pedidoPacas ? (pedidoPacas.cPacaAguaPed || 0) + (pedidoPacas.cPacaHieloPed || 0) + (pedidoPacas.cBotellonFabPed || 0) + (pedidoPacas.cBotellonDomPed || 0) + (pedidoPacas.cBolsaAguaPed || 0) + (pedidoPacas.cBolsaHieloPed || 0) : 0
-          const embarquesDisponibles = embarques.filter((e) => (e.estado === 'ABIERTO' || e.estado === 'EN_RUTA') && (e.totalPacas || 0) + pedidoPacaCount <= 70)
-          const embarquesLlenos = embarques.filter((e) => (e.estado === 'ABIERTO' || e.estado === 'EN_RUTA') && (e.totalPacas || 0) + pedidoPacaCount > 70)
-
-          const sortFn = (a: Embarque, b: Embarque) => {
-            if (a.estado === 'EN_RUTA' && b.estado !== 'EN_RUTA') return -1
-            if (a.estado !== 'EN_RUTA' && b.estado === 'EN_RUTA') return 1
-            const ha = a.horaSalida ? new Date(a.horaSalida).getTime() : Infinity
-            const hb = b.horaSalida ? new Date(b.horaSalida).getTime() : Infinity
-            return ha - hb
-          }
-          const embarquesOrdenados = [...embarquesDisponibles].sort(sortFn)
-
-          if (embarquesDisponibles.length === 0 && embarquesLlenos.length === 0) {
-            return (
-              <div className="text-center py-4">
-                <p className="text-sm text-gray-500 mb-2">No hay embarques abiertos o en ruta</p>
-                <p className="text-xs text-gray-400">Crea un embarque primero para poder enviar este pedido</p>
-              </div>
-            )
-          }
-
-          const embarquesLlenosOrdenados = [...embarquesLlenos].sort(sortFn)
-
-          const renderCard = (e: Embarque, isFull: boolean) => {
-            const isSelected = selectedEmbarqueId === e.id
-            const horaStr = e.horaSalida
-              ? new Date(e.horaSalida).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
-              : 'Sin hora'
-            const displayNumero = e.numeroDia > 0 ? e.numeroDia : e.numero
-            return (
-              <button
-                key={e.id}
-                role="listitem"
-                onClick={() => { if (!isFull) setSelectedEmbarqueId(e.id) }}
-                aria-pressed={!isFull ? isSelected : undefined}
-                disabled={isFull}
-                className={`w-full text-left rounded-xl border-2 transition p-4 ${
-                  isFull
-                    ? 'bg-gray-50 border-gray-200 opacity-60 cursor-not-allowed'
-                    : isSelected
-                      ? 'bg-blue-50 border-blue-500 shadow-sm'
-                      : 'bg-white border-gray-200 hover:border-gray-300'
-                }`}
-              >
-                <div className="flex justify-between items-start mb-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-lg font-bold text-gray-800">Embarque #{displayNumero}</span>
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                      e.estado === 'EN_RUTA' ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'
-                    }`}>
-                      {e.estado === 'EN_RUTA' ? 'En Ruta' : 'Abierto'}
-                    </span>
-                    {isFull && (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">
-                        Sin cupo
-                      </span>
-                    )}
-                  </div>
-                  {e.capacidadInfo && (
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${e.capacidadInfo.color}`}>
-                      <span aria-hidden="true">{e.capacidadInfo.icon}</span> {e.capacidadInfo.label}
-                    </span>
-                  )}
-                </div>
-                <div className="text-sm text-gray-600 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span><span aria-hidden="true">🕒</span> {horaStr}</span>
-                    {e.tipoMoto && <span><span aria-hidden="true">· 🛵</span> {e.tipoMoto}</span>}
-                    <span><span aria-hidden="true">· 👤</span> {e.trabajador.nombre}</span>
-                  </div>
-                  {e.ruta && <div className="text-blue-600 text-xs"><span aria-hidden="true">📍</span> {e.ruta.nombre}</div>}
-                  {/* Carga inicial: iconos de productos */}
-                  {e.productos && e.productos.length > 0 && e.productos.some(p => p.cargadas > 0) && (
-                    <div className="flex items-center gap-3 text-xs text-gray-600">
-                      <span className="text-gray-400">Carga:</span>
-                      {e.productos
-                        .filter(p => p.cargadas > 0)
-                        .map(p => {
-                          const meta = getProductoIconConfig(p.producto)
-                          const Icon = meta.Icon
-                          return (
-                            <span key={p.producto} className="inline-flex items-center gap-1">
-                              <Icon size={14} />
-                              <span className="font-medium">{p.cargadas}</span>
-                            </span>
-                          )
-                        })}
-                    </div>
-                  )}
-                  {/* Pedidos asignados + capacidad */}
-                  <div className="text-xs text-gray-500">
-                    <span aria-hidden="true">📦</span> {e._count?.pedidos || 0} pedidos asignados · Capacidad: {e.totalPacas || 0}/70 unidades
-                  </div>
-                </div>
-                {e.capacidadInfo && (
-                  <div className="mt-2 w-full bg-gray-200 rounded-full h-2 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        e.capacidadInfo.nivel === 'ideal' ? 'bg-green-500' :
-                        e.capacidadInfo.nivel === 'pesado' ? 'bg-yellow-500' :
-                        e.capacidadInfo.nivel === 'maximo' ? 'bg-orange-500' : 'bg-red-500'
-                      }`}
-                      style={{ width: `${Math.min(e.capacidadInfo.porcentaje, 100)}%` }}
-                    />
-                  </div>
-                )}
-              </button>
-            )
-          }
-
-          return (
-            <div className="space-y-3">
-              <p className="text-xs text-gray-400">
-                {embarquesDisponibles.length} con cupo · {embarquesLlenos.length} sin cupo
-              </p>
-              {embarquesDisponibles.length === 0 && embarquesLlenos.length > 0 && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-                  Todos los embarques están llenos (70 pacas). Crea un nuevo embarque.
-                </div>
-              )}
-              <div role="list" className="max-h-72 overflow-y-auto space-y-2 pr-1">
-                {embarquesOrdenados.map((e) => renderCard(e, false))}
-                {embarquesLlenosOrdenados.length > 0 && (
-                  <div className="pt-2 border-t border-gray-200">
-                    <p className="text-xs text-gray-500 mb-2 px-1">Embarques sin cupo:</p>
-                    <div className="space-y-2">
-                      {embarquesLlenosOrdenados.map((e) => renderCard(e, true))}
-                    </div>
-                  </div>
-                )}
-              </div>
-              {selectedEmbarqueId && (() => {
-                const e = embarques.find((em) => em.id === selectedEmbarqueId)
-                if (!e) return null
-                const totalProyectado = (e.totalPacas || 0) + pedidoPacaCount
-                if (totalProyectado >= 70) {
-                  return <p className="text-xs text-red-600"><span aria-hidden="true">⚠️</span> Este pedido excederá la capacidad (70 pacas)</p>
-                }
-                return null
-              })()}
-              {!selectedEmbarqueId && embarquesDisponibles.length > 0 && (
-                <p className="text-xs text-amber-600">Selecciona un embarque para continuar</p>
-              )}
-              <div className="flex gap-2 pt-2">
-                <button
-                  onClick={() => { setShowEmbarqueModal(false); setSelectedPedidoForEmbarque(null); setSelectedEmbarqueId('') }}
-                  className="flex-1 px-4 py-2 border rounded-lg text-sm hover:bg-gray-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  onClick={handleAsignarEmbarque}
-                  disabled={updatingId === selectedPedidoForEmbarque || !selectedEmbarqueId}
-                  className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {updatingId === selectedPedidoForEmbarque ? 'Enviando...' : 'Confirmar Envío'}
-                </button>
-              </div>
-            </div>
-          )
-        })()}
-      </Modal>
+      {/* Un solo flujo de planificación: lectura vigente y recarga física explícita. */}
+      {showEmbarqueModal && selectedPedidoForEmbarque && <PlanificarEmbarqueModal
+        key={`${session?.user?.id ?? 'sin-sesion'}:${selectedPedidoForEmbarque}`}
+        pedidoId={selectedPedidoForEmbarque} actorId={session?.user?.id ?? null} userRole={userRole}
+        embarquesCache={session?.user?.id && embarquesCacheActorId === session.user.id ? embarques : []}
+        onClose={() => { setShowEmbarqueModal(false); setSelectedPedidoForEmbarque(null) }}
+        onDone={() => { void refreshPedidos(); void fetchEmbarques() }}
+      />}
 
       {/* Detalle del pedido (P1-1 PR B, #379): cajón lateral en escritorio, pantalla completa en móvil */}
       <Modal

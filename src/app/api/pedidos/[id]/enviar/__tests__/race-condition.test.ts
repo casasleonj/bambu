@@ -21,6 +21,7 @@ const mockPedidoUpdateMany = vi.fn()
 const mockEmbarqueFindUnique = vi.fn()
 const mockEmbarqueUpdate = vi.fn()
 const mockTrabajadorFindUnique = vi.fn()
+const mockGetConfigInt = vi.fn()
 const mockLogAudit = vi.fn()
 const mockPublishRealtimeEvent = vi.fn().mockResolvedValue(undefined)
 
@@ -44,6 +45,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
+vi.mock('@/lib/config', () => ({ getConfigInt: mockGetConfigInt }))
 vi.mock('@/lib/audit', () => ({ logAudit: mockLogAudit }))
 vi.mock('@/lib/realtime', () => ({ publishRealtimeEvent: mockPublishRealtimeEvent }))
 
@@ -75,6 +77,7 @@ function makeRequest(body: unknown): NextRequest {
 describe('POST /api/pedidos/[id]/enviar — BAMBU-LOG-003', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockGetConfigInt.mockResolvedValue(70)
     mockPedidoFindUnique.mockResolvedValue(makePedidoRow())
     mockEmbarqueFindUnique.mockResolvedValue({
       id: 'emb_1',
@@ -127,4 +130,30 @@ describe('POST /api/pedidos/[id]/enviar — BAMBU-LOG-003', () => {
     const body = await res.json()
     expect(body.error?.message ?? JSON.stringify(body)).toMatch(/ya está asignado/i)
   })
+  it('aplica el máximo vigente, no el número 70; limita incluso con peso suficiente', async () => {
+    mockPedidoFindUnique.mockResolvedValue(makePedidoRow({ cPacaAguaPed: 81 }))
+    mockTrabajadorFindUnique.mockResolvedValue({ capacidadKg: 1000 })
+    mockGetConfigInt.mockResolvedValue(86)
+    mockPedidoUpdateMany.mockResolvedValue({ count: 1 })
+    const { POST } = await import('../route')
+    const args = { params: Promise.resolve({ id: 'ped_1' }) }
+    expect((await POST(makeRequest({ embarqueId: 'emb_1' }), args)).status).toBe(201)
+    expect(mockGetConfigInt).toHaveBeenCalledWith('MAX_UNIDADES_EMBARQUE', 70)
+    mockGetConfigInt.mockResolvedValue(75)
+    mockPedidoUpdateMany.mockClear()
+    const r = await POST(makeRequest({ embarqueId: 'emb_1' }), args)
+    expect(r.status).toBe(400)
+    expect((await r.json()).error.message).toContain('máximo de unidades configurado')
+    expect(mockPedidoUpdateMany).not.toHaveBeenCalled()
+  })
+
+  it('no aplica una asignación offline de otro usuario', async () => {
+    const { POST } = await import('../route')
+    const req = new NextRequest('http://localhost/api/pedidos/ped_1/enviar', {
+      method: 'POST', headers: { 'X-Bambu-Owner-Id': 'otro' }, body: JSON.stringify({ embarqueId: 'emb_1' }),
+    })
+    expect((await POST(req, { params: Promise.resolve({ id: 'ped_1' }) })).status).toBe(403)
+    expect(mockPedidoUpdateMany).not.toHaveBeenCalled()
+  })
+
 })

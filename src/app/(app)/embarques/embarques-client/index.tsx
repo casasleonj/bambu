@@ -486,7 +486,7 @@ export default function EmbarquesClient({ initialData, isAdmin = false, verBotel
       ))}
 
       <InfoBanner type="info" className="mb-4">
-        <p><strong>Capacidad máxima:</strong> 70 pacas por embarque. Los colores indican el nivel de carga:</p>
+        <p><strong>Capacidad máxima:</strong> el límite de unidades se ajusta en Configuración. Los colores indican el nivel de carga según la capacidad de peso:</p>
         <div className="flex flex-wrap gap-3 mt-2">
           <span className="text-xs">🟢 ≤75% Ideal</span>
           <span className="text-xs">🟡 75-87% Pesado</span>
