@@ -1,5 +1,15 @@
 import { afterAll,beforeAll,describe,expect,it,vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { NextRequest } from 'next/server'
+vi.mock('next/cache',()=>({unstable_cache:(fn: (...args:unknown[])=>unknown)=>fn,revalidateTag:vi.fn()}))
+const mockAuth=vi.fn()
+vi.mock('@/lib/auth',()=>({auth:()=>mockAuth()}))
+vi.mock('@/lib/realtime',()=>({publishRealtimeEvent:vi.fn().mockResolvedValue(undefined)}))
+vi.mock('@/lib/push',()=>({sendPushToUser:vi.fn().mockResolvedValue(undefined)}))
+import { PUT } from '@/app/api/embarques/[id]/route'
+import { RegistrarRecargaEmbarqueUseCase } from '@/modules/embarques/application/use-cases/RegistrarRecargaEmbarqueUseCase'
+import { emptyStock } from '@/lib/embarque-capacidad'
+import { setStockEstimadoHoy } from '@/lib/stock'
 import { testPrisma as db,resetAndSeed,disconnect,getAdminUser } from './setup'
 import { leerResumenFisicoEmbarques } from '@/modules/embarques/domain/services/resumen-fisico.service'
 import { calcularDisponibilidadFisicaPrisma } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
@@ -29,7 +39,7 @@ describe('#452 entrega anterior oficina sin regalo',()=>{
   }
   const r=(await leerResumenFisicoEmbarques(db,[e.id])).get(e.id)!,w=await calcularDisponibilidadFisicaPrisma(db,e.id)
   expect(r.custodia?.PACA_AGUA).toBe(80);expect(r.disponibles?.PACA_AGUA).toBe(3);expect(w.disponible.PACA_AGUA).toBe(3)
-  const input={id:e.id,pedidos:pedidos.map(p=>({pedidoId:p.id,entregado:'COMPLETO' as const,pagos:[],
+  const input={id:e.id,offlineId:randomUUID(),pedidos:pedidos.map(p=>({pedidoId:p.id,entregado:'COMPLETO' as const,pagos:[],
     productosEntregados:{cPacaAguaEnt:p.pendiente,cPacaHieloEnt:0,cBotellonFabEnt:0,cBotellonDomEnt:0,cBolsaAguaEnt:0,cBolsaHieloEnt:0}})),
     productosRetorno:[{producto:'PACA_AGUA',devueltas:3,cambios:0,rotas:0}],dineroEntregado:0}
   const cerrar=()=>new CerrarEmbarqueUseCase(new PrismaEmbarqueRepository(),new PrismaGastoEmbarqueRepository(),
@@ -43,6 +53,65 @@ describe('#452 entrega anterior oficina sin regalo',()=>{
   expect(await db.embarqueMovimiento.aggregate({where:{embarqueId:e.id,tipo:'ENTREGA',producto:'PACA_AGUA'},_sum:{cantidad:true}})).toMatchObject({_sum:{cantidad:77}})
   expect(await db.responsibilityCase.count({where:{embarqueId:e.id,tipo:'DISCREPANCIA_INVENTARIO'}})).toBe(0)
   expect(await db.pago.count({where:{pedidoId:{in:pedidos.map(p=>p.id)}}})).toBe(0)
-
+  await expect(cerrar().execute({...input,revisionConciliacion:previo.revisionConciliacion})).resolves.toMatchObject({estado:'CERRADO'})
+  expect(await db.embarqueMovimiento.aggregate({where:{embarqueId:e.id,tipo:'ENTREGA',producto:'PACA_AGUA'},_sum:{cantidad:true}})).toMatchObject({_sum:{cantidad:77}})
+ })
+ it('2 libres por evidencia previa: asignación concurrente admite solo dos, recarga y replay dan otras dos sin duplicar',async()=>{
+  mockAuth.mockResolvedValue({user:{id:adminId,role:'ADMIN'},expires:'2099-01-01T00:00:00.000Z'})
+  const t=await db.trabajador.create({data:{nombre:'QA prior '+randomUUID(),rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})
+  const hoy=new Date(), anterior=new Date(+hoy-86400000), registro=new Date(+anterior+1000)
+  const e=await db.embarque.create({data:{trabajadorId:t.id,createdById:adminId,fecha:hoy,createdAt:hoy,estado:'EN_RUTA',pacasAgua:5}})
+  const c=await db.embarqueCarga.create({data:{embarqueId:e.id,productos:{create:[{producto:'PACA_AGUA',cantidad:5}]}}})
+  await db.embarqueProducto.create({data:{embarqueId:e.id,producto:'PACA_AGUA',cargadas:5}})
+  await db.embarqueMovimiento.create({data:{embarqueId:e.id,cargaId:c.id,tipo:'CARGA',producto:'PACA_AGUA',cantidad:5,origen:'ALMACEN',destino:'VEHICULO'}})
+  const pedido=async(cant:number,previas=0)=>{
+   const cli=await db.cliente.create({data:{nombre:'QA prueba '+randomUUID(),telefono:randomUUID(),direccion:'QA'}})
+   return db.pedido.create({data:{clienteId:cli.id,embarqueId:previas?e.id:null,canal:'DOMICILIO',origen:'PEDIDO',
+    estado:previas?'EN_RUTA':'PENDIENTE',estadoEntrega:previas?'EN_RUTA':'PENDIENTE',estadoPago:'PENDIENTE',total:2300*cant,totalPagado:0,saldo:2300*cant,
+    fecha:anterior,createdAt:new Date(+anterior-3600000),entregadoAt:previas?anterior:null,cPacaAguaPed:cant,cPacaAguaEnt:previas,
+    items:{create:{producto:'PACA_AGUA',cantPedido:cant,cantEntrega:previas,precio:2300,subtotal:2300*cant}}}})
+  }
+  const p=await pedido(8,5)
+  await db.historial.create({data:{entidad:'Pedido',registroId:p.id,accion:'UPDATE',usuarioId:adminId,fecha:registro,datos:JSON.stringify({accion:'ENTREGA_OFICINA',consultaEntrega:{version:1,fecha:anterior.toISOString(),precisionFecha:'INSTANTE',eventoEntregaId:null,cantidades:[{producto:'PACA_AGUA',cantidad:5}]}})}})
+  const a=await pedido(2),b=await pedido(2)
+  const capacidad=async(n:number)=>{
+    const lectura=(await leerResumenFisicoEmbarques(db,[e.id])).get(e.id)!
+    expect(lectura.disponibles?.PACA_AGUA).toBe(n)
+    expect((await calcularDisponibilidadFisicaPrisma(db,e.id)).disponible.PACA_AGUA).toBe(n)
+  }
+  const asignar=(id:string)=>PUT(new NextRequest('http://localhost/api/embarques/'+e.id,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({pedidoIds:[id]})}),{params:Promise.resolve({id:e.id})})
+  await capacidad(2)
+  // Con otro hecho de origen desconocido dentro de la misión no se
+  // puede demostrar que las cinco anteriores son todo lo ya entregado.
+  const incierto=await db.historial.create({data:{entidad:'Pedido',registroId:p.id,accion:'UPDATE',usuarioId:adminId,fecha:new Date(+hoy+2000),datos:JSON.stringify({accion:'ENTREGA_OFICINA',consultaEntrega:{version:1,fecha:new Date(+hoy+1000).toISOString(),precisionFecha:'INSTANTE',eventoEntregaId:null,cantidades:[{producto:'PACA_AGUA',cantidad:1}]}})}})
+  await db.pedido.update({where:{id:p.id},data:{cPacaAguaEnt:6}})
+  await db.pedidoItem.updateMany({where:{pedidoId:p.id},data:{cantEntrega:6}})
+  expect((await leerResumenFisicoEmbarques(db,[e.id])).get(e.id)).toMatchObject({verificacion:'NO_VERIFICADA',disponibles:null,motivosNoVerificacion:expect.arrayContaining(['ENTREGA_SIN_EVIDENCIA'])})
+  expect((await calcularDisponibilidadFisicaPrisma(db,e.id)).disponible.PACA_AGUA).toBeLessThanOrEqual(0)
+  expect((await asignar(a.id)).status).toBe(409)
+  // Desmontaje únicamente del contraejemplo sintético.
+  await db.historial.delete({where:{id:incierto.id}})
+  await db.pedido.update({where:{id:p.id},data:{cPacaAguaEnt:5}})
+  await db.pedidoItem.updateMany({where:{pedidoId:p.id},data:{cantEntrega:5}})
+  await capacidad(2)
+  const resultados=await Promise.all([asignar(a.id),asignar(b.id)])
+  expect(resultados.map(r=>r.status).sort()).toEqual([200,409])
+  await capacidad(0)
+  const ganador=resultados[0].status===200?a:b,pendiente=ganador.id===a.id?b:a
+  expect((await asignar(ganador.id)).status).toBe(200)
+  await capacidad(0)
+  const config=await db.config.findUnique({where:{clave:'stock_estimado_hoy'}})
+  try {
+   await setStockEstimadoHoy(100000,100000,0)
+   const offlineId=randomUUID(),recarga=()=>new RegistrarRecargaEmbarqueUseCase().execute({embarqueId:e.id,offlineId,actorId:adminId,maxUnidades:7,carga:{...emptyStock(),PACA_AGUA:2}})
+   await recarga();await expect(recarga()).resolves.toMatchObject({deduped:true})
+   expect(await db.embarqueMovimiento.count({where:{embarqueId:e.id,tipo:'RECARGA'}})).toBe(1)
+   await capacidad(2)
+   expect((await asignar(pendiente.id)).status).toBe(200)
+   await capacidad(0)
+  } finally {
+   await db.config.deleteMany({where:{clave:'stock_estimado_hoy'}})
+   if(config)await db.config.create({data:config})
+  }
  })
 })
