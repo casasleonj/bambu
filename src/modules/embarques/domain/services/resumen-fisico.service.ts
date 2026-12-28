@@ -9,7 +9,7 @@ import { leerEntregasRegalosDeMisiones } from '@/lib/entregas-consulta'
 import { modoDisponibilidad, proyectarDisponibilidadFisica, proyectarPedidoLegacyFisico, PRODUCTOS_DISPONIBILIDAD, TIPOS_SALIDA, type DisponibilidadFisica } from './disponibilidad-fisica.service'
 import { SalidasMisionService } from './salidas-mision.service'
 import { leerCapturasComercialesMision, leerResumenComercialMisiones, type ResumenComercialEmbarque } from './leer-resumen-comercial-mision.service'
-import { acumuladoFueraDeMision, resolverOrigenEntrega, leerEntregasAtribuidasEnLote, type EntregasAtribuidasMision } from './resumen-entregas-mision.service'
+import { acumuladoConOrigenVerificable, resolverOrigenEntrega, leerEntregasAtribuidasEnLote, type EntregasAtribuidasMision } from './resumen-entregas-mision.service'
 
 export type MotivoNoVerificacionFisica = 'CARGA_SIN_REGISTRO' | 'CARGA_INCONSISTENTE' | 'PEDIDO_SIN_DETALLE' | 'RETORNO_PENDIENTE' | 'ENTREGA_SIN_EVIDENCIA' | 'CUSTODIA_INCONSISTENTE'
 
@@ -171,14 +171,20 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
             return !p || resolverOrigenEntrega(h,p,entregasAtribuidas.nacidasEntregadas)===undefined
           })) { salidaVerificada=false; motivos.push('ENTREGA_SIN_EVIDENCIA') }
           legadoAtribuido = servicio.proyectarEntregadasLegadas(pedidosLegados, [], [], previa.previas, previa.soltados, hechosRegalo)
-          // #1375: si no salió regalo/pedido de ESTA misión, aceptar cero solo
-          // con evidencia de TODO el acumulado ajeno. No adivinar por cantidad,
-          // fecha del pedido, trabajador ni vínculo actual.
-          if (pedidosLegados.some(p => p.items.some(i => i.cantRegaloPedido > 0) &&
-            p.items.some(i => i.cantEntrega > 0 || i.cantRegaloEntrega > 0) && !hechosRegalo.some(h => h.pedidoId === p.id) &&
-            !acumuladoFueraDeMision(p,entregasAtribuidas.hechosPorPedido.get(p.id)??[],e.id,e.createdAt,entregasAtribuidas.nacidasEntregadas))) {
-            salidaVerificada = false; motivos.push('ENTREGA_SIN_EVIDENCIA')
-          }
+          // #1375: todo el acumulado de un pedido con regalo debe tener
+          // evidencia ajena (incluida la anterior a crear la misión) o propia
+          // YA contada por este lector. Un hecho propio aislado no permite
+          // suponer que otras entregas sin origen se quedaron a bordo.
+          const idsRegalo = new Set([
+            ...pedidosLegados.filter(p=>p.items.some(i=>i.cantRegaloPedido>0) &&
+              p.items.some(i=>i.cantEntrega>0 || i.cantRegaloEntrega>0)).map(p=>p.id),
+            ...hechosRegalo.map(h=>h.pedidoId), // también los pedidos ya soltados
+          ])
+          const hechosContados = new Set(hechosRegalo.map(h=>h.id))
+          if ([...idsRegalo].some(id=>{
+            const p=entregasAtribuidas.pedidos.get(id)
+            return !p || !acumuladoConOrigenVerificable(p,entregasAtribuidas.hechosPorPedido.get(id)??[],e.id,e.createdAt,entregasAtribuidas.nacidasEntregadas,hechosContados)
+          })) { salidaVerificada=false; motivos.push('ENTREGA_SIN_EVIDENCIA') }
         } catch (error) {
           if (!(error instanceof Error) || !error.message.startsWith('REGALO_MISION_SIN_EVIDENCIA:')) throw error
           salidaVerificada = false; motivos.push('ENTREGA_SIN_EVIDENCIA')

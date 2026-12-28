@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { EntregaConsulta } from '@/lib/entregas-consulta'
-import { entregaAnteriorAMision, acumuladoFueraDeMision, resolverOrigenEntrega, proyectarEntregasAtribuidas, type MovimientoParaEntrega, type PedidoConOrigenEntrega } from '../resumen-entregas-mision.service'
+import { entregaAnteriorAMision, acumuladoConOrigenVerificable, resolverOrigenEntrega, proyectarEntregasAtribuidas, type MovimientoParaEntrega, type PedidoConOrigenEntrega } from '../resumen-entregas-mision.service'
 
-const p = (over:Partial<PedidoConOrigenEntrega>={}):PedidoConOrigenEntrega=>({ id:'p',embarqueId:'b',embarqueOrigenId:null,origen:'PEDIDO',estadoEntrega:'EN_RUTA',items:[{cantEntrega:8,cantRegaloEntrega:0}],...over })
+const p = (over:Partial<PedidoConOrigenEntrega>={}):PedidoConOrigenEntrega=>({ id:'p',embarqueId:'b',embarqueOrigenId:null,origen:'PEDIDO',estadoEntrega:'EN_RUTA',items:[{producto:'PACA_AGUA',cantEntrega:8,cantRegaloEntrega:0}],...over })
 const h = (id:string, mision:string|null|undefined, cantidad:number, over:Partial<EntregaConsulta>={}):EntregaConsulta=>({id,pedidoId:'p',fecha:new Date('2026-12-26'),repartidorId:'r',cantidades:[{producto:'PACA_AGUA',cantidad}],fuente:'AUDITORIA',...(mision!==undefined?{embarqueSalidaId:mision}:{}),...over})
 const m=(embarqueId:string,cantidad:number,over:Partial<MovimientoParaEntrega>={}):MovimientoParaEntrega=>({embarqueId,producto:'PACA_AGUA',tipo:'ENTREGA',cantidad,metadata:{captura:'ENTREGA_PEDIDO',pedidoId:'p'},...over})
 function calc(embarqueId:string,pedido:PedidoConOrigenEntrega,hechos:EntregaConsulta[],movimientos:MovimientoParaEntrega[]=[],explicitos=true,nacidasEntregadas=new Map<string,string>(),creadaAt?:Date) {
@@ -91,11 +91,16 @@ describe('#1375 excluye únicamente un hecho canónico anterior a la creación',
   it('acumulado de regalo exige la cobertura exacta de ambos componentes, no sólo igual total',()=>{
     const pedido={...p(),items:[{producto:'PACA_AGUA',cantEntrega:5,cantRegaloEntrega:1}]}
     const bueno={...previo,cantidades:[{producto:'PACA_AGUA',cantidad:6,cantidadRegalo:1}]}
-    expect(acumuladoFueraDeMision(pedido,[bueno],'b',creada,new Map())).toBe(true)
-    expect(acumuladoFueraDeMision(pedido,[{...bueno,cantidades:[{producto:'PACA_AGUA',cantidad:6,cantidadRegalo:0}]}],'b',creada,new Map())).toBe(false)
-    expect(acumuladoFueraDeMision(pedido,[{...bueno,cantidades:[{producto:'PACA_AGUA',cantidad:6}]}],'b',creada,new Map())).toBe(false)
-    expect(acumuladoFueraDeMision(pedido,[bueno,bueno],'b',creada,new Map())).toBe(false)
-    expect(acumuladoFueraDeMision(pedido,[{...bueno,embarqueSalidaId:'a'}],'b',creada,new Map())).toBe(true)
-    expect(acumuladoFueraDeMision(pedido,[{...bueno,embarqueSalidaId:'b'}],'b',creada,new Map())).toBe(false)
+    expect(acumuladoConOrigenVerificable(pedido,[bueno],'b',creada,new Map())).toBe(true)
+    expect(acumuladoConOrigenVerificable(pedido,[{...bueno,cantidades:[{producto:'PACA_AGUA',cantidad:6,cantidadRegalo:0}]}],'b',creada,new Map())).toBe(false)
+    expect(acumuladoConOrigenVerificable(pedido,[{...bueno,cantidades:[{producto:'PACA_AGUA',cantidad:6}]}],'b',creada,new Map())).toBe(false)
+    expect(acumuladoConOrigenVerificable(pedido,[bueno,bueno],'b',creada,new Map())).toBe(false)
+    expect(acumuladoConOrigenVerificable(pedido,[{...bueno,embarqueSalidaId:'a'}],'b',creada,new Map())).toBe(true)
+    expect(acumuladoConOrigenVerificable(pedido,[{...bueno,embarqueSalidaId:'b'}],'b',creada,new Map())).toBe(false)
+    const propia={...bueno,id:'propia',embarqueSalidaId:'b',cantidades:[{producto:'PACA_AGUA',cantidad:2,cantidadRegalo:1}]}
+    const previa4={...previo,cantidades:[{producto:'PACA_AGUA',cantidad:4,cantidadRegalo:0}]}
+    expect(acumuladoConOrigenVerificable(pedido,[propia,previa4],'b',creada,new Map(),new Set(['propia']))).toBe(true)
+    expect(acumuladoConOrigenVerificable(pedido,[propia,previa4],'b',creada,new Map())).toBe(false)
+    expect(acumuladoConOrigenVerificable(pedido,[propia,{...previa4,registradoAt:new Date('2026-12-28T22:20:00Z')}],'b',creada,new Map(),new Set(['propia']))).toBe(false)
   })
 })

@@ -15,7 +15,7 @@ export interface PedidoConOrigenEntrega {
   embarqueOrigenId?: string | null
   origen: string
   estadoEntrega: string
-  items: Array<{ cantEntrega: number; cantRegaloEntrega: number }>
+  items: Array<{ producto: string; cantEntrega: number; cantRegaloEntrega: number }>
 }
 export interface MovimientoParaEntrega {
   embarqueId: string
@@ -93,9 +93,11 @@ export function entregaAnteriorAMision(h: EntregaConsulta, creadaAt: Date | unde
 
 /** Para el lector legado con regalos: no basta un hecho antiguo aislado.
  * Todas las cantidades acumuladas por producto y naturaleza (precio/regalo)
- * deben tener evidencia completa que excluya la misión. */
-export function acumuladoFueraDeMision(p: Omit<PedidoConOrigenEntrega,'items'> & {items: Array<{producto:string;cantEntrega:number;cantRegaloEntrega:number}>},
-  hechos: readonly EntregaConsulta[], embarqueId: string, creadaAt: Date, nacidasEntregadas: ReadonlyMap<string,string>): boolean {
+ * deben tener evidencia completa, de misiones ajenas o de un hecho propio
+ * que YA forma parte de la proyección física legada (evitar omitir entregas). */
+export function acumuladoConOrigenVerificable(p: PedidoConOrigenEntrega,
+  hechos: readonly EntregaConsulta[], embarqueId: string, creadaAt: Date, nacidasEntregadas: ReadonlyMap<string,string>,
+  hechosPropiosContados: ReadonlySet<string> = new Set()): boolean {
   const acumulado = new Map<string,{precio:number;regalo:number}>()
   for (const i of p.items) {
     if (!Number.isSafeInteger(i.cantEntrega) || i.cantEntrega < 0 || !Number.isSafeInteger(i.cantRegaloEntrega) || i.cantRegaloEntrega < 0) return false
@@ -105,7 +107,8 @@ export function acumuladoFueraDeMision(p: Omit<PedidoConOrigenEntrega,'items'> &
   if (!hechos.length || new Set(hechos.map(h=>h.id)).size !== hechos.length) return false
   for (const h of hechos) {
     const origen = resolverOrigenEntrega(h,p,nacidasEntregadas)
-    if (h.pedidoId!==p.id || h.incompleto || !h.cantidades?.length || origen===embarqueId ||
+    if (h.pedidoId!==p.id || h.incompleto || !h.cantidades?.length ||
+        (origen===embarqueId && !hechosPropiosContados.has(h.id)) ||
         (origen===undefined && !entregaAnteriorAMision(h,creadaAt))) return false
     for (const l of h.cantidades) {
       const a=acumulado.get(l.producto), regalo=l.cantidadRegalo??0
@@ -212,7 +215,7 @@ export async function leerEntregasAtribuidasEnLote(db: Prisma.TransactionClient,
     const lote=todos.slice(i,i+200), faltan=lote.filter(id=>!pedidos.has(id))
     const [capturas, recuperados]=await Promise.all([
       leerEntregasConsulta(db,{ids:lote,incluirRegistroAuditoria:true}),
-      faltan.length ? db.pedido.findMany({where:{id:{in:faltan}},select:{id:true,embarqueId:true,embarqueOrigenId:true,origen:true,estadoEntrega:true,items:{select:{cantEntrega:true,cantRegaloEntrega:true}}}}) : [],
+      faltan.length ? db.pedido.findMany({where:{id:{in:faltan}},select:{id:true,embarqueId:true,embarqueOrigenId:true,origen:true,estadoEntrega:true,items:{select:{producto:true,cantEntrega:true,cantRegaloEntrega:true}}}}) : [],
     ])
     hechos.push(...capturas)
     for (const p of recuperados) pedidos.set(p.id,p)
