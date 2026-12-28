@@ -100,6 +100,8 @@ describe('#1375 excluye únicamente un hecho canónico anterior a la creación',
     const propia={...bueno,id:'propia',embarqueSalidaId:'b',cantidades:[{producto:'PACA_AGUA',cantidad:2,cantidadRegalo:1}]}
     const previa4={...previo,cantidades:[{producto:'PACA_AGUA',cantidad:4,cantidadRegalo:0}]}
     expect(acumuladoConOrigenVerificable(pedido,[propia,previa4],'b',creada,new Map(),new Set(['propia']))).toBe(true)
+    const previaSinDesglose={...previa4,cantidades:[{producto:'PACA_AGUA',cantidad:4}]}
+    for(const hechos of [[propia,previaSinDesglose],[previaSinDesglose,propia]]) expect(acumuladoConOrigenVerificable(pedido,hechos,'b',creada,new Map(),new Set(['propia']))).toBe(false)
     expect(acumuladoConOrigenVerificable(pedido,[propia,previa4],'b',creada,new Map())).toBe(false)
     expect(acumuladoConOrigenVerificable(pedido,[propia,{...previa4,registradoAt:new Date('2026-12-28T22:20:00Z')}],'b',creada,new Map(),new Set(['propia']))).toBe(false)
   })

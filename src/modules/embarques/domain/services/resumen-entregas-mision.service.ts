@@ -104,6 +104,7 @@ export function acumuladoConOrigenVerificable(p: PedidoConOrigenEntrega,
     const a = acumulado.get(i.producto) ?? {precio:0,regalo:0}
     acumulado.set(i.producto,{precio:a.precio+i.cantEntrega,regalo:a.regalo+i.cantRegaloEntrega})
   }
+  const conRegaloEntregado = new Set([...acumulado].filter(([,a])=>a.regalo>0).map(([producto])=>producto))
   if (!hechos.length || new Set(hechos.map(h=>h.id)).size !== hechos.length) return false
   for (const h of hechos) {
     const origen = resolverOrigenEntrega(h,p,nacidasEntregadas)
@@ -113,7 +114,7 @@ export function acumuladoConOrigenVerificable(p: PedidoConOrigenEntrega,
     for (const l of h.cantidades) {
       const a=acumulado.get(l.producto), regalo=l.cantidadRegalo??0
       if (!a || !Number.isSafeInteger(l.cantidad) || l.cantidad < 0 || !Number.isSafeInteger(regalo) || regalo < 0 || regalo > l.cantidad ||
-          (l.cantidadRegalo===undefined && a.regalo>0)) return false
+          (l.cantidadRegalo===undefined && conRegaloEntregado.has(l.producto))) return false
       a.precio-=l.cantidad-regalo; a.regalo-=regalo
       if (a.precio<0 || a.regalo<0) return false
     }
