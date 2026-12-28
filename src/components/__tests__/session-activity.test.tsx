@@ -25,7 +25,7 @@ describe('actividad real de oficina', () => {
     window.dispatchEvent(new Event('focus'))
     window.dispatchEvent(new Event('pointerdown'))
     expect(fetch).not.toHaveBeenCalled()
-    const callback = listener.mock.calls.find(([name]) => name === 'pointerdown')?.[1] as EventListener
+    const callback = listener.mock.calls.find(([name]) => String(name) === 'pointerdown')?.[1] as EventListener
     expect(callback).toBeTypeOf('function')
     await act(async () => { callback({ isTrusted: true } as Event); callback({ isTrusted: true } as Event) })
     expect(fetch).toHaveBeenCalledOnce()
@@ -37,6 +37,6 @@ describe('actividad real de oficina', () => {
     m.role = 'REPARTIDOR'
     const listener = vi.spyOn(window, 'addEventListener')
     render(<SessionActivity />)
-    expect(listener.mock.calls.some(([name]) => name === 'pointerdown')).toBe(false)
+    expect(listener.mock.calls.some(([name]) => String(name) === 'pointerdown')).toBe(false)
   })
 })
