@@ -124,7 +124,7 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, original
       </label>
       <span className="text-right text-xs">{verificado?`${formatCurrency(precios[i.producto]??0)} c/u`:'Precio por verificar'}</span>
       {i.cantidad>0 && <div className="col-span-3 text-xs text-slate-700" data-testid={`adicional-unidades-${i.producto}`}>
-        Por registrar: {originales[i.producto]??0} del pedido + {i.cantidad} adicional = {(originales[i.producto]??0)+i.cantidad} unidades por registrar en este cierre.
+        Por registrar: {originales[i.producto]??0} del pedido + {i.cantidad} adicional = {(originales[i.producto]??0)+i.cantidad} unidades en este cierre.
         {verificado && <span className="block text-emerald-800" data-testid={`adicional-libre-${i.producto}`}>Disponible antes del adicional: {venta.disponibleAdicional![i.producto]}.</span>}
       </div>}
     </div>)}

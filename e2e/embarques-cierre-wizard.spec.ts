@@ -427,4 +427,34 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     await expect(page.getByTestId('wizard-advertencia')).toBeVisible({ timeout: 15000 })
     await expect(page.getByTestId('confirmar-cierre')).toBeEnabled()
   })
+
+  test('evidencia contradictoria conocida bloquea confirmar aun si luego falla preview; lectura válida permite recuperar', async({page})=>{
+    await cierreLogin(page)
+    const {embarqueId}=await seedEmbarqueEnRuta(page)
+    const url='**/api/embarques/'+embarqueId+'/cerrar/recibido'
+    const motivo='Las entregas y el acumulado de este embarque no coinciden. Revisa su historial.'
+    await page.route(url,route=>route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({success:false,error:{code:'ENTREGA_MISION_SIN_EVIDENCIA',message:motivo}})}))
+    await page.route('**/api/embarques/*/cerrar/preview',route=>route.fulfill({status:503,contentType:'application/json',body:'{"success":false}'}))
+    await page.goto(BASE+'/embarques/'+embarqueId+'/cerrar',{waitUntil:'domcontentloaded'})
+    await page.getByLabel('Entrega ahora Paca de agua').fill('3')
+    for(let i=0;i<3;i++)await page.getByTestId('siguiente-paso').click()
+    await expect(page.getByTestId('cuadre-ruta-error')).toContainText(motivo)
+    await expect(page.getByTestId('confirmar-cierre')).toBeDisabled()
+    // Ni una nueva pérdida de red ni un error 503 borra el 409 conocido.
+    await page.unroute(url)
+    await page.route(url,route=>route.abort('failed'))
+    await page.getByTestId('cuadre-ruta-error').getByRole('button',{name:'Reintentar'}).click()
+    await expect(page.getByTestId('cuadre-ruta-error')).toContainText(motivo)
+    await expect(page.getByTestId('confirmar-cierre')).toBeDisabled()
+    // El servidor de laboratorio tiene datos consistentes. Una lectura real
+    // exitosa después del conflicto simulado permite regresar a D7.
+    await page.unroute(url)
+    const recuperado=page.waitForResponse(r=>r.url().endsWith('/cerrar/recibido')&&r.ok())
+    await page.getByTestId('cuadre-ruta-error').getByRole('button',{name:'Reintentar'}).click()
+    await recuperado
+    await expect(page.getByTestId('cuadre-ruta-error')).toHaveCount(0)
+    await expect(page.getByTestId('wizard-advertencia')).toBeVisible({timeout:15000})
+    await expect(page.getByTestId('confirmar-cierre')).toBeEnabled()
+  })
+
 })

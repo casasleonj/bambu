@@ -107,7 +107,8 @@ export default function CerrarEmbarqueClient() {
   // #1224: lo que el repartidor ya recibió en la calle (hoja «Entregar») y lo que cada cliente debía de antes. Entra
   // en «Debe entregar» para que la pantalla y la caja del servidor den lo mismo.
   const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta>; previas: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados: Partial<CuadrePedido['productosEntregados']> | null } | null>(null)
-  const [rutaErrorEvidencia,setRutaErrorEvidencia]=useState<string|null>(null)
+  const [conflictoEvidenciaRuta,setConflictoEvidenciaRuta]=useState<{embarqueId:string;mensaje:string}|null>(null)
+  const rutaErrorEvidencia=conflictoEvidenciaRuta?.embarqueId===embarqueId?conflictoEvidenciaRuta.mensaje:null
   const [rutaEstado, setRutaEstado] = useState<'cargando' | 'ok' | 'error'>('cargando')
   const [rutaVersion, setRutaVersion] = useState(0)
   useEffect(() => {
@@ -118,7 +119,7 @@ export default function CerrarEmbarqueClient() {
         if (res.status===409) {
           const data=await res.json().catch(()=>null)
           if (!cancelled && data?.error?.code==='ENTREGA_MISION_SIN_EVIDENCIA') {
-            setRuta(null);setRutaErrorEvidencia(data.error.message)
+            setRuta(null);setConflictoEvidenciaRuta({embarqueId,mensaje:data.error.message})
           }
         }
         throw new Error(String(res.status))
@@ -126,7 +127,8 @@ export default function CerrarEmbarqueClient() {
       .then((data) => {
         if (cancelled) return
         setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {}, previas: data.previas ?? {}, soltados: data.soltados ?? null } : null)
-        setRutaErrorEvidencia(null);setRutaEstado('ok')
+        if(data.recibido)setConflictoEvidenciaRuta(null)
+        setRutaEstado('ok')
       })
       .catch(() => {
         if (!cancelled) setRutaEstado('error')
@@ -690,7 +692,7 @@ export default function CerrarEmbarqueClient() {
   // el cuerpo sea idéntico. Solo el error de la petición vigente admite el
   // fallback offline-first existente.
   const payloadPreview = JSON.stringify(buildCierrePayload())
-  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, soloServidorPrecio, payloadPreview])
+  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, rutaErrorEvidencia, sustVersion, sustEstado, efectivoAnotado, soloServidorPrecio, payloadPreview])
   const { preview, previewLoading, previewError, previewRechazo } = previewVigente(previewResult, clavePreview)
   const puedePedirPreview = activeSection === 3 && !!embarque && !precioBloqueaCierre
   useEffect(() => {
@@ -981,7 +983,10 @@ export default function CerrarEmbarqueClient() {
       if(soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return {valido:false,motivos:['Con esta corrección pendiente, el cierre necesita una nueva revisión del servidor y no se guarda sin conexión.']}
       if (precioBloqueaCierre) return {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']}
       if (conflictoDirecto) return { valido:false, motivos:['El cuadre cambió. Guarda las anotaciones y vuelve a verificar los datos.'] }
-      const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
+      // Un rechazo de negocio conocido no se transforma en un fallo de red
+      // permisivo si el siguiente preview no pudo conectarse. El aviso sólo
+      // se limpia al verificar nuevamente la lectura de la misma misión.
+      const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, rutaErrorEvidencia ?? previewRechazo)
       if (!fisico.valido || !conteoEfectivo.valido) return { valido: false, motivos: [...fisico.motivos, ...conteoEfectivo.motivos, ...base.motivos], advertencias: base.advertencias }
 
       // V2 (ADR-CIERRE-002 §5): un sobrante de caja sobre el umbral exige nota, igual que el faltante.
@@ -1032,7 +1037,7 @@ export default function CerrarEmbarqueClient() {
                   onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
                   aria-current={isCurrent ? "step" : undefined}
-                  aria-label={i === 3 ? 'Conciliación (Conciliar)' : sec.count === null ? sec.label : `${sec.label} · ${sec.count}`}
+                  aria-label={sec.label === 'Conciliación' ? 'Conciliación (Conciliar)' : sec.count === null ? sec.label : `${sec.label} · ${sec.count}`}
                   className={`min-w-0 min-h-11 px-0.5 py-1.5 sm:px-1.5 sm:py-2 rounded-md text-[11px] sm:text-sm font-medium leading-tight break-words transition ${
                     isCurrent
                       ? 'bg-blue-600 text-white'
@@ -1042,7 +1047,7 @@ export default function CerrarEmbarqueClient() {
                   }`}
                 >
                   {isPast && <span className="mr-1">✓</span>}
-                  {i === 3 ? <><span className="min-[400px]:hidden">Conciliar</span><span className="hidden min-[400px]:inline">{sec.label}</span></> : sec.label}
+                  {sec.label === 'Conciliación' ? <><span className="min-[400px]:hidden">Conciliar</span><span className="hidden min-[400px]:inline">{sec.label}</span></> : sec.label}
                   {sec.count !== null && (
                     <span className={`mx-auto mt-0.5 block w-fit rounded-full px-1 py-0.5 text-[10px] sm:ml-1 sm:mt-0 sm:inline sm:text-xs ${
                       isCurrent ? 'bg-blue-500 text-blue-100' : 'bg-gray-200 text-gray-500'
