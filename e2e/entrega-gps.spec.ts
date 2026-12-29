@@ -1,33 +1,36 @@
 import { test, expect } from '@playwright/test'
-import { loginAs, createEmbarque, apiGet } from './fixtures'
+import { loginAs, createEmbarque, apiGet, apiPost, usarStockSintetico } from './fixtures'
 
 /**
- * Embarque que `/repartidor` va a mostrar: el ABIERTO o EN_RUTA del trabajador.
- * `GET /api/embarques` NO filtra por `trabajadorId` (solo `desde/hasta/all/estado`):
- * pedirlo por query devolvía el primer embarque abierto de CUALQUIER trabajador
- * (los dejan otros specs del shard) y nunca se creaba el del repartidor, así que
- * la página mostraba "Sin embarque abierto" con "Venta Libre" deshabilitado (#413).
- * Se filtra del lado del test.
+ * Venta libre solo corresponde a un embarque EN_RUTA. Oficina puede dejar
+ * varias preparaciones ABIERTO; priorizar la misión en ruta del actor real.
  */
-async function ensureEmbarqueActivo(page: import('@playwright/test').Page, trabajadorId: string) {
+async function ensureEmbarqueEnRuta(page: import('@playwright/test').Page, trabajadorId: string) {
   const res = await apiGet(page, '/api/embarques?all=true')
+  expect(res.status()).toBe(200)
   const body = await res.json()
-  const activo = (body.embarques ?? []).find(
-    (e: { trabajadorId: string; estado: string }) =>
-      e.trabajadorId === trabajadorId && (e.estado === 'ABIERTO' || e.estado === 'EN_RUTA'),
-  )
-  if (activo) return activo
-  const creado = await createEmbarque(page, trabajadorId)
-  expect(creado.embarque?.id, 'no se pudo crear el embarque del repartidor').toBeTruthy()
-  return creado.embarque
+  const propios = (body.embarques ?? []).filter((e: { trabajadorId: string }) => e.trabajadorId === trabajadorId)
+  const enRuta = propios.find((e: { estado: string }) => e.estado === 'EN_RUTA')
+  if (enRuta) return enRuta
+  const preparado = propios.find((e: { estado: string }) => e.estado === 'ABIERTO')
+    ?? (await createEmbarque(page, trabajadorId)).embarque
+  expect(preparado?.id).toBeTruthy()
+  const despacho = await apiPost(page, '/api/embarques/' + preparado.id + '/enviar', {})
+  expect(despacho.ok(), await despacho.text()).toBe(true)
+  return preparado
 }
 
 test.describe('Entrega con GPS (repartidor)', () => {
+  usarStockSintetico()
   test('captura de GPS aparece en venta libre con geolocalización simulada', async ({ context, page }) => {
     await context.grantPermissions(['geolocation'])
     await context.setGeolocation({ latitude: 4.65, longitude: -74.05 })
 
-    // Preparar embarque abierto para el trabajador vinculado al usuario repartidor
+    // Tomar el vínculo de la cuenta de reparto real usada por esta prueba.
+    await loginAs(page, 'repartidor')
+    const sesion = await apiGet(page, '/api/auth/session')
+    const repartidorId = (await sesion.json()).user?.id
+    expect(repartidorId).toBeTruthy()
     await loginAs(page, 'admin')
     const trabajadoresRes = await apiGet(page, '/api/trabajadores?rol=REPARTIDOR&activo=true')
     expect(trabajadoresRes.status()).toBe(200)
@@ -37,16 +40,17 @@ test.describe('Entrega con GPS (repartidor)', () => {
     // 'Carlos Andrés Vargas' en el seed de tests. Buscar por nombre o tomar el
     // primero elegía a veces un repartidor sin usuario y la página mostraba
     // "Sin embarque abierto" con "Venta Libre" deshabilitado (#413).
-    const trabajador = trabajadoresBody.trabajadores?.find((t: { userId?: string | null }) => t.userId)
+    const trabajador = trabajadoresBody.trabajadores?.find((t: { userId?: string | null }) => t.userId === repartidorId)
     expect(trabajador?.id, 'no hay un REPARTIDOR vinculado a un usuario').toBeTruthy()
 
-    const embarque = await ensureEmbarqueActivo(page, trabajador.id)
+    const embarque = await ensureEmbarqueEnRuta(page, trabajador.id)
     expect(embarque?.id).toBeTruthy()
 
     // Ingresar como repartidor
     await loginAs(page, 'repartidor')
     await page.goto('/repartidor')
     await page.waitForLoadState('domcontentloaded')
+    await expect(page.getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
 
     // Abrir modal de venta libre
     // `visible`: en dev, tras el redirect de login a /repartidor + goto, el DOM
