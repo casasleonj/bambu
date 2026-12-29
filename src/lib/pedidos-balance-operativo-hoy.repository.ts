@@ -146,6 +146,7 @@ export async function leerBalanceOperativoHoy(
     select: {
       id: true,
       fecha: true,
+      fechaEntrega: true,
       estadoEntrega: true,
       items: { select: { producto: true, cantPedido: true, cantRegaloPedido: true, cantEntrega: true, cantRegaloEntrega: true } },
       cPacaAguaPed: true, cPacaAguaEnt: true,
@@ -190,7 +191,7 @@ export async function leerBalanceOperativoHoy(
     }
     if (p.fecha < rango.desde && hayEntrega) anterioresConEntrega.push(p.id);
     entradas.push({
-      id: p.id, fecha: p.fecha, demanda, entregado, ajustesHoy,
+      id: p.id, fecha: p.fecha, fechaEntrega: p.fechaEntrega, demanda, entregado, ajustesHoy,
       // Un cancelado con entregas no tiene deltas del día en la fuente canónica (excluye cancelados): por conciliar.
       desgloseConfiable: !(cancelado && hayEntrega),
       ...(c?.edicionSinCantidades ? { ajusteDesconocido: true } : {}),

@@ -38,6 +38,30 @@ describe("ResumenConsulta colapsable", () => {
   beforeEach(() => window.localStorage.clear());
   afterEach(() => vi.unstubAllGlobals());
 
+  it("#836 separa faltante de hoy y remanente futuro en resumen cerrado y abierto", () => {
+    movil(true);
+    const c = (porGestionar: number, entregadasHoy: number, faltan: number) => ({ porGestionar, ajustes: 0, entregadasHoy, faltan });
+    const r = { ...resumen,
+      operacionDia: { total: 3, productos: [] },
+      balanceOperativo: {
+        productos: [{ producto: "PACA_AGUA", grupos: { pedidosHoy: c(13, 3, 10), pendientesAnteriores: c(5, 0, 5), parcialesAnteriores: c(0, 0, 0) },
+          total: c(18, 3, 15), anticipadas: { entregadasHoy: 3, faltanFuturas: 17 } }],
+        pedidosUnicos: { pedidosHoy: 2, pendientesAnteriores: 1, parcialesAnteriores: 0, total: 3 },
+        porConciliar: { pedidosSinDesglose: 0, pedidosInconsistentes: 0, edicionesSinCantidades: 0 },
+      }
+    } as ResumenConsultaPedidos;
+    const hoy = { ...filtros, all: false, desde: "2026-11-22", hasta: "2026-11-22", canal: [] } as FiltrosConsultaPedidos;
+    render(<ResumenConsulta resumen={r} filtros={hoy} />);
+    const linea = screen.getByTestId("consulta-faltan-hoy-PACA_AGUA");
+    expect(linea).toHaveTextContent("faltan hoy 15");
+    expect(linea).toHaveTextContent("17 previstos después de hoy");
+    expect(screen.getByTestId("consulta-resumen-linea")).toHaveTextContent("Importe por fecha del pedido");
+    fireEvent.click(screen.getByTestId("consulta-resumen-alternar"));
+    expect(screen.getByTestId("faltan-PACA_AGUA")).toHaveTextContent("15");
+    expect(screen.getByTestId("anticipadas-PACA_AGUA")).toHaveTextContent("3 entregadas antes de la fecha prevista");
+    expect(screen.getByTestId("anticipadas-PACA_AGUA")).toHaveTextContent("17 quedan para después de hoy");
+  });
+
   it("en móvil empieza cerrado, con la línea corta", () => {
     movil(true);
     render(<ResumenConsulta resumen={resumen} filtros={filtros} />);
@@ -302,6 +326,14 @@ describe("ResumenConsulta · Operación de hoy (#853 Fase 2)", () => {
   it("avisa los pedidos por conciliar sin asignarles pendiente inicial", () => {
     abrir();
     expect(screen.getByTestId("operacion-hoy-por-conciliar")).toHaveTextContent("2 pedidos por conciliar");
+    expect(screen.getByTestId("operacion-hoy-por-conciliar")).toHaveTextContent("Entregas físicas registradas del día: 340 productos");
+  });
+
+  it("el resumen colapsado identifica faltante parcial por conciliar, no lo presenta como completo", () => {
+    movil(true);
+    render(<ResumenConsulta resumen={conBalance()} filtros={dia} />);
+    expect(screen.getByTestId("operacion-hoy-por-conciliar-linea")).toHaveTextContent("2 pedidos por conciliar; faltante parcial.");
+    expect(screen.getByTestId("consulta-faltan-hoy-PACA_AGUA")).toHaveTextContent("faltan hoy (verificadas)");
   });
 
   it("sin nada por gestionar ni entregas: mensaje claro, sin ceros inventados", () => {

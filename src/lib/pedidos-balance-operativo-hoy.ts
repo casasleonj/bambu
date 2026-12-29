@@ -24,6 +24,8 @@ export interface ProductoBalance {
   producto: string;
   grupos: Record<GrupoBalance, CantidadesBalance>;
   total: CantidadesBalance;
+  /** Solo de pedidos con compromiso futuro y actividad física hoy; no es la cola futura global. */
+  anticipadas?: { entregadasHoy: number; faltanFuturas: number };
 }
 export interface BalanceOperativoHoy {
   productos: ProductoBalance[];
@@ -42,6 +44,8 @@ export interface BalanceOperativoHoy {
 export interface PedidoBalanceEntrada {
   id: string;
   fecha: Date;
+  /** Fecha prevista de entrega: null/sin fecha no aplaza el remanente. */
+  fechaEntrega?: Date | null;
   /** Demanda física actual por producto (pedida + regalo). */
   demanda: Readonly<Record<string, number>>;
   /** Entregado físico acumulado actual por producto (incluye regalo). */
@@ -103,6 +107,50 @@ export function calcularBalanceOperativoHoy(
     if (!Number.isFinite(+pedido.fecha) || pedido.fecha >= rango.hasta) continue; // futuro o sin fecha
     const nuevos = pedido.fecha >= rango.desde;
     const hoy = hoyPorPedido.get(pedido.id) ?? new Map<string, number>();
+    // #836: la actividad física anticipada existe hoy, el saldo de demanda
+    // sigue siendo futuro. No trasladar al hoy las cantidades aún no exigibles.
+    if (pedido.fechaEntrega && pedido.fechaEntrega >= rango.hasta) {
+      const hayEntregaAcumulada = Object.values(pedido.entregado).some(n => n > 0);
+      if (!hoy.size && !(hayEntregaAcumulada && !pedido.desgloseConfiable)) continue;
+      if (pedido.ajusteDesconocido) {
+        edicionesSinCantidades += 1;
+        continue;
+      }
+      if (hayEntregaAcumulada && !pedido.desgloseConfiable) {
+        sinDesglose += 1;
+        continue;
+      }
+      const ajustes = pedido.ajustesHoy ?? {};
+      const claves = new Set([...Object.keys(pedido.demanda), ...Object.keys(pedido.entregado), ...hoy.keys(), ...Object.keys(ajustes)]);
+      const filas = [...claves].map(producto => ({
+        producto,
+        demanda: pedido.demanda[producto] ?? 0,
+        acumulado: pedido.entregado[producto] ?? 0,
+        hoy: hoy.get(producto) ?? 0,
+        ajuste: ajustes[producto] ?? 0,
+      }));
+      if (filas.some(f => ![f.demanda, f.acumulado, f.hoy].every(entero) ||
+        !enteroConSigno(f.ajuste) || f.demanda - f.ajuste < f.acumulado - f.hoy ||
+        f.acumulado > f.demanda || f.hoy > f.acumulado || (nuevos && f.hoy !== f.acumulado))) {
+        inconsistentes += 1;
+        continue;
+      }
+      const previo = filas.reduce((sum, f) => sum + f.acumulado - f.hoy, 0);
+      const grupo: GrupoBalance = nuevos ? "pedidosHoy" : previo === 0 ? "pendientesAnteriores" : "parcialesAnteriores";
+      unicos[grupo] += 1;
+      for (const f of filas) {
+        const futuro = f.demanda - f.acumulado;
+        if (!f.hoy && !futuro) continue;
+        const c = celda(f.producto, grupo);
+        c.porGestionar += f.hoy;
+        c.entregadasHoy += f.hoy;
+        const p = productos.get(f.producto)!;
+        p.anticipadas ??= { entregadasHoy: 0, faltanFuturas: 0 };
+        p.anticipadas.entregadasHoy += f.hoy;
+        p.anticipadas.faltanFuturas += futuro;
+      }
+      continue;
+    }
     const filas: Array<{ producto: string; inicial: number; ajuste: number; hoy: number }> = [];
     let valido = true;
     let previoTotal = 0;

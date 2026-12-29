@@ -3,7 +3,7 @@
 import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import {
-  test, expect, loginAs, goto, resetTestDatabase,
+  test, expect, loginAs, goto, resetTestDatabase, appMain,
 } from "./fixtures";
 
 const db = new PrismaClient();
@@ -27,6 +27,33 @@ async function pedido(nombre: string, o: { prometido: Date | null; estado?: "PEN
     },
   });
 }
+// Datos sintéticos: el día del pedido, el compromiso y el hecho físico son independientes.
+async function pedidoBalance(nombre: string, creado: Date, prometido: Date | null, cantidad: number, entregadoHoy = 0) {
+  const admin = await db.user.findUniqueOrThrow({ where: { username: "admin" } });
+  const cliente = await db.cliente.create({ data: {
+    nombre, telefono: randomUUID(), barrio: "Barrio sintético 836",
+  } });
+  const p = await db.pedido.create({
+    data: {
+      clienteId: cliente.id, createdById: admin.id, canal: "DOMICILIO", origen: "PEDIDO",
+      fecha: creado, createdAt: creado, fechaEntrega: prometido,
+      estado: "PENDIENTE", estadoEntrega: "PENDIENTE", estadoPago: "PENDIENTE",
+      total: cantidad * 1000, totalPagado: 0, saldo: cantidad * 1000,
+      items: { create: { producto: "PACA_AGUA", cantPedido: cantidad, cantEntrega: entregadoHoy, precio: 1000, subtotal: cantidad * 1000 } },
+    },
+  });
+  if (entregadoHoy) {
+    const fecha = en(dia(0), "11:00:00");
+    await db.historial.create({ data: {
+      entidad: "Pedido", registroId: p.id, accion: "UPDATE", fecha,
+      datos: JSON.stringify({ accion: "ENTREGA_OFICINA", consultaEntrega: {
+        version: 1, precisionFecha: "INSTANTE", fecha: fecha.toISOString(), repartidorId: null,
+        cantidades: [{ producto: "PACA_AGUA", cantidad: entregadoHoy }],
+      } }),
+    } });
+  }
+  return p;
+}
 const compromiso = (id: string) => `[data-testid="operacion-compromiso-${id}"]`;
 const fila = (id: string) => `[data-testid="operacion-row-${id}"]`;
 
@@ -40,6 +67,44 @@ test.describe("#836 F1 — fecha prometida", () => {
     ["escritorio", { width: 1280, height: 850 }],
     ["móvil", { width: 390, height: 844 }],
   ] as const) {
+    test(`${nombre}: balance de Hoy separa 15 exigibles, 3 entregadas y 17 futuras`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      const actual = await pedidoBalance("Sintético hoy 836", en(dia(0)), en(dia(0), "16:00:00"), 10);
+      const atrasado = await pedidoBalance("Sintético anterior 836", en(dia(-1)), en(dia(-1)), 5);
+      const anticipado = await pedidoBalance("Sintético parcial mañana 836", en(dia(0)), en(dia(1)), 20, 3);
+      const futuro = await pedidoBalance("Sintético sin entrega mañana 836", en(dia(0)), en(dia(1)), 9);
+      await loginAs(page, "admin");
+      await goto(page, "/pedidos?resumen=1&pageSize=100");
+      const app = appMain(page);
+      const boton = app.getByTestId("consulta-resumen-alternar");
+      await expect(boton).toBeVisible();
+      if (await boton.getAttribute("aria-expanded") === "true") await boton.click();
+      await expect(app.getByTestId("consulta-faltan-hoy-PACA_AGUA")).toHaveText(/faltan hoy\s*15.*17 previstos después de hoy/);
+      await expect(app.getByTestId("consulta-total-fisico-hoy")).toHaveText(/Entregadas.*3$/);
+      await expect(app.getByTestId("consulta-resumen-linea")).toHaveText(/Importe por fecha del pedido.*39\.000/);
+      await expect(app.locator(fila(actual.id))).toBeVisible();
+      await expect(app.locator(fila(atrasado.id))).toBeVisible();
+      await expect(app.locator(fila(anticipado.id))).toBeVisible();
+      await expect(app.locator(fila(futuro.id))).toHaveCount(0);
+
+      await boton.click();
+      await expect(app.getByTestId("faltan-PACA_AGUA")).toHaveText("15");
+      await expect(app.getByTestId("resta-PACA_AGUA")).toContainText("Demanda gestionada o exigible hoy18");
+      await expect(app.getByTestId("resta-PACA_AGUA")).toContainText("Ya se entregó−3");
+      await expect(app.getByTestId("anticipadas-PACA_AGUA")).toContainText("17 quedan para después de hoy");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+
+      await goto(page, "/pedidos?resumen=1&agrupar=barrio&pageSize=100");
+      await expect(app.getByTestId("faltan-PACA_AGUA")).toHaveText("15");
+      await expect(app.getByTestId("anticipadas-PACA_AGUA")).toContainText("17 quedan");
+      await goto(page, "/pedidos?resumen=1&foco=paraHoy&pageSize=100");
+      await expect(app.locator(fila(anticipado.id))).toHaveCount(0);
+      await expect(app.getByTestId("faltan-PACA_AGUA")).toHaveCount(0);
+      await goto(page, "/pedidos?foco=programados&pageSize=100");
+      await expect(app.locator(fila(futuro.id))).toBeVisible();
+      await expect(app.locator(fila(anticipado.id))).toBeVisible();
+    });
+
     test(`${nombre}: «hoy» incluye el creado antes y el atrasado; «programados» solo futuros; anulados fuera`, async ({ page }) => {
       await page.setViewportSize(viewport);
       const hoy = await pedido("Hoy836", { prometido: en(dia(0), "16:00:00") }); // A02
