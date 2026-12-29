@@ -45,7 +45,7 @@ test('142=62+80: muestra las ubicaciones, conserva consulta y bloquea cerrar mie
     await expect(tarjeta.getByText('Stock en ruta',{exact:true})).toBeVisible()
     await expect(tarjeta.getByTestId('stock-fabrica')).toHaveText('62')
     await expect(tarjeta.getByTestId('stock-ruta')).toHaveText('80')
-    await expect(tarjeta.getByText('Stock final:',{exact:true})).toBeVisible()
+    await expect(tarjeta.getByText('Stock final: 142',{exact:true})).toBeVisible()
     await expect(tarjeta.getByTestId('stock-localizado')).toHaveText('142')
     await expect(tarjeta.getByTestId('stock-diferencia-real')).toHaveText('Diferencia: 0')
     await expect(tarjeta.getByText('Cuadra por ubicación')).toBeVisible()
