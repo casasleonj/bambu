@@ -403,11 +403,16 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     ['Botellones', 'BOTELLON', stockFinBotellon, esperadoBotellon],
   ] as const).flatMap(([nombre, clave, valor, esperado]) => {
     const c = inv?.[clave]
-    if (!c || valor === null || ubicaciones) return []
+    if (!c || valor === null || statusCierre === 'INCOMPLETO') return []
     const dif = valor - esperado
-    const marca = c.negativoPor > 0 ? `el cálculo dio −${c.negativoPor}; se guarda 0`
-      : dif === 0 ? undefined : dif < 0 ? `faltan ${-dif}` : `sobran ${dif}`
-    return [{ nombre, valor, calculado: c.esCalculado, ...(marca ? { marca } : {}) }]
+    // El cálculo exigido por el POST permanece visible; no lo presentamos
+    // como faltante físico si la ubicación/corte todavía no es comparable.
+    const sinFaltanteComprobado = ubicacionAfectada(clave)?.diferencia === null
+    const marca = sinFaltanteComprobado && (dif !== 0 || c.negativoPor > 0)
+      ? `Diferencia del cálculo del cierre: ${dif < 0 ? `−${-dif}` : dif > 0 ? `+${dif}` : '0'}${c.negativoPor > 0 ? ` (el cálculo dio −${c.negativoPor}; se guarda 0)` : ''}`
+      : c.negativoPor > 0 ? `el cálculo dio −${c.negativoPor}; se guarda 0`
+        : dif === 0 ? undefined : dif < 0 ? `faltan ${-dif}` : `sobran ${dif}`
+    return [{ nombre, valor, calculado: c.esCalculado, ...(marca ? { marca, ...(sinFaltanteComprobado ? { sinFaltanteComprobado: true as const } : {}) } : {}) }]
   })
 
   const handleCerrar = async (e?: React.FormEvent) => {
@@ -1118,6 +1123,9 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
 
           {inventarioPorMarcar && !diaCerrado && (
             <div data-testid="cierre-justificacion-inventario-bloque">
+              {lineasInventarioConfirmacion().filter(l=>l.sinFaltanteComprobado).map(l=>(
+                <p key={l.nombre} data-testid="cierre-diferencia-calculo" className="mb-2 rounded-md bg-amber-50 p-2 text-xs text-amber-900">{l.nombre}: {l.marca}. No confirma un faltante físico.</p>
+              ))}
               <label htmlFor="cierre-justificacion-inventario" className="mb-1 block text-xs font-semibold text-slate-700">
                 {ubicaciones?'Explica la revisión del inventario al corte *':'¿Por qué no cuadra? *'} <span className="font-normal text-slate-500">(queda en la lista para revisar)</span>
               </label>

@@ -1,4 +1,4 @@
-import { afterAll,beforeAll,describe,expect,it,vi } from 'vitest'
+import { afterAll,beforeEach,describe,expect,it,vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { NextRequest } from 'next/server'
 import { testPrisma as db,resetAndSeed,disconnect,getAdminUser,registrarBaseDia } from './setup'
@@ -14,16 +14,18 @@ vi.mock('@/lib/push',()=>({sendPushToUser:vi.fn(async()=>{})}))
 import { GET,POST } from '@/app/api/cierre/route'
 import type { InventarioUbicaciones } from '@/lib/cierre-inventario-ubicaciones'
 import { construirResumenCierre } from '@/lib/cierre-resumen'
+import { resolverStockInicial } from '@/lib/stock-inicial'
+import { resolverInventarioAGuardar, JustificacionInventarioError } from '@/lib/inventario-cierre-guardar'
 
 let fecha:string,inicio:Date,selladorId:string
 const fechaMs=(n:number)=>new Date(+inicio+n)
 const leer=async(dia=fecha)=>{
  const res=await GET(new NextRequest('http://localhost/api/cierre?fecha='+dia))
  expect(res.status,JSON.stringify(await res.clone().json())).toBe(200)
- return await res.json() as {status:string;embarquesPendientes:{id:string}[];cierre:{inventarioUbicaciones?:InventarioUbicaciones;produccion?:{stockFinAgua:number};aguaVendida:number}}
+ return await res.json() as {status:string;embarquesPendientes:{id:string}[];cierre:{inventarioUbicaciones?:InventarioUbicaciones;produccion?:{stockFinAgua:number;stockIniAgua:number};stockInicialSugerido?:{stockIniAgua:number};aguaVendida:number}}
 }
 const post=()=>POST(new NextRequest('http://localhost/api/cierre',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(conConteosReporte({
- fecha,baseDia:50000,salarios:0,stockIniAgua:142,prodAgua:0,stockFinAgua:132,stockIniHielo:0,prodHielo:0,stockFinHielo:0,sinProduccion:false,reporte:JSON.stringify({arqueo:{50000:1}})
+ fecha,baseDia:50000,salarios:0,stockIniAgua:142,prodAgua:0,stockFinAgua:132,stockIniHielo:0,prodHielo:0,stockFinHielo:0,stockInicialEsperado:{stockIniAgua:142,stockIniHielo:0,stockIniBotellon:0},sinProduccion:false,reporte:JSON.stringify({arqueo:{50000:1}})
 }))}))
 const crearMision=async(agua:number,cuando:Date,estado:'ABIERTO'|'EN_RUTA'='EN_RUTA',hielo=0)=>{
  const t=await db.trabajador.create({data:{nombre:'QA ubicacion '+randomUUID(),rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})
@@ -42,7 +44,7 @@ const producir=async(dia:Date,conteo:number,cuando:Date,hielo=0)=>{
  ]}}})
 }
 describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
- beforeAll(async()=>{
+ beforeEach(async()=>{
   await resetAndSeed();actor.id=(await getAdminUser()).id;fecha=todayInBogota();inicio=startOfDayInBogota(fecha)
   vi.stubEnv(FLAG_ENTREGA_VIVA,'')
   await db.cierreDia.deleteMany({})
@@ -55,7 +57,12 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
  it('ruta 80/fábrica62, parcial, recarga, retorno, cierre bloqueado y snapshot intacto',async()=>{
   const e=await crearMision(80,fechaMs(6))
   const produccion=await producir(inicio,62,fechaMs(10))
+  // La foto del registro de producción puede ser vieja (#740); la jornada usa el ancla vigente.
+  await db.produccionItem.updateMany({where:{produccionId:produccion.id,producto:'PACA_AGUA'},data:{stockIni:150}})
   const a=await leer()
+  expect(a.cierre.produccion?.stockIniAgua).toBe(150)
+  expect(a.cierre.stockInicialSugerido).toEqual(await resolverStockInicial(db,inicio))
+  expect(a.cierre.stockInicialSugerido?.stockIniAgua).toBe(142)
   expect(a.status).toBe('INCOMPLETO')
   expect(a.cierre.produccion?.stockFinAgua).toBe(62)
   expect(a.cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({esperado:142,fabrica:62,enRuta:80,cargadasSinSalir:0,localizado:142,diferencia:0,motivos:[]})
@@ -94,6 +101,7 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
   const result=await post();expect(result.status,JSON.stringify(await result.clone().json())).toBe(201)
   const guardado=await db.cierreDia.findUniqueOrThrow({where:{fecha:inicio}})
   expect(guardado.stockFinAgua).toBe(132)
+  expect(guardado.stockIniAgua).toBe(142)
   expect(guardado.reporte).not.toHaveProperty('inventarioUbicaciones')
   expect(await db.responsibilityCase.count({where:{tipo:'DISCREPANCIA_INVENTARIO'}})).toBe(0)
   await crearMision(5,fechaMs(50),'ABIERTO')
@@ -110,4 +118,42 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
   const r=await leer(dayInBogota(ayer))
   expect(r.cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({fabrica:134,enRuta:null,cargadasSinSalir:null,diferencia:null,motivos:expect.arrayContaining(['CORTE_HISTORICO'])})
  })
+ it('arrastre anterior ya devuelto hoy: diferencia de cierre calculado no prueba faltante físico',async()=>{
+  const ayer=new Date(+inicio-86400000)
+  const e=await crearMision(8,new Date(+ayer+10))
+  await db.embarque.update({where:{id:e.id},data:{estado:'CERRADO',horaLlegada:fechaMs(5),devueltasAgua:8}})
+  await db.embarqueProducto.update({where:{embarqueId_producto:{embarqueId:e.id,producto:'PACA_AGUA'}},data:{devueltas:8}})
+  await producir(inicio,140,fechaMs(10))
+  const r=await leer()
+  expect(r.status).toBe('COMPLETO')
+  const u=r.cierre.inventarioUbicaciones?.porProducto.PACA_AGUA
+  expect(u).toMatchObject({fabrica:140,enRuta:0,cargadasSinSalir:0,localizado:140,diferencia:null,motivos:expect.arrayContaining(['ARRASTRE_ANTERIOR'])})
+  expect(u!.esperado).not.toBe(140)
+  // Es el mismo resolver puro del POST: justificación requerida por su cálculo regular,
+  // aunque la reconstrucción histórica de ubicaciones no demuestre falta física.
+  const {cierre}=await construirResumenCierre(db,fecha)
+  const args={inventario:cierre.inventario,declarado:{PACA_AGUA:140,PACA_HIELO:0},esperado:{PACA_AGUA:u!.esperado,PACA_HIELO:0,BOTELLON:0},justificacion:null}
+  expect(()=>resolverInventarioAGuardar(args)).toThrow(JustificacionInventarioError)
+  expect(resolverInventarioAGuardar({...args,justificacion:'Revisar arrastre'}).marcados).toContainEqual({producto:'PACA_AGUA',diferencia:140-u!.esperado,negativoPor:0})
+  expect(await db.cierreDia.count()).toBe(0)
+ })
+ it('entrega directa explícita desde fábrica permite cuadre; una entrega oficina sin origen no lo certifica',async()=>{
+  await crearMision(80,fechaMs(6))
+  await producir(inicio,62,fechaMs(10))
+  const cliente=await db.cliente.create({data:{nombre:'QA retiro '+randomUUID(),telefono:randomUUID(),direccion:'QA'}})
+  const p=await db.pedido.create({data:{clienteId:cliente.id,canal:'DOMICILIO',origen:'PEDIDO',fecha:fechaMs(7),createdAt:fechaMs(7),entregadoAt:fechaMs(20),estado:'ENTREGADO',estadoEntrega:'ENTREGADO',estadoPago:'PENDIENTE',total:23000,saldo:23000,totalPagado:0,cPacaAguaPed:10,cPacaAguaEnt:10,items:{create:{producto:'PACA_AGUA',cantPedido:10,cantEntrega:10,precio:2300,subtotal:23000}}}})
+  const datos={accion:'ENTREGA',parcial:false,consultaEntrega:{version:1,fecha:fechaMs(20).toISOString(),precisionFecha:'INSTANTE',eventoEntregaId:null,embarqueSalidaId:null,cantidades:[{producto:'PACA_AGUA',cantidad:10}]}}
+  const h=await db.historial.create({data:{entidad:'Pedido',registroId:p.id,accion:'UPDATE',usuarioId:actor.id,fecha:fechaMs(21),datos:JSON.stringify(datos)}})
+  expect((await leer()).cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({esperado:132,fabrica:52,enRuta:80,localizado:132,diferencia:0,motivos:[]})
+  const {embarqueSalidaId: _origen, ...sinOrigen}=datos.consultaEntrega
+  await db.historial.update({where:{id:h.id},data:{datos:JSON.stringify({...datos,accion:'ENTREGA_OFICINA',consultaEntrega:sinOrigen})}})
+  expect((await leer()).cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({diferencia:null,motivos:expect.arrayContaining(['ORIGEN_ENTREGA_INCIERTO'])})
+  // Los únicos roles que consultan Caja: no se amplió acceso al DTO.
+  try {
+   actor.role='CONTADOR';expect((await leer()).cierre.inventarioUbicaciones).toBeDefined()
+   actor.role='ASISTENTE';expect((await leer()).cierre.inventarioUbicaciones).toBeDefined()
+   for(const role of ['REPARTIDOR','SELLADOR']){actor.role=role;expect((await GET(new NextRequest('http://localhost/api/cierre?fecha='+fecha))).status).toBe(403)}
+  } finally {actor.role='ADMIN'}
+ })
+
 })

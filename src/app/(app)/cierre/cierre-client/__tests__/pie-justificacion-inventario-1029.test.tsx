@@ -91,6 +91,25 @@ describe('#1029 HU-03-B — pie del cierre cuando el inventario no cuadra', () =
     fireEvent.change(campo, { target: { value: '   ' } })
     expect(screen.getByText('Escribe por qué no cuadra el inventario')).toBeInTheDocument()
   })
+  it('arrastre no comparable: muestra diferencia del cálculo sin imputar faltante y conserva confirmación', async () => {
+    const u = { esperado: 110, fabrica: 108, enRuta: null, cargadasSinSalir: null, localizado: null, diferencia: null, motivos: ['CORTE_HISTORICO','ARRASTRE_ANTERIOR'], detalle: [] }
+    const otro = { esperado: 0, fabrica: 0, enRuta: 0, cargadasSinSalir: 0, localizado: 0, diferencia: 0, motivos: [], detalle: [] }
+    montarCon({ ...noCuadra, inventarioUbicaciones: { fecha: FECHA, corte: `${FECHA}T23:59:59-05:00`, porProducto: { PACA_AGUA: u, PACA_HIELO: otro, BOTELLON: otro } } })
+    render(<CierreClient initialFecha={FECHA} />)
+    await screen.findByRole('heading', { name: 'Agua', level: 4 })
+    expect(screen.getByTestId('stock-ubicacion-sin-verificar')).toHaveTextContent('Sin verificar')
+    expect(screen.getByTestId('stock-diferencia-real')).toHaveTextContent('Diferencia sin verificar')
+    expect(screen.getByTestId('cierre-diferencia-calculo')).toHaveTextContent('Agua: Diferencia del cálculo del cierre: −2. No confirma un faltante físico.')
+    expect(screen.queryByText('No cuadra',{exact:true})).toBeNull()
+    await llenarConteosReporte()
+    fireEvent.click(await screen.findByRole('button', { name: 'Conteo de prueba' }))
+    const campo = screen.getByLabelText(/Explica la revisión del inventario al corte/)
+    fireEvent.change(campo, { target: { value: 'Arrastre por verificar' } })
+    fireEvent.click(screen.getByRole('button',{name:'Cerrar Día'}))
+    expect(await screen.findByTestId('cierre-confirmacion-inventario')).toHaveTextContent('Agua: Diferencia del cálculo del cierre: −2. No confirma un faltante físico.')
+    expect(screen.getByRole('button',{name:'Sí, cerrar y marcar'})).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url,opts])=>url==='/api/cierre'&&opts?.method==='POST')).toBe(false)
+  })
   it('#630: nunca marca inventario cuadrado si las cargas son inciertas', async () => {
     montarCon({ ...conProduccion, inventario: { PACA_AGUA: { ...calculo, incierta: true, valor: 110, calculado: 110 } } })
     render(<CierreClient initialFecha={FECHA} />)

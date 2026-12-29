@@ -4,13 +4,58 @@ import { randomUUID } from 'node:crypto'
 import { test, expect, loginAs, goto, BASE, resetTestDatabase } from './fixtures'
 const db=new PrismaClient()
 
-test.beforeAll(()=>{
+test.beforeEach(()=>{
   // La preparación de historial sólo es válida en un laboratorio local.
   expect(['localhost','127.0.0.1','[::1]']).toContain(new URL(process.env.DATABASE_URL??'').hostname)
   expect(['localhost','127.0.0.1','[::1]']).toContain(new URL(BASE).hostname)
   resetTestDatabase()
 })
 test.afterAll(()=>db.$disconnect())
+
+test('arrastre devuelto: distingue diferencia del cálculo y faltante físico',async({page},info)=>{
+  const fecha=new Date().toLocaleDateString('en-CA',{timeZone:'America/Bogota'})
+  const inicio=new Date(fecha+'T00:00:00-05:00')
+  const anterior=new Date(+inicio-86400000)
+  const hora=(n:number)=>new Date(+inicio+n)
+  await db.cierreDia.deleteMany({})
+  for(const [clave,valor] of [['STOCK_INI_AGUA','142'],['STOCK_INI_HIELO','0'],['STOCK_INI_BOTELLON','0'],[`BASE_DIA_${fecha}`,'50000']])
+    await db.config.upsert({where:{clave},update:{valor},create:{clave,valor}})
+  const admin=await db.user.findUniqueOrThrow({where:{username:'admin'}})
+  const rep=await db.trabajador.create({data:{nombre:'Repartidor QA '+randomUUID().slice(0,5),rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})
+  const sellador=await db.trabajador.create({data:{nombre:'Sellador QA '+randomUUID().slice(0,5),rol:'SELLADOR',tipoPago:'COMISION'}})
+  const m=await db.embarque.create({data:{trabajadorId:rep.id,createdById:admin.id,fecha:anterior,createdAt:anterior,estado:'CERRADO',pacasAgua:8,devueltasAgua:8,
+    despachadoAt:anterior,jornadaDespacho:new Date(anterior.toLocaleDateString('en-CA',{timeZone:'America/Bogota'})),numeroViajeDia:1,horaLlegada:hora(5),productos:{create:{producto:'PACA_AGUA',cargadas:8,devueltas:8}}}})
+  const carga=await db.embarqueCarga.create({data:{embarqueId:m.id,createdAt:anterior,productos:{create:{producto:'PACA_AGUA',cantidad:8}}}})
+  await db.embarqueMovimiento.create({data:{embarqueId:m.id,cargaId:carga.id,tipo:'CARGA',producto:'PACA_AGUA',cantidad:8,destino:'VEHICULO',createdAt:anterior}})
+  await db.produccion.create({data:{fecha:inicio,trabajadorId:sellador.id,turno:'MANANA',createdAt:hora(10),comSellTotal:0,items:{create:[
+    {producto:'PACA_AGUA',conteoA:0,conteoB:0,producido:0,stockIni:142,comSellador:0,stockFinFisico:140,conteoFinalAt:hora(10)},
+    {producto:'PACA_HIELO',conteoA:0,conteoB:0,producido:0,stockIni:0,comSellador:0,stockFinFisico:0,conteoFinalAt:hora(10)},
+  ]}}})
+  await loginAs(page,'admin')
+  const arrastre=await page.request.get(BASE+'/api/cierre?fecha='+fecha)
+  expect(arrastre.ok()).toBe(true)
+  const resultado=await arrastre.json()
+  expect(resultado.status).toBe('COMPLETO')
+  const ubic=resultado.cierre.inventarioUbicaciones.porProducto.PACA_AGUA
+  expect(ubic).toMatchObject({fabrica:140,enRuta:0,cargadasSinSalir:0,diferencia:null,motivos:expect.arrayContaining(['ARRASTRE_ANTERIOR'])})
+  const dif=ubic.fabrica-ubic.esperado
+  expect(dif).not.toBe(0)
+  await goto(page,'/cierre?fecha='+fecha)
+  const tarjeta=page.getByTestId('stock-tarjeta').filter({has:page.getByRole('heading',{name:'Agua',exact:true})})
+  for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:900})
+    await expect(tarjeta.getByTestId('stock-diferencia-real')).toHaveText('Diferencia sin verificar')
+    await expect(tarjeta.getByTestId('stock-ubicacion-sin-verificar')).toBeVisible()
+    await expect(tarjeta.getByText('No cuadra',{exact:true})).toHaveCount(0)
+    const revision=page.getByTestId('cierre-diferencia-calculo')
+    await expect(revision).toHaveText(`Agua: Diferencia del cálculo del cierre: ${dif<0?'−'+(-dif):'+'+dif}. No confirma un faltante físico.`)
+    await expect(page.getByLabel(/Explica la revisión del inventario al corte/)).toBeVisible()
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+    await revision.evaluate(el=>el.scrollIntoView({block:'center'}))
+    await revision.screenshot({path:info.outputPath(`inventario-arrastre-revision-${width}.png`)})
+  }
+  expect(await db.cierreDia.count()).toBe(0)
+})
 
 test('142=62+80: muestra las ubicaciones, conserva consulta y bloquea cerrar mientras está en ruta',async({page},info)=>{
   const fecha=new Date().toLocaleDateString('en-CA',{timeZone:'America/Bogota'})
