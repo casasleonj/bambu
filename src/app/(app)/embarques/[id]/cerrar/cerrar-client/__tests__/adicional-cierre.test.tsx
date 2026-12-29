@@ -36,7 +36,7 @@ describe('C2 adicional sin mutar pedido',()=>{
    vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify({libre:true,negocioId:'n',precios:cotizado.preciosAdicionalEsperados,disponible:cotizado.disponibleAdicional}),{status:200})))
    render(<Harness inicial={cotizado}/>)
    expect(screen.getByTestId('adicional-unidades-PACA_HIELO')).toHaveTextContent('2 del pedido + 1 adicional = 3 unidades')
-   expect(screen.getByTestId('adicional-libre-PACA_HIELO')).toHaveTextContent('1 libres antes del adicional')
+   expect(screen.getByTestId('adicional-libre-PACA_HIELO')).toHaveTextContent('Disponible antes del adicional: 1')
    expect(screen.getByText(/no modifica el pedido ni su factura original/i)).toBeInTheDocument()
  })
  it('borrar adicional no desmonta input enfocado, invalida cotización y preserva cobro al corregir', async()=>{
@@ -56,6 +56,12 @@ describe('C2 adicional sin mutar pedido',()=>{
    expect(screen.getByText('Monto anotado')).toBeInTheDocument()
    expect(screen.getByText('Saldo pendiente del adicional')).toBeInTheDocument()
  })
+ it('no afirma cero ni precio verificado cuando falta la clave de disponibilidad',()=>{
+   render(<Harness inicial={{...cotizado,disponibleAdicional:{}}}/>)
+   expect(screen.queryByTestId('adicional-libre-PACA_HIELO')).toBeNull()
+   expect(screen.getByText('Precio por verificar')).toBeVisible()
+   expect(screen.queryByText('Saldo pendiente del adicional')).toBeNull()
+ })
  it('conserva el monto anotado y advierte sobrepago sin mostrar falso saldo cero',()=>{
    const venta={...cotizado,pagos:[{metodo:'EFECTIVO',monto:8000}]}
    const onCambiar=vi.fn()
@@ -66,6 +72,8 @@ describe('C2 adicional sin mutar pedido',()=>{
  })
  it('gate agregado y precio exacto, no duplicar la carga de distintas ventas',()=>{
    expect(motivosAdicionales([base])).not.toHaveLength(0)
+   expect(motivosAdicionales([{...base,pagos:[{metodo:'EFECTIVO',monto:1000}]}])).not.toHaveLength(0)
+   expect(motivosAdicionales([{...cotizado,disponibleAdicional:{}}])).not.toHaveLength(0)
    expect(motivosAdicionales([cotizado])).toEqual([])
    expect(motivosAdicionales([cotizado,{...cotizado,preciosAdicionalEsperados:undefined}])).toContain('No hay mercancía libre suficiente para todos los adicionales y ventas libres.')
    expect(totalVentaLibre({...cotizado,cPacaHielo:3,preciosAdicionalEsperados:[{producto:'PACA_HIELO',precio:2.333333}]},{PACA_HIELO:2.333333})).toBe(7)

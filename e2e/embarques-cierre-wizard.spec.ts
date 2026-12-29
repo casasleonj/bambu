@@ -233,6 +233,15 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     await siguiente.click()
     await expect(page.getByTestId('wizard-step-1')).toHaveAttribute('aria-current','step')
     await expect(page.getByTestId('wizard-step-1')).toBeFocused()
+    await page.getByTestId('wizard-step-0').click()
+    await page.setViewportSize({width:1280,height:850})
+    await entrega.focus()
+    await expect(entrega).toBeFocused()
+    await siguiente.scrollIntoViewIfNeeded()
+    const boton=await siguiente.boundingBox()
+    expect(boton).not.toBeNull()
+    await page.mouse.click(boton!.x+boton!.width/2,boton!.y+boton!.height/2)
+    await expect(page.getByTestId('wizard-step-1')).toHaveAttribute('aria-current','step')
     await page.setViewportSize({ width: 390, height: 844 })
     await siguiente.click() // gastos
     await siguiente.click() // conciliación
@@ -286,7 +295,7 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
       const precioAdicional=Number(datos.total)
       expect(precioAdicional).toBeGreaterThan(0)
       await expect(adicional.getByTestId('adicional-unidades-PACA_AGUA')).toContainText('2 del pedido + 1 adicional = 3 unidades')
-      await expect(adicional.getByTestId('adicional-libre-PACA_AGUA')).toContainText('1 libres')
+      await expect(adicional.getByTestId('adicional-libre-PACA_AGUA')).toContainText('Disponible antes del adicional: 1')
       await anotar(adicional,precioAdicional)
       const cant=adicional.getByLabel('Cantidad adicional PACA_AGUA')
       // Una corrección del borrador conserva el importe anotado, pero invalida

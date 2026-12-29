@@ -1,3 +1,4 @@
+import { EvidenciaEntregaMisionError, MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA } from './entregado-misiones-anteriores'
 import type { Prisma } from '@prisma/client'
 import { acquireAdvisoryLockTx } from './locks'
 import { dateRangeForDay, dayInBogota, todayInBogota } from './date-helpers'
@@ -89,7 +90,10 @@ export async function conciliarCargaAdmin(tx: Prisma.TransactionClient, actorId:
   // Serializa entregas concurrentes de los pedidos vinculados a la misión.
   await new SalidasMisionService().bloquearPedidos(tx,e.id)
   // Nunca validar una carga inferior a las salidas/retornos demostrados.
-  const fisica = await calcularDisponibilidadFisicaPrisma(tx,e.id)
+  const fisica = await calcularDisponibilidadFisicaPrisma(tx,e.id).catch(error => {
+    if (error instanceof EvidenciaEntregaMisionError) throw new ConciliacionCargaError(MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA)
+    throw error
+  })
   if (fisica.custodia[i.producto]+delta < (espejo?.devueltas ?? 0) || verificada < (espejo?.devueltas ?? 0)+(espejo?.rotas ?? 0))
     throw new ConciliacionCargaError('La cantidad comprobada es inferior a lo que ya salió o regresó. Revisa el documento.')
   const datos: CorreccionCarga = {version:1, producto:i.producto,cargaId:c?.cargaId??null, fechaEfectiva:c?.fecha.toISOString()??null,

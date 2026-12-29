@@ -10,7 +10,7 @@
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import type { Prisma } from '@prisma/client'
 import { leerEntregasRegalosDeMisiones, type EntregaConsulta } from '@/lib/entregas-consulta'
-import { leerEntregasLegadasMisiones, leerHechosPreviasCanonicas, restarMisionesAnteriores, type EntregadoPorCampo } from '@/lib/entregado-misiones-anteriores'
+import { EvidenciaEntregaMisionError, leerEntregasLegadasMisiones, leerHechosPreviasCanonicas, restarMisionesAnteriores, type EntregadoPorCampo } from '@/lib/entregado-misiones-anteriores'
 import {
   CAPTURA_ENTREGA_PEDIDO,
   embarqueUsaEntregaVivaPorFlag,
@@ -99,7 +99,12 @@ export class SalidasMisionService {
     const sinRegalo=pedidosRaw.filter(p=>!p.items.some(i=>(i.cantRegaloPedido??0)>0))
     const lote=await leerEntregasLegadasMisiones(client,[{embarqueId,creadaAt:fecha,pedidos:sinRegalo,idsEnEmbarque:pedidosRaw.map(p=>p.id)}],
       botellonFisico,ids=>leerHechosPreviasCanonicas(client,ids))
-    return lote.get(embarqueId)!
+    const evidencia = lote.get(embarqueId)!
+    // El lector puede mostrar la incertidumbre, pero un escritor no debe
+    // reutilizar el snapshot contradictorio para prometer mercancía o cerrar.
+    // Replay válido se resuelve antes de llegar a este cálculo.
+    if (evidencia.ambiguos.size) throw new EvidenciaEntregaMisionError()
+    return evidencia
   }
 
   /** Misma aritmética del cierre y de la lectura en lote (#1347). */

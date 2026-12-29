@@ -37,5 +37,9 @@ describe('#452 evidencia canónica previa sin regalo',()=>{
   expect(agregar([h('1',5),h('2',3,{fecha:propio,registradoAt:new Date(+propio+1000),embarqueSalidaId:'m'}),
     h('3',4,{fecha:new Date(+propio+7200000),registradoAt:new Date(+propio+7201000),embarqueSalidaId:'otra'})],8,0,new Date(+propio+3600000))).toEqual([5,0])
  })
+ it('hecho del mismo instante del snapshot de salida se conserva: una transacción registra ambos',()=>{
+  const mismo=new Date(+propio+1000)
+  expect(agregar([h('1',5),h('2',3,{fecha:propio,registradoAt:mismo,embarqueSalidaId:'m'})],8,0,mismo)).toEqual([5,0])
+ })
  it('regalos no ingresan en esta proyección',()=>expect(agregar([h('1',5,{cantidades:[{producto:'PACA_AGUA',cantidad:5,cantidadRegalo:1}]})],5,2)).toEqual([2,1]))
 })

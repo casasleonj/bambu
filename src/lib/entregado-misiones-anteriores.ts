@@ -28,6 +28,12 @@ export const ceroEntregado = (): EntregadoPorCampo =>
 const leerCampos = (p: Partial<Record<CampoEntrega, unknown>>): EntregadoPorCampo =>
   Object.fromEntries(CAMPOS_ENTREGA.map((c) => [c, Math.max(0, Number(p[c]) || 0)])) as EntregadoPorCampo
 
+export const ENTREGA_MISION_SIN_EVIDENCIA = 'ENTREGA_MISION_SIN_EVIDENCIA'
+export const MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA = 'Las entregas y el acumulado de este embarque no coinciden. Revisa su historial antes de asignar, recargar o cerrar.'
+export class EvidenciaEntregaMisionError extends Error {
+  constructor() { super(ENTREGA_MISION_SIN_EVIDENCIA + ': ' + MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA) }
+}
+
 type PruebaMision = { creadaAt: Date; hechos: ReadonlyMap<string, readonly EntregaConsulta[]>; ambiguos: Set<string> }
 const productoCampo = { PACA_AGUA:'cPacaAguaEnt', PACA_HIELO:'cPacaHieloEnt', BOLSA_AGUA:'cBolsaAguaEnt', BOLSA_HIELO:'cBolsaHieloEnt' } as const
 

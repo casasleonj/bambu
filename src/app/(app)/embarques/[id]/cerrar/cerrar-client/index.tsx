@@ -107,18 +107,26 @@ export default function CerrarEmbarqueClient() {
   // #1224: lo que el repartidor ya recibió en la calle (hoja «Entregar») y lo que cada cliente debía de antes. Entra
   // en «Debe entregar» para que la pantalla y la caja del servidor den lo mismo.
   const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta>; previas: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados: Partial<CuadrePedido['productosEntregados']> | null } | null>(null)
+  const [rutaErrorEvidencia,setRutaErrorEvidencia]=useState<string|null>(null)
   const [rutaEstado, setRutaEstado] = useState<'cargando' | 'ok' | 'error'>('cargando')
   const [rutaVersion, setRutaVersion] = useState(0)
   useEffect(() => {
     let cancelled = false
     fetch(`/api/embarques/${embarqueId}/cerrar/recibido`, { credentials: 'include' })
-      .then((res) => (res.ok
-        ? (res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta>; previas?: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados?: Partial<CuadrePedido['productosEntregados']> }>)
-        : Promise.reject(new Error(String(res.status)))))
+      .then(async res => {
+        if (res.ok) return res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta>; previas?: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados?: Partial<CuadrePedido['productosEntregados']> }>
+        if (res.status===409) {
+          const data=await res.json().catch(()=>null)
+          if (!cancelled && data?.error?.code==='ENTREGA_MISION_SIN_EVIDENCIA') {
+            setRuta(null);setRutaErrorEvidencia(data.error.message)
+          }
+        }
+        throw new Error(String(res.status))
+      })
       .then((data) => {
         if (cancelled) return
         setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {}, previas: data.previas ?? {}, soltados: data.soltados ?? null } : null)
-        setRutaEstado('ok')
+        setRutaErrorEvidencia(null);setRutaEstado('ok')
       })
       .catch(() => {
         if (!cancelled) setRutaEstado('error')
@@ -1024,7 +1032,7 @@ export default function CerrarEmbarqueClient() {
                   onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
                   aria-current={isCurrent ? "step" : undefined}
-                  aria-label={sec.count === null ? sec.label : `${sec.label} · ${sec.count}`}
+                  aria-label={i === 3 ? 'Conciliación (Conciliar)' : sec.count === null ? sec.label : `${sec.label} · ${sec.count}`}
                   className={`min-w-0 min-h-11 px-0.5 py-1.5 sm:px-1.5 sm:py-2 rounded-md text-[11px] sm:text-sm font-medium leading-tight break-words transition ${
                     isCurrent
                       ? 'bg-blue-600 text-white'
@@ -1104,7 +1112,7 @@ export default function CerrarEmbarqueClient() {
               const productosAdicionales = productosDomicilio.map(p=>p.codigo)
               const lineasOriginales = lineasEntrega(pedido, cuadre.productosEntregados)
               const regalos = regalosRegistrados(pedido)
-              const accionFilaDisponible = admiteAdicional && !adicional && !editorPrecio &&
+              const accionFilaDisponible = v2 && admiteAdicional && !adicional && !editorPrecio &&
                 lineasOriginales.some(l=>l.pidio>0 && productosAdicionales.includes(l.codigo) && !regalos.some(g=>g.producto===l.codigo))
               const originales = Object.fromEntries(lineasOriginales.map(l=>[l.codigo,l.ahora]))
               const propsPrecio={
@@ -1398,7 +1406,7 @@ export default function CerrarEmbarqueClient() {
                 )}
                 {rutaEstado === 'error' && (
                   <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900" data-testid="cuadre-ruta-error">
-                    No se pudo leer lo que el repartidor recibió en la calle: el efectivo cobrado puede salir menor. Al cerrar, el servidor lo suma igual.
+                    {rutaErrorEvidencia ?? 'No se pudo leer lo que el repartidor recibió en la calle: el efectivo cobrado puede salir menor. Al cerrar, el servidor lo suma igual.'}
                     <button type="button" onClick={reintentarRuta} className="ml-2 min-h-11 font-medium underline">Reintentar</button>
                   </div>
                 )}

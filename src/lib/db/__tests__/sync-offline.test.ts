@@ -515,7 +515,7 @@ describe('syncWithServer', () => {
     }finally{window.removeEventListener('bambu:sync-item-done',listener)}
   })
 
-  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO','BONO_NO_ADMITIDO_CIERRE',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
+  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO','BONO_NO_ADMITIDO_CIERRE','ENTREGA_MISION_SIN_EVIDENCIA',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
     const req={id:1335,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre4"}',offlineId:'qa-cierre4',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
     mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code,message:'Revisar antes de cerrar'}})})

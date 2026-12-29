@@ -16,4 +16,3 @@ export function entregaAnteriorAMision(h: EntregaConsulta, creadaAt: Date | unde
   }
   return h.precisionDia === false && +h.fecha <= +h.registradoAt && +h.fecha < +creadaAt
 }
-

@@ -19,11 +19,21 @@ export function itemsAdicionales(v: VentaLibre) {
 }
 export function claveAdicional(v: VentaLibre) { return JSON.stringify(itemsAdicionales(v)) }
 export function preciosAdicionales(v:VentaLibre):PreciosVentaLibre { return Object.fromEntries((v.preciosAdicionalEsperados??[]).map(p=>[p.producto,p.precio])) }
+function cotizacionCompleta(v: VentaLibre): boolean {
+  const items=itemsAdicionales(v)
+  return items.length>0 && !!v.preciosAdicionalEsperados?.length && !!v.disponibleAdicional &&
+    items.every(i=>{
+      const linea=v.preciosAdicionalEsperados?.find(p=>p.producto===i.producto)
+      const libre=v.disponibleAdicional?.[i.producto]
+      return typeof linea?.precio==='number' && Number.isFinite(linea.precio) && linea.precio>=0 &&
+        typeof libre==='number' && Number.isFinite(libre) && libre>=i.cantidad
+    })
+}
 export function motivosAdicionales(ventas: VentaLibre[]): string[] {
   const extras=ventas.filter(esAdicional)
   const cantidades=ventas.flatMap(itemsAdicionales)
   return extras.flatMap(v=>{
-    if (!v.preciosAdicionalEsperados?.length || !v.disponibleAdicional) return ['Verifica los productos y disponibilidad del adicional.']
+    if (!cotizacionCompleta(v)) return ['Verifica los productos y disponibilidad del adicional.']
     const faltan=itemsAdicionales(v).some(i=>cantidades.filter(c=>c.producto===i.producto).reduce((s,c)=>s+c.cantidad,0)>Math.max(0,v.disponibleAdicional?.[i.producto]??0))
     return [...(faltan?['No hay mercancía libre suficiente para todos los adicionales y ventas libres.']:[]),...validarVentaLibre(v,totalVentaLibre(v,preciosAdicionales(v)))]
   })
@@ -72,7 +82,13 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, original
           }).join(' · ')
           throw new Error('No hay mercancía libre suficiente.' + (detalle ? ' ' + detalle + '.' : ''))
         }
-        if (!data.precios?.length) throw new Error('No se pudo verificar el precio del adicional.')
+        const solicitado=JSON.parse(clave) as Array<{producto:string;cantidad:number}>
+        if (!data.precios?.length || !solicitado.every(i=>{
+          const p=data.precios?.find(x=>x.producto===i.producto)
+          const libre=data.disponible?.[i.producto]
+          return typeof p?.precio==='number' && Number.isFinite(p.precio) && p.precio>=0 &&
+            typeof libre==='number' && Number.isFinite(libre) && libre>=i.cantidad
+        })) throw new Error('No se pudo verificar el precio y la disponibilidad del adicional.')
         onCotizar(pedido.id,clave,{preciosAdicionalEsperados:data.precios,disponibleAdicional:data.disponible});setError('')
       }catch(e){if(!abort.signal.aborted){onCotizar(pedido.id,clave,{preciosAdicionalEsperados:[],disponibleAdicional:undefined});setError(e instanceof Error?e.message:'No se pudo verificar el adicional.')}}
     },250)
@@ -88,7 +104,7 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, original
     : lineas
   const precios=preciosAdicionales(venta)
   const total=totalVentaLibre(venta,precios)
-  const verificado=!!venta.preciosAdicionalEsperados?.length && !!venta.disponibleAdicional
+  const verificado=cotizacionCompleta(venta)
   const recibido=calcularMontoPagado(venta.pagos)
   const excede=verificado && recibido>total+0.01
   function cambiar(producto:ProductCode,cantidad:number){
@@ -96,7 +112,7 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, original
     setError('');onCambiar({[CAMPOS[producto]]:Math.max(0,Math.min(10000,Math.trunc(cantidad))),preciosAdicionalEsperados:[],disponibleAdicional:undefined})
   }
   return <section ref={panelRef} className="mb-3 space-y-2 rounded-lg border p-3" data-testid={`adicional-cierre-${pedido.numero}`}>
-    <div className="flex flex-wrap justify-between gap-2"><h3 ref={tituloRef} tabIndex={-1} className="font-semibold text-sm">El cliente pidió más</h3><button type="button" onClick={()=>{setEditandoCantidad(null);onQuitar()}} className="text-sm text-red-700 min-h-11">Quitar adicional</button></div>
+    <div className="flex flex-wrap justify-between gap-2"><h3 ref={tituloRef} tabIndex={-1} className="font-semibold text-sm">El cliente pidió más</h3><button type="button" onClick={()=>{setError('');setEditandoCantidad(null);onQuitar()}} className="text-sm text-red-700 min-h-11">Quitar adicional</button></div>
     <p className="text-xs text-gray-600">Venta adicional de este cliente o negocio, vinculada al pedido. Se registra al confirmar el cierre; no modifica el pedido ni su factura original.</p>
     <div className="flex items-center gap-2"><label className="text-sm flex-1 min-w-0">Producto adicional<select aria-label="Producto adicional" className="block w-full border rounded-lg h-11 text-sm" value="" onChange={e=>{const code=e.target.value as ProductCode|'';if(code)cambiar(code,1)}}><option value="">Seleccionar producto</option>{opciones.filter(p=>!visibles.some(i=>i.producto===p.codigo)).map(p=><option key={p.codigo} value={p.codigo}>{p.nombre}</option>)}</select></label></div>
     {visibles.map(i=><div className="grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1fr)] gap-x-2 gap-y-1 items-center text-sm" key={i.producto}>
@@ -108,8 +124,8 @@ export function AdicionalCierre({ pedido, embarqueId, venta, productos, original
       </label>
       <span className="text-right text-xs">{verificado?`${formatCurrency(precios[i.producto]??0)} c/u`:'Precio por verificar'}</span>
       {i.cantidad>0 && <div className="col-span-3 text-xs text-slate-700" data-testid={`adicional-unidades-${i.producto}`}>
-        {originales[i.producto]??0} del pedido + {i.cantidad} adicional = {(originales[i.producto]??0)+i.cantidad} unidades por registrar en este cierre.
-        {verificado && <span className="block text-emerald-800" data-testid={`adicional-libre-${i.producto}`}>Disponibilidad verificada: {venta.disponibleAdicional?.[i.producto]??0} libres antes del adicional.</span>}
+        Por registrar: {originales[i.producto]??0} del pedido + {i.cantidad} adicional = {(originales[i.producto]??0)+i.cantidad} unidades por registrar en este cierre.
+        {verificado && <span className="block text-emerald-800" data-testid={`adicional-libre-${i.producto}`}>Disponible antes del adicional: {venta.disponibleAdicional![i.producto]}.</span>}
       </div>}
     </div>)}
     {lineas.length>0 && !verificado && !error && <p role="status" className="text-sm text-gray-600">Verificando precio y mercancía libre…</p>}

@@ -136,6 +136,11 @@ export function proyectarEntregasAtribuidas({ embarqueId, creadaAt, candidatos, 
     // Una parte no atribuida podría pertenecer a esta misión. No repartirla
     // por la fecha, la asignación actual ni por el origen comercial.
     if (filas.some(h=>origen(h) === undefined && !entregaAnteriorAMision(h,creadaAt) && (h.incompleto || !h.cantidades || h.cantidades.some(l=>l.cantidad>0)))) return sinVerificar
+    // Excluir un hecho previo del viaje no acredita que TODO el acumulado
+    // sea previo. Si el nuevo criterio temporal intervino, debe cubrirse el
+    // acumulado completo; de otra forma no se publica un cero falso.
+    if (creadaAt && filas.some(h => origen(h) === undefined && entregaAnteriorAMision(h,creadaAt)) &&
+        !acumuladoConOrigenVerificable(p,filas,embarqueId,creadaAt,nacidasEntregadas,new Set(propias.map(h=>h.id)))) return sinVerificar
     if (!filas.length && tieneAcumulado(p)) return sinVerificar
     if (explicitos.has(id) && !propias.length) return sinVerificar
     // Un pedido liberado con evidencia de pertenencia pero sin ninguna entrega

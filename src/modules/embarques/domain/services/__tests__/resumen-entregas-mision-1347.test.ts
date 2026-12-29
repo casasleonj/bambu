@@ -67,6 +67,10 @@ describe('#1375 excluye únicamente un hecho canónico anterior a la creación',
     expect(calc('a',p(),[previo],[],false,new Map(),new Date('2026-12-26T00:00:00Z')).entregadasPedidos).toBeNull()
     expect(calc('b',p({origen:'VENTA_LIBRE',embarqueOrigenId:'a'}),[previo],[],false,new Map(),creada).entregadasVentaLibre?.PACA_AGUA).toBe(0)
   })
+  it('no convierte acumulado de ocho con sólo cinco anteriores acreditadas en cero entregadas',()=>{
+    const parcial={...previo,cantidades:[{producto:'PACA_AGUA',cantidad:5}]}
+    expect(calc('b',p(),[parcial],[],false,new Map(),creada).entregadasPedidos).toBeNull()
+  })
   it.each([
     {registradoAt:undefined}, {registradoAt:new Date('2026-12-28T22:00:00Z')}, {registradoAt:new Date('2026-12-26T22:00:00Z')}, {fecha:new Date('2026-12-29T00:00:00Z')},
     {precisionDia:undefined}, {precisionDia:true, fecha:new Date('2026-12-28T12:00:00-05:00')},
@@ -82,6 +86,18 @@ describe('#1375 excluye únicamente un hecho canónico anterior a la creación',
     const propia={...previo,embarqueSalidaId:'b'}
     expect(entregaAnteriorAMision(propia,creada)).toBe(false)
     expect(calc('b',p(),[propia],[],true,new Map(),creada).entregadasPedidos?.PACA_AGUA).toBe(8)
+  })
+  it('un registro DIA dentro del mismo día queda incierto aunque se registró antes de crear la misión',()=>{
+    const mismoDia={...previo,precisionDia:true,fecha:new Date('2026-12-28T05:00:00Z'),registradoAt:new Date('2026-12-28T16:00:00Z')}
+    expect(entregaAnteriorAMision(mismoDia,creada)).toBe(false)
+    expect(entregaAnteriorAMision({...previo,registradoAt:creada},creada)).toBe(false)
+    expect(entregaAnteriorAMision({...previo,fecha:creada,registradoAt:creada},creada)).toBe(false)
+  })
+  it('regalo legado con misión física registrada conserva ese origen frente a origen comercial ajeno',()=>{
+    const regalo=h('g',undefined,8,{regalosPedido:true,embarqueId:'b'})
+    const venta=p({origen:'VENTA_LIBRE',embarqueOrigenId:'a'})
+    expect(resolverOrigenEntrega(regalo,venta,new Map())).toBe('b')
+    expect(calc('b',venta,[regalo]).entregadasPedidos?.PACA_AGUA).toBe(8)
   })
   it('pedido soltado con evidencia explícita de pertenencia no se convierte en cero sin hecho propio',()=>{
     expect(calc('b',p({embarqueId:'c'}),[previo],[],true,new Map(),creada).entregadasPedidos).toBeNull()

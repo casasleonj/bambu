@@ -87,6 +87,18 @@ describe('PedidoCuadreV2', () => {
     expect(input).toHaveValue(10)
   })
 
+  it('BOTELLON legado Fab y Dom: una línea física, un CTA y la suma de ambas modalidades',()=>{
+    const onPedirMas=vi.fn()
+    const mixto={...pedido,cPacaAguaPed:0,cBotellonFabPed:2,cBotellonDomPed:3,precioBotellonFab:7000,precioBotellonDom:7000}
+    const lineas=lineasEntrega(mixto,entregaCompleta(mixto))
+    expect(lineas).toHaveLength(1)
+    expect(lineas[0]).toMatchObject({codigo:'BOTELLON',pidio:5,ahora:5,key:'cBotellonFabEnt'})
+    render(<Harness pedidoOverride={mixto} extra={{onPedirMas,productosAdicionales:['BOTELLON']}}/>)
+    expect(screen.getAllByTestId('cuadre-pedir-mas-BOTELLON')).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('cuadre-pedir-mas-BOTELLON'))
+    expect(onPedirMas).toHaveBeenCalledExactlyOnceWith('BOTELLON')
+    expect(screen.getByLabelText('Entrega ahora Botellón')).toHaveValue(5)
+  })
   it('regalo conserva el bloqueo original y permite otro producto legítimo', () => {
     const onPedirMas=vi.fn()
     const conRegalo={...pedido,cPacaHieloPed:2,items:[

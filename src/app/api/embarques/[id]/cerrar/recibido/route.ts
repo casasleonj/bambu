@@ -10,7 +10,8 @@ import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { leerDeudasRuta, repartoEnRutaActivo } from '@/lib/cobro-ruta-deudas'
 import { leerRecibidoMision } from '@/lib/cierre-recibido-ruta'
-import { leerEntregasLegadasMisiones, leerHechosPreviasCanonicas, leerEntregadoMisionesAnteriores } from '@/lib/entregado-misiones-anteriores'
+import { ENTREGA_MISION_SIN_EVIDENCIA, MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA, leerEntregasLegadasMisiones, leerHechosPreviasCanonicas, leerEntregadoMisionesAnteriores } from '@/lib/entregado-misiones-anteriores'
+import { SalidasMisionService } from '@/modules/embarques/domain/services/salidas-mision.service'
 import { logger } from '@/lib/logger'
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -40,6 +41,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const regalo=pedidos.filter(p=>p.items.some(i=>i.cantRegaloPedido>0))
     const proyeccion=(await leerEntregasLegadasMisiones(prisma,[{embarqueId:id,creadaAt:fecha,pedidos:sinRegalo,idsEnEmbarque:pedidos.map(p=>p.id)}],
       false,ids=>leerHechosPreviasCanonicas(prisma,ids))).get(id)!
+    if (proyeccion.ambiguos.size && fecha && !await new SalidasMisionService().esModoVivo(prisma,id,fecha))
+      return apiError(MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA,409,{code:ENTREGA_MISION_SIN_EVIDENCIA})
     const previas=Object.fromEntries([...proyeccion.previas,...await leerEntregadoMisionesAnteriores(prisma,id,regalo)])
     const soltados=proyeccion.soltados
     return apiSuccess({ recibido, deudas, reparto: repartoEnRutaActivo(), previas, soltados })
