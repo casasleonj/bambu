@@ -170,6 +170,10 @@ describe('pasoConfirmarValido con rechazo del servidor', () => {
     expect(r.valido).toBe(false)
     expect(r.motivos[0]).toContain('el pedido #11 no está completo')
   })
+  it('el rechazo conocido de evidencia no se diluye si después falla la red',()=>{
+    const mensaje='Las entregas no coinciden. Revisa su historial.'
+    expect(pasoConfirmarValido(false,false,true,mensaje)).toEqual({valido:false,motivos:[mensaje]})
+  })
   it('sin rechazo mantiene el comportamiento actual (red = no bloquea)', () => {
     expect(pasoConfirmarValido(false, false, true).valido).toBe(true)
   })
