@@ -16,6 +16,7 @@ import { PrismaClient } from '@prisma/client'
 import { randomInt, randomUUID } from 'node:crypto'
 
 const HUB_ON = process.env.NEXT_PUBLIC_PEDIDOS_V2 === 'true'
+test.use({ trace: 'retain-on-failure', screenshot: 'only-on-failure' })
 
 async function crearPedido(page: import('@playwright/test').Page, clienteId: string, cantidad: number, pagos: Array<{ metodo: string; monto: number }> = []) {
   const res = await apiPost(page, '/api/pedidos', {
@@ -185,7 +186,6 @@ test.describe('G11 — punto de decisión (UI, NEXT_PUBLIC_PEDIDOS_V2)', () => {
 // #1035: regresión del flujo G11.B en los dos tamaños de pantalla.
 test.describe('#1035 Nueva demanda de un negocio', () => {
   const db = new PrismaClient()
-  test.use({ trace: 'retain-on-failure', screenshot: 'only-on-failure' })
   test.skip(process.env.NEXT_PUBLIC_PEDIDOS_V2 !== 'true' || process.env.NEXT_PUBLIC_CIERRE_V2 !== 'true',
     'Requiere ambos flags V2 para probar el Hub y la reducción comercial separada')
   test.afterAll(async () => { await db.$disconnect() })
