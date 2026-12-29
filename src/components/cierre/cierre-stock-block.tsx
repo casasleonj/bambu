@@ -105,7 +105,7 @@ const quien = (sellador: string | null, turno: string) => [sellador, TURNO[turno
 
 const MOTIVOS_UBICACION:Record<MotivoUbicaciones,string>={
   CORTE_HISTORICO:'No se puede reconstruir la carga al final de esa fecha con los datos actuales.',
-  ARRASTRE_ANTERIOR:'Hay un embarque de una jornada anterior; falta verificar si su mercancía estaba incluida en el inventario inicial.',
+  ARRASTRE_ANTERIOR:'Hay mercancía en un embarque que cruza el corte; falta verificar si estaba incluida en las cifras de esa jornada.',
   FABRICA_SIN_CONTEO:'Falta el conteo de fábrica.',
   FABRICA_SIN_EVIDENCIA:'El conteo calculado de fábrica requiere revisión.',
   INICIAL_INCIERTO:'El inventario inicial requiere verificar su origen.',

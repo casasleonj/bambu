@@ -155,7 +155,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     PACA_HIELO:ubicacionHielo?ubicacionHielo.diferencia:stockFinHielo===null?null:stockFinHielo-esperadoHielo,
     BOTELLON:ubicacionBotellon?ubicacionBotellon.diferencia:stockFinBotellon-esperadoBotellon}
   const diferenciasUbicacion=ubicaciones?Object.values(difs):undefined
-  const ubicacionNoComparable=!!diferenciasUbicacion?.some(n=>n===null)
+  const ubicacionNoComparable=[ubicacionAgua,ubicacionHielo,ubicacionBotellon].some(u=>u?.diferencia===null)
   const inventarioPorMarcar = (!ubicaciones||statusCierre!=='INCOMPLETO') && !!inv && !inventarioSinEvidencia && (
     (inv.PACA_AGUA !== undefined && (stockFinAgua !== esperadoAgua || inv.PACA_AGUA.negativoPor > 0)) ||
     (inv.PACA_HIELO !== undefined && (stockFinHielo !== esperadoHielo || inv.PACA_HIELO.negativoPor > 0)) ||
@@ -415,6 +415,8 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     return [{ nombre, valor, calculado: c.esCalculado, ...(marca ? { marca, ...(sinFaltanteComprobado ? { sinFaltanteComprobado: true as const } : {}) } : {}) }]
   })
 
+  const revisionNoComprobada = lineasInventarioConfirmacion().some(l=>l.sinFaltanteComprobado)
+
   const handleCerrar = async (e?: React.FormEvent) => {
     e?.preventDefault()
     if (cierreSolicitadoRef.current || cerrando) return
@@ -465,7 +467,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       return
     }
     if (inventarioPorMarcar && !justificacionInventario.trim()) {
-      toast.error(ubicaciones?'El cierre requiere revisar el inventario de fábrica al corte: escribe la observación en la sección 2.':'El inventario no cuadra: escribe por qué en la sección 2 para cerrar.')
+      toast.error(revisionNoComprobada?'El cierre requiere revisar el inventario de fábrica al corte: escribe la observación en la sección 2.':'El inventario no cuadra: escribe por qué en la sección 2 para cerrar.')
       document.getElementById('cierre-justificacion-inventario')?.focus()
       return
     }
@@ -911,6 +913,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       optional: !inventarioSinEvidencia,
       detail: (() => {
         if (inventarioSinEvidencia) return mensajeInventarioIncierto
+        if (stockFinAgua === null || stockFinHielo === null) return 'Falta el conteo final: se completa en Producción'
         if(ubicaciones){
           const diferencias=Object.entries(difs).filter(([,d])=>d!==null&&d!==0)
           if(ubicacionNoComparable)return 'Hay ubicaciones o un corte de inventario sin verificar; no es un faltante comprobado.'
@@ -918,7 +921,6 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           const nombre={PACA_AGUA:'Agua',PACA_HIELO:'Hielo',BOTELLON:'Botellones'} as const
           return diferencias.map(([p,n])=>`${nombre[p as keyof typeof nombre]}: ${n!>0?'+':''}${n}`).join(' | ')
         }
-        if (stockFinAgua === null || stockFinHielo === null) return 'Falta el conteo final: se completa en Producción'
         const diffAgua = stockFinAgua - esperadoAgua
         const diffHielo = stockFinHielo - esperadoHielo
         const diffBotellon = stockFinBotellon - esperadoBotellon
@@ -1127,7 +1129,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
                 <p key={l.nombre} data-testid="cierre-diferencia-calculo" className="mb-2 rounded-md bg-amber-50 p-2 text-xs text-amber-900">{l.nombre}: {l.marca}. No confirma un faltante físico.</p>
               ))}
               <label htmlFor="cierre-justificacion-inventario" className="mb-1 block text-xs font-semibold text-slate-700">
-                {ubicaciones?'Explica la revisión del inventario al corte *':'¿Por qué no cuadra? *'} <span className="font-normal text-slate-500">(queda en la lista para revisar)</span>
+                {revisionNoComprobada?'Explica la revisión del inventario al corte *':'¿Por qué no cuadra? *'} <span className="font-normal text-slate-500">(queda en la lista para revisar)</span>
               </label>
               <textarea id="cierre-justificacion-inventario" rows={2} maxLength={500} value={justificacionInventario}
                 onChange={(e) => setJustificacionInventario(e.target.value)}

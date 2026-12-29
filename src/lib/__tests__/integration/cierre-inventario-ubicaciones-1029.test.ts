@@ -12,6 +12,8 @@ vi.mock('@/lib/realtime',()=>({publishRealtimeEvent:vi.fn(async()=>{})}))
 vi.mock('@/lib/notifications/notify-event',()=>({notifyEvent:vi.fn(async()=>{})}))
 vi.mock('@/lib/push',()=>({sendPushToUser:vi.fn(async()=>{})}))
 import { GET,POST } from '@/app/api/cierre/route'
+import { GET as casosGET } from '@/app/api/responsabilidades/route'
+import { ACCION_CASO_INVENTARIO_CIERRE } from '@/lib/casos-inventario'
 import type { InventarioUbicaciones } from '@/lib/cierre-inventario-ubicaciones'
 import { construirResumenCierre } from '@/lib/cierre-resumen'
 import { resolverStockInicial } from '@/lib/stock-inicial'
@@ -24,8 +26,8 @@ const leer=async(dia=fecha)=>{
  expect(res.status,JSON.stringify(await res.clone().json())).toBe(200)
  return await res.json() as {status:string;embarquesPendientes:{id:string}[];cierre:{inventarioUbicaciones?:InventarioUbicaciones;produccion?:{stockFinAgua:number;stockIniAgua:number};stockInicialSugerido?:{stockIniAgua:number};aguaVendida:number}}
 }
-const post=()=>POST(new NextRequest('http://localhost/api/cierre',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(conConteosReporte({
- fecha,baseDia:50000,salarios:0,stockIniAgua:142,prodAgua:0,stockFinAgua:132,stockIniHielo:0,prodHielo:0,stockFinHielo:0,stockInicialEsperado:{stockIniAgua:142,stockIniHielo:0,stockIniBotellon:0},sinProduccion:false,reporte:JSON.stringify({arqueo:{50000:1}})
+const post=(stockFinAgua=132,justificacionInventario?:string,stockIniAgua=142)=>POST(new NextRequest('http://localhost/api/cierre',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(conConteosReporte({
+ fecha,baseDia:50000,salarios:0,stockIniAgua,prodAgua:0,stockFinAgua,justificacionInventario,stockIniHielo:0,prodHielo:0,stockFinHielo:0,stockInicialEsperado:{stockIniAgua,stockIniHielo:0,stockIniBotellon:0},sinProduccion:false,reporte:JSON.stringify({arqueo:{50000:1}})
 }))}))
 const crearMision=async(agua:number,cuando:Date,estado:'ABIERTO'|'EN_RUTA'='EN_RUTA',hielo=0)=>{
  const t=await db.trabajador.create({data:{nombre:'QA ubicacion '+randomUUID(),rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})
@@ -109,6 +111,16 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
   expect((await leer()).cierre).not.toHaveProperty('inventarioUbicaciones')
   expect((await db.cierreDia.findUniqueOrThrow({where:{fecha:inicio}})).reporte).toEqual(guardado.reporte)
  })
+ it('una preparación ABIERTO sin otro viaje en ruta impide el cierre mientras la carga sigue a bordo',async()=>{
+  await crearMision(80,fechaMs(6),'ABIERTO')
+  await producir(inicio,62,fechaMs(10))
+  const r=await leer()
+  expect(r.status).toBe('INCOMPLETO')
+  expect(r.cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({esperado:142,fabrica:62,enRuta:0,cargadasSinSalir:80,localizado:142,diferencia:0})
+  expect((await post()).status).toBe(400)
+  expect(await db.cierreDia.count()).toBe(0)
+  expect(await db.responsibilityCase.count({where:{tipo:'DISCREPANCIA_INVENTARIO'}})).toBe(0)
+ })
  it('día histórico abierto no reutiliza saldo hoy; carga anterior que vuelve luego sigue incierta al corte',async()=>{
   const ayer=new Date(+inicio-86400000)
   const e=await crearMision(8,new Date(+ayer+10))
@@ -136,6 +148,21 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
   expect(()=>resolverInventarioAGuardar(args)).toThrow(JustificacionInventarioError)
   expect(resolverInventarioAGuardar({...args,justificacion:'Revisar arrastre'}).marcados).toContainEqual({producto:'PACA_AGUA',diferencia:140-u!.esperado,negativoPor:0})
   expect(await db.cierreDia.count()).toBe(0)
+  const resultado=await post(140,'Revisar arrastre',r.cierre.stockInicialSugerido!.stockIniAgua)
+  expect(resultado.status,JSON.stringify(await resultado.clone().json())).toBe(201)
+  const caso=await db.responsibilityCase.findFirstOrThrow({where:{tipo:'DISCREPANCIA_INVENTARIO'}})
+  expect(caso.descripcion).toContain('No confirma un faltante físico')
+  expect(caso.montoEstimado).toBeNull()
+  const evidencia=await db.historial.findFirstOrThrow({where:{registroId:caso.id,accion:ACCION_CASO_INVENTARIO_CIERRE}})
+  expect(JSON.parse(evidencia.datos)).toMatchObject({producto:'PACA_AGUA',diferencia:140-u!.esperado,diferenciaNoVerificada:true,motivosUbicacion:expect.arrayContaining(['ARRASTRE_ANTERIOR'])})
+  const listado=await casosGET(new NextRequest('http://localhost/api/responsabilidades'))
+  expect(listado.status).toBe(200)
+  const datos=await listado.json()
+  expect(datos.casos.find((c:{id:string})=>c.id===caso.id)).toMatchObject({etiqueta:'INVENTARIO_POR_VERIFICAR',puedeDescontar:false})
+  expect(datos.resumen.find((x:{trabajadorId:string})=>x.trabajadorId===selladorId)).toMatchObject({faltantes:0,porVerificar:1})
+  const guardado=await db.cierreDia.findUniqueOrThrow({where:{fecha:inicio}})
+  expect(guardado.stockFinAgua).toBe(140)
+  expect(guardado.reporte).not.toHaveProperty('inventarioUbicaciones')
  })
  it('entrega directa explícita desde fábrica permite cuadre; una entrega oficina sin origen no lo certifica',async()=>{
   await crearMision(80,fechaMs(6))

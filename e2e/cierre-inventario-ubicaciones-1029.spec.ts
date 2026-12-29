@@ -55,6 +55,41 @@ test('arrastre devuelto: distingue diferencia del cálculo y faltante físico',a
     await revision.screenshot({path:info.outputPath(`inventario-arrastre-revision-${width}.png`)})
   }
   expect(await db.cierreDia.count()).toBe(0)
+  // Certificar también el caso persistido y su lectura por el usuario, sin
+  // crear un descuento ni ajustar inventario por una diferencia no comprobada.
+  const inicial=resultado.cierre.stockInicialSugerido
+  const cerrado=await page.request.post(BASE+'/api/cierre',{data:{
+    fecha,baseDia:50000,salarios:0,stockIniAgua:inicial.stockIniAgua,prodAgua:0,stockFinAgua:140,stockIniHielo:0,prodHielo:0,stockFinHielo:0,
+    stockInicialEsperado:{stockIniAgua:inicial.stockIniAgua,stockIniHielo:0,stockIniBotellon:0},sinProduccion:false,
+    justificacionInventario:'Revisar el arrastre',conteosReporte:{tubularesAgua:0,tubularesHielo:0,reempaquesAgua:0},
+    reporte:JSON.stringify({arqueo:{50000:1}})
+  }})
+  expect(cerrado.status(),await cerrado.text()).toBe(201)
+  const caso=await db.responsibilityCase.findFirstOrThrow({where:{tipo:'DISCREPANCIA_INVENTARIO'}})
+  expect(caso.montoEstimado).toBeNull()
+  const registro=await db.cierreDia.findUniqueOrThrow({where:{fecha:inicio}})
+  expect(registro.stockFinAgua).toBe(140)
+  expect(registro.reporte).not.toHaveProperty('inventarioUbicaciones')
+  await goto(page,'/embarques/revisar')
+  const fila=page.getByTestId('caso-por-revisar').filter({hasText:'Revisar el arrastre'})
+  for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:900})
+    await expect(fila.getByText('Inventario por verificar',{exact:true})).toBeVisible()
+    await expect(fila).toContainText('No confirma un faltante físico')
+    await expect(fila.getByRole('button',{name:/Descontar/})).toHaveCount(0)
+    await expect(page.getByText(/1 por verificar/)).toBeVisible()
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+    await fila.scrollIntoViewIfNeeded()
+    await fila.screenshot({path:info.outputPath(`inventario-caso-por-verificar-${width}.png`)})
+    await fila.getByRole('button',{name:'Marcar revisado'}).click()
+    const dialog=page.getByRole('dialog')
+    await expect(dialog.getByLabel('Solo marcar revisado, sin ajuste')).toBeChecked()
+    await expect(dialog.getByLabel('Confirmé un error de conteo: corregir el inventario')).toBeVisible()
+    await expect(dialog.getByText('Faltaban de verdad: solo marcar revisado')).toHaveCount(0)
+    await dialog.getByRole('button',{name:'Cancelar',exact:true}).click()
+  }
+  expect((await db.responsibilityCase.findUniqueOrThrow({where:{id:caso.id}})).estado).toBe('ABIERTA')
+  expect(await db.ajusteInventario.count({where:{casoId:caso.id}})).toBe(0)
 })
 
 test('142=62+80: muestra las ubicaciones, conserva consulta y bloquea cerrar mientras está en ruta',async({page},info)=>{

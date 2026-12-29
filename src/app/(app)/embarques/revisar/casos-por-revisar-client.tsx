@@ -27,7 +27,7 @@ interface GrupoAjustes {
   total: number
   ajustes: { id: string; cantidad: number; motivo: string; dia: string; correccion: boolean }[]
 }
-interface Resumen { trabajadorId: string; nombre: string; total: number; sobrantes: number; faltantes: number }
+interface Resumen { trabajadorId: string; nombre: string; total: number; sobrantes: number; faltantes: number; porVerificar?:number }
 interface Datos {
   casos: Caso[]; resumen: Resumen[]; diasResumen: number; autorizadores: Array<{ id: string; nombre: string }>
   ajustesInventario?: GrupoAjustes[]; puedeCorregirAjuste?: boolean
@@ -40,6 +40,7 @@ const BADGE: Record<EtiquetaCaso, string> = {
   SOBRANTE: 'bg-orange-100 text-orange-800',
   FALTANTE_INVENTARIO: 'bg-indigo-100 text-indigo-800',
   FALTANTE_CAJA: 'bg-indigo-100 text-indigo-800',
+  INVENTARIO_POR_VERIFICAR: 'bg-amber-100 text-amber-800',
 }
 const fecha = (iso: string) =>
   new Date(iso).toLocaleString('es-CO', { timeZone: 'America/Bogota', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
@@ -217,7 +218,7 @@ export function CasosPorRevisarClient({ embarqueId }: { embarqueId?: string } = 
               {resumenTop.length === 0 && <p className="mt-1 text-sm text-gray-600">Sin casos.</p>}
               {resumenTop.map((r) => (
                 <p key={r.trabajadorId} className="mt-1 text-sm">
-                  <b>{r.nombre}</b> · {[r.sobrantes ? `${r.sobrantes} ${r.sobrantes === 1 ? 'sobrante' : 'sobrantes'}` : '', r.faltantes ? `${r.faltantes} ${r.faltantes === 1 ? 'faltante' : 'faltantes'}` : ''].filter(Boolean).join(', ')}
+                  <b>{r.nombre}</b> · {[r.sobrantes ? `${r.sobrantes} ${r.sobrantes === 1 ? 'sobrante' : 'sobrantes'}` : '', r.faltantes ? `${r.faltantes} ${r.faltantes === 1 ? 'faltante' : 'faltantes'}` : '', r.porVerificar ? `${r.porVerificar} por verificar`:''].filter(Boolean).join(', ')}
                 </p>
               ))}
             </div>
@@ -311,11 +312,11 @@ export function CasosPorRevisarClient({ embarqueId }: { embarqueId?: string } = 
                 <legend className="mb-1 text-xs font-semibold text-gray-600">¿Qué encontraste?</legend>
                 <label className="flex min-h-11 items-center gap-2 rounded-lg border border-gray-300 px-3">
                   <input type="radio" name="que-encontraste" checked={!corregir} onChange={() => setCorregir(false)} />
-                  Faltaban de verdad: solo marcar revisado
+                  {accion.caso.etiqueta==='INVENTARIO_POR_VERIFICAR' ? 'Solo marcar revisado, sin ajuste' : 'Faltaban de verdad: solo marcar revisado'}
                 </label>
                 <label className="flex min-h-11 items-center gap-2 rounded-lg border border-gray-300 px-3">
                   <input type="radio" name="que-encontraste" checked={corregir} onChange={() => setCorregir(true)} />
-                  El conteo estaba mal: corregir el inventario
+                  {accion.caso.etiqueta==='INVENTARIO_POR_VERIFICAR' ? 'Confirmé un error de conteo: corregir el inventario' : 'El conteo estaba mal: corregir el inventario'}
                 </label>
               </fieldset>
             )}
