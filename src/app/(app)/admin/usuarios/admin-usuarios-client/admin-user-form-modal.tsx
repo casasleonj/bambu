@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import { Modal } from '@/components/modal'
 import type { AdminUser, CatalogoVinculo } from './types'
 import { rolLabels } from '@/app/(app)/trabajadores/trabajadores-client/types'
@@ -91,12 +92,13 @@ export function AdminUserFormModal({
     setVinculoBloqueado(false)
   }
 
-  const opcionesVinculo = (catalogoVinculo?.datos ?? []).filter(t => t.activo && t.userId === null && (rol !== 'REPARTIDOR' || t.usaMoto))
+  const cuentaEstable = isCreate || Boolean(user?.activo && activo && rol === user.rol)
+  const opcionesVinculo = (catalogoVinculo?.datos ?? []).filter(t => t.activo && t.userId === null && (rol !== 'REPARTIDOR' || trabajadorAptoReparto(t)))
   const seleccionado = opcionesVinculo.find(t => t.id === trabajadorId)
-  const vinculoInvalido = Boolean(trabajadorId && (!seleccionado || !activo))
+  const vinculoInvalido = Boolean(trabajadorId && (!seleccionado || !activo || !cuentaEstable))
 
   function tratarErrorVinculo(code: string | undefined) {
-    if (code && ['TRABAJADOR_OCUPADO', 'USUARIO_OCUPADO', 'TRABAJADOR_INACTIVO', 'VINCULO_CONFLICTO', 'TRABAJADOR_NO_ENCONTRADO', 'EMBARQUE_ACTIVO', 'REPARTIDOR_SIN_MOTO'].includes(code)) {
+    if (code && ['TRABAJADOR_OCUPADO', 'USUARIO_OCUPADO', 'TRABAJADOR_INACTIVO', 'VINCULO_CONFLICTO', 'TRABAJADOR_NO_ENCONTRADO', 'EMBARQUE_ACTIVO', 'REPARTIDOR_SIN_MOTO', 'REPARTIDOR_NO_ELEGIBLE', 'USUARIO_NO_ELEGIBLE', 'USUARIO_NO_ENCONTRADO', 'VINCULO_REQUIERE_CUENTA_ESTABLE'].includes(code)) {
       setTrabajadorId('')
       if (code === 'USUARIO_OCUPADO') setVinculoBloqueado(true)
       onActualizarCatalogo?.()
@@ -269,13 +271,13 @@ export function AdminUserFormModal({
               <p className="text-sm font-semibold">{user.trabajador.nombre} · {rolLabels[user.trabajador.rol] ?? user.trabajador.rol}</p>
               <p className="text-xs text-gray-500">{user.trabajador.activo ? 'Activo' : 'Inactivo'}{user.trabajador.usaMoto ? ' · Usa moto' : ''} · Vinculado</p>
               <p className="text-xs text-gray-500">Este vínculo no se puede cambiar desde aquí.</p>
-              {rol === 'REPARTIDOR' && (!user.trabajador.activo || !user.trabajador.usaMoto) && <p className="text-xs text-amber-700">El trabajador no está habilitado para reparto.</p>}
+              {rol === 'REPARTIDOR' && !trabajadorAptoReparto(user.trabajador) && <p className="text-xs text-amber-700">El trabajador no está habilitado para reparto.</p>}
             </>
           ) : (
             <>
               <label htmlFor="user-trabajador" className="block text-sm font-medium">Trabajador vinculado</label>
               <select id="user-trabajador" className="min-h-11 w-full px-3 py-2 border border-gray-300 rounded-lg"
-                value={trabajadorId} disabled={!activo || catalogoVinculo?.estado !== 'listo' || submitting || vinculoBloqueado}
+                value={trabajadorId} disabled={!activo || !cuentaEstable || catalogoVinculo?.estado !== 'listo' || submitting || vinculoBloqueado}
                 onChange={(e) => setTrabajadorId(e.target.value)}>
                 <option value="">{catalogoVinculo?.estado === 'cargando' ? 'Cargando trabajadores…' : 'Seleccionar trabajador…'}</option>
                 {opcionesVinculo.map(t => <option key={t.id} value={t.id}>{t.nombre} · {rolLabels[t.rol] ?? t.rol}</option>)}
@@ -283,8 +285,9 @@ export function AdminUserFormModal({
               {seleccionado && <p className="text-xs text-gray-500">Activo{seleccionado.usaMoto ? ' · Usa moto' : ''}. Se vincula al guardar.</p>}
               {!seleccionado && !vinculoBloqueado && rol === 'REPARTIDOR' && <p className="text-xs text-amber-700">Sin vínculo: no podrá acceder a Mi Ruta.</p>}
               {!activo && <p className="text-xs text-gray-500">Solo se vinculan cuentas activas.</p>}
+              {activo && !cuentaEstable && <p className="text-xs text-gray-500">Guarda primero el estado y rol del usuario; después vincula el trabajador.</p>}
               {catalogoVinculo?.estado === 'listo' && opcionesVinculo.length === 0 && <p className="text-xs text-gray-500">No hay trabajadores disponibles para vincular.</p>}
-              {catalogoVinculo?.estado === 'error' && <p className="text-xs text-red-700">No se pudo cargar la lista. <button type="button" onClick={onActualizarCatalogo} className="underline">Actualizar</button></p>}
+              {catalogoVinculo?.estado === 'error' && <p className="text-xs text-red-700">No se pudo cargar la lista. <button type="button" onClick={onActualizarCatalogo} className="min-h-11 underline">Actualizar</button></p>}
             </>
           )}
         </div>

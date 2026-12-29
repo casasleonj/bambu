@@ -136,6 +136,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         select: { updatedAt: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true, puedeModificarPrecios: true },
       })
       if (!existingTarget) throw new Error('USER_NOT_FOUND')
+      // El vínculo inicial no activa ni cambia el rol de una cuenta existente.
+      if (trabajadorId !== undefined && ((rol !== undefined && rol !== existingTarget.rol) || (activo !== undefined && activo !== existingTarget.activo))) {
+        throw new VinculoTrabajadorError(409, 'VINCULO_REQUIERE_CUENTA_ESTABLE', 'Guarda primero el estado y rol del usuario; después vincula el trabajador.')
+      }
 
       // P0-3: reglas del permiso de autorizar excepciones de crédito. El lock
       // serializa dos cambios simultáneos que podrían dejar el sistema sin autorizador.

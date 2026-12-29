@@ -2,13 +2,14 @@ import type { Prisma } from '@prisma/client'
 import { logAudit } from '@/lib/audit'
 import { isLoginCapableRole } from '@/lib/session-limits'
 import { esUsuarioSistema } from '@/lib/usuario-sistema'
+import { trabajadorAptoReparto, WHERE_TRABAJADOR_REPARTO } from '@/lib/trabajador-reparto'
 
-export const TRABAJADOR_VINCULO_SELECT = { id: true, nombre: true, rol: true, activo: true, usaMoto: true } as const
+export const TRABAJADOR_VINCULO_SELECT = { id: true, nombre: true, rol: true, activo: true, usaMoto: true, capacidadKg: true } as const
 
 type PoliticaVinculo = {
   usuarioId: string
   usuario: { activo: boolean; rol: string; username: string }
-  trabajador: { activo: boolean; usaMoto: boolean; userId: string | null }
+  trabajador: { activo: boolean; usaMoto: boolean; capacidadKg: number; userId: string | null }
   usuarioTieneTrabajador: boolean
   embarqueActivo: boolean
 }
@@ -21,6 +22,7 @@ export function resolverVinculoInicial(p: PoliticaVinculo) {
   if (!p.usuario.activo || !isLoginCapableRole(p.usuario.rol) || esUsuarioSistema(p.usuario.username)) return 'USUARIO_NO_ELEGIBLE'
   if (!p.trabajador.activo) return 'TRABAJADOR_INACTIVO'
   if (p.usuario.rol === 'REPARTIDOR' && !p.trabajador.usaMoto) return 'REPARTIDOR_SIN_MOTO'
+  if (p.usuario.rol === 'REPARTIDOR' && !trabajadorAptoReparto(p.trabajador)) return 'REPARTIDOR_NO_ELEGIBLE'
   if (p.embarqueActivo) return 'EMBARQUE_ACTIVO'
   return 'VINCULAR'
 }
@@ -32,6 +34,7 @@ const MENSAJES: Record<Exclude<Resultado, 'VINCULAR' | 'YA_VINCULADO'>, string> 
   USUARIO_NO_ELEGIBLE: 'El usuario debe estar activo y poder iniciar sesión.',
   TRABAJADOR_INACTIVO: 'El trabajador debe estar activo.',
   REPARTIDOR_SIN_MOTO: 'Para vincular una cuenta de reparto, el trabajador debe estar habilitado para moto.',
+  REPARTIDOR_NO_ELEGIBLE: 'Configura una capacidad válida de la moto en Trabajadores antes de vincular la cuenta de reparto.',
   EMBARQUE_ACTIVO: 'El trabajador tiene un embarque activo. Vincula la cuenta después de conciliarlo.',
 }
 
@@ -51,7 +54,7 @@ export async function vincularUsuarioTrabajador(
   const usuario = await tx.user.findUnique({ where: { id: usuarioId }, select: { activo: true, rol: true, username: true } })
   if (!usuario) throw new VinculoTrabajadorError(404, 'USUARIO_NO_ENCONTRADO', 'Usuario no encontrado.')
   await tx.$queryRaw`SELECT id FROM "Trabajador" WHERE id = ${trabajadorId} FOR UPDATE`
-  const trabajador = await tx.trabajador.findUnique({ where: { id: trabajadorId }, select: { userId: true, activo: true, usaMoto: true } })
+  const trabajador = await tx.trabajador.findUnique({ where: { id: trabajadorId }, select: { userId: true, activo: true, usaMoto: true, capacidadKg: true } })
   if (!trabajador) throw new VinculoTrabajadorError(404, 'TRABAJADOR_NO_ENCONTRADO', 'Trabajador no encontrado.')
   const existente = await tx.trabajador.findUnique({ where: { userId: usuarioId }, select: { id: true } })
   const misionActiva = await tx.embarque.findFirst({ where: { trabajadorId, estado: { in: ['ABIERTO', 'EN_RUTA'] } }, select: { id: true } })
@@ -60,7 +63,7 @@ export async function vincularUsuarioTrabajador(
   if (resultado !== 'VINCULAR') throw new VinculoTrabajadorError(409, resultado, MENSAJES[resultado])
   try {
     const escrito = await tx.trabajador.updateMany({
-      where: { id: trabajadorId, userId: null, activo: true, ...(usuario.rol === 'REPARTIDOR' ? { usaMoto: true } : {}) },
+      where: { id: trabajadorId, userId: null, activo: true, ...(usuario.rol === 'REPARTIDOR' ? WHERE_TRABAJADOR_REPARTO : {}) },
       data: { userId: usuarioId },
     })
     if (escrito.count !== 1) throw new VinculoTrabajadorError(409, 'VINCULO_CONFLICTO', 'El trabajador cambió. Actualiza la lista y vuelve a intentar.')
@@ -84,12 +87,12 @@ export async function vincularUsuarioTrabajador(
 export async function validarCambioRolConVinculo(tx: Prisma.TransactionClient, usuarioId: string, anterior: string, siguiente: string) {
   if (anterior === siguiente || (anterior !== 'REPARTIDOR' && siguiente !== 'REPARTIDOR')) return
   // User ya está bloqueado por la actualización optimista de su rol.
-  const [trabajador] = await tx.$queryRaw<Array<{ id: string; activo: boolean; usaMoto: boolean }>>`
-    SELECT id, activo, "usaMoto" FROM "Trabajador" WHERE "userId" = ${usuarioId} FOR UPDATE
+  const [trabajador] = await tx.$queryRaw<Array<{ id: string; activo: boolean; usaMoto: boolean; capacidadKg: number }>>`
+    SELECT id, activo, "usaMoto", "capacidadKg" FROM "Trabajador" WHERE "userId" = ${usuarioId} FOR UPDATE
   `
   if (!trabajador) return // una cuenta sin vínculo conserva el aviso, no se asigna automáticamente
-  if (siguiente === 'REPARTIDOR' && (!trabajador.activo || !trabajador.usaMoto)) {
-    throw new VinculoTrabajadorError(409, 'REPARTIDOR_NO_ELEGIBLE', 'El trabajador vinculado debe estar activo y habilitado para moto para usar el rol Repartidor.')
+  if (siguiente === 'REPARTIDOR' && !trabajadorAptoReparto(trabajador)) {
+    throw new VinculoTrabajadorError(409, 'REPARTIDOR_NO_ELEGIBLE', 'El trabajador vinculado debe estar activo, habilitado para moto y tener capacidad válida para usar el rol Repartidor.')
   }
   const misionActiva = await tx.embarque.findFirst({ where: { trabajadorId: trabajador.id, estado: { in: ['ABIERTO', 'EN_RUTA'] } }, select: { id: true } })
   if (misionActiva) {

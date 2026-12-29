@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import { Modal } from '@/components/modal'
 import type { Trabajador } from './types'
 import { rolLabels } from './types'
@@ -29,7 +30,7 @@ export function VincularUsuarioModal({ trabajador, onClose, onSaved }: {
     return () => abort.abort()
   }, [intento])
 
-  const opciones = usuarios.filter(u => u.activo && isLoginCapableRole(u.rol) && !u.trabajador && !esUsuarioSistema(u.username) && (u.rol !== 'REPARTIDOR' || trabajador.usaMoto))
+  const opciones = usuarios.filter(u => u.activo && isLoginCapableRole(u.rol) && !u.trabajador && !esUsuarioSistema(u.username) && (u.rol !== 'REPARTIDOR' || trabajadorAptoReparto(trabajador)))
   const seleccionado = opciones.find(u => u.id === usuarioId)
   async function guardar(e: React.FormEvent) {
     e.preventDefault()
@@ -39,12 +40,12 @@ export function VincularUsuarioModal({ trabajador, onClose, onSaved }: {
       const res = await fetch(`/api/trabajadores/${trabajador.id}/vincular-usuario`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usuarioId }),
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         setError(data.error?.message ?? 'No se pudo vincular.')
-        if (res.status === 409) {
+        if (res.status === 409 || res.status === 404) {
           actualizar()
-          if (['TRABAJADOR_OCUPADO', 'TRABAJADOR_INACTIVO', 'EMBARQUE_ACTIVO', 'VINCULO_CONFLICTO'].includes(data.error?.code)) {
+          if (['TRABAJADOR_OCUPADO', 'TRABAJADOR_INACTIVO', 'EMBARQUE_ACTIVO', 'VINCULO_CONFLICTO', 'TRABAJADOR_NO_ENCONTRADO', 'REPARTIDOR_NO_ELEGIBLE', 'REPARTIDOR_SIN_MOTO'].includes(data.error?.code)) {
             setConflictoTrabajador(true); onSaved()
           }
         }
@@ -69,7 +70,7 @@ export function VincularUsuarioModal({ trabajador, onClose, onSaved }: {
         </select>
         {seleccionado && <p className="mt-1 text-xs text-gray-500">{[seleccionado.nombre, seleccionado.apellido].filter(Boolean).join(' ')} · Activo. Se vincula al guardar.</p>}
         {estado === 'listo' && opciones.length === 0 && <p className="mt-1 text-xs text-gray-500">No hay usuarios disponibles para vincular.</p>}
-        {estado === 'error' && <p className="mt-1 text-xs text-red-700">No se pudo cargar la lista. <button type="button" onClick={actualizar} className="underline">Actualizar</button></p>}
+        {estado === 'error' && <p className="mt-1 text-xs text-red-700">No se pudo cargar la lista. <button type="button" onClick={actualizar} className="min-h-11 underline">Actualizar</button></p>}
       </div>
       <div className="flex gap-3 pt-4">
         <button type="button" onClick={onClose} disabled={guardando} className="flex-1 min-h-11 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">Cancelar</button>

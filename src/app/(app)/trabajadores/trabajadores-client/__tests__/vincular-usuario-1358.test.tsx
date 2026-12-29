@@ -14,6 +14,12 @@ describe('#1358 vincular desde Trabajadores',()=>{
     rerender(<TrabajadorCard trabajador={t} soloLectura {...props}/>);expect(screen.queryByTestId('trabajador-vinculo-usuario')).toBeNull()
     rerender(<TrabajadorCard trabajador={{...t,activo:false}} {...props}/>);expect(screen.queryByRole('button',{name:'Vincular'})).toBeNull()
   })
+  it('sin capacidad válida no ofrece cuenta de reparto',async()=>{
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify(users),{status:200})))
+    render(<VincularUsuarioModal trabajador={{...t,capacidadKg:0}} onSaved={vi.fn()} onClose={vi.fn()}/>)
+    await screen.findByText('No hay usuarios disponibles para vincular.')
+    expect(screen.queryByRole('option',{name:'demo · Repartidor'})).toBeNull()
+  })
   it('selector exige cuenta disponible y envía id al mismo contrato',async()=>{
     const f=vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(users),{status:200})).mockResolvedValueOnce(new Response('{}',{status:200}));vi.stubGlobal('fetch',f)
     const onSaved=vi.fn(),onClose=vi.fn();render(<VincularUsuarioModal trabajador={t} onSaved={onSaved} onClose={onClose}/>)

@@ -16,7 +16,7 @@ const req = (url: string, method: string, data: object) => new NextRequest(`http
 })
 const params = (id: string) => ({ params: Promise.resolve({ id }) })
 const cuenta = () => testPrisma.user.create({ data: { username: nuevo(), password: 'hash-sintetico', rol: 'REPARTIDOR', nombre: 'Demo', apellido: 'QA' } })
-const trabajador = (activo = true, usaMoto = true) => testPrisma.trabajador.create({ data: { nombre: nuevo(), rol: 'REPARTIDOR', activo, usaMoto } })
+const trabajador = (activo = true, usaMoto = true, capacidadKg = 500) => testPrisma.trabajador.create({ data: { nombre: nuevo(), rol: 'REPARTIDOR', activo, usaMoto, capacidadKg } })
 const editar = (usuarioId: string, trabajadorId: string) => editarUsuario(req(`/api/users/${usuarioId}`, 'PUT', { trabajadorId }), params(usuarioId))
 const vincular = (usuarioId: string, trabajadorId: string) => desdeTrabajador(req(`/api/trabajadores/${trabajadorId}/vincular-usuario`, 'POST', { usuarioId }), params(trabajadorId))
 const asAdmin = () => mockAuth.mockResolvedValue({ user: { id: adminId, role: 'ADMIN' } })
@@ -73,6 +73,27 @@ describe('#1358 vínculo inicial', () => {
     expect((await testPrisma.embarque.findUniqueOrThrow({where:{id:emb.id}})).trabajadorId).toBe(t.id)
     expect((await testPrisma.trabajador.findUniqueOrThrow({where:{id:t.id}})).userId).toBe(rep.id)
   })
+  it('capacidad inválida rechaza las tres entradas de reparto sin alterar cuenta, trabajador ni audit', async () => {
+    const u = await cuenta(), t = await trabajador(true,true,0)
+    expect((await vincular(u.id,t.id)).status).toBe(409)
+    expect((await editar(u.id,t.id)).status).toBe(409)
+    const nombre=nuevo()
+    expect((await altaUsuario(req('/api/users','POST',{username:nombre,password:'qa-sintetica',rol:'REPARTIDOR',nombre:'Demo',apellido:'QA',trabajadorId:t.id}))).status).toBe(409)
+    expect(await testPrisma.user.count({where:{username:nombre}})).toBe(0)
+    expect((await testPrisma.trabajador.findUniqueOrThrow({where:{id:t.id}})).userId).toBeNull()
+  })
+  it('no combina vínculo con cambio de rol o activación; después de guardar el usuario sí permite vincular', async () => {
+    const u=await cuenta(), t=await trabajador()
+    const cambiar=(id:string,body:object)=>editarUsuario(req(`/api/users/${id}`,'PUT',body),params(id))
+    await testPrisma.user.update({where:{id:u.id},data:{activo:false}})
+    expect((await cambiar(u.id,{activo:true,trabajadorId:t.id})).status).toBe(409)
+    expect((await testPrisma.user.findUniqueOrThrow({where:{id:u.id}})).activo).toBe(false)
+    expect((await testPrisma.trabajador.findUniqueOrThrow({where:{id:t.id}})).userId).toBeNull()
+    expect((await cambiar(u.id,{activo:true})).status).toBe(200)
+    expect((await cambiar(u.id,{rol:'SELLADOR',trabajadorId:t.id})).status).toBe(409)
+    expect((await testPrisma.user.findUniqueOrThrow({where:{id:u.id}})).rol).toBe('REPARTIDOR')
+    expect((await editar(u.id,t.id)).status).toBe(200)
+  })
   it('no permite inactivo, sin moto, embarque activo ni un rol ajeno; preserva asignación', async () => {
     const u = await cuenta(), inactivo = await trabajador(false), sinMoto = await trabajador(true,false), ruta = await trabajador()
     const emb = await testPrisma.embarque.create({ data: { trabajadorId: ruta.id, estado: 'EN_RUTA' } })
@@ -80,10 +101,12 @@ describe('#1358 vínculo inicial', () => {
     expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: emb.id } })).toMatchObject({ trabajadorId: ruta.id, estado: 'EN_RUTA' })
     const libre = await trabajador()
     try {
-      mockAuth.mockResolvedValue({ user: { id: u.id, role: 'REPARTIDOR' } })
-      expect((await vincular(u.id, libre.id)).status).toBe(403)
-      expect((await editar(u.id, libre.id)).status).toBe(403)
-      expect((await altaUsuario(req('/api/users','POST',{username: nuevo(), trabajadorId: libre.id}))).status).toBe(403)
+      for (const role of ['REPARTIDOR','ASISTENTE','CONTADOR','SELLADOR']) {
+        mockAuth.mockResolvedValue({ user: { id: u.id, role } })
+        expect((await vincular(u.id, libre.id)).status).toBe(403)
+        expect((await editar(u.id, libre.id)).status).toBe(403)
+        expect((await altaUsuario(req('/api/users','POST',{username: nuevo(), trabajadorId: libre.id}))).status).toBe(403)
+      }
       expect((await testPrisma.trabajador.findUniqueOrThrow({where:{id: libre.id}})).userId).toBeNull()
     } finally { asAdmin() }
   })

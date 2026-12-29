@@ -6,10 +6,11 @@ import type { AdminUser, CatalogoVinculo } from '../types'
 vi.mock('@/hooks/use-puede-modificar-precios', () => ({ usePuedeModificarPrecios: () => false }))
 const user: AdminUser = { id:'u1', nombre:'Demo', apellido:'Prueba', username:'demo', rol:'REPARTIDOR', activo:true, createdAt:'2026-12-26' }
 const catalogo: CatalogoVinculo = { estado: 'listo', datos: [
-  {id:'t1',nombre:'David Demo',rol:'REPARTIDOR',activo:true,usaMoto:true,userId:null},
-  {id:'t2',nombre:'Ocupado Demo',rol:'REPARTIDOR',activo:true,usaMoto:true,userId:'u2'},
-  {id:'t3',nombre:'Sin moto Demo',rol:'SELLADOR',activo:true,usaMoto:false,userId:null},
-  {id:'t4',nombre:'Inactivo Demo',rol:'REPARTIDOR',activo:false,usaMoto:true,userId:null},
+  {id:'t1',nombre:'David Demo',rol:'REPARTIDOR',activo:true,usaMoto:true,capacidadKg:500,userId:null},
+  {id:'t2',nombre:'Ocupado Demo',rol:'REPARTIDOR',activo:true,usaMoto:true,capacidadKg:500,userId:'u2'},
+  {id:'t3',nombre:'Sin moto Demo',rol:'SELLADOR',activo:true,usaMoto:false,capacidadKg:0,userId:null},
+  {id:'t5',nombre:'Capacidad inválida Demo',rol:'SELLADOR',activo:true,usaMoto:true,capacidadKg:0,userId:null},
+  {id:'t4',nombre:'Inactivo Demo',rol:'REPARTIDOR',activo:false,usaMoto:true,capacidadKg:500,userId:null},
 ] }
 function abrir(u: AdminUser | null = user) {
   const onSaved=vi.fn(), onActualizarCatalogo=vi.fn();const props={onClose:vi.fn(),onSaved,otrosAutorizadores:1,catalogoVinculo:catalogo,onActualizarCatalogo}
@@ -20,10 +21,12 @@ describe('#1358 edición y alta de usuario',()=>{
   it('advierte solo reparto sin vínculo y filtra trabajadores inactivos, ocupados y sin moto',()=>{
     abrir();expect(screen.getByText('Sin vínculo: no podrá acceder a Mi Ruta.')).toBeInTheDocument()
     expect(screen.getByRole('option',{name:'David Demo · Repartidor'})).toBeInTheDocument()
-    for (const n of [/Ocupado Demo/,/Sin moto Demo/,/Inactivo Demo/]) expect(screen.queryByRole('option',{name:n})).toBeNull()
+    for (const n of [/Ocupado Demo/,/Sin moto Demo/,/Inactivo Demo/,/Capacidad inválida Demo/]) expect(screen.queryByRole('option',{name:n})).toBeNull()
     fireEvent.change(screen.getByLabelText('Rol'),{target:{value:'SELLADOR'}})
     expect(screen.queryByText('Sin vínculo: no podrá acceder a Mi Ruta.')).toBeNull()
     expect(screen.getByRole('option',{name:'Sin moto Demo · Sellador'})).toBeInTheDocument()
+    expect(screen.getByLabelText('Trabajador vinculado')).toBeDisabled()
+    expect(screen.getByText(/Guarda primero el estado y rol/)).toBeInTheDocument()
   })
   it('al seleccionar se quita aviso y guarda el id sin cambiar contraseña, rol ni otro dato',async()=>{
     const f=vi.fn().mockResolvedValue(new Response('{}',{status:200}));vi.stubGlobal('fetch',f);const {onSaved}=abrir()
@@ -51,11 +54,13 @@ describe('#1358 edición y alta de usuario',()=>{
     expect(f.mock.calls[0][0]).toBe('/api/users');expect(JSON.parse(f.mock.calls[0][1].body)).toMatchObject({username:'demo-nuevo',rol:'REPARTIDOR',trabajadorId:'t1'})
   })
   it('vínculo existente se muestra, no se permite reasignar',()=>{
-    abrir({...user,trabajador:{id:'t1',nombre:'David Demo',rol:'REPARTIDOR',activo:true,usaMoto:true}})
+    abrir({...user,trabajador:{id:'t1',nombre:'David Demo',rol:'REPARTIDOR',activo:true,usaMoto:true,capacidadKg:500}})
     expect(screen.getByText('Este vínculo no se puede cambiar desde aquí.')).toBeInTheDocument()
     expect(screen.queryByRole('combobox',{name:'Trabajador vinculado'})).toBeNull()
   })
   it('cuenta inactiva no permite seleccionar un trabajador',()=>{
     abrir({...user,activo:false});expect(screen.getByLabelText('Trabajador vinculado')).toBeDisabled()
+    fireEvent.click(screen.getByLabelText('Usuario activo'));expect(screen.getByLabelText('Trabajador vinculado')).toBeDisabled()
+    expect(screen.getByText(/Guarda primero el estado y rol/)).toBeInTheDocument()
   })
 })

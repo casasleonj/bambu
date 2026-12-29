@@ -10,7 +10,7 @@ export interface AdminUser {
   puedeConfirmarPagos?: boolean
   puedeModificarPrecios?: boolean
   createdAt: string
-  trabajador?: { id: string; nombre: string; rol: string; activo: boolean; usaMoto: boolean } | null
+  trabajador?: { id: string; nombre: string; rol: string; activo: boolean; usaMoto: boolean; capacidadKg: number } | null
 }
 
 export const ROL_OPTIONS = ['ADMIN', 'ASISTENTE', 'CONTADOR', 'REPARTIDOR', 'SELLADOR']
@@ -37,6 +37,7 @@ export interface TrabajadorParaVinculo {
   rol: string
   activo: boolean
   usaMoto: boolean
+  capacidadKg: number
   userId: string | null
 }
 export type CatalogoVinculo = { estado: 'cargando' | 'listo' | 'error'; datos: TrabajadorParaVinculo[] }
