@@ -45,7 +45,7 @@ export function PedidoCambioCantidadDecision({
           data-testid="cambio-causa-nueva-demanda"
           className="block w-full rounded-lg border border-gray-200 px-3 py-2 text-left text-xs hover:border-blue-400 hover:bg-blue-50"
         >
-          <span className="font-medium text-gray-800">El cliente pidió más / menos</span>
+          <span className="font-medium text-gray-800">El cliente pidió más</span>
           <span className="block text-[11px] text-gray-500">Crear un pedido nuevo, vinculado a este</span>
         </button>
       </div>

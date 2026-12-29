@@ -153,7 +153,7 @@ Prepara una operación de **creación de pedido** sin persistir: calcula precios
   items: Array<{ producto: 'PACA_AGUA'|'PACA_HIELO'|'BOTELLON'|'BOLSA_AGUA'|'BOLSA_HIELO'; cantidad: number; precioManual?: number }>   // min 1
   pagos?: Array<{ metodo: 'EFECTIVO'|'TRANSFERENCIA'|'NEQUI'|'DAVIPLATA'|'BONO'; monto: number }>
   entregado?: boolean                       // venta rápida: proyecta ANTICIPADO vs PAGADO
-  pedidoOrigenId?: string                   // G11.B: valida existencia (404 si no)
+  pedidoOrigenId?: string                   // G11.B: valida existencia (404) e identidad cliente/negocio/canal (422)
   pedidoId?: string                         // modo EDICIÓN: preview de un PUT declarativo de items (404 si no existe)
 }
 ```
@@ -253,6 +253,7 @@ Pagos (proyección virtual, sin efecto):
 | no autenticado / rol | 401 / 403 | sesión / `requireRole` |
 | `CLIENTE_NOT_FOUND` | 404 | `clienteId` no existe |
 | `PEDIDO_ORIGEN_NOT_FOUND` | 404 | `pedidoOrigenId` no existe (G11.B) |
+| `PEDIDO_ORIGEN_IDENTIDAD_INVALIDA` | 422 | Cliente, negocio o canal no coincide con el origen; la creación vuelve a comprobarlo dentro de la transacción |
 | `PEDIDO_NOT_FOUND` | 404 | `pedidoId` (modo edición) no existe |
 
 #### Historial para riesgo
