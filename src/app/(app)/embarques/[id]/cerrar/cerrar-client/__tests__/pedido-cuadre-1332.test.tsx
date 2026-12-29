@@ -62,11 +62,19 @@ describe('#1332 V2 no confunde saldo reportado con dinero confirmado', () => {
 })
 
 describe('#795 gift evidence in the close', () => {
-  it('paid units complete but gift pending is visibly partial and read-only', () => {
-    v1({cPacaAguaEnt:5,items:[{producto:'PACA_AGUA',cantRegaloPedido:1,cantRegaloEntrega:0}]},{})
+  it.each([false,true])('paid units complete but gift pending is visibly partial and read-only (V2=%s)', (v2) => {
+    const Wrapper=v2?PedidoCuadreV2:PedidoCuadre
+    const datos=props({cPacaAguaEnt:5,items:[{producto:'PACA_AGUA',cantRegaloPedido:1,cantRegaloEntrega:0}]},{})
+    render(<Wrapper {...datos} isAdmin={false} onPedirMas={vi.fn()} productosAdicionales={['PACA_AGUA']}/>)
     expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Entregado 5 de 5')
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Sin unidades por registrar')
+    expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('0 pacas de agua entregadas de 1')
     expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('$0')
-    expect(screen.getByLabelText('Entrega ahora Paca de agua')).toBeDisabled()
+    expect(screen.queryByLabelText('Entrega ahora Paca de agua')).toBeNull()
+    expect(screen.queryByTestId('cuadre-pedir-mas-PACA_AGUA')).toBeNull()
+    expect(screen.getByRole('link',{name:'Abrir pedido'})).toHaveAttribute('href','/pedidos?openPedido=p1')
+    expect(datos.onUpdateProductoEntregado).not.toHaveBeenCalled()
   })
   it('paid and gift delivery complete keeps zero-priced gift and no false warning', () => {
     v1({cPacaAguaEnt:5,items:[{producto:'PACA_AGUA',cantRegaloPedido:1,cantRegaloEntrega:1}]},{})
