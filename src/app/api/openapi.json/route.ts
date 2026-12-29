@@ -135,9 +135,10 @@ const spec = {
     },
     '/api/clientes/quick': {
       post: {
-        tags: ['Clientes'], summary: 'Creación rápida de cliente',
+        tags: ['Clientes'], summary: 'Creación rápida de cliente (solo oficina)',
+        description: 'ADMIN, ASISTENTE y CONTADOR; no disponible para REPARTIDOR.',
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ClienteQuickCreate' } } } },
-        responses: { '201': { description: 'Cliente creado o retornado' } },
+        responses: { '201': { description: 'Cliente creado' }, '200': { description: 'Alta idempotente existente' }, '403': { description: 'Sin permiso de oficina' } },
       },
     },
     '/api/clientes/recomendaciones': {

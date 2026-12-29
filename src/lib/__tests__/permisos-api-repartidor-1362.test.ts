@@ -30,7 +30,7 @@ describe('#1362 contrato API operativo de Mi Ruta', () => {
     ['GET', '/api/embarques/embB.json'], ['DELETE', '/api/embarques/embB'],
     ['GET', '/api/pedidos'], ['GET', '/api/pedidos/pedA'],
     ['POST', '/api/pedidos/pedA/corregir-precio'], ['POST', '/api/pedidos/pedA/enviar'],
-    ['GET', '/api/rutas'], ['GET', '/api/clientes'], ['GET', '/api/productos/configs'],
+    ['GET', '/api/rutas'], ['GET', '/api/clientes'], ['POST', '/api/clientes/quick'], ['GET', '/api/productos/configs'],
     ['GET', '/api/trabajadores'], ['GET', '/api/trabajadores/deudas-resumen'],
     ['GET', '/api/trabajadores/propio'], ['POST', '/api/trabajadores/propio/deudas-pendientes'],
     ['GET', '/api/users'], ['GET', '/api/caja'],

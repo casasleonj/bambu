@@ -56,16 +56,43 @@ describe('#759 contrato HTTP con PostgreSQL real', () => {
     const rechazado = await POST(request('/api/clientes/quick', { ...body, offlineId: randomUUID(), nombre: 'No seleccionar automáticamente' }))
     expect(rechazado.status).toBe(409)
   })
-  it('quick no revela la ficha existente al repartidor cuando rechaza el duplicado', async () => {
+  it.each([['ADMIN', '3007598011'], ['ASISTENTE', '3007598012'], ['CONTADOR', '3007598013']])('quick conserva alta y replay de oficina para %s', async (rol, telefono) => {
     const { POST } = await import('@/app/api/clientes/quick/route')
+    ctx.rol = rol
+    try {
+      const body = { nombre: 'Alta oficina sintética', telefono, direccion: 'Dirección sintética', offlineId: randomUUID() }
+      const creada = await POST(request('/api/clientes/quick', body))
+      expect(creada.status).toBe(201)
+      const id = (await creada.json()).cliente.id
+      const replay = await POST(request('/api/clientes/quick', body))
+      expect(replay.status).toBe(200)
+      expect((await replay.json()).cliente.id).toBe(id)
+      const conflicto = await POST(request('/api/clientes/quick', { ...body, offlineId: randomUUID() }))
+      expect(conflicto.status).toBe(409)
+      expect((await conflicto.json()).error).toMatchObject({ code: 'CLIENTE_TELEFONO_DUPLICADO', clienteExistente: { id } })
+      expect(await db.cliente.count({ where: { offlineId: body.offlineId } })).toBe(1)
+    } finally { ctx.rol = 'ADMIN' }
+  })
+  it('#1362 quick niega al repartidor alta, búsqueda por duplicado y replay sin revelar fichas', async () => {
+    const { POST } = await import('@/app/api/clientes/quick/route')
+    const original = { nombre: 'Ficha privada sintética', telefono: '3007598020', direccion: 'Dirección sintética', offlineId: randomUUID() }
+    const creada = await POST(request('/api/clientes/quick', original))
+    expect(creada.status).toBe(201)
+    const id = (await creada.json()).cliente.id
+    const nueva = { ...original, telefono: '3007598021', offlineId: randomUUID() }
+    const antes = await db.cliente.count()
     ctx.rol = 'REPARTIDOR'
     try {
-      const r = await POST(request('/api/clientes/quick', { nombre: 'No revelar ficha', telefono: '3007598004', direccion: 'Dirección sintética', offlineId: randomUUID() }))
-      expect(r.status).toBe(409)
-      const body = await r.json()
-      expect(body.error.code).toBe('CLIENTE_TELEFONO_DUPLICADO')
-      expect(body.error).not.toHaveProperty('clienteExistente')
-      expect(body.error).not.toHaveProperty('clienteVigenteId')
+      for (const body of [nueva, { ...original, offlineId: randomUUID() }, original]) {
+        const r = await POST(request('/api/clientes/quick', body))
+        expect(r.status).toBe(403)
+        const respuesta = await r.text()
+        expect(respuesta).not.toContain(id)
+        expect(respuesta).not.toContain(original.nombre)
+        expect(respuesta).not.toContain(original.telefono)
+      }
+      expect(await db.cliente.count()).toBe(antes)
+      expect(await db.cliente.count({ where: { offlineId: nueva.offlineId } })).toBe(0)
     } finally { ctx.rol = 'ADMIN' }
   })
 
