@@ -11,6 +11,9 @@ export interface EntregaConsulta {
   id: string;
   pedidoId: string;
   fecha: Date;
+  /** Fecha de registro del hecho canónico; solo para lectores internos que
+   * necesitan excluir una misión creada posteriormente (#1375). */
+  registradoAt?: Date;
   repartidorId: string | null;
   cantidades: Array<{ producto: string; cantidad: number; cantidadRegalo?: number }> | null;
   /** Solo se conserva cuando la captura declaró expresamente la misión. */
@@ -99,9 +102,9 @@ function fechasAuditoria(r: Rango): Prisma.HistorialWhereInput | undefined {
  */
 export async function leerEntregasConsulta(
   tx: Tx,
-  opciones: { ids?: string[]; rango?: Rango } = {},
+  opciones: { ids?: string[]; rango?: Rango; incluirRegistroAuditoria?: boolean } = {},
 ): Promise<EntregaConsulta[]> {
-  const { ids, rango } = opciones;
+  const { ids, rango, incluirRegistroAuditoria } = opciones;
   if (ids?.length === 0) return [];
   const whereAudit: Prisma.HistorialWhereInput = {
     entidad: "Pedido",
@@ -209,7 +212,7 @@ export async function leerEntregasConsulta(
       ]),
     ];
     return limitarRango(
-      await leerEntregasConsulta(tx, { ids: candidatos }),
+      await leerEntregasConsulta(tx, { ids: candidatos, incluirRegistroAuditoria }),
       rango,
     );
   }
@@ -297,6 +300,7 @@ export async function leerEntregasConsulta(
         id: a.id,
         pedidoId: a.registroId,
         fecha,
+        ...(incluirRegistroAuditoria ? { registradoAt: a.fecha } : {}),
         repartidorId: texto(detalle.repartidorId),
         cantidades,
         fuente: "AUDITORIA",

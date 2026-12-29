@@ -101,7 +101,7 @@ describe('#1347/#1366: lector físico por lote', () => {
     const {db} = base([fuente('d',5),fuente('i',5)], [pedido('d','p',7)], [movimiento('i','ENTREGA',6)])
     const r = await leerResumenFisicoEmbarques(db,['d','i'])
     expect(r.get('d')).toMatchObject({ disponibles:{PACA_AGUA:0}, deficit:{PACA_AGUA:2} })
-    expect(r.get('i')).toMatchObject({ disponibles:null, deficit:null, verificacion:'NO_VERIFICADA' })
+    expect(r.get('i')).toMatchObject({ disponibles:null, deficit:null, verificacion:'NO_VERIFICADA', motivosNoVerificacion:['CUSTODIA_INCONSISTENTE'] })
   })
   it('pedido sin línea física o retorno a inspección antes del cierre no permite prometer stock', async () => {
     vi.stubEnv(FLAG_ENTREGA_VIVA, '2020-01-01')
@@ -109,12 +109,12 @@ describe('#1347/#1366: lector físico por lote', () => {
     const { db } = base([fuente('a',20), fuente('b',20)], [sinItems], [movimiento('b','RETORNO',5)])
     const r = await leerResumenFisicoEmbarques(db,['a','b'])
     expect(r.get('a')).toMatchObject({ comprometidas:null, disponibles:null, verificacion:'NO_VERIFICADA' })
-    expect(r.get('b')).toMatchObject({ disponibles:null, verificacion:'NO_VERIFICADA' })
+    expect(r.get('b')).toMatchObject({ disponibles:null, verificacion:'NO_VERIFICADA', motivosNoVerificacion:['RETORNO_PENDIENTE'] })
   })
   it('legacy con entrega y regalo sin hecho atribuido no certifica stock libre', async () => {
     vi.stubEnv(FLAG_ENTREGA_VIVA, '')
     const { db } = base([fuente('a',20)], [pedido('a','p',5,2,1,1)])
-    expect((await leerResumenFisicoEmbarques(db,['a'])).get('a')).toMatchObject({ disponibles:null, verificacion:'NO_VERIFICADA' })
+    expect((await leerResumenFisicoEmbarques(db,['a'])).get('a')).toMatchObject({ disponibles:null, verificacion:'NO_VERIFICADA', motivosNoVerificacion:['ENTREGA_SIN_EVIDENCIA'] })
   })
   it('legacy: descuenta anteriores y suma pedidos soltados de cada misión, no del acumulado común', async () => {
     vi.stubEnv(FLAG_ENTREGA_VIVA, '')
@@ -155,4 +155,24 @@ it('consulta repartidores por embarques históricos del rango, sin exigir trabaj
   const db = { trabajador: { findMany } } as unknown as Pick<Prisma.TransactionClient,'trabajador'>
   expect(await leerRepartidoresRango(db,where)).toEqual([{id:'histórico',nombre:'Repartidor histórico'}])
   expect(findMany).toHaveBeenCalledWith({where:{embarques:{some:where}},select:{id:true,nombre:true},orderBy:[{nombre:'asc'},{id:'asc'}]})
+})
+
+describe('#1375 entrega anterior con regalo pendiente: no es salida de esta misión',()=>{
+  it('80 cargadas, 81 pedidas con precio + 1 regalo, 5 pagadas ya entregadas y acreditadas antes de crear: 77 comprometidas, 3 libres',async()=>{
+    vi.stubEnv(FLAG_ENTREGA_VIVA,'')
+    const e=fuente('mision-1375',80,'EN_RUTA')
+    const p=pedido(e.id,'p-1375',21,5,1,0)
+    const otros=Array.from({length:4},(_,i)=>pedido(e.id,`p-${i}`,15))
+    const anterior=new Date('2026-12-25T12:00:00Z')
+    p.entregadoAt=anterior
+    const {db,mock}=base([e],[p,...otros])
+    const h={id:'hecho-1375',registroId:p.id,accion:'UPDATE',fecha:new Date('2026-12-25T12:00:01Z'),datos:JSON.stringify({accion:'ENTREGA_OFICINA',consultaEntrega:{version:1,fecha:anterior.toISOString(),regalosPedido:true,eventoEntregaId:null,cantidades:[{producto:'PACA_AGUA',cantidad:5,cantidadConPrecio:5,cantidadRegalo:0}]}})}
+    mock.historial.findMany.mockImplementation(async args=>{
+      const where=args.where as Prisma.HistorialWhereInput|undefined
+      if(where?.accion==='UPDATE'&&where?.registroId) return [h]
+      return []
+    })
+    const r=(await leerResumenFisicoEmbarques(db,[e.id])).get(e.id)
+    expect(r).toMatchObject({verificacion:'VERIFICADA',cargadas:{PACA_AGUA:80},comprometidas:{PACA_AGUA:77},asignadasPedidos:{PACA_AGUA:77},entregadasPedidos:{PACA_AGUA:0},custodia:{PACA_AGUA:80},disponibles:{PACA_AGUA:3}})
+  })
 })

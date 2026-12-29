@@ -1,3 +1,4 @@
+import { CantidadEditable } from '../../../cantidad-editable'
 import { FechaDeclaradaVentaLibreControl } from './fecha-declarada-venta-libre-control'
 import { useProductosDomicilio } from '@/hooks/use-productos-domicilio'
 import type { VentaLibre, PagoItem, Cliente } from './types'
@@ -74,11 +75,10 @@ export function VentaLibreRow({
         {PRODUCTOS_VENTA.map(({ key, label }) => (
           <div key={key} className="min-w-0">
             <label className="text-xs text-gray-500">{label}</label>
-            <input
-              type="number"
+            <CantidadEditable
               min={0}
               value={(venta as unknown as Record<string, number>)[key]}
-              onChange={(e) => onUpdate(index, key as keyof VentaLibre, parseInt(e.target.value) || 0)}
+              onCantidad={v => onUpdate(index, key as keyof VentaLibre, v)}
               className="min-w-0 w-full px-2 py-1 border rounded text-sm"
             />
           </div>

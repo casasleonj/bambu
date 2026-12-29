@@ -1,3 +1,4 @@
+import { EvidenciaEntregaMisionError, MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA } from '@/lib/entregado-misiones-anteriores'
 import type { Prisma } from '@prisma/client'
 import { executeSerializableWithRetry } from '@/lib/serializable'
 import { colisionConsecutivoDespacho } from './despacho-jornada.service'
@@ -17,6 +18,8 @@ export async function leerCapacidadComprometida(tx: Prisma.TransactionClient, em
   try {
     return await calcularDisponibilidadFisicaPrisma(tx, embarqueId)
   } catch (error) {
+    if (error instanceof EvidenciaEntregaMisionError)
+      throw new CompromisoFisicoError('CARGA_NO_VERIFICADA', MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA)
     if (error instanceof Error && error.message.startsWith('REGALO_MISION_SIN_EVIDENCIA:'))
       throw new CompromisoFisicoError('CARGA_NO_VERIFICADA', 'Revisa las entregas y regalos de este embarque antes de prometer más mercancía.')
     throw error

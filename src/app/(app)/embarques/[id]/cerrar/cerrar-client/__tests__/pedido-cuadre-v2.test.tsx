@@ -19,11 +19,11 @@ const pedido: Pedido = {
   total: 23000, totalPagado: 3000, saldo: 20000,
 }
 
-type Extra = Partial<Pick<ComponentProps<typeof PedidoCuadreV2>, 'deudas' | 'recibidoEnRuta' | 'repartidor' | 'embarqueNumero'>>
+type Extra = Partial<Pick<ComponentProps<typeof PedidoCuadreV2>, 'deudas' | 'recibidoEnRuta' | 'repartidor' | 'embarqueNumero' | 'onPedirMas' | 'productosAdicionales'>>
 
-function Harness({ onCuadre, extra = {} }: { onCuadre?: (c: CuadrePedido) => void; extra?: Extra }) {
+function Harness({ onCuadre, extra = {}, pedidoOverride = pedido }: { onCuadre?: (c: CuadrePedido) => void; extra?: Extra; pedidoOverride?: Pedido }) {
   const [c, setC] = useState<CuadrePedido>({
-    pedidoId: 'p1', entregado: 'COMPLETO', productosEntregados: entregaCompleta(pedido),
+    pedidoId: 'p1', entregado: 'COMPLETO', productosEntregados: entregaCompleta(pedidoOverride),
     preciosReales: { pacaAgua: 2300, pacaHielo: 0, botellonFab: 0, botellonDom: 0, bolsaAgua: 0, bolsaHielo: 0 },
     pagado: 'PARCIAL', pagos: [],
   })
@@ -36,7 +36,7 @@ function Harness({ onCuadre, extra = {} }: { onCuadre?: (c: CuadrePedido) => voi
     })
   return (
     <PedidoCuadreV2
-      pedido={pedido}
+      pedido={pedidoOverride}
       cuadre={c}
       embarquesAbiertos={[]}
       onUpdateCuadre={(_, u) => set((p) => ({ ...p, ...u }))}
@@ -53,8 +53,52 @@ describe('PedidoCuadreV2', () => {
   it('arranca completo, sin decisión pendiente y con el dinero explicado', () => {
     render(<Harness />)
     expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega completa')
+    // El borrador puede alcanzar el total, pero sigue siendo editable.
+    expect(screen.queryByTestId('linea-entregada-PACA_AGUA')).toBeNull()
+    expect(screen.getByLabelText('Entrega ahora Paca de agua')).toBeEnabled()
     expect(screen.queryByTestId('decision-pendiente')).toBeNull()
     expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente/)
+  })
+
+  it('15 de 15 ya entregados y pagados: estado y pago separado, sin input ni duplicar; adicional disponible', () => {
+    const onPedirMas = vi.fn(), onCuadre = vi.fn()
+    render(<Harness pedidoOverride={{ ...pedido, cPacaAguaPed:15, cPacaAguaEnt:15, total:34500, totalPagado:34500, saldo:0, estadoEntrega:'ENTREGADO', estadoPago:'PAGADO' }} onCuadre={onCuadre} extra={{onPedirMas,productosAdicionales:['PACA_AGUA']}}/>)
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Entregado 15 de 15')
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Sin unidades por registrar')
+    expect(screen.queryByLabelText('Entrega ahora Paca de agua')).toBeNull()
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega completa')
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago registrado')
+    expect(onCuadre).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('cuadre-pedir-mas-PACA_AGUA'))
+    expect(onPedirMas).toHaveBeenCalledWith('PACA_AGUA')
+    expect(onCuadre).not.toHaveBeenCalled()
+  })
+
+  it('15 entregados de 16: conserva input de la unidad pendiente y el pago independiente', () => {
+    render(<Harness pedidoOverride={{ ...pedido, cPacaAguaPed:16, cPacaAguaEnt:15, total:36800, totalPagado:36800, saldo:0, estadoEntrega:'PARCIAL', estadoPago:'PAGADO' }}/>)
+    expect(screen.queryByTestId('linea-entregada-PACA_AGUA')).toBeNull()
+    const input = screen.getByLabelText('Entrega ahora Paca de agua')
+    expect(input).toBeEnabled()
+    expect(input).toHaveAttribute('max','1')
+    fireEvent.change(input,{target:{value:'0'}})
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago registrado')
+  })
+
+  it('sobreentrega histórica no se presenta como cantidad completa exacta', () => {
+    render(<Harness pedidoOverride={{...pedido,cPacaAguaPed:15,cPacaAguaEnt:16,estadoEntrega:'ENTREGADO'}} />)
+    expect(screen.queryByTestId('linea-entregada-PACA_AGUA')).toBeNull()
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+  })
+
+  it('la línea con precio completa no oculta regalo ni producto pendiente', () => {
+    render(<Harness pedidoOverride={{...pedido,cPacaAguaPed:15,cPacaAguaEnt:15,cPacaHieloPed:1,items:[{producto:'PACA_AGUA',cantPedido:15,cantRegaloPedido:1,cantRegaloEntrega:0},{producto:'PACA_HIELO',cantPedido:1}]}} />)
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Entregado 15 de 15')
+    expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('0 pacas de agua entregadas de 1')
+    expect(screen.getByLabelText('Entrega ahora Paca de hielo')).toBeEnabled()
+    expect(screen.queryByTestId('linea-entregada-PACA_HIELO')).toBeNull()
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+    expect(screen.getByRole('link',{name:'Abrir pedido'})).toBeVisible()
   })
 
   it('al bajar la cantidad el estado pasa a Parcial y exige decidir qué pasa con lo que falta', () => {
@@ -74,6 +118,43 @@ describe('PedidoCuadreV2', () => {
     fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target: { value: '15' } })
     expect(screen.getByLabelText('Entrega ahora Paca de agua')).toHaveValue(10)
     expect(screen.getByLabelText('Entrega ahora Paca de agua')).toHaveAttribute('max','10')
+  })
+
+  it('la fila conserva el tope original y abre adicional explícito sin mutar entrega', () => {
+    const onPedirMas = vi.fn()
+    render(<Harness extra={{onPedirMas,productosAdicionales:['PACA_AGUA']}} />)
+    const input=screen.getByLabelText('Entrega ahora Paca de agua')
+    fireEvent.change(input,{target:{value:'11'}})
+    expect(input).toHaveValue(10)
+    fireEvent.click(screen.getByRole('button',{name:'El cliente pidió más · Paca de agua'}))
+    expect(onPedirMas).toHaveBeenCalledWith('PACA_AGUA')
+    expect(input).toHaveValue(10)
+  })
+
+  it('BOTELLON legado Fab y Dom: una línea física, un CTA y la suma de ambas modalidades',()=>{
+    const onPedirMas=vi.fn()
+    const mixto={...pedido,cPacaAguaPed:0,cBotellonFabPed:2,cBotellonDomPed:3,precioBotellonFab:7000,precioBotellonDom:7000}
+    const lineas=lineasEntrega(mixto,entregaCompleta(mixto))
+    expect(lineas).toHaveLength(1)
+    expect(lineas[0]).toMatchObject({codigo:'BOTELLON',pidio:5,ahora:5,key:'cBotellonFabEnt'})
+    render(<Harness pedidoOverride={mixto} extra={{onPedirMas,productosAdicionales:['BOTELLON']}}/>)
+    expect(screen.getAllByTestId('cuadre-pedir-mas-BOTELLON')).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('cuadre-pedir-mas-BOTELLON'))
+    expect(onPedirMas).toHaveBeenCalledExactlyOnceWith('BOTELLON')
+    expect(screen.getByLabelText('Entrega ahora Botellón')).toHaveValue(5)
+  })
+  it('regalo conserva el bloqueo original y permite otro producto legítimo', () => {
+    const onPedirMas=vi.fn()
+    const conRegalo={...pedido,cPacaHieloPed:2,items:[
+      {producto:'PACA_AGUA',cantPedido:10,cantRegaloPedido:1,cantRegaloEntrega:0},
+      {producto:'PACA_HIELO',cantPedido:2},
+    ]}
+    render(<Harness pedidoOverride={conRegalo} extra={{onPedirMas,productosAdicionales:['PACA_AGUA','PACA_HIELO']}}/>)
+    expect(screen.getByLabelText('Entrega ahora Paca de agua')).toBeDisabled()
+    expect(screen.queryByTestId('cuadre-pedir-mas-PACA_AGUA')).toBeNull()
+    expect(screen.getByRole('link',{name:'Abrir pedido'})).toBeVisible()
+    fireEvent.click(screen.getByTestId('cuadre-pedir-mas-PACA_HIELO'))
+    expect(onPedirMas).toHaveBeenCalledWith('PACA_HIELO')
   })
 
   it('volver a la cantidad completa limpia la decisión', () => {

@@ -1,0 +1,22 @@
+/* Los pasos y las acciones pertenecen al documento, no a la pantalla.
+ * En móvil (incluido teclado virtual) nunca reducen el área utilizable.
+ * Solo una pantalla amplia y alta admite la comodidad de la barra fija. */
+.wizard {
+  scroll-margin-top: calc(3.5rem + env(safe-area-inset-top, 0px));
+}
+@media (min-width: 1024px) and (min-height: 760px) {
+  .header {
+    position: sticky;
+    top: calc(3.5rem + env(safe-area-inset-top, 0px));
+    z-index: 20;
+  }
+  .actions {
+    position: sticky;
+    bottom: 0;
+  }
+  /* Un teclado puede reducir solo el visualViewport, no el layout viewport.
+   * Si hay foco de edición, ambas barras vuelven al flujo, incluso en tablet. */
+  .wizard:has(input:is([type="number"], [type="text"], [type="tel"], [type="search"], [inputmode], :not([type])):focus, textarea:focus) :is(.header, .actions) {
+    position: static;
+  }
+}

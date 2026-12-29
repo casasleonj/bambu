@@ -515,13 +515,50 @@ describe('syncWithServer', () => {
     }finally{window.removeEventListener('bambu:sync-item-done',listener)}
   })
 
-  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO','BONO_NO_ADMITIDO_CIERRE',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
+  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO','BONO_NO_ADMITIDO_CIERRE','ENTREGA_MISION_SIN_EVIDENCIA',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
     const req={id:1335,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre4"}',offlineId:'qa-cierre4',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
     mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code,message:'Revisar antes de cerrar'}})})
     const r=await syncWithServer('autor')
     expect(r.conflicts).toBe(0);expect(r.synced).toBe(0);expect(r.failedPermanently).toBe(1)
     expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:req.ownerId,body:req.body,errorCode:code??'CIERRE_CONFLICTO_409',lastError:'Revisar antes de cerrar'}))
+  })
+  it('#760 + #452: un 401 temporal conserva el cierre; al recuperar la sesión un 409 real exige revisión sin falso éxito', async () => {
+    const req = { id: 1452, url: '/api/embarques/e-sintetico/cerrar', method: 'POST', ownerId: 'autor',
+      body: JSON.stringify({ offlineId: 'qa-401-409', revisionConciliacion: 'b'.repeat(64), pedidos: [{ pedidoId: 'p1' }], dineroEntregado: 12500 }),
+      localDraft: { cuadres: { p1: { decisionPendiente: 'OTRA_VISITA' } } },
+      offlineId: 'qa-401-409', localEndpoint: 'cerrar-embarque', createdAt: new Date(), attempts: 0 }
+    const events: unknown[] = [], verificar = vi.fn()
+    const listener = (event: Event) => events.push((event as CustomEvent).detail)
+    window.addEventListener('bambu:sync-item-done', listener)
+    window.addEventListener(AUTH_EXPIRED_EVENT, verificar)
+    try {
+      mockOrderByToArray(mockDb.requestQueue, [req])
+      vi.mocked(mockDb.requestQueue.count).mockResolvedValue(1)
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
+      expect(await syncWithServer('autor')).toMatchObject({ synced: 0, sessionVerificationRequired: true, sessionExpired: false, remaining: 1, drained: false })
+      expect(verificar).toHaveBeenCalledTimes(1)
+      expect(mockDb.requestQueue.update).toHaveBeenLastCalledWith(req.id, expect.objectContaining({ authRejections: 1, attempts: 0 }))
+      expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+      expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+      expect(events).toEqual([])
+
+      // La verificación central confirmó la sesión, por lo que el mismo
+      // propietario puede volver a enviar EL MISMO comando y borrador.
+      mockOrderByToArray(mockDb.requestQueue, [{ ...req, authRejections: 1 }])
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ success: false, error: { code: 'ENTREGA_MISION_SIN_EVIDENCIA', message: 'Revisar antes de cerrar' } }) })
+      expect(await syncWithServer('autor')).toMatchObject({ synced: 0, conflicts: 0, failedPermanently: 1, sessionExpired: false })
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+      for (const args of mockFetch.mock.calls) expect(args).toEqual([req.url, expect.objectContaining({ body: req.body, method: req.method })])
+      expect(mockDb.requestQueue.update).toHaveBeenCalledWith(req.id, { authRejections: 0 })
+      expect(mockDb.failedItems.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId: req.ownerId, body: req.body, localDraft: req.localDraft, offlineId: req.offlineId, errorCode: 'ENTREGA_MISION_SIN_EVIDENCIA' }))
+      expect(mockDb.requestQueue.delete).toHaveBeenCalledExactlyOnceWith(req.id)
+      expect(events).toEqual([expect.objectContaining({ offlineId: req.offlineId, status: 'dlq' })])
+      expect(verificar).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('bambu:sync-item-done', listener)
+      window.removeEventListener(AUTH_EXPIRED_EVENT, verificar)
+    }
   })
   it('#1332 B un verdadero dedup 409 con evidencia explícita conserva compatibilidad',async()=>{
     const req={id:1336,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre5"}',offlineId:'qa-cierre5',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}

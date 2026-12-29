@@ -10,6 +10,8 @@
  * tiene entregas de un solo producto. Sin registro no se descuenta nada (comportamiento anterior).
  */
 import type { Prisma } from '@prisma/client'
+import { leerEntregasConsulta, type EntregaConsulta } from './entregas-consulta'
+import { entregaAnteriorAMision } from './entrega-prueba-temporal'
 
 export const ACCION_ACUMULADO_SALIDA = 'ACUMULADO_SALIDA_MISION'
 const ACCION_PARCIAL_VIEJA = 'ENTREGA_PARCIAL_CIERRE'
@@ -25,6 +27,75 @@ export const ceroEntregado = (): EntregadoPorCampo =>
 
 const leerCampos = (p: Partial<Record<CampoEntrega, unknown>>): EntregadoPorCampo =>
   Object.fromEntries(CAMPOS_ENTREGA.map((c) => [c, Math.max(0, Number(p[c]) || 0)])) as EntregadoPorCampo
+
+export const ENTREGA_MISION_SIN_EVIDENCIA = 'ENTREGA_MISION_SIN_EVIDENCIA'
+export const MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA = 'Las entregas y el acumulado de este embarque no coinciden. Revisa su historial antes de asignar, recargar o cerrar.'
+export class EvidenciaEntregaMisionError extends Error {
+  constructor() { super(ENTREGA_MISION_SIN_EVIDENCIA + ': ' + MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA) }
+}
+
+type PruebaMision = { creadaAt: Date; hechos: ReadonlyMap<string, readonly EntregaConsulta[]>; ambiguos: Set<string> }
+const productoCampo = { PACA_AGUA:'cPacaAguaEnt', PACA_HIELO:'cPacaHieloEnt', BOLSA_AGUA:'cBolsaAguaEnt', BOLSA_HIELO:'cBolsaHieloEnt' } as const
+
+/** Solo se amplía un snapshot con un desglose completo y coherente. Una
+ * evidencia acumulada no es un delta adicional: nunca se suma al snapshot. */
+export function ampliarPreviasCanonicas(pedidoId:string, embarqueId:string, actual:EntregadoPorCampo,
+  snapshot:EntregadoPorCampo|null, prueba:PruebaMision|undefined, hasta?:Date):EntregadoPorCampo|null {
+  if (!prueba || hasta && +hasta<+prueba.creadaAt) return snapshot
+  const hechos = prueba.hechos.get(pedidoId) ?? []
+  const sinOrigen=(h:EntregaConsulta)=>({...h,embarqueSalidaId:undefined,embarqueId:undefined})
+  const contradicho=(h:EntregaConsulta)=>h.embarqueSalidaId!==undefined && h.embarqueSalidaId!==null && h.embarqueId!==undefined && h.embarqueId!==h.embarqueSalidaId
+  const previo=(h:EntregaConsulta)=>!contradicho(h) && h.embarqueSalidaId!==embarqueId && h.embarqueId!==embarqueId &&
+    entregaAnteriorAMision(sinOrigen(h),prueba.creadaAt)
+  // Una pista temporal incompleta activa incertidumbre, no disponibilidad nueva.
+  if (!hechos.some(h=>previo({...h,incompleto:false}))) return snapshot
+  const total = ceroEntregado(), anteriores = ceroEntregado()
+  let botTotal=0, botPrevio=0
+  const marcar = () => { prueba.ambiguos.add(pedidoId); return snapshot }
+  const sumar = (h:EntregaConsulta, previo:boolean) => {
+    if (h.incompleto || !h.cantidades?.length) return false
+    for(const l of h.cantidades) {
+      if(!Number.isSafeInteger(l.cantidad)||l.cantidad<0||(l.cantidadRegalo??0)!==0) return false
+      if(l.producto==='BOTELLON') {botTotal+=l.cantidad;if(previo)botPrevio+=l.cantidad;continue}
+      const campo=productoCampo[l.producto as keyof typeof productoCampo]
+      if(!campo)return false
+      total[campo]+=l.cantidad;if(previo)anteriores[campo]+=l.cantidad
+    }
+    return true
+  }
+  if(new Set(hechos.map(h=>h.id)).size!==hechos.length)return marcar()
+  for(const h of hechos){
+    if(h.pedidoId!==pedidoId)return marcar()
+    if(hasta && h.registradoAt && +h.registradoAt>+hasta)continue // no usar hechos registrados después de soltar
+    const temprano=previo(h)
+    const origen=h.embarqueSalidaId!==undefined?h.embarqueSalidaId:h.regalosPedido?h.embarqueId:undefined
+    if(contradicho(h) || !temprano && origen===undefined || origen===embarqueId && entregaAnteriorAMision(sinOrigen(h),prueba.creadaAt))return marcar()
+    // Si es explícitamente de otra misión, requiere también prueba temporal:
+    // no toda entrega externa ocurrió antes de asignar esta misión.
+    if(!temprano && origen!==embarqueId){
+      if(!temprano)return marcar()
+    }
+    if(!sumar(h,temprano||origen!==embarqueId))return marcar()
+  }
+  const botActual=actual.cBotellonFabEnt+actual.cBotellonDomEnt
+  if(botTotal!==botActual || CAMPOS_ENTREGA.filter(c=>c!=='cBotellonFabEnt'&&c!=='cBotellonDomEnt').some(c=>total[c]!==actual[c]))return marcar()
+  anteriores.cBotellonFabEnt=Math.min(botPrevio,actual.cBotellonFabEnt)
+  anteriores.cBotellonDomEnt=botPrevio-anteriores.cBotellonFabEnt
+  if(snapshot && (snapshot.cBotellonFabEnt+snapshot.cBotellonDomEnt>botPrevio||
+    CAMPOS_ENTREGA.filter(c=>c!=='cBotellonFabEnt'&&c!=='cBotellonDomEnt').some(c=>snapshot[c]>anteriores[c])))return marcar()
+  return anteriores
+}
+
+export async function leerHechosPreviasCanonicas(client: Pick<Prisma.TransactionClient,'historial'|'embarqueMovimiento'|'pedido'>,
+  ids:readonly string[]):Promise<Map<string,EntregaConsulta[]>> {
+  const map = new Map<string,EntregaConsulta[]>()
+  for(let i=0;i<ids.length;i+=100){
+    for(const h of await leerEntregasConsulta(client,{ids:ids.slice(i,i+100),incluirRegistroAuditoria:true})){
+      const hs=map.get(h.pedidoId)??[];hs.push(h);map.set(h.pedidoId,hs)
+    }
+  }
+  return map
+}
 
 /** Al salir de la misión `embarqueId` con algo entregado: deja lo acumulado por producto. */
 export async function registrarAcumuladoAlSalir(
@@ -72,11 +143,12 @@ export async function leerEntregadoMisionesAnteriores(
 
 function proyectarPrevias(
   embarqueId: string, pedidos: Array<{ id: string } & Partial<Record<CampoEntrega, unknown>>>,
-  porPedido: Map<string, Fila[]>, botellonFisico: boolean,
+  porPedido: Map<string, Fila[]>, botellonFisico: boolean, prueba?:PruebaMision,
 ): Map<string, EntregadoPorCampo> {
   const res = new Map<string, EntregadoPorCampo>()
   for (const p of pedidos) {
-    const base = baseDesdeFilas(porPedido.get(p.id) ?? [], embarqueId, leerCampos(p), botellonFisico)
+    const actual=leerCampos(p)
+    const base = ampliarPreviasCanonicas(p.id,embarqueId,actual,baseDesdeFilas(porPedido.get(p.id) ?? [], embarqueId, actual, botellonFisico),prueba)
     if (base) res.set(p.id, base)
   }
   return res
@@ -159,14 +231,14 @@ export async function leerEntregadoPedidosSoltados(
 
 function proyectarSoltados(
   embarqueId: string, ultima: Map<string, Fila>, conRegalo: Set<string>,
-  anteriores: Map<string, Fila[]>, botellonFisico: boolean,
+  anteriores: Map<string, Fila[]>, botellonFisico: boolean, prueba?:PruebaMision,
 ): EntregadoPorCampo {
   const total = ceroEntregado()
   for (const [pedidoId, f] of ultima) {
     if (conRegalo.has(pedidoId)) continue
     const alSoltarse = leerCampos(((parse(f.datos)?.acumulado) ?? {}) as Record<string, unknown>)
     const previas = (anteriores.get(pedidoId) ?? []).filter((x) => x.fecha < f.fecha)
-    const base = baseDesdeFilas(previas, embarqueId, alSoltarse, botellonFisico) ?? ceroEntregado()
+    const base = ampliarPreviasCanonicas(pedidoId,embarqueId,alSoltarse,baseDesdeFilas(previas, embarqueId, alSoltarse, botellonFisico),prueba,f.fecha) ?? ceroEntregado()
     for (const c of CAMPOS_ENTREGA) total[c] += Math.max(0, alSoltarse[c] - base[c])
   }
   return total
@@ -181,10 +253,12 @@ export async function leerEntregasLegadasMisiones(
     embarqueId: string
     pedidos: Array<{ id: string } & Partial<Record<CampoEntrega, unknown>>>
     idsEnEmbarque: string[]
+    creadaAt?:Date
   }>,
   botellonFisico = false,
+  obtenerHechos?: (ids:string[])=>Promise<ReadonlyMap<string,readonly EntregaConsulta[]>>,
 ) {
-  if (!misiones.length) return new Map<string, { previas: Map<string, EntregadoPorCampo>; soltados: EntregadoPorCampo }>()
+  if (!misiones.length) return new Map<string, { previas: Map<string, EntregadoPorCampo>; soltados: EntregadoPorCampo; ambiguos:Set<string> }>()
   const actuales = new Map(misiones.map(m => [m.embarqueId, new Set(m.idsEnEmbarque)]))
   const propias = await client.historial.findMany({
     where: { entidad: 'Pedido', accion: ACCION_ACUMULADO_SALIDA,
@@ -212,10 +286,17 @@ export async function leerEntregasLegadasMisiones(
   ])
   const conRegalo = new Set(regalos.map(g => g.pedidoId))
   const hechos = agrupar(filas)
-  return new Map(misiones.map(m => [m.embarqueId, {
-    previas: proyectarPrevias(m.embarqueId, m.pedidos, hechos, botellonFisico),
-    soltados: proyectarSoltados(m.embarqueId, porMision.get(m.embarqueId) ?? new Map(), conRegalo, hechos, botellonFisico),
-  }]))
+  const candidatos=[...new Set([...soltados.filter(id=>!conRegalo.has(id)),...misiones.flatMap(m=>m.pedidos.filter(p=>CAMPOS_ENTREGA.some(c=>Number(p[c])>0)).map(p=>p.id))])]
+  const canonicos=obtenerHechos && candidatos.length ? await obtenerHechos(candidatos):undefined
+  return new Map(misiones.map(m => {
+    const ambiguos=new Set<string>()
+    const prueba=canonicos&&m.creadaAt?{creadaAt:m.creadaAt,hechos:canonicos,ambiguos}:undefined
+    return [m.embarqueId, {
+      previas: proyectarPrevias(m.embarqueId, m.pedidos, hechos, botellonFisico,prueba),
+      soltados: proyectarSoltados(m.embarqueId, porMision.get(m.embarqueId) ?? new Map(), conRegalo, hechos, botellonFisico,prueba),
+      ambiguos,
+    }]
+  }))
 }
 
 /** El pedido con su acumulado menos lo de misiones anteriores (lo que cuenta para ESTA misión). */

@@ -1,3 +1,4 @@
+import { CantidadEditable } from '../../../cantidad-editable'
 import type { ProductoConciliacion } from '@/modules/embarques/domain/services/cierre-embarque.service'
 import { getProductoIconConfig } from '@/lib/producto-iconos'
 import type { ProductoRetorno } from './types'
@@ -72,15 +73,15 @@ export function ConciliacionProductos({ filas, totales, v2, updateRetorno }: {
             <div className="min-w-0 text-center"><span className={etiqueta}>Cargado</span><strong>{fila.cargado}</strong></div>
             <div className="min-w-0 text-center"><span className={etiqueta}>Entregado</span>{fila.entregado}{fila.promociones > 0 && <span className="block text-xs text-gray-600">+ {fila.promociones} promoción</span>}</div>
             <label className="min-w-0 text-center"><span className={etiqueta}>Devueltas</span>
-              <input aria-label={`Devueltas · ${nombre}`} type="number" inputMode="numeric" min={0} value={retorno.devueltas} onChange={e => updateRetorno(codigo, 'devueltas', parseInt(e.target.value, 10) || 0)} className={campo} />
+              <CantidadEditable aria-label={`Devueltas · ${nombre}`} min={0} value={retorno.devueltas} onCantidad={v => updateRetorno(codigo, 'devueltas', v)} className={campo} />
             </label>
             {v2 ? <div className="min-w-0 text-center"><span className={etiqueta}>Cambios</span><span data-testid={`cambios-${codigo}`} className="font-semibold">{retorno.cambios}</span></div> : (
               <label className="min-w-0 text-center"><span className={etiqueta}>Cambios</span>
-                <input aria-label={`Cambios · ${nombre}`} type="number" inputMode="numeric" min={0} value={retorno.cambios} onChange={e => updateRetorno(codigo, 'cambios', parseInt(e.target.value, 10) || 0)} className={campo} />
+                <CantidadEditable aria-label={`Cambios · ${nombre}`} min={0} value={retorno.cambios} onCantidad={v => updateRetorno(codigo, 'cambios', v)} className={campo} />
               </label>
             )}
             <label className="min-w-0 text-center"><span className={etiqueta}>Filtradas</span>
-              <input aria-label={`Filtradas · ${nombre}`} type="number" inputMode="numeric" min={0} value={retorno.rotas} onChange={e => updateRetorno(codigo, 'rotas', parseInt(e.target.value, 10) || 0)} className={campo} />
+              <CantidadEditable aria-label={`Filtradas · ${nombre}`} min={0} value={retorno.rotas} onCantidad={v => updateRetorno(codigo, 'rotas', v)} className={campo} />
             </label>
             <div className={`min-w-0 text-center font-bold ${discrepancia > 0 ? 'text-red-600' : discrepancia < 0 ? 'text-green-600' : 'text-gray-500'}`}><span className={etiqueta}>Diferencia</span>{discrepancia > 0 ? `-${discrepancia}` : discrepancia < 0 ? `+${Math.abs(discrepancia)}` : '0'}</div>
           </div>

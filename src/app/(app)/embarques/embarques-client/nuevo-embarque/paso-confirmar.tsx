@@ -1,5 +1,6 @@
 'use client'
 
+import { CantidadEditable } from '../../cantidad-editable'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -253,11 +254,10 @@ export function PasoConfirmar({
               return (
                 <div key={k} className="flex items-center gap-3">
                   <span className="text-sm w-28">{getProductoEmoji(k)} {PROD_LABEL[k]}</span>
-                  <input
-                    type="number"
+                  <CantidadEditable
                     min={0}
                     value={data.carga[k] || 0}
-                    onChange={(e) => dispatch({ type: 'SET_CARGA_ITEM', producto: k, value: parseInt(e.target.value) || 0 })}
+                    onCantidad={value => dispatch({ type: 'SET_CARGA_ITEM', producto: k, value })}
                     onFocus={(e) => e.target.select()}
                     data-testid={`carga-${k}`}
                     className={`w-20 p-1 border rounded text-center text-sm ${excede ? 'border-red-400 bg-red-50' : ''}`}

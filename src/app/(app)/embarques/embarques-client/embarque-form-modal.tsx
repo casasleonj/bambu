@@ -1,3 +1,4 @@
+import { CantidadEditable } from '../cantidad-editable'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
@@ -347,11 +348,10 @@ export function EmbarqueFormModal({
               return (
                 <div key={key} className="flex items-center gap-3">
                   <span className="text-sm w-32">{emoji} {label}</span>
-                  <input
-                    type="number"
+                  <CantidadEditable
                     min={0}
                     value={carga[key] || 0}
-                    onChange={(e) => setCarga(prev => ({ ...prev, [key]: Math.max(0, parseInt(e.target.value) || 0) }))}
+                    onCantidad={v => setCarga(prev => ({ ...prev, [key]: Math.max(0, v) }))}
                     onFocus={(e) => e.target.select()}
                     className={`w-20 p-1 border rounded text-center ${excedeStock ? 'border-red-400 bg-red-50' : ''}`}
                   />
