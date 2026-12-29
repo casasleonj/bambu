@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
   if (roleCheck instanceof Response) return roleCheck
   // Protección de cola/reanudación ante cambio de sesión a mitad de envío.
   const ownerId = request.headers?.get('X-Bambu-Owner-Id')
-  if (ownerId && ownerId !== authResult.user?.id) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
+  if ((ownerId && ownerId !== authResult.user?.id) || (authResult.user?.role === ROLES.REPARTIDOR && request.headers?.get('X-Bambu-Replay') === 'offline' && !ownerId)) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
 
   try {
     const body = await request.json()

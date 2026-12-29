@@ -10,6 +10,7 @@
  */
 
 import { prisma } from '@/lib/prisma'
+import type { Prisma } from '@prisma/client'
 import { optimizeRuta, type TSPPoint } from './tsp'
 import { pickCoords } from './pedido-coords'
 
@@ -20,8 +21,8 @@ export interface OptimizeResult {
   sinCoords: string[]
 }
 
-export async function optimizeEmbarqueOrden(embarqueId: string): Promise<OptimizeResult> {
-  const pedidos = await prisma.pedido.findMany({
+export async function optimizeEmbarqueOrden(embarqueId: string, client: Pick<Prisma.TransactionClient, 'pedido'> = prisma): Promise<OptimizeResult> {
+  const pedidos = await client.pedido.findMany({
     where: { embarqueId, estadoEntrega: { in: ['PENDIENTE', 'EN_RUTA'] } },
     select: {
       id: true,

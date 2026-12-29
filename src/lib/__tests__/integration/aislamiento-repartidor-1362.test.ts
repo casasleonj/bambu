@@ -38,6 +38,7 @@ describe('#1362 propiedad y precios en handlers reales', () => {
     const stats = (await import('@/app/api/embarques/stats/route')).GET
     const optimizar = (await import('@/app/api/embarques/[id]/optimizar-orden/route')).GET
     const deudas = (await import('@/app/api/pedidos/[id]/entrega/deudas/route')).GET
+    const recogidas = (await import('@/app/api/embarques/[id]/botellones/route')).GET
     for (const [propio, ajeno] of [[a,b],[b,a]]) {
       Object.assign(actor, { id:propio.usuario, role:'REPARTIDOR' })
       const listado = await lista(req('embarques?all=true'))
@@ -51,6 +52,9 @@ describe('#1362 propiedad y precios en handlers reales', () => {
       expect(JSON.stringify(json)).not.toContain(ajeno.pedido)
       expect((await detalle(req('embarques/'+ajeno.embarque),params(ajeno.embarque))).status).toBe(403)
       expect((await optimizar(req('embarques/'+ajeno.embarque+'/optimizar-orden'),params(ajeno.embarque))).status).toBe(403)
+      expect((await optimizar(req('embarques/'+propio.embarque+'/optimizar-orden'),params(propio.embarque))).headers.get('Cache-Control')).toBe('private, no-store')
+      expect((await recogidas(req('embarques/'+ajeno.embarque+'/botellones'),params(ajeno.embarque))).status).toBe(403)
+      expect((await recogidas(req('embarques/'+propio.embarque+'/botellones'),params(propio.embarque))).headers.get('Cache-Control')).toBe('private, no-store')
       expect((await deudas(req('pedidos/'+ajeno.pedido+'/entrega/deudas'),params(ajeno.pedido))).status).toBe(403)
       expect((await lista(req('embarques?stock=true'))).status).toBe(403)
       expect((await pedidos(req('pedidos'))).status).toBe(403)
@@ -84,6 +88,94 @@ describe('#1362 propiedad y precios en handlers reales', () => {
     await testPrisma.trabajador.update({where:{id:b.trabajador},data:{activo:false}})
     try {await intentar(b);expect(await fotografiar()).toEqual(antes)}
     finally {await testPrisma.trabajador.update({where:{id:b.trabajador},data:{activo:true}})}
+  })
+  it('optimizar: CONTADOR no modifica orden, ruta cancelada tampoco; dueño activo puede optimizar', async () => {
+    const optimizar=(await import('@/app/api/embarques/[id]/optimizar-orden/route')).POST
+    const ejecutar=()=>optimizar(req('embarques/'+a.embarque+'/optimizar-orden'),params(a.embarque))
+    await testPrisma.pedido.update({where:{id:a.pedido},data:{entregaLat:10.04,entregaLng:-73.23}})
+    Object.assign(actor,{id:admin,role:'CONTADOR'})
+    const r=await ejecutar()
+    expect(r.status).toBe(403)
+    expect((await testPrisma.embarque.findUniqueOrThrow({where:{id:a.embarque}})).optimizadoEn).toBeNull()
+    Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
+    await testPrisma.embarque.update({where:{id:a.embarque},data:{estado:'CANCELADO'}})
+    try { expect((await ejecutar()).status).toBe(409) }
+    finally { await testPrisma.embarque.update({where:{id:a.embarque},data:{estado:'EN_RUTA'}}) }
+    expect((await ejecutar()).status).toBe(200)
+    expect((await testPrisma.embarque.findUniqueOrThrow({where:{id:a.embarque}})).ordenVisita).toMatchObject({pedidoIds:[a.pedido]})
+  })
+  it('optimizar espera el lock de carga y vuelve a leer estado después del cierre concurrente', async () => {
+    Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
+    const optimizar=(await import('@/app/api/embarques/[id]/optimizar-orden/route')).POST
+    const {acquireAdvisoryLockTx}=await import('@/lib/locks')
+    let acquired!:()=>void, release!:()=>void
+    const listo=new Promise<void>(r=>{acquired=r})
+    const continuar=new Promise<void>(r=>{release=r})
+    const antes=await testPrisma.embarque.findUniqueOrThrow({where:{id:a.embarque},select:{ordenVisita:true,optimizadoEn:true}})
+    const cierre=testPrisma.$transaction(async tx=>{
+      await acquireAdvisoryLockTx(tx,'EMBARQUE_CARGA',a.embarque)
+      acquired()
+      await continuar
+      await tx.embarque.update({where:{id:a.embarque},data:{estado:'CERRADO'}})
+    },{timeout:10000})
+    await listo
+    let terminado=false
+    const pendiente=optimizar(req('embarques/'+a.embarque+'/optimizar-orden'),params(a.embarque)).finally(()=>{terminado=true})
+    try {
+      await new Promise(r=>setTimeout(r,150))
+      expect(terminado).toBe(false)
+    }finally{release();await cierre}
+    try {
+      expect((await pendiente).status).toBe(409)
+      expect(await testPrisma.embarque.findUniqueOrThrow({where:{id:a.embarque},select:{ordenVisita:true,optimizadoEn:true}})).toEqual(antes)
+    }finally{await testPrisma.embarque.update({where:{id:a.embarque},data:{estado:'EN_RUTA'}})}
+  })
+  it('GPS: autor y payload idénticos permiten reintento sin crear otro hecho, otro cuerpo o autor nunca', async () => {
+    const gps=(await import('@/app/api/gps-track/route')).POST
+    const referencia=randomUUID()
+    const body={embarqueId:a.embarque,lat:10.04,lng:-73.23,accuracy:5,timestamp:'2026-12-28T21:10:00.000Z',offlineId:referencia}
+    const ejecutar=(data:object,owner?:string,offline=false)=>gps(new NextRequest('http://localhost:3000/api/gps-track',{method:'POST',headers:{'Content-Type':'application/json',...(owner?{'X-Bambu-Owner-Id':owner}:{}),...(offline?{'X-Bambu-Replay':'offline'}:{})},body:JSON.stringify(data)}))
+    Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
+    expect((await ejecutar(body,undefined,true)).status).toBe(403)
+    expect((await ejecutar(body,a.usuario,true)).status).toBe(201)
+    expect((await ejecutar(body,a.usuario,true)).status).toBe(200)
+    for(const mod of [{lat:10.05},{accuracy:6},{timestamp:'2026-12-28T21:11:00.000Z'}]) {
+      const r=await ejecutar({...body,...mod},a.usuario,true)
+      expect(r.status).toBe(409);expect((await r.json()).track).toBeUndefined()
+    }
+    Object.assign(actor,{id:admin,role:'ADMIN'})
+    expect((await ejecutar(body,admin,true)).status).toBe(409)
+    Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
+    await testPrisma.embarque.update({where:{id:a.embarque},data:{estado:'CERRADO'}})
+    try {
+      expect((await ejecutar(body,a.usuario,true)).status).toBe(200)
+      expect((await ejecutar({...body,offlineId:randomUUID()},a.usuario,true)).status).toBe(409)
+    }finally {await testPrisma.embarque.update({where:{id:a.embarque},data:{estado:'EN_RUTA'}})}
+    expect(await testPrisma.gpsTrack.count({where:{offlineId:referencia}})).toBe(1)
+    const semilla=await getRepartidorUser()
+    const usuarioNuevo=await testPrisma.user.create({data:{username:'qa1362-c',password:semilla.password,nombre:'QA C',rol:'REPARTIDOR'}})
+    await testPrisma.trabajador.update({where:{id:a.trabajador},data:{userId:usuarioNuevo.id}})
+    try {
+      expect((await ejecutar(body,a.usuario,true)).status).toBe(403)
+      Object.assign(actor,{id:usuarioNuevo.id,role:'REPARTIDOR'})
+      expect((await ejecutar(body,usuarioNuevo.id,true)).status).toBe(409)
+    }finally{await testPrisma.trabajador.update({where:{id:a.trabajador},data:{userId:a.usuario}})}
+    Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
+    const legado=randomUUID()
+    await testPrisma.gpsTrack.create({data:{embarqueId:a.embarque,trabajadorId:a.trabajador,lat:10.04,lng:-73.23,accuracy:5,timestamp:new Date(body.timestamp),synced:true,offlineId:legado}})
+    expect((await ejecutar({...body,offlineId:legado},a.usuario,true)).status).toBe(409)
+    expect(await testPrisma.gpsTrack.count({where:{offlineId:legado}})).toBe(1)
+  })
+  it('entrega y venta libre offline sin autor no pueden adoptarse por quien tenga la sesión ahora', async () => {
+    Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
+    const post=(path:string,body:object)=>new NextRequest('http://localhost:3000/api/'+path,{method:'POST',headers:{'content-type':'application/json','X-Bambu-Replay':'offline'},body:JSON.stringify(body)})
+    const entregar=(await import('@/app/api/pedidos/[id]/entrega/route')).POST
+    const vender=(await import('@/app/api/pedidos/venta-libre/route')).POST
+    const foto=()=>Promise.all([testPrisma.pedido.findUnique({where:{id:a.pedido}}),testPrisma.pedido.count(),testPrisma.pago.count(),testPrisma.entregaExigible.count(),testPrisma.embarqueMovimiento.count()])
+    const antes=await foto()
+    expect((await entregar(post('pedidos/'+a.pedido+'/entrega',{}),params(a.pedido))).status).toBe(403)
+    expect((await vender(post('pedidos/venta-libre',{clienteId:'CONSUMIDOR_FINAL',embarqueId:a.embarque,items:[{producto:'PACA_AGUA',cantidad:1}],pagos:[{metodo:'EFECTIVO',monto:3000}],offlineId:randomUUID(),fotoEntrega:'qa-only',gpsLat:10.04,gpsLng:-73.23}))).status).toBe(403)
+    expect(await foto()).toEqual(antes)
   })
   it('recogida de botellón: mismo comando se confirma sin duplicar; referencia alterada o autor cambiado no divulga datos', async () => {
     const recoger=(await import('@/app/api/embarques/[id]/botellones/route')).POST

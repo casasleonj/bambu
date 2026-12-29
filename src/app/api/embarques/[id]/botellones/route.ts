@@ -67,30 +67,40 @@ export async function GET(
   if (!hasAccess) return apiError('Forbidden', 403)
 
   try {
-    const pedidos = await prisma.pedido.findMany({ where: { embarqueId: id, ...(session.user?.role === 'REPARTIDOR' ? { embarque: { trabajador: { userId: session.user.id, activo: true } } } : {}) }, select: { id: true } })
-    if (pedidos.length === 0) return apiSuccess({ recogidas: [] as RecogidaDelPedido[] })
-    const movimientos = await prisma.embarqueMovimiento.findMany({
-      where: {
-        tipo: 'RETORNO',
-        producto: 'BOTELLON',
-        metadata: { path: ['tipoEnvase'], equals: TIPO_ENVASE_RECOGIDO },
-        OR: pedidos.map((p) => ({ metadata: { path: ['pedidoId'], equals: p.id } })),
-      },
-      select: { embarqueId: true, cantidad: true, createdAt: true, metadata: true },
-      orderBy: { createdAt: 'asc' },
-    })
-    const recogidas: RecogidaDelPedido[] = []
-    for (const m of movimientos) {
-      const meta = m.metadata as { pedidoId?: unknown } | null
-      if (typeof meta?.pedidoId !== 'string') continue
-      recogidas.push({
-        pedidoId: meta.pedidoId,
-        cantidad: m.cantidad,
-        recogidoAt: m.createdAt.toISOString(),
-        enEsteEmbarque: m.embarqueId === id,
+    // La pertenencia, el conjunto de pedidos y sus recogidas deben pertenecer
+    // a una misma foto de lectura; no cruzar con una reasignación concurrente.
+    const respuesta = await prisma.$transaction(async tx => {
+      if (session.user?.role === 'REPARTIDOR') {
+        const propio = await tx.embarque.findFirst({ where: { id, trabajador: { userId: session.user.id, activo: true } }, select: { id: true } })
+        if (!propio) return apiError('Forbidden', 403)
+      }
+      const pedidos = await tx.pedido.findMany({ where: { embarqueId: id, ...(session.user?.role === 'REPARTIDOR' ? { embarque: { trabajador: { userId: session.user.id, activo: true } } } : {}) }, select: { id: true } })
+      if (pedidos.length === 0) return apiSuccess({ recogidas: [] as RecogidaDelPedido[] })
+      const movimientos = await tx.embarqueMovimiento.findMany({
+        where: {
+          tipo: 'RETORNO',
+          producto: 'BOTELLON',
+          metadata: { path: ['tipoEnvase'], equals: TIPO_ENVASE_RECOGIDO },
+          OR: pedidos.map((p) => ({ metadata: { path: ['pedidoId'], equals: p.id } })),
+        },
+        select: { embarqueId: true, cantidad: true, createdAt: true, metadata: true },
+        orderBy: { createdAt: 'asc' },
       })
-    }
-    return apiSuccess({ recogidas })
+      const recogidas: RecogidaDelPedido[] = []
+      for (const m of movimientos) {
+        const meta = m.metadata as { pedidoId?: unknown } | null
+        if (typeof meta?.pedidoId !== 'string') continue
+        recogidas.push({
+          pedidoId: meta.pedidoId,
+          cantidad: m.cantidad,
+          recogidoAt: m.createdAt.toISOString(),
+          enEsteEmbarque: m.embarqueId === id,
+        })
+      }
+      return apiSuccess({ recogidas })
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })
+    if (session.user?.role === 'REPARTIDOR') respuesta.headers.set('Cache-Control', 'private, no-store')
+    return respuesta
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : 'Unknown' }, 'Error listando recogidas de botellón')
     return apiError('Error listando recogidas de botellón', 500)

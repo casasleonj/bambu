@@ -34,7 +34,7 @@ export async function POST(
   const user = (authResult as { user?: { id?: string; role?: string } }).user
   // Protección de cola/reanudación ante cambio de sesión a mitad de envío.
   const ownerId = request.headers?.get('X-Bambu-Owner-Id')
-  if (ownerId && ownerId !== user?.id) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
+  if ((ownerId && ownerId !== user?.id) || (user?.role === 'REPARTIDOR' && request.headers?.get('X-Bambu-Replay') === 'offline' && !ownerId)) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
   try {
     const body = await request.json()
     const parsed = EntregaSchema.safeParse(body)
