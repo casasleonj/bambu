@@ -7,6 +7,12 @@ describe('clasificarCaso', () => {
     expect(clasificarCaso({ tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Inventario de agua del 2026-12-22: sobran 3.', montoEstimado: null }).etiqueta).toBe('SOBRANTE')
     expect(clasificarCaso({ tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Inventario de agua del 2026-12-22: faltan 2.', montoEstimado: null })).toEqual({ etiqueta: 'FALTANTE_INVENTARIO', puedeDescontar: false })
   })
+  it('#1029 diferencia no verificada no se atribuye como faltante ni permite descuento', () => {
+    const c = { tipo:'DISCREPANCIA_INVENTARIO',descripcion:'Inventario por verificar',montoEstimado:null,diferenciaNoVerificada:true }
+    expect(clasificarCaso(c)).toEqual({etiqueta:'INVENTARIO_POR_VERIFICAR',puedeDescontar:false})
+    expect(clasificarCaso({...c,diferenciaNoVerificada:false})).toEqual({etiqueta:'FALTANTE_INVENTARIO',puedeDescontar:false})
+    expect(resumenPorRepartidor([{trabajadorId:'s',trabajadorNombre:'Sellador',etiqueta:'INVENTARIO_POR_VERIFICAR'}])).toEqual([{trabajadorId:'s',nombre:'Sellador',total:1,sobrantes:0,faltantes:0,porVerificar:1}])
+  })
   it('sobrante sin monto → SOBRANTE, no se descuenta', () => {
     expect(clasificarCaso({ tipo: 'DISCREPANCIA_INVENTARIO', descripcion: 'Sobrante sin explicar: 1 Paca Agua', montoEstimado: 0 }))
       .toEqual({ etiqueta: 'SOBRANTE', puedeDescontar: false })

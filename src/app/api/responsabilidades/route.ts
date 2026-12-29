@@ -1,4 +1,4 @@
-import { ACCION_CASO_INVENTARIO_CIERRE } from '@/lib/casos-inventario'
+import { ACCION_CASO_INVENTARIO_CIERRE, esDiferenciaInventarioNoVerificada } from '@/lib/casos-inventario'
 import { NextRequest } from 'next/server'
 import { requireAuth, requireRole } from '@/lib/auth-check'
 import { ROLES } from '@/lib/constants'
@@ -37,7 +37,7 @@ export async function GET(_request: NextRequest) {
       }),
       prisma.responsibilityCase.findMany({
         where: { fiadoConciliacion: { is: null }, tipo: { in: [...TIPOS_CASO_REVISION] }, createdAt: { gte: desde } },
-        select: { tipo: true, descripcion: true, montoEstimado: true, trabajadorId: true, trabajador: { select: { nombre: true } } },
+        select: { id:true, tipo: true, descripcion: true, montoEstimado: true, trabajadorId: true, trabajador: { select: { nombre: true } } },
       }),
       prisma.user.findMany({
         // El usuario técnico de los procesos automáticos no es una persona que autorice (QA ronda 3 del #447).
@@ -49,10 +49,12 @@ export async function GET(_request: NextRequest) {
 
     // #1029 HU-03-B: casos de inventario que dejó el cierre: se pueden corregir con un ajuste. Y los ya revisados con
     // ajuste en la ventana, para que un administrador corrija un ajuste que quedó mal (una línea nueva, nada se borra).
-    const conDatosInventario = new Set((await prisma.historial.findMany({
-      where: { entidad: 'ResponsibilityCase', accion: ACCION_CASO_INVENTARIO_CIERRE, registroId: { in: abiertos.map((c) => c.id) } },
-      select: { registroId: true },
-    })).map((h) => h.registroId))
+    const evidenciaInventario=await prisma.historial.findMany({
+      where:{entidad:'ResponsibilityCase',accion:ACCION_CASO_INVENTARIO_CIERRE,registroId:{in:[...new Set([...abiertos,...recientes].map(c=>c.id))]}},
+      select:{registroId:true,datos:true},
+    })
+    const conDatosInventario=new Set(evidenciaInventario.map(h=>h.registroId))
+    const porVerificar=new Set(evidenciaInventario.filter(h=>esDiferenciaInventarioNoVerificada(h.datos)).map(h=>h.registroId))
     const ajustados = await prisma.ajusteInventario.findMany({
       where: { createdAt: { gte: desde } }, orderBy: { createdAt: 'asc' },
       select: { id: true, casoId: true, cantidad: true, motivo: true, dia: true, corrigeAId: true, createdAt: true,
@@ -74,14 +76,14 @@ export async function GET(_request: NextRequest) {
         createdAt: c.createdAt.toISOString(),
         trabajador: { id: c.trabajador?.id ?? c.trabajadorId ?? '', nombre: c.trabajador?.nombre ?? 'Sin repartidor' },
         embarque: c.embarque ? { id: c.embarque.id, numero: c.embarque.numero, fecha: c.embarque.fecha.toISOString() } : null,
-        ...clasificarCaso({ tipo: c.tipo, descripcion: c.descripcion, montoEstimado }),
+        ...clasificarCaso({ tipo: c.tipo, descripcion: c.descripcion, montoEstimado, diferenciaNoVerificada:porVerificar.has(c.id) }),
         corrigeInventario: conDatosInventario.has(c.id),
       }
     })
     const resumen = resumenPorRepartidor(recientes.map((c) => ({
       trabajadorId: c.trabajadorId,
       trabajadorNombre: c.trabajador?.nombre ?? null,
-      etiqueta: clasificarCaso({ tipo: c.tipo, descripcion: c.descripcion, montoEstimado: c.montoEstimado == null ? null : Number(c.montoEstimado) }).etiqueta,
+      etiqueta: clasificarCaso({ tipo: c.tipo, descripcion: c.descripcion, montoEstimado: c.montoEstimado == null ? null : Number(c.montoEstimado), diferenciaNoVerificada:porVerificar.has(c.id) }).etiqueta,
     })))
 
     return apiSuccess({

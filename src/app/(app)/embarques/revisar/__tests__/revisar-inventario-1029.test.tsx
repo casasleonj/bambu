@@ -53,6 +53,21 @@ describe('#1029 HU-03-B revisar un caso de inventario', () => {
     expect(llamadas[0].url).toBe('/api/responsabilidades/c1/resolver')
   })
 
+  it('diferencia por verificar no se cuenta ni se presenta como faltante y no ofrece descuento',async()=>{
+    const incierto={...caso,etiqueta:'INVENTARIO_POR_VERIFICAR',descripcion:'Inventario de agua del 2026-12-22: diferencia del cálculo del cierre −2. No confirma un faltante físico.'}
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify(datos({casos:[incierto],resumen:[{trabajadorId:'t1',nombre:'Pedro',total:1,sobrantes:0,faltantes:0,porVerificar:1}],ajustesInventario:[]})),{status:200})))
+    render(<CasosPorRevisarClient/>)
+    const fila=await screen.findByTestId('caso-por-revisar')
+    expect(within(fila).getByText('Inventario por verificar',{exact:true})).toBeVisible()
+    expect(within(fila).queryByRole('button',{name:/Descontar/})).toBeNull()
+    expect(screen.getByText(/1 por verificar/)).toBeVisible()
+    fireEvent.click(within(fila).getByRole('button',{name:'Marcar revisado'}))
+    expect(screen.getByLabelText('Solo marcar revisado, sin ajuste')).toBeChecked()
+    expect(screen.getByLabelText('Confirmé un error de conteo: corregir el inventario')).toBeInTheDocument()
+    expect(screen.queryByText('Faltaban de verdad: solo marcar revisado')).toBeNull()
+    expect(llamadas).toHaveLength(0)
+  })
+
   it('un administrador corrige el ajuste: «Sobran 3» → línea +3 que corrige la anterior', async () => {
     render(<CasosPorRevisarClient />)
     const seccion = await screen.findByTestId('ajustes-inventario')
