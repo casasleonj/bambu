@@ -360,7 +360,7 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
     } finally { await db.$disconnect() }
   })
 
-  test('15/15 ya registrados desde Pedidos: no muestra cero editable ni vuelve a cobrar', async ({page}) => {
+  test('15/15 ya registrados desde Pedidos: oculta cero editable y conserva datos al abrir', async ({page}) => {
     test.skip(process.env.NEXT_PUBLIC_CIERRE_V2 !== 'true', 'requiere Cierre V2')
     const db = new PrismaClient()
     try {

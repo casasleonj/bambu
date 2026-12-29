@@ -53,6 +53,9 @@ describe('PedidoCuadreV2', () => {
   it('arranca completo, sin decisión pendiente y con el dinero explicado', () => {
     render(<Harness />)
     expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega completa')
+    // El borrador puede alcanzar el total, pero sigue siendo editable.
+    expect(screen.queryByTestId('linea-entregada-PACA_AGUA')).toBeNull()
+    expect(screen.getByLabelText('Entrega ahora Paca de agua')).toBeEnabled()
     expect(screen.queryByTestId('decision-pendiente')).toBeNull()
     expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente/)
   })
@@ -79,6 +82,23 @@ describe('PedidoCuadreV2', () => {
     expect(input).toHaveAttribute('max','1')
     fireEvent.change(input,{target:{value:'0'}})
     expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago registrado')
+  })
+
+  it('sobreentrega histórica no se presenta como cantidad completa exacta', () => {
+    render(<Harness pedidoOverride={{...pedido,cPacaAguaPed:15,cPacaAguaEnt:16,estadoEntrega:'ENTREGADO'}} />)
+    expect(screen.queryByTestId('linea-entregada-PACA_AGUA')).toBeNull()
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+  })
+
+  it('la línea con precio completa no oculta regalo ni producto pendiente', () => {
+    render(<Harness pedidoOverride={{...pedido,cPacaAguaPed:15,cPacaAguaEnt:15,cPacaHieloPed:1,items:[{producto:'PACA_AGUA',cantPedido:15,cantRegaloPedido:1,cantRegaloEntrega:0},{producto:'PACA_HIELO',cantPedido:1}]}} />)
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Entregado 15 de 15')
+    expect(screen.getByTestId('regalo-registrado')).toHaveTextContent('0 pacas de agua entregadas de 1')
+    expect(screen.getByLabelText('Entrega ahora Paca de hielo')).toBeEnabled()
+    expect(screen.queryByTestId('linea-entregada-PACA_HIELO')).toBeNull()
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+    expect(screen.getByRole('link',{name:'Abrir pedido'})).toBeVisible()
   })
 
   it('al bajar la cantidad el estado pasa a Parcial y exige decidir qué pasa con lo que falta', () => {
