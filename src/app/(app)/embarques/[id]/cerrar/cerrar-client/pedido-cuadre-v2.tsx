@@ -91,7 +91,12 @@ function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio, onPedirMa
       {onPedirMas && <button type="button" className="min-h-11 text-left text-[11px] font-medium text-blue-700 underline underline-offset-2"
         aria-label={`El cliente pidió más · ${linea.label}`} data-testid={`cuadre-pedir-mas-${linea.codigo}`} onClick={onPedirMas}>El cliente pidió más</button>}
     </div>),
-    cantidad: (<div className="text-center">
+    cantidad: (linea.pidio > 0 && linea.yaEntregado === linea.pidio && linea.pendiente === 0 && linea.ahora === 0 ? (
+      <div className="text-center" data-testid={`linea-entregada-${linea.codigo}`}>
+        <span className="block font-medium">Entregado {linea.yaEntregado} de {linea.pidio}</span>
+        <span className="block text-xs text-gray-600">Sin unidades por registrar</span>
+      </div>
+    ) : <div className="text-center">
         <span className="block font-medium">{linea.yaEntregado + linea.ahora}/{linea.pidio}</span>
         {linea.yaEntregado > 0 && <span className="text-gray-500 text-xs">Ya {linea.yaEntregado}</span>}
         <label className="block">Por registrar

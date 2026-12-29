@@ -4,6 +4,7 @@
 // real por pasos, el "Siguiente" deshabilitado, el gate del preview y su
 // degradación best-effort cuando la red falla.
 import type { Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 import { test, expect, loginAs, apiPost, createTrabajador, createCliente, createNegocio, BASE, usarStockSintetico, appMain } from './fixtures'
 
@@ -356,6 +357,42 @@ test.describe('Cierre — wizard forzado (Fase 7)', () => {
       await expect(page.getByRole('alert').filter({hasText:'No hay mercancía libre suficiente'})).toContainText('0 disponibles')
       await expect(page.getByTestId('siguiente-paso')).toBeDisabled()
       expect(await db.pedido.count({where:{pedidoOrigenId:y.pedidoId}})).toBe(0)
+    } finally { await db.$disconnect() }
+  })
+
+  test('15/15 ya registrados desde Pedidos: no muestra cero editable ni vuelve a cobrar', async ({page}) => {
+    test.skip(process.env.NEXT_PUBLIC_CIERRE_V2 !== 'true', 'requiere Cierre V2')
+    const db = new PrismaClient()
+    try {
+      await cierreLogin(page)
+      const {embarqueId,pedidoId} = await seedEmbarqueEnRuta(page,16,15)
+      const antes = await db.pedido.findUniqueOrThrow({where:{id:pedidoId}})
+      // Administración registra la entrega desde la API de Pedidos. La
+      // prueba acredita explícitamente el origen físico/dinero, no infiere
+      // una salida de vehículo a partir del estado comercial.
+      const entrega = await apiPost(page,`/api/pedidos/${pedidoId}/entrega`,{
+        itemsEntregados:[{producto:'PACA_AGUA',cantidad:15}],
+        pagos:[{metodo:'EFECTIVO',monto:Number(antes.total)}],
+        embarqueId,embarqueEntregaId:embarqueId,offlineId:randomUUID(),
+      })
+      expect(entrega.ok(),await entrega.text()).toBe(true)
+      const registrado = await db.pedido.findUniqueOrThrow({where:{id:pedidoId},include:{pagos:true}})
+      expect(registrado.cPacaAguaEnt).toBe(15)
+      expect(Number(registrado.saldo)).toBe(0)
+      expect(registrado.estadoEntrega).toBe('ENTREGADO')
+      for(const width of [1280,390]) {
+        await page.setViewportSize({width,height:844})
+        await page.goto(`${BASE}/embarques/${embarqueId}/cerrar`,{waitUntil:'domcontentloaded'})
+        const card=page.getByTestId(`cuadre-v2-${registrado.numero}`)
+        await expect(card.getByTestId('linea-entregada-PACA_AGUA')).toContainText('Entregado 15 de 15')
+        await expect(card.getByTestId('linea-entregada-PACA_AGUA')).toContainText('Sin unidades por registrar')
+        await expect(card.getByLabel('Entrega ahora Paca de agua')).toHaveCount(0)
+        await expect(card.getByTestId('estado-derivado')).toHaveText('Entrega completa')
+        await expect(card.getByTestId('estado-pago-cuadre')).toHaveText('Pago registrado')
+        await expect(card.getByTestId('cuadre-pedir-mas-PACA_AGUA')).toBeVisible()
+      }
+      const despues = await db.pedido.findUniqueOrThrow({where:{id:pedidoId},include:{pagos:true}})
+      expect(despues).toEqual(registrado)
     } finally { await db.$disconnect() }
   })
 

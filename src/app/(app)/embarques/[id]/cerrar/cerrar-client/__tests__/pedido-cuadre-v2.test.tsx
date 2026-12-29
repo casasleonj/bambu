@@ -57,6 +57,30 @@ describe('PedidoCuadreV2', () => {
     expect(screen.getByTestId('queda-por-cobrar')).toHaveTextContent(/Saldo pendiente/)
   })
 
+  it('15 de 15 ya entregados y pagados: estado y pago separado, sin input ni duplicar; adicional disponible', () => {
+    const onPedirMas = vi.fn(), onCuadre = vi.fn()
+    render(<Harness pedidoOverride={{ ...pedido, cPacaAguaPed:15, cPacaAguaEnt:15, total:34500, totalPagado:34500, saldo:0, estadoEntrega:'ENTREGADO', estadoPago:'PAGADO' }} onCuadre={onCuadre} extra={{onPedirMas,productosAdicionales:['PACA_AGUA']}}/>)
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Entregado 15 de 15')
+    expect(screen.getByTestId('linea-entregada-PACA_AGUA')).toHaveTextContent('Sin unidades por registrar')
+    expect(screen.queryByLabelText('Entrega ahora Paca de agua')).toBeNull()
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega completa')
+    expect(screen.getByTestId('estado-pago-cuadre')).toHaveTextContent('Pago registrado')
+    expect(onCuadre).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('cuadre-pedir-mas-PACA_AGUA'))
+    expect(onPedirMas).toHaveBeenCalledWith('PACA_AGUA')
+    expect(onCuadre).not.toHaveBeenCalled()
+  })
+
+  it('15 entregados de 16: conserva input de la unidad pendiente y el pago independiente', () => {
+    render(<Harness pedidoOverride={{ ...pedido, cPacaAguaPed:16, cPacaAguaEnt:15, total:36800, totalPagado:36800, saldo:0, estadoEntrega:'PARCIAL', estadoPago:'PAGADO' }}/>)
+    expect(screen.queryByTestId('linea-entregada-PACA_AGUA')).toBeNull()
+    const input = screen.getByLabelText('Entrega ahora Paca de agua')
+    expect(input).toBeEnabled()
+    expect(input).toHaveAttribute('max','1')
+    fireEvent.change(input,{target:{value:'0'}})
+    expect(screen.getByTestId('estado-derivado')).toHaveTextContent('Entrega parcial')
+  })
+
   it('al bajar la cantidad el estado pasa a Parcial y exige decidir qué pasa con lo que falta', () => {
     render(<Harness />)
     fireEvent.change(screen.getByLabelText('Entrega ahora Paca de agua'), { target: { value: '5' } })
