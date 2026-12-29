@@ -28,6 +28,7 @@ import { PorEntregarPorPersona } from '@/components/cierre/entrega-encargado-dia
 import CierreEfectivoEsperado, { efectivoEsperadoDelCierre } from '@/components/cierre/cierre-efectivo-esperado'
 import CierreSection from '@/components/cierre/cierre-section'
 import CierreStockBlock from '@/components/cierre/cierre-stock-block'
+import { ubicacionAfectada as requiereDesgloseUbicacion } from '@/lib/cierre-inventario-criterios'
 import { mensajeProduccionSinVerificar } from '@/lib/foto-bodega'
 import { ConciliarCargasPanel } from '@/components/cierre/conciliar-cargas-panel'
 import AvisoUnidadesAproximadas, { unidadesAproximadasDe } from '@/components/cierre/aviso-unidades-aproximadas'
@@ -148,7 +149,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const ubicaciones=data?.inventarioUbicaciones?.fecha===fecha&&!yaCerrado?data.inventarioUbicaciones:undefined
   const ubicacionAfectada=(p:'PACA_AGUA'|'PACA_HIELO'|'BOTELLON')=>{
     const u=ubicaciones?.porProducto[p]
-    return u&&(u.enRuta!==0||u.cargadasSinSalir!==0||u.motivos.includes('ARRASTRE_ANTERIOR'))?u:undefined
+    return requiereDesgloseUbicacion(u)?u:undefined
   }
   const ubicacionAgua=ubicacionAfectada('PACA_AGUA'),ubicacionHielo=ubicacionAfectada('PACA_HIELO'),ubicacionBotellon=ubicacionAfectada('BOTELLON')
   const difs={PACA_AGUA:ubicacionAgua?ubicacionAgua.diferencia:stockFinAgua===null?null:stockFinAgua-esperadoAgua,

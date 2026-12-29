@@ -7,6 +7,7 @@ import type { InventarioCierre } from './inventario-cierre'
 import type { ProductoMarcado } from './inventario-cierre-guardar'
 import type { ProductoInventario } from './salidas-fabrica'
 import type { InventarioUbicaciones, MotivoUbicaciones } from './cierre-inventario-ubicaciones'
+import { ubicacionAfectada } from './cierre-inventario-criterios'
 
 export const ACCION_CASO_INVENTARIO_CIERRE = 'CASO_INVENTARIO_CIERRE_V1'
 export const TIPO_CASO_INVENTARIO = 'DISCREPANCIA_INVENTARIO'
@@ -49,8 +50,7 @@ export async function abrirCasosInventario(
   for (const m of p.marcados) {
     const inv = p.inventario[m.producto]
     const u=p.ubicaciones?.porProducto[m.producto]
-    const afectada=u && (u.enRuta!==0 || u.cargadasSinSalir!==0 || u.motivos.includes('ARRASTRE_ANTERIOR'))
-    const diferenciaNoVerificada=afectada && u.diferencia!==m.diferencia
+    const diferenciaNoVerificada=ubicacionAfectada(u) && u.diferencia!==m.diferencia
     const datos: DatosCasoInventario = {
       dia: p.fecha, producto: m.producto, diferencia: m.diferencia, negativoPor: m.negativoPor,
       conteo: inv?.conteo ?? null, salidas: inv?.salidas ?? 0, entradas: inv?.entradas ?? 0, guardado: inv?.valor ?? null,

@@ -13,6 +13,7 @@ vi.mock('@/lib/notifications/notify-event',()=>({notifyEvent:vi.fn(async()=>{})}
 vi.mock('@/lib/push',()=>({sendPushToUser:vi.fn(async()=>{})}))
 import { GET,POST } from '@/app/api/cierre/route'
 import { GET as casosGET } from '@/app/api/responsabilidades/route'
+import { POST as resolverCaso } from '@/app/api/responsabilidades/[id]/resolver/route'
 import { ACCION_CASO_INVENTARIO_CIERRE } from '@/lib/casos-inventario'
 import type { InventarioUbicaciones } from '@/lib/cierre-inventario-ubicaciones'
 import { construirResumenCierre } from '@/lib/cierre-resumen'
@@ -117,7 +118,9 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
   const r=await leer()
   expect(r.status).toBe('INCOMPLETO')
   expect(r.cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({esperado:142,fabrica:62,enRuta:0,cargadasSinSalir:80,localizado:142,diferencia:0})
-  expect((await post()).status).toBe(400)
+  const bloqueo=await post(62,'Verificar carga')
+  expect(bloqueo.status).toBe(400)
+  expect((await bloqueo.json()).error.message).toBe('Hay embarques abiertos que deben cerrarse primero')
   expect(await db.cierreDia.count()).toBe(0)
   expect(await db.responsibilityCase.count({where:{tipo:'DISCREPANCIA_INVENTARIO'}})).toBe(0)
  })
@@ -162,7 +165,14 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
   expect(datos.resumen.find((x:{trabajadorId:string})=>x.trabajadorId===selladorId)).toMatchObject({faltantes:0,porVerificar:1})
   const guardado=await db.cierreDia.findUniqueOrThrow({where:{fecha:inicio}})
   expect(guardado.stockFinAgua).toBe(140)
+  expect(guardado.reporte).toMatchObject({inventarioCalculadoV1:true,inventarioMarcado:{marcados:expect.arrayContaining([expect.objectContaining({producto:'PACA_AGUA',diferencia:140-u!.esperado})])}})
   expect(guardado.reporte).not.toHaveProperty('inventarioUbicaciones')
+  const descuentosAntes=await db.descuentoRepartidor.count()
+  const intentoCargo=await resolverCaso(new NextRequest('http://localhost/api/responsabilidades/'+caso.id+'/resolver',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({resolucion:'CON_CARGO',autorizadoPorId:actor.id,motivo:'Intento sintético'})}),{params:Promise.resolve({id:caso.id})})
+  expect(intentoCargo.status).toBe(400)
+  expect((await intentoCargo.json()).error.message).toBe('El descuento exige embarque asociado')
+  expect(await db.descuentoRepartidor.count()).toBe(descuentosAntes)
+  expect((await db.responsibilityCase.findUniqueOrThrow({where:{id:caso.id}})).estado).toBe('ABIERTA')
  })
  it('entrega directa explícita desde fábrica permite cuadre; una entrega oficina sin origen no lo certifica',async()=>{
   await crearMision(80,fechaMs(6))

@@ -15,6 +15,12 @@ const base=():Input=>({fecha:'2026-12-28',corte:new Date('2026-12-28T17:00:00Z')
  esperado:{PACA_AGUA:142,PACA_HIELO:10,BOTELLON:0},aproximadas:new Set(),origenIncierto:new Set(),historico:false,arrastres:new Set(),misiones:[m('David')],resumenes:new Map([['David',fisica('David',80)]])})
 const agua=(input:Input)=>proyectarInventarioUbicaciones(input).porProducto.PACA_AGUA
 describe('#1029 inventario localizado',()=>{
+ it('incertidumbre de producción conserva diferencia no verificable por producto aun con custodia conocida',()=>{
+  const a=base();a.inicial.incertidumbreProduccion={PACA_AGUA:'2026-12-22'}
+  const r=proyectarInventarioUbicaciones(a).porProducto
+  expect(r.PACA_AGUA).toMatchObject({localizado:142,diferencia:null,motivos:expect.arrayContaining(['INICIAL_INCIERTO'])})
+  expect(r.PACA_HIELO).toMatchObject({diferencia:0,motivos:[]})
+ })
  it('142=62+80; muestra repartidor/viaje sin falso faltante',()=>expect(agua(base())).toMatchObject({esperado:142,fabrica:62,enRuta:80,cargadasSinSalir:0,localizado:142,diferencia:0,motivos:[],detalle:[{repartidor:'David',viaje:2,unidades:80}]}))
  it('parcial y recarga no cambian total global incorrectamente',()=>{
   const a=base();a.esperado.PACA_AGUA=132;a.resumenes=new Map([['David',fisica('David',70)]])

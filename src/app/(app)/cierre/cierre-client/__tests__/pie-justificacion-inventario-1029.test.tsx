@@ -138,6 +138,9 @@ describe('#1029 HU-03-B — pie del cierre cuando el inventario no cuadra', () =
       inventarioUbicaciones:{fecha:FECHA,corte:FECHA+'T12:00:00-05:00',porProducto:{PACA_AGUA:agua,PACA_HIELO:otro,BOTELLON:otro}}},'INCOMPLETO')
     render(<CierreClient initialFecha={FECHA}/>)
     await screen.findByText('Cuadra por ubicación')
+    const tarjetaAntes=screen.getAllByTestId('stock-tarjeta').find(t=>within(t).queryByRole('heading',{name:'Agua',level:4}))!
+    expect(within(tarjetaAntes).getByText('Había al empezar').parentElement).toHaveTextContent(/Había al empezar\s*50/)
+    expect(within(tarjetaAntes).getByTestId('stock-esperado')).toHaveTextContent('110')
     await llenarConteosReporte('3')
     const observacion=screen.getByTestId('cierre-observacion')
     fireEvent.change(observacion,{target:{value:'Borrador de oficina'}})
@@ -147,6 +150,8 @@ describe('#1029 HU-03-B — pie del cierre cuando el inventario no cuadra', () =
     await waitFor(()=>expect(screen.queryByTestId('stock-ubicaciones')).toBeNull())
     const tarjetaAgua=screen.getAllByTestId('stock-tarjeta').find(t=>within(t).queryByRole('heading',{name:'Agua',level:4}))!
     expect(within(tarjetaAgua).getByLabelText('Tu conteo final:')).toHaveValue(110)
+    expect(within(tarjetaAgua).getByText('Había al empezar').parentElement).toHaveTextContent(/Había al empezar\s*50/)
+    expect(within(tarjetaAgua).getByTestId('stock-esperado')).toHaveTextContent('110')
     expect(screen.queryByTestId('cierre-justificacion-inventario-bloque')).toBeNull()
     expect(observacion).toHaveValue('Borrador de oficina')
     expect(screen.getByTestId('conteo-tubularesAgua')).toHaveValue('3')
