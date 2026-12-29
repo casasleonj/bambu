@@ -231,7 +231,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
       id: 'emb1',
       estado: 'ABIERTO',
       trabajadorId: 't1',
-      trabajador: { user: { id: 'u1' } },
+      trabajador: { user: { id: 'u1' }, activo: true },
     })
     mockPrismaCliente.findUnique.mockResolvedValue({
       id: 'c1',

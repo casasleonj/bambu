@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
 
     const embarque = await prisma.embarque.findUnique({
       where: { id: embarqueId },
-      select: { id: true, trabajadorId: true, trabajador: { select: { userId: true } } },
+      select: { id: true, trabajadorId: true, trabajador: { select: { userId: true, activo: true } } },
     })
 
     if (!embarque) {
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
 
     // REPARTIDOR solo puede registrar GPS en sus propios embarques.
     // ADMIN puede registrar GPS para cualquier embarque (auditoría/soporte).
-    if (user?.role === ROLES.REPARTIDOR && embarque.trabajador.userId !== user.id) {
+    if (user?.role === ROLES.REPARTIDOR && (!embarque.trabajador.activo || embarque.trabajador.userId !== user.id)) {
       return apiError('No tiene permisos para registrar GPS en este embarque', 403)
     }
 
@@ -46,6 +46,8 @@ export async function POST(request: NextRequest) {
     if (offlineId) {
       const existente = await prisma.gpsTrack.findUnique({ where: { offlineId } })
       if (existente) {
+        if (existente.embarqueId !== embarqueId || existente.trabajadorId !== embarque.trabajadorId)
+          return apiError('Esta referencia corresponde a otra operación', 409)
         return apiSuccess({ track: existente, deduped: true }, 200)
       }
     }

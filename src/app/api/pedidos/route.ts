@@ -53,6 +53,10 @@ export async function GET(request: NextRequest) {
   const pagination = getPaginationParams(searchParams)
   const session = authResult as { user?: { id?: string; role?: string } }
 
+  // Mi Ruta tiene un DTO propio; la consulta administrativa incluye datos de
+  // clientes, cartera y facturas que no son parte de esa función del conductor.
+  if (session.user?.role === ROLES.REPARTIDOR) return apiError('No tiene permisos', 403)
+
   try {
     const { prisma } = await import('@/lib/prisma')
     const desde = searchParams.get('desde')
@@ -72,39 +76,16 @@ export async function GET(request: NextRequest) {
     // (`pedidos/page.tsx`) y el dominio (`PrismaPedidoRepository.buildWhere`).
     const conRecurrenciaFilter = searchParams.get('conRecurrencia') === 'true'
     // "Sin asignar de días anteriores" — ver src/lib/pedidos-sin-asignar.ts.
-    // No aplica a REPARTIDOR (solo ve pedidos ya asignados a él por diseño,
-    // más arriba se fuerza embarqueId: { not: null } para ese rol).
-    const atrasadosMode = !scoped && searchParams.get('atrasados') === 'true' && session.user?.role !== 'REPARTIDOR'
+    // Mi Ruta no consume el listado administrativo.
+    const atrasadosMode = !scoped && searchParams.get('atrasados') === 'true'
     // "En riesgo de hoy" — ver findPedidosHoyEnRiesgoIds en pedidos-sin-asignar.ts.
     // Mismo motivo que atrasadosMode: no aplica a REPARTIDOR.
-    const enRiesgoMode = !scoped && searchParams.get('enRiesgo') === 'true' && session.user?.role !== 'REPARTIDOR'
+    const enRiesgoMode = !scoped && searchParams.get('enRiesgo') === 'true'
 
     // Build filter for use case
     const filter: Record<string, unknown> = {}
 
-    if (session.user?.role === 'REPARTIDOR') {
-      // REPARTIDOR logic remains in handler (auth concern)
-      // For now, fallback to simple date filter; repartidor-specific filtering
-      // would require a dedicated use case with trabajador lookup.
-      // To maintain exact backward compatibility, we keep the Prisma query for role filtering.
-      // TODO: Move REPARTIDOR filter to a dedicated query object in infrastructure.
-      const { prisma } = await import('@/lib/prisma')
-      const trabajador = await prisma.trabajador.findFirst({
-        where: { userId: session.user.id },
-        select: { id: true },
-      })
-      if (trabajador) {
-        (filter as Record<string, unknown>).embarqueId = { not: null }
-      } else {
-        return apiSuccess({ pedidos: [], total: 0 })
-      }
-    }
-
-    if (all === 'true') {
-      if (session.user?.role !== 'REPARTIDOR') {
-        // No filter
-      }
-    } else {
+    if (all !== 'true') {
       // #746: `hasta` es el límite exclusivo (`lt`) del repositorio: 00:00 del día siguiente, no 23:59:59.999.
       const dateFilter = rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(getTodayString(), getTodayString())!
       if (dateFilter.gte) filter.desde = dateFilter.gte

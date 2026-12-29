@@ -11,7 +11,7 @@ import { cargarResumenCasosPendientesEmbarques } from '@/lib/embarques-casos-pen
 import { formatZodError } from '@/lib/utils'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { requireAuth, requireRole } from '@/lib/auth-check'
+import { requireAuth, requireRole, requirePermission } from '@/lib/auth-check'
 import { EmbarqueCreateSchema } from '@/lib/validators'
 import { filtroJornadaEmbarque } from '@/lib/embarque-jornada'
 import { rangoFechasBogota, todayStringBogota } from '@/lib/dates'
@@ -26,7 +26,9 @@ import { apiSuccess, apiError } from '@/lib/api-response'
 import { logger } from '@/lib/logger'
 import { publishRealtimeEvent } from '@/lib/realtime'
 import { enrichPedidosWithNegocio } from '@/lib/embarque-pedido-enrich'
-import { getConfigInt } from '@/lib/config'
+import { getConfigInt, getConfigBool } from '@/lib/config'
+import { leerMiRuta } from '@/lib/mi-ruta-servidor'
+import { leerDeudasRuta } from '@/lib/cobro-ruta-deudas'
 import { MAX_UNIDADES } from '@/modules/embarques/domain/services/embarque-validation.service'
 
 /**
@@ -59,6 +61,21 @@ export async function GET(request: NextRequest) {
   if (authResult instanceof Response) return authResult
   const session = authResult as { user?: { id?: string; role?: string } }
   try {
+    // La lectura activa comparte el DTO positivo de la página y jamás acepta
+    // un trabajador/embarque elegido por el cliente; null es un estado válido.
+    if (request.nextUrl.searchParams.get('miRuta') === 'true') {
+      const permitido = await requirePermission('view:repartidor', authResult)
+      if (permitido instanceof Response) return permitido
+      const userId = session.user?.id
+      if (!userId) return apiError('No autorizado', 401)
+      const preciosOcultos = session.user?.role === ROLES.REPARTIDOR && await getConfigBool('BLOQUEAR_PRECIOS_REPARTIDOR', false)
+      const ruta = await leerMiRuta(userId, preciosOcultos)
+      const deudasRuta = ruta?.deudas.length ? await leerDeudasRuta(ruta.deudas) : {}
+      const response = apiSuccess({ embarque: ruta?.embarque ?? null, preciosOcultos, deudasRuta })
+      response.headers.set('Cache-Control', 'private, no-store')
+      return response
+    }
+
     const desde = request.nextUrl.searchParams.get('desde')
     const hasta = request.nextUrl.searchParams.get('hasta')
     const all = request.nextUrl.searchParams.get('all')
@@ -74,15 +91,23 @@ export async function GET(request: NextRequest) {
     const where: Record<string, unknown> = {}
 
     if (session.user?.role === 'REPARTIDOR') {
-      const trabajador = await prisma.trabajador.findFirst({
-        where: { userId: session.user.id },
-        select: { id: true },
+      // La lista propia no contiene el estado financiero/global de la oficina.
+      // Mi Ruta refresca pedidos mediante el DTO de misión activa.
+      if (request.nextUrl.searchParams.get('stock') === 'true') return apiError('No tiene permisos', 403)
+      if (!session.user.id) return apiError('No autorizado', 401)
+      const embarques = await prisma.embarque.findMany({
+        where: {
+          trabajador: { userId: session.user.id, activo: true },
+          ...(estado ? { estado: estado as import('@prisma/client').EstadoEmbarque } : {}),
+          ...(all === 'true' ? {} : { fecha: rangoFechasBogota(desde, hasta) ?? rangoFechasBogota(todayStringBogota(), todayStringBogota()) }),
+        },
+        select: { id: true, numero: true, numeroDia: true, numeroViajeDia: true, jornadaDespacho: true, estado: true, fecha: true,
+          ruta: { select: { nombre: true } }, pacasAgua: true, pacasHielo: true },
+        orderBy: [{ fecha: 'desc' }, { numero: 'desc' }],
       })
-      if (trabajador) {
-        where.trabajadorId = trabajador.id
-      } else {
-        return apiSuccess({ embarques: [], total: 0 })
-      }
+      const response = apiSuccess({ embarques, total: embarques.length })
+      response.headers.set('Cache-Control', 'private, no-store')
+      return response
     }
 
     // FIX UX: "Todos" (sin filtro estado) debe incluir CANCELADO. Antes se

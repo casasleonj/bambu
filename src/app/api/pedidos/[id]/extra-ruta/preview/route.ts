@@ -35,9 +35,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       })
       const ruta = await tx.embarque.findUnique({
         where: { id: embarqueId },
-        select: { estado: true, trabajador: { select: { userId: true } } },
+        select: { estado: true, trabajador: { select: { userId: true, activo: true } } },
       })
-      if (auth.user?.role === 'REPARTIDOR' && ruta?.trabajador.userId !== auth.user.id)
+      if (auth.user?.role === 'REPARTIDOR' && (!ruta?.trabajador.activo || ruta.trabajador.userId !== auth.user.id))
         return apiError('No tienes acceso a este embarque.', 403)
       if (!origen || !ruta || origen.embarqueId !== embarqueId || ruta.estado !== 'EN_RUTA' ||
           origen.estadoEntrega === 'CANCELADO' || origen.estadoEntrega === 'ANULADO' ||

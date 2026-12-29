@@ -2,7 +2,7 @@ import { beforeAll, afterAll, it, expect } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { resetAndSeed } from './setup'
-import { enforceSessionLimit, verifyActiveSession, revokeSession, sessionExists } from '@/lib/session-store'
+import { enforceSessionLimit, verifyActiveSession, revokeSession, sessionExists, sesionSseVigente } from '@/lib/session-store'
 import { getSessionMaxAgeMs } from '@/lib/session-limits'
 import { SessionUnavailableError } from '@/lib/session-status'
 import type { Role } from '@/lib/constants'
@@ -185,4 +185,31 @@ it('cambio REPARTIDOR → ADMIN después de cinco horas revoca en PostgreSQL y n
   expect(await prisma.sesionActiva.count({ where: { sessionId } })).toBe(0)
   await prisma.user.update({ where: { id: user.id }, data: { rol: 'REPARTIDOR' } })
   expect(await verifyActiveSession(sessionId, user.id, { humanActivity: true })).toEqual({ status: 'invalid' })
+})
+
+it('#1362 SSE read-only revalidation follows current role without renewing session',async()=>{
+  const {user,sessionId}=await account()
+  const antes=await prisma.sesionActiva.findUniqueOrThrow({where:{sessionId}})
+  expect(await sesionSseVigente(sessionId,user.id,'ADMIN')).toBe(true)
+  expect(await sesionSseVigente(sessionId,'otro','ADMIN')).toBe(false)
+  await prisma.user.update({where:{id:user.id},data:{rol:'REPARTIDOR'}})
+  expect(await sesionSseVigente(sessionId,user.id,'ADMIN')).toBe(false)
+  expect(await prisma.sesionActiva.findUniqueOrThrow({where:{sessionId}})).toEqual(antes)
+  const nueva=await verifyActiveSession(sessionId,user.id)
+  expect(nueva.status).toBe('valid')
+  expect(await sesionSseVigente(sessionId,user.id,'REPARTIDOR')).toBe(true)
+})
+it('#1362 SSE rejects inactive user, password change, expired/deleted session',async()=>{
+  const {user,sessionId}=await account('REPARTIDOR')
+  expect(await sesionSseVigente(sessionId,user.id,'REPARTIDOR')).toBe(true)
+  await prisma.user.update({where:{id:user.id},data:{activo:false}})
+  expect(await sesionSseVigente(sessionId,user.id,'REPARTIDOR')).toBe(false)
+  await prisma.user.update({where:{id:user.id},data:{activo:true,mustChangePassword:true}})
+  expect(await sesionSseVigente(sessionId,user.id,'REPARTIDOR')).toBe(false)
+  await prisma.user.update({where:{id:user.id},data:{mustChangePassword:false,credencialVersion:{increment:1}}})
+  expect(await sesionSseVigente(sessionId,user.id,'REPARTIDOR')).toBe(false)
+  await prisma.sesionActiva.update({where:{sessionId},data:{credencialVersion:1,expiresAt:new Date(0)}})
+  expect(await sesionSseVigente(sessionId,user.id,'REPARTIDOR')).toBe(false)
+  await revokeSession(sessionId)
+  expect(await sesionSseVigente(sessionId,user.id,'REPARTIDOR')).toBe(false)
 })

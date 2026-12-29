@@ -19,6 +19,7 @@ import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
 import { optimizeEmbarqueOrden } from '@/lib/geo/optimize-ruta'
+import { ordenActual } from '@/lib/mi-ruta-servidor'
 import { publishRealtimeEvent } from '@/lib/realtime'
 
 export async function POST(
@@ -39,8 +40,9 @@ export async function POST(
 
   try {
     // El embarque debe existir y no estar cerrado
-    const embarque = await prisma.embarque.findUnique({
-      where: { id },
+    const propio = session.user?.role === 'REPARTIDOR' ? { trabajador: { userId: session.user.id, activo: true } } : {}
+    const embarque = await prisma.embarque.findFirst({
+      where: { id, ...propio },
       select: { id: true, estado: true, rutaId: true },
     })
     if (!embarque) return apiError('Embarque no encontrado', 404)
@@ -58,8 +60,8 @@ export async function POST(
     }
 
     // Persistir
-    await prisma.embarque.update({
-      where: { id },
+    const actualizado = await prisma.embarque.updateMany({
+      where: { id, ...propio },
       data: {
         ordenVisita: {
           pedidoIds: result.pedidoIds,
@@ -71,6 +73,8 @@ export async function POST(
         optimizadoEn: new Date(),
       },
     })
+
+    if (!actualizado.count) return apiError('Forbidden', 403)
 
     await logAudit({
       entidad: 'Embarque',
@@ -110,14 +114,18 @@ export async function GET(
   if (authResult instanceof Response) return authResult
   const { id } = await params
 
-  const embarque = await prisma.embarque.findUnique({
-    where: { id },
-    select: { id: true, ordenVisita: true, optimizadoEn: true },
+  if (!(await requireOwnership('embarque', id, { id: authResult.user?.id || '', role: authResult.user?.role }))) return apiError('Forbidden', 403)
+  const propio = authResult.user?.role === 'REPARTIDOR' ? { trabajador: { userId: authResult.user.id, activo: true } } : {}
+  const embarque = await prisma.embarque.findFirst({
+    where: { id, ...propio },
+    select: { id: true, ordenVisita: true, optimizadoEn: true, pedidos: { select: { id: true } } },
   })
   if (!embarque) return apiError('Embarque no encontrado', 404)
   return apiSuccess({
     embarqueId: id,
-    ordenVisita: embarque.ordenVisita,
+    ordenVisita: authResult.user?.role === 'REPARTIDOR'
+      ? ordenActual(embarque.ordenVisita, new Set(embarque.pedidos.map(p => p.id)))
+      : embarque.ordenVisita,
     optimizadoEn: embarque.optimizadoEn,
   })
 }

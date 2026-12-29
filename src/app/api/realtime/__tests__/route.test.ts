@@ -19,6 +19,12 @@ vi.mock('@/lib/auth', () => ({
   auth: vi.fn(),
 }))
 
+vi.mock('@/lib/session-store', () => ({ sesionSseVigente: vi.fn(async () => true) }))
+vi.mock('@/lib/auth-check', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/auth-check')>(),
+  requireOwnership: vi.fn(async () => true),
+}))
+
 vi.mock('@/lib/rate-limit', () => ({
   checkRateLimit: vi.fn(),
 }))
@@ -84,7 +90,7 @@ describe('M5: /api/realtime rate-limit contract', () => {
   })
 
   it('retorna 503 cuando no hay REDIS_URL y rate limit permite', async () => {
-    mockedAuth.mockResolvedValue({ user: { id: 'user-1' } } as unknown as Session)
+    mockedAuth.mockResolvedValue({ user: { id: 'user-1', sessionId:'s1', role:'ADMIN' } } as unknown as Session)
     mockedCheckRateLimit.mockResolvedValue({
       allowed: true,
       limit: 6,
@@ -99,7 +105,7 @@ describe('M5: /api/realtime rate-limit contract', () => {
   })
 
   it('retorna 200 SSE con evento rate_limited cuando checkRateLimit bloquea', async () => {
-    mockedAuth.mockResolvedValue({ user: { id: 'user-1' } } as unknown as Session)
+    mockedAuth.mockResolvedValue({ user: { id: 'user-1', sessionId:'s1', role:'ADMIN' } } as unknown as Session)
     mockedCheckRateLimit.mockResolvedValue({
       allowed: false,
       limit: 6,
@@ -120,7 +126,7 @@ describe('M5: /api/realtime rate-limit contract', () => {
   })
 
   it('usa user.id como identificador de rate limit', async () => {
-    mockedAuth.mockResolvedValue({ user: { id: 'user-42' } } as unknown as Session)
+    mockedAuth.mockResolvedValue({ user: { id: 'user-42', sessionId:'s42', role:'ADMIN' } } as unknown as Session)
     mockedCheckRateLimit.mockResolvedValue({
       allowed: false,
       limit: 6,
@@ -143,9 +149,8 @@ describe('M5: /api/realtime rate-limit contract', () => {
     })
 
     it('no abre un cliente Redis propio por conexión: usa el suscriptor compartido', async () => {
-      mockedAuth.mockResolvedValue({ user: { id: 'user-1', role: 'ADMIN' } } as unknown as Session)
-      const controller = new AbortController()
-      const res = await GET(new Request('http://localhost/api/realtime', { signal: controller.signal }))
+      mockedAuth.mockResolvedValue({ user: { id: 'user-1', sessionId: 's1', role: 'ADMIN' } } as unknown as Session)
+      const res = await GET(new Request('http://localhost/api/realtime'))
       expect(res.status).toBe(200)
       const text = await readUntil(res, 'event: connected')
       expect(text).toContain('event: connected')
@@ -154,12 +159,28 @@ describe('M5: /api/realtime rate-limit contract', () => {
       expect(vi.mocked(addRealtimeListener)).toHaveBeenCalledTimes(1)
       expect(sharedListeners.size).toBe(1)
 
-      controller.abort()
+      await res.body!.cancel()
+      expect(sharedListeners.size).toBe(0)
+    })
+
+    it('dos streams comparten suscripción y cancelar uno conserva el listener restante', async () => {
+      mockedAuth.mockResolvedValue({ user: { id: 'user-1', sessionId: 's1', role: 'ADMIN' } } as unknown as Session)
+      const a = await GET(new Request('http://localhost/api/realtime'))
+      const b = await GET(new Request('http://localhost/api/realtime'))
+      expect(sharedListeners.size).toBe(2)
+      expect(createClient).not.toHaveBeenCalled()
+      await a.body!.cancel()
+      expect(sharedListeners.size).toBe(1)
+      await readUntil(b, 'event: connected')
+      const [listener] = [...sharedListeners]
+      listener({ type: 'pedido.updated', id: 'p2', timestamp: 't' })
+      expect(await readUntil(b, '"p2"')).toContain('pedido.updated')
+      await b.body!.cancel()
       expect(sharedListeners.size).toBe(0)
     })
 
     it('retorna 503 si el suscriptor compartido no está disponible (Redis caído o sin cupo)', async () => {
-      mockedAuth.mockResolvedValue({ user: { id: 'user-1', role: 'ADMIN' } } as unknown as Session)
+      mockedAuth.mockResolvedValue({ user: { id: 'user-1', sessionId: 's1', role: 'ADMIN' } } as unknown as Session)
       vi.mocked(ensureRealtimeSubscriber).mockResolvedValueOnce(false)
       const res = await GET(new Request('http://localhost/api/realtime'))
       expect(res.status).toBe(503)
@@ -167,7 +188,7 @@ describe('M5: /api/realtime rate-limit contract', () => {
     })
 
     it('reenvía eventos y oculta los de caja a roles sin permiso', async () => {
-      mockedAuth.mockResolvedValue({ user: { id: 'user-2', role: 'REPARTIDOR' } } as unknown as Session)
+      mockedAuth.mockResolvedValue({ user: { id: 'user-2', sessionId: 's2', role: 'REPARTIDOR' } } as unknown as Session)
       const res = await GET(new Request('http://localhost/api/realtime'))
       await readUntil(res, 'event: connected')
       const [listener] = [...sharedListeners]
@@ -176,6 +197,7 @@ describe('M5: /api/realtime rate-limit contract', () => {
       const text = await readUntil(res, '"p1"')
       expect(text).toContain('"pedido.updated"')
       expect(text).not.toContain('caja.updated')
+      await res.body!.cancel()
     })
   })
 })

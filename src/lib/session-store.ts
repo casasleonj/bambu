@@ -205,6 +205,30 @@ export async function verifyActiveSession(sessionId: string, usuarioId: string, 
 }
 
 /**
+ * #1362: revalidar una conexión SSE ya abierta antes de divulgar una
+ * invalidación. Sólo lectura indexada, usando el reloj de PostgreSQL.
+ * No renueva plazos, escribe, reconcilia roles ni abre una transacción por
+ * evento: el cliente se reconecta y auth() recupera el rol vigente.
+ */
+export async function sesionSseVigente(sessionId: string, usuarioId: string, rol: string): Promise<boolean> {
+  if (!sessionId || !usuarioId || !isLoginCapableRole(rol)) return false
+  const [fila] = await prisma.$queryRaw<Array<{
+    rol: string; activo: boolean; username: string; mustChangePassword: boolean
+    sesionVersion: number; usuarioVersion: number
+  }>>`
+    SELECT u.rol, u.activo, u.username, u."mustChangePassword",
+      s."credencialVersion" AS "sesionVersion", u."credencialVersion" AS "usuarioVersion"
+    FROM "SesionActiva" s
+    JOIN "User" u ON u.id = s."usuarioId"
+    WHERE s."sessionId" = ${sessionId} AND s."usuarioId" = ${usuarioId}
+      AND s."expiresAt" > clock_timestamp()
+  `
+  return Boolean(fila && fila.activo && fila.rol === rol && !fila.mustChangePassword
+    && !esUsuarioSistema(fila.username)
+    && versionCoincide({ sesion: fila.sesionVersion, usuario: fila.usuarioVersion }))
+}
+
+/**
  * Delete a session by its sessionId (used on explicit logout).
  */
 export async function revokeSession(sessionId: string): Promise<boolean> {

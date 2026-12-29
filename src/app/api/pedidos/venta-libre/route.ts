@@ -242,6 +242,9 @@ export async function POST(request: NextRequest) {
               (existente.embarqueOrigenId ?? existente.embarqueId) !== embarqueId)
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
+          if (userRole === 'REPARTIDOR' && existente.createdById !== userId)
+            throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
+
           if ((pedidoOrigenId && !existente.huellaVentaRuta) || (existente.huellaVentaRuta && existente.huellaVentaRuta !== huellaVentaRuta))
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
@@ -262,6 +265,9 @@ export async function POST(request: NextRequest) {
       }
 
       if (fechaExtra && fechaExtra < todayStringBogota()) throw new Error('VENTA_LIBRE_FECHA_PASADA')
+
+      if (userRole === 'REPARTIDOR' && !embarque.trabajador.activo)
+        throw new Error('EMBARQUE_NO_PERTENECE')
 
       if (embarque.estado !== 'ABIERTO' && embarque.estado !== 'EN_RUTA')
         throw new Error('EMBARQUE_INVALIDO')
@@ -601,7 +607,12 @@ export async function POST(request: NextRequest) {
       return pedido
     })
 
-    if (reenvioDeGuardada) return apiSuccess({ pedido: result }, 201)
+    // El conductor solo necesita el acuse para limpiar su comando durable;
+    // el pedido completo puede traer montos ocultos o haber sido reasignado.
+    const respuestaPedido = authResult.user?.role === 'REPARTIDOR'
+      ? { id: result.id, numero: result.numero }
+      : result
+    if (reenvioDeGuardada) return apiSuccess({ pedido: respuestaPedido }, 201)
 
     // #1060 F5: el precio a mano que puso quien tiene el permiso queda marcado como autorizado (autor y fecha),
     // igual que al crear un pedido; el de una venta de la cola sin permiso queda sin marca para que lo revise un titular.
@@ -614,7 +625,7 @@ export async function POST(request: NextRequest) {
     publishRealtimeEvent('pedido.created', result.id).catch(() => {})
     publishRealtimeEvent('embarque.updated', embarqueId).catch(() => {})
 
-    return apiSuccess({ pedido: result }, 201)
+    return apiSuccess({ pedido: respuestaPedido }, 201)
   } catch (error) {
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     const rechazoCliente = respuestaErrorCliente(error)

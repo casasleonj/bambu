@@ -12,7 +12,8 @@ vi.mock('@/lib/db/offline', () => ({
 }))
 vi.mock('@/lib/db/sync', () => ({ syncWithServer: vi.fn() }))
 vi.mock('@/hooks/use-online-status', () => ({ useOnlineStatus: () => true }))
-vi.mock('@/hooks/use-polling-refetch', () => ({ usePollingRefetch: () => undefined }))
+let refrescar: () => void | Promise<void> = () => undefined
+vi.mock('@/hooks/use-polling-refetch', () => ({ usePollingRefetch: (fn: () => void | Promise<void>) => { refrescar = fn } }))
 vi.mock('@/hooks/use-ahora', () => ({ useAhora: () => new Date('2026-12-02T15:00:00Z') }))
 vi.mock('@/hooks/use-gps-capture', () => ({
   useGpsCapture: () => ({ coordinates: { lat: 6.2, lng: -75.5 }, error: null, loading: false, capture: vi.fn(), reset: vi.fn() }),
@@ -24,7 +25,7 @@ vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span>{p.alt}</s
 
 import { RepartidorClient } from '../repartidor-client'
 
-const EMBARQUE = { id: 'e1', numero: 1, estado: 'EN_RUTA', pacasAgua: 0, pacasHielo: 0, pedidos: [] }
+const EMBARQUE = { id: 'e1', numero: 187, numeroDia: 4, numeroViajeDia: 1, estado: 'EN_RUTA', pacasAgua: 0, pacasHielo: 0, pedidos: [] }
 
 function abrirVentaLibre(userId="qa-actor") {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, productos: [] }) })))
@@ -152,4 +153,92 @@ it('venta 409 tras incertidumbre se preserva en revisión y permite solo otra ve
  a.unmount()
  abrirVentaLibre()
  await waitFor(()=>expect(screen.getByTestId('btn-guardar-venta-libre')).toHaveTextContent('Registrar Venta'))
+})
+
+describe('#1362 refresco de ruta protegido', () => {
+  const pedido = {
+    id: 'p1', numero: 42, clienteId: 'c1', nombreCli: 'Cliente QA protegido',
+    cliente: { id: 'c1', nombre: 'Cliente QA protegido', telefono: '3000000001' },
+    estado: 'EN_RUTA', estadoEntrega: 'EN_RUTA', estadoPago: 'PENDIENTE', origen: 'PEDIDO',
+    total: 23000, saldo: 23000, totalPagado: 0,
+    items: [{ producto: 'PACA_AGUA', cantPedido: 10, cantEntrega: 0, precio: 2300, subtotal: 23000 }],
+    cPacaAguaPed: 10, cPacaHieloPed: 0, cBotellonFabPed: 0, cBotellonDomPed: 0, cBolsaAguaPed: 0, cBolsaHieloPed: 0,
+  }
+  const ruta = { ...EMBARQUE, pedidos: [pedido] }
+  const respuesta = (e = ruta, bloqueado = false) => ({ ok: true, status: 200, json: async () => ({ success: true, embarque: e, preciosOcultos: bloqueado }) })
+  function montar(primera: Promise<unknown>, ultima: unknown) {
+    const respuestas = [primera, Promise.resolve(ultima)]
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/botellones')
+      ? { ok: true, json: async () => ({ success: true, recogidas: [] }) }
+      : respuestas.shift()))
+    return render(<RepartidorClient userId="qa-actor" trabajador={{ id: 't1', nombre: 'Juan' }} embarque={ruta} userRole="REPARTIDOR" />)
+  }
+  it('descubre viaje desde null y reemplaza el cerrado por el siguiente sin recargar', async () => {
+    const next = { ...ruta, id: 'e2', numero: 193, numeroDia: 7, numeroViajeDia: 2, pacasAgua: 31 }
+    const respuestas = [
+      { success: true, embarque: ruta, preciosOcultos: false, deudasRuta: {} },
+      { success: true, embarque: null, preciosOcultos: false, deudasRuta: {} },
+      { success: true, embarque: next, preciosOcultos: false, deudasRuta: {} },
+    ]
+    const fetchMock = vi.fn(async (url: string) => url.endsWith('/botellones')
+      ? { ok: true, json: async () => ({ success: true, recogidas: [] }) }
+      : { ok: true, json: async () => respuestas.shift() })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<RepartidorClient userId="qa-actor" trabajador={{ id: 't1', nombre: 'Juan' }} embarque={null} userRole="REPARTIDOR" />)
+    expect(screen.getByText('Sin embarque abierto')).toBeTruthy()
+    await act(async () => { await refrescar() })
+    expect(screen.getByText('Embarque 1')).toBeTruthy()
+    expect(screen.getByTestId('estado-viaje-activo')).toHaveTextContent('EN RUTA')
+    await act(async () => { await refrescar() })
+    expect(screen.getByText('Sin embarque abierto')).toBeTruthy()
+    await act(async () => { await refrescar() })
+    expect(screen.getByText('Embarque 2')).toBeTruthy()
+    expect(screen.queryByText('Embarque 1')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledWith('/api/embarques?miRuta=true', expect.objectContaining({ cache: 'no-store' }))
+  })
+  it('200 antiguo no repuebla ruta después de 403; nueva lectura válida la recupera', async () => {
+    let resolver!: (value: unknown) => void
+    montar(new Promise(r => { resolver = r }), { ok: false, status: 403 })
+    expect(screen.getByText(/Cliente QA protegido/)).toBeTruthy()
+    let anterior!: void | Promise<void>
+    act(() => { anterior = refrescar() })
+    await act(async () => { await refrescar() })
+    expect(screen.getByText('Sin embarque abierto')).toBeTruthy()
+    await act(async () => { resolver(respuesta()); await anterior })
+    expect(screen.queryByText(/Cliente QA protegido/)).toBeNull()
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/botellones') ? { ok: true, json: async () => ({ success: true, recogidas: [] }) } : respuesta()))
+    await act(async () => { await refrescar() })
+    expect(screen.getByText(/Cliente QA protegido/)).toBeTruthy()
+  })
+  it('máscara reciente no se pierde por respuesta anterior', async () => {
+    const oculto = { ...ruta, pedidos: [{ ...pedido, total: 0, saldo: 0, items: [{ ...pedido.items[0], precio: 0, subtotal: 0 }] }] }
+    let resolver!: (value: unknown) => void
+    montar(new Promise(r => { resolver = r }), respuesta(oculto, true))
+    expect(screen.getByTestId('repartidor-total-pedido')).toBeTruthy()
+    let anterior!: void | Promise<void>
+    act(() => { anterior = refrescar() })
+    await act(async () => { await refrescar() })
+    expect(screen.getByTestId('repartidor-total-pedido')).toHaveTextContent('$**')
+    await act(async () => { resolver(respuesta()); await anterior })
+    expect(screen.getByTestId('repartidor-total-pedido')).toHaveTextContent('$**')
+    expect(screen.getByText(/Cliente QA protegido/)).toBeTruthy()
+  })
+  it('remontaje de otra identidad no conserva respuesta de la ruta anterior', async () => {
+    let resolver!: (value: unknown) => void
+    const anterior = montar(new Promise(r => { resolver = r }), respuesta())
+    let pendiente!: void | Promise<void>
+    act(() => { pendiente = refrescar() })
+    anterior.unmount()
+    render(<RepartidorClient key="otro-actor:sin-ruta" userId="otro-actor" trabajador={{ id:'t2',nombre:'Otro' }} embarque={null} userRole="REPARTIDOR" />)
+    await act(async () => { resolver(respuesta()); await pendiente })
+    expect(screen.queryByText(/Cliente QA protegido/)).toBeNull()
+    expect(screen.getByText('Sin embarque abierto')).toBeTruthy()
+  })
+  it('401 elimina ruta visible sin borrar el comando durable del dueño', async () => {
+    await conservarComandoRuta({ ownerId: 'qa-actor', embarqueId: 'e1', accion: 'venta-libre', url:'/api/pedidos/venta-libre', offlineId:'qa-1362-pendiente', body:{offlineId:'qa-1362-pendiente'}, etiqueta:'Venta libre' })
+    montar(Promise.resolve({ok:false,status:401}), {ok:false,status:401})
+    await act(async () => { await refrescar() })
+    expect(screen.queryByText(/Cliente QA protegido/)).toBeNull()
+    await waitFor(() => expect(screen.getByText(/Ref. qa-1362-pendiente/)).toBeTruthy())
+  })
 })

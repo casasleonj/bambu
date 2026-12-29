@@ -234,10 +234,11 @@ export async function POST(
     // crédito por su cuenta; la oficina sí puede dejar saldo al marcar la entrega.
     // Si la config oculta los precios al repartidor, el cobro es cosa de la oficina:
     // él no ve montos ni cobra, así que no se le exige deuda aceptada.
+    const preciosOcultos = rolActor === 'REPARTIDOR' && await getConfigBool('BLOQUEAR_PRECIOS_REPARTIDOR', false)
     let exigirDeudaAceptada = false
     if (!esOficina && !clienteRetiro) {
       if (rolActor === 'REPARTIDOR') {
-        exigirDeudaAceptada = !(await getConfigBool('BLOQUEAR_PRECIOS_REPARTIDOR', false))
+        exigirDeudaAceptada = !preciosOcultos
       } else if (user?.id) {
         const trabajador = await prisma.trabajador.findFirst({ where: { userId: user.id }, select: { usaMoto: true } })
         exigirDeudaAceptada = Boolean(trabajador?.usaMoto)
@@ -379,6 +380,18 @@ export async function POST(
       })()
     }
 
+    if (rolActor === 'REPARTIDOR') {
+      // Un replay de la operación propia puede corresponder a un pedido que hoy
+      // ya pertenece a otro trabajador; solo entregar el acuse, no el estado actual.
+      const pedido = { id: result.pedido.id, numero: result.pedido.numero }
+      return apiSuccess({
+        pedido,
+        deduped: result.deduped,
+        pagosNoAplicados: result.pagosNoAplicados,
+        ...(!preciosOcultos && !result.deduped && result.cobroOtrasDeudas
+          ? { cobroOtrasDeudas: result.cobroOtrasDeudas } : {}),
+      })
+    }
     return apiSuccess(result)
   } catch (error) {
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })

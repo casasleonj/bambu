@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import Image from 'next/image'
 import { toast } from 'sonner'
 import { usePollingRefetch } from '@/hooks/use-polling-refetch'
+import { useRealtimeListener } from '@/hooks/use-realtime-listener'
 import { formatCurrency } from '@/lib/utils'
 import { Modal } from '@/components/modal'
 import { offlineDb, queuePedidoOffline, type FailedItem } from '@/lib/db/offline'
@@ -28,7 +29,7 @@ import { EntregaCobroSheet, type PedidoParaEntregar } from './entrega-cobro-shee
 import { RecogidaBotellon } from './recogida-botellon'
 import { botellonesDelPedido } from '@/modules/embarques/domain/services/botellones.service'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
-import { numeroVisibleEmbarque } from '@/lib/embarque-numero'
+import { etiquetaViajeJornada } from '@/lib/embarque-jornada'
 import { useAhora } from '@/hooks/use-ahora'
 import { ordenarPorFranja, textoTiempoRestante } from '@/lib/pedidos-franja'
 
@@ -52,6 +53,8 @@ interface RepartidorClientProps {
     id: string
     numero: number
     numeroDia?: number
+    numeroViajeDia?: number | null
+    jornadaDespacho?: string | null
     estado?: string
     ruta?: { nombre: string } | null
     pacasAgua: number
@@ -127,8 +130,54 @@ const METODOS_PAGO = ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO']
 
 const numeroFinito = (valor: unknown): number | undefined => valor == null || !Number.isFinite(Number(valor)) ? undefined : Number(valor)
 
-export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRole, userId = '', preciosOcultos = false, productosConfig = [], deudasRuta = {} }: RepartidorClientProps) {
+export function RepartidorClient(props: RepartidorClientProps) {
+  return <RutaActiva key={props.userId ?? ''} {...props} />
+}
+
+function RutaActiva(props: RepartidorClientProps) {
+  const [lectura, setLectura] = useState({
+    embarque: props.embarque, preciosOcultos: props.preciosOcultos ?? false, deudasRuta: props.deudasRuta ?? {},
+  })
+  const secuencia = useRef(0)
+  const vigente = useRef(true)
+  useEffect(() => {
+    vigente.current = true
+    // Se invalida la secuencia actual, no una referencia DOM capturada.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { vigente.current = false; ++secuencia.current }
+  }, [])
+  const refrescarEmbarque = useCallback(async () => {
+    const actual = ++secuencia.current
+    try {
+      const res = await fetch('/api/embarques?miRuta=true', { credentials: 'include', cache: 'no-store' })
+      if (!vigente.current || actual !== secuencia.current) return
+      if (res.ok) {
+        const data = await res.json()
+        if (!vigente.current || actual !== secuencia.current) return
+        if (!data.success || !('embarque' in data) || typeof data.preciosOcultos !== 'boolean') return
+        setLectura({
+          embarque: data.embarque, preciosOcultos: data.preciosOcultos, deudasRuta: data.deudasRuta ?? {},
+        })
+      } else if ([401, 403, 404].includes(res.status)) {
+        // No mantener datos de una ruta cuya autorización ya se revocó.
+        setLectura({ embarque: null, preciosOcultos: true, deudasRuta: {} })
+      }
+    } catch {
+      // Fallo de conexión: conservar último snapshot propio, no simular null.
+    }
+  }, [])
+  usePollingRefetch(refrescarEmbarque, 30_000)
+  useRealtimeListener(['embarque.*', 'pedido.*', 'pago.*'], () => { void refrescarEmbarque() })
+
+  // Remontar solo al cambiar viaje/permiso, nunca arrastrar un borrador de un
+  // embarque al siguiente. Los comandos ya guardados son durables por viaje.
+  return <ContenidoRuta key={`${lectura.embarque?.id ?? 'sin-ruta'}:${lectura.preciosOcultos}`}
+    {...props} {...lectura} refrescarEmbarque={refrescarEmbarque} />
+}
+
+function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcultos = false, productosConfig = [], deudasRuta = {}, refrescarEmbarque }: RepartidorClientProps & { refrescarEmbarque: () => Promise<void> }) {
   const [showVentaLibre, setShowVentaLibre] = useState(false)
+  const [entregando, setEntregando] = useState<PedidoParaEntregar | null>(null)
   // #836 F2b: reloj para ordenar por tiempo restante hasta la hora acordada (se refresca cada minuto).
   const ahora = useAhora()
   const [syncing, setSyncing] = useState(false)
@@ -188,59 +237,35 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
     return () => clearInterval(interval)
   }, [updatePendingCount])
 
-  // State-driven embarque: start from SSR prop, then refresh client-side via API.
-  // Avoids router.refresh() which in Next.js 16 eagerly refetches all visible
-  // <Link> elements (vercel/next.js#93210 — ~5,184 extra serverless invocations/hr).
-  const [embarque, setEmbarque] = useState(initialEmbarque)
   const {lectura: lecturaVenta} = useComandoRuta(userId, embarque?.id ?? '', 'venta-libre', showVentaLibre,extraOrigen?.id)
   const ventaGuardada = lecturaVenta.estado === 'propio' ? lecturaVenta.comando : null
   const ventaPendiente = ventaIncierta || Boolean(ventaGuardada)
   const ventaAjena = lecturaVenta.estado === 'ajeno'
 
-  const embarqueIdRef = useRef(initialEmbarque?.id)
-
-  const refrescarEmbarque = useCallback(async () => {
-    const id = embarqueIdRef.current
-    if (!id) return
-    try {
-      const res = await fetch(`/api/embarques/${id}?full=true`, { credentials: 'include' })
-      if (res.ok) {
-        const data = await res.json()
-        if (data.success && data.embarque) {
-          setEmbarque(data.embarque)
-        }
-      }
-    } catch {
-      // Silently retry next cycle
-    }
-  }, [])
-
   // #353: recogidas de botellón de los pedidos de este embarque (en este o en uno anterior).
   const [recogidas, setRecogidas] = useState<Map<string, { recogidoAt: string; enEsteEmbarque: boolean }>>(new Map())
   const [recogidasOffline, setRecogidasOffline] = useState<Set<string>>(new Set())
 
+  const secuenciaRecogidas = useRef(0)
   const refrescarRecogidas = useCallback(async () => {
-    const id = embarqueIdRef.current
-    if (!id) return
-    const lista = await leerRecogidasBotellon(id)
-    if (!lista) return
+    if (!embarque) return
+    const actual = ++secuenciaRecogidas.current
+    const lista = await leerRecogidasBotellon(embarque.id)
+    if (!lista || actual !== secuenciaRecogidas.current) return
     setRecogidas(new Map(lista.map((r) => [r.pedidoId, { recogidoAt: r.recogidoAt, enEsteEmbarque: r.enEsteEmbarque }])))
-    // Lo que el servidor ya tiene deja de estar «pendiente de enviar».
     const llegadas = new Set(lista.map((r) => r.pedidoId))
     setRecogidasOffline((prev) => (prev.size === 0 ? prev : new Set([...prev].filter((pid) => !llegadas.has(pid)))))
-  },[setRecogidasOffline])
+  }, [embarque, setRecogidas, setRecogidasOffline])
 
-  const refrescarTodo = useCallback(async () => {
-    await Promise.all([refrescarEmbarque(), refrescarRecogidas()])
-  }, [refrescarEmbarque, refrescarRecogidas])
+  useEffect(() => {
+    void refrescarRecogidas()
+    // Invalidar cualquier lectura en vuelo de la misión anterior.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { ++secuenciaRecogidas.current }
+  }, [refrescarRecogidas])
 
-  useEffect(() => { void refrescarRecogidas() }, [refrescarRecogidas])
-
-  usePollingRefetch(refrescarTodo, 30_000)
-
-  // Entrega + cobro en la puerta (#318). `enviadosOffline`: entregas guardadas sin
-  // señal que aún no confirmó el servidor (se muestran como «pendiente de enviar»).
-  const [entregando, setEntregando] = useState<PedidoParaEntregar | null>(null)
+  // `enviadosOffline`: entregas guardadas sin señal que aún no confirmó el
+  // servidor (se muestran como «pendiente de enviar»).
   const [enviadosOffline, setEnviadosOffline] = useState<Set<string>>(new Set())
 
   const handleSync = async () => {
@@ -645,10 +670,11 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
         <div className="bg-white rounded-xl shadow p-4">
           <div className="flex justify-between items-start mb-3">
             <div>
-              <div className="text-sm text-gray-500">Embarque #{numeroVisibleEmbarque(embarque)}</div>
+              <div className="text-sm text-gray-500">{etiquetaViajeJornada(embarque)}</div>
+              <div className="text-[10px] text-gray-400">ID #{embarque.numero}</div>
               <div className="text-lg font-bold text-gray-800">{embarque.ruta?.nombre || 'Sin ruta'}</div>
             </div>
-            <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">ABIERTO</span>
+            <span data-testid="estado-viaje-activo" className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">{embarque.estado === 'EN_RUTA' ? 'EN RUTA' : 'ABIERTO'}</span>
           </div>
           <div className="grid grid-cols-3 gap-3 text-center">
             <div className="bg-blue-50 rounded-lg p-2">
@@ -918,7 +944,7 @@ export function RepartidorClient({ trabajador, embarque: initialEmbarque, userRo
         <EntregaCobroSheet
           userId={userId}
           pedido={entregando}
-          embarque={{ id: embarque.id, estado: embarque.estado ?? '', numero: numeroVisibleEmbarque(embarque) }}
+          embarque={{ id: embarque.id, estado: embarque.estado ?? '', numero: embarque.numeroViajeDia ?? undefined }}
           recibidoPor={trabajador.nombre}
           preciosOcultos={preciosOcultos}
           onClose={() => setEntregando(null)}

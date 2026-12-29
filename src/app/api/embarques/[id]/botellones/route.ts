@@ -65,7 +65,7 @@ export async function GET(
   if (!hasAccess) return apiError('Forbidden', 403)
 
   try {
-    const pedidos = await prisma.pedido.findMany({ where: { embarqueId: id }, select: { id: true } })
+    const pedidos = await prisma.pedido.findMany({ where: { embarqueId: id, ...(session.user?.role === 'REPARTIDOR' ? { embarque: { trabajador: { userId: session.user.id, activo: true } } } : {}) }, select: { id: true } })
     if (pedidos.length === 0) return apiSuccess({ recogidas: [] as RecogidaDelPedido[] })
     const movimientos = await prisma.embarqueMovimiento.findMany({
       where: {
@@ -146,7 +146,7 @@ export async function POST(
       // Serializa las recogidas del mismo pedido: la segunda ve la primera.
       await tx.$queryRaw`SELECT id FROM "Pedido" WHERE id = ${pedidoId} FOR UPDATE`
       const [embarque, pedido] = await Promise.all([
-        tx.embarque.findUnique({ where: { id }, select: { estado: true } }),
+        tx.embarque.findUnique({ where: { id }, select: { estado: true, trabajador: { select: { userId: true, activo: true } } } }),
         tx.pedido.findUnique({
           where: { id: pedidoId },
           select: {
@@ -157,6 +157,8 @@ export async function POST(
         }),
       ])
       if (!embarque) throw new RecogidaRechazada(404, 'EMBARQUE_NO_ENCONTRADO', 'Embarque no encontrado')
+      if (session.user?.role === 'REPARTIDOR' && (!embarque.trabajador.activo || embarque.trabajador.userId !== session.user.id))
+        throw new RecogidaRechazada(403, 'EMBARQUE_NO_PERTENECE', 'No tiene acceso a este embarque')
       if (!ESTADOS_EMBARQUE_ACTIVOS.includes(embarque.estado)) {
         throw new RecogidaRechazada(409, 'EMBARQUE_NO_ACTIVO', 'Este embarque ya no está activo. La recogida no se registró.')
       }
