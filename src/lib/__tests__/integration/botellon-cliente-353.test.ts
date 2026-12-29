@@ -16,13 +16,14 @@ vi.mock('@/lib/audit', () => ({ logAudit: vi.fn(async () => {}) }))
 vi.mock('@/lib/realtime', () => ({ publishRealtimeEvent: vi.fn(async () => ({})) }))
 vi.mock('@/lib/notifications/notify-event', () => ({ notifyEvent: vi.fn(async () => {}) }))
 
-import { testPrisma, resetAndSeed, disconnect, getAdminUser, createTestCliente } from './setup'
+import { testPrisma, resetAndSeed, disconnect, getAdminUser, getRepartidorUser, createTestCliente } from './setup'
 import { POST as botellones, GET as recogidasDelEmbarque } from '@/app/api/embarques/[id]/botellones/route'
 import { GET as enPlanta } from '@/app/api/botellones/en-planta/route'
 import { calcularDisponibilidadFisicaPrisma } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
 
 let clienteId: string
 let clienteNombre: string
+let adminId: string
 
 async function embarque(estado: 'ABIERTO' | 'EN_RUTA' | 'CERRADO' = 'EN_RUTA') {
   const t = await testPrisma.trabajador.create({ data: { nombre: `Rep 353 ${randomUUID().slice(0, 6)}`, rol: 'REPARTIDOR', usaMoto: true } })
@@ -54,13 +55,13 @@ const botellonesDe = (embarqueId: string) =>
 describe('#353 — botellón del cliente: recogida por pedido, sin entrega suelta', () => {
   beforeAll(async () => {
     await resetAndSeed()
-    authUser.id = (await getAdminUser()).id
+    adminId = (await getAdminUser()).id; authUser.id = adminId
     const c = await createTestCliente(`b353-${randomUUID().slice(0, 8)}`)
     clienteId = c.id
     clienteNombre = c.nombre
   })
   afterAll(disconnect)
-  beforeEach(() => { authUser.role = 'ADMIN' })
+  beforeEach(() => { authUser.role = 'ADMIN'; authUser.id = adminId })
 
   it('la entrega suelta de botellones se rechaza y no escribe nada', async () => {
     const e = await embarque()
@@ -160,7 +161,10 @@ describe('#353 — botellón del cliente: recogida por pedido, sin entrega suelt
     const recogidoAqui = await pedidoBotellon(actual.id, 2)
     expect((await post(actual.id, { accion: 'RECOGIDA', cantidad: 2, pedidoId: recogidoAqui.id, offlineId: unico() })).status).toBe(201)
 
-    authUser.role = 'REPARTIDOR'
+    const driver = await getRepartidorUser()
+    const worker = await testPrisma.trabajador.findUniqueOrThrow({where:{userId:driver.id}})
+    await testPrisma.embarque.update({where:{id:actual.id},data:{trabajadorId:worker.id}})
+    authUser.id = driver.id; authUser.role = 'REPARTIDOR'
     const res = await recogidasDelEmbarque(new NextRequest(`http://localhost/api/embarques/${actual.id}/botellones`),
       { params: Promise.resolve({ id: actual.id }) })
     expect(res.status).toBe(200)

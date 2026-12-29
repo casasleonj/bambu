@@ -475,6 +475,23 @@ describe('syncWithServer', () => {
     expect(mockFetch.mock.calls[0][1].headers).toMatchObject({'X-Bambu-Owner-Id':'autor'})
   })
 
+  it('#1362: recogida con autor ajeno o legado sin autor no se reenvía', async () => {
+    const req={id:2301,url:'/api/embarques/e1/botellones',method:'POST',ownerId:'autor-a',body:'{"offlineId":"qa-recogida"}',offlineId:'qa-recogida',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req,{...req,id:2302,offlineId:'legado',ownerId:undefined}])
+    vi.mocked(mockDb.requestQueue.count).mockResolvedValue(2)
+    const r=await syncWithServer('autor-b')
+    expect(r.synced).toBe(0)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+  })
+  it('#1362: rechazo 409 de recogida no es entrega confirmada; conserva autor y comando en revisión', async () => {
+    const req={id:2303,url:'/api/embarques/e1/botellones',method:'POST',ownerId:'autor-a',body:'{"offlineId":"qa-recogida"}',offlineId:'qa-recogida',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code:'REFERENCIA_MOVIMIENTO_DISTINTA',message:'Revisa la recogida'}})})
+    const r=await syncWithServer('autor-a')
+    expect(r).toMatchObject({synced:0,conflicts:0,failedPermanently:1})
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:req.ownerId,body:req.body,errorCode:'REFERENCIA_MOVIMIENTO_DISTINTA'}))
+  })
   it('#515: DEUDA_CAMBIO409 conserva el cobro para revisión y no anuncia pago aplicado', async () => {
     const req = { id: 51, url: '/api/pedidos/pagar-fiado', method: 'POST',
       body: JSON.stringify({ clienteId: 'cliente', offlineId: 'cobro-51', versionDeuda: 'anterior', pagos: [{ metodo: 'EFECTIVO', monto: 1000 }] }),

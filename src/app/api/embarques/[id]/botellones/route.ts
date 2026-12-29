@@ -7,6 +7,8 @@ import { ROLES } from '@/lib/constants'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { formatZodError } from '@/lib/utils'
 import { logger } from '@/lib/logger'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
+import { bloquearTrabajadoresRepartoTx } from '@/lib/trabajador-reparto'
 import {
   botellonesDelPedido,
   construirMovimientoRecogidaBotellon,
@@ -123,14 +125,10 @@ export async function POST(
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    // Idempotencia (ADR-IDEMPOTENCIA-001, contrato §14): un retry con el mismo offlineId devuelve lo ya creado.
-    if (parsed.data.offlineId) {
-      const existente = await prisma.embarqueMovimiento.findUnique({
-        where: { offlineId: parsed.data.offlineId },
-      })
-      if (existente && existente.embarqueId === id) {
-        return apiSuccess({ movimiento: existente, deduped: true })
-      }
+    const actorId = session.user?.id
+    const ownerId = request.headers.get('X-Bambu-Owner-Id')
+    if (!actorId || (ownerId && ownerId !== actorId) || (request.headers.get('X-Bambu-Replay') === 'offline' && !ownerId)) {
+      return apiError('Verifica la cuenta autora de la recogida antes de reenviarla.', 403)
     }
 
     if (parsed.data.accion === 'ENTREGA') {
@@ -143,8 +141,13 @@ export async function POST(
 
     const { cantidad, pedidoId, offlineId } = parsed.data
     const creado = await prisma.$transaction(async (tx) => {
-      // Serializa las recogidas del mismo pedido: la segunda ve la primera.
+      // Mismo orden de locks que asignación/entrega y cierre: pedido → carga.
+      await acquireAdvisoryLockTx(tx, 'PEDIDO', pedidoId)
+      await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
       await tx.$queryRaw`SELECT id FROM "Pedido" WHERE id = ${pedidoId} FOR UPDATE`
+      const mision = await tx.embarque.findUnique({ where: { id }, select: { trabajadorId: true } })
+      if (!mision) throw new RecogidaRechazada(404, 'EMBARQUE_NO_ENCONTRADO', 'Embarque no encontrado')
+      await bloquearTrabajadoresRepartoTx(tx, [mision.trabajadorId])
       const [embarque, pedido] = await Promise.all([
         tx.embarque.findUnique({ where: { id }, select: { estado: true, trabajador: { select: { userId: true, activo: true } } } }),
         tx.pedido.findUnique({
@@ -159,7 +162,24 @@ export async function POST(
       if (!embarque) throw new RecogidaRechazada(404, 'EMBARQUE_NO_ENCONTRADO', 'Embarque no encontrado')
       if (session.user?.role === 'REPARTIDOR' && (!embarque.trabajador.activo || embarque.trabajador.userId !== session.user.id))
         throw new RecogidaRechazada(403, 'EMBARQUE_NO_PERTENECE', 'No tiene acceso a este embarque')
-      if (!ESTADOS_EMBARQUE_ACTIVOS.includes(embarque.estado)) {
+      // La referencia representa un hecho y autor, no cualquier operación
+      // posterior. El replay legítimo puede llegar tras el cierre; no reescribe nada.
+      if (offlineId) {
+        const existente = await tx.embarqueMovimiento.findUnique({ where: { offlineId } })
+        if (existente) {
+          const meta = existente.metadata as { tipoEnvase?: unknown; pedidoId?: unknown; actorId?: unknown } | null
+          const mismoHecho = existente.embarqueId === id && existente.tipo === 'RETORNO'
+            && existente.producto === 'BOTELLON' && existente.cantidad === cantidad
+            && meta?.tipoEnvase === TIPO_ENVASE_RECOGIDO && meta.pedidoId === pedidoId
+          // Legado sin autor verificable: no atribuirlo a quien tenga la cookie hoy.
+          if (!mismoHecho || (session.user?.role === 'REPARTIDOR' && meta?.actorId !== actorId)
+            || (meta?.actorId != null && meta.actorId !== actorId)) {
+            throw new RecogidaRechazada(409, 'REFERENCIA_MOVIMIENTO_DISTINTA', 'Esta referencia corresponde a otra operación. Revisa la recogida antes de reintentar.')
+          }
+          return { movimiento: existente, deduped: true as const }
+        }
+      }
+      if (!ESTADOS_EMBARQUE_ACTIVOS.includes(embarque.estado) || (session.user?.role === 'REPARTIDOR' && embarque.estado !== 'EN_RUTA')) {
         throw new RecogidaRechazada(409, 'EMBARQUE_NO_ACTIVO', 'Este embarque ya no está activo. La recogida no se registró.')
       }
       if (!pedido || pedido.embarqueId !== id) {
@@ -185,7 +205,7 @@ export async function POST(
       const errores = validarMovimientoFisico(movimiento)
       if (errores.length > 0) throw new RecogidaRechazada(400, 'MOVIMIENTO_INVALIDO', errores.join('; '))
 
-      return tx.embarqueMovimiento.create({
+      const movimientoCreado = await tx.embarqueMovimiento.create({
         data: {
           embarqueId: id,
           tipo: movimiento.tipo,
@@ -193,13 +213,15 @@ export async function POST(
           cantidad: movimiento.cantidad,
           origen: movimiento.origen ?? null,
           destino: movimiento.destino ?? null,
-          metadata: movimiento.metadata as unknown as Prisma.InputJsonValue,
+          metadata: { ...(movimiento.metadata ?? {}), actorId } as unknown as Prisma.InputJsonValue,
           offlineId: offlineId ?? null,
         },
       })
+      return { movimiento: movimientoCreado, deduped: false as const }
     })
 
-    return apiSuccess({ movimiento: creado }, 201)
+    const movimiento = session.user?.role === 'REPARTIDOR' ? { id: creado.movimiento.id } : creado.movimiento
+    return apiSuccess({ movimiento, ...(creado.deduped ? { deduped: true } : {}) }, creado.deduped ? 200 : 201)
   } catch (error) {
     if (error instanceof RecogidaRechazada) return apiError(error.message, error.status, { code: error.code })
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

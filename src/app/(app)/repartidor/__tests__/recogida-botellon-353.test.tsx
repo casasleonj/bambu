@@ -13,7 +13,7 @@ const PEDIDO = { id: 'p1', numero: 41, cliente: 'Doña Marta', botellones: 2, es
 
 function pintar(over: Partial<RecogidaBotellonProps> = {}) {
   const onRegistrada = vi.fn()
-  const props: RecogidaBotellonProps = { embarqueId: 'e1', enRuta: true, pedido: PEDIDO, recogida: null, pendienteEnvio: false, onRegistrada, ...over }
+  const props: RecogidaBotellonProps = { embarqueId: 'e1', userId:'actor-qa', enRuta: true, pedido: PEDIDO, recogida: null, pendienteEnvio: false, onRegistrada, ...over }
   const r = render(<RecogidaBotellon {...props} />)
   return { onRegistrada, ...r }
 }
@@ -43,6 +43,7 @@ describe('RecogidaBotellon (#353)', () => {
     const [url, opts] = fetchResilient.mock.calls[0] as [string, { method: string; body: Record<string, unknown> }]
     expect(url).toBe('/api/embarques/e1/botellones')
     expect(opts.method).toBe('POST')
+    expect(opts).toMatchObject({ownerId:'actor-qa',onlineOnly:false})
     expect(opts.body).toMatchObject({ accion: 'RECOGIDA', pedidoId: 'p1', cantidad: 2 })
     expect(typeof opts.body.offlineId).toBe('string')
     await waitFor(() => expect(onRegistrada).toHaveBeenCalledWith({ pedidoId: 'p1', offline: false }))

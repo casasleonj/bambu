@@ -13,6 +13,7 @@ import type { SustitucionUI } from '../mission-detail/sustituciones-list'
 
 interface LedgerTabProps {
   embarqueId: string
+  userId?: string
   canManage: boolean
   canRegisterBotellon: boolean
   canRegisterSustitucion: boolean
@@ -20,7 +21,7 @@ interface LedgerTabProps {
   pedidosBotellon: PedidoBotellonOption[]
 }
 
-export function LedgerTab({ embarqueId, canManage, canRegisterBotellon, canRegisterSustitucion, pedidos, pedidosBotellon }: LedgerTabProps) {
+export function LedgerTab({ embarqueId, userId, canManage, canRegisterBotellon, canRegisterSustitucion, pedidos, pedidosBotellon }: LedgerTabProps) {
   const [movimientos, setMovimientos] = useState<Movimiento[]>([])
   const [recovery, setRecovery] = useState<RecoveryDecision[]>([])
   const [sustituciones, setSustituciones] = useState<SustitucionUI[]>([])
@@ -80,6 +81,7 @@ export function LedgerTab({ embarqueId, canManage, canRegisterBotellon, canRegis
     <div data-testid="tab-fisico-panel" className="p-4 space-y-4">
       <BotellonesPanel
         embarqueId={embarqueId}
+        userId={userId}
         movimientos={movimientos}
         pedidos={pedidosBotellon}
         onCreated={(m) => setMovimientos((prev) => [m, ...prev])}

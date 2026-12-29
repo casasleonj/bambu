@@ -880,6 +880,7 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
                   </div>
                   <RecogidaBotellon
                     embarqueId={embarque.id}
+                    userId={userId}
                     enRuta={embarque.estado === 'EN_RUTA'}
                     pedido={{
                       id: pedido.id,

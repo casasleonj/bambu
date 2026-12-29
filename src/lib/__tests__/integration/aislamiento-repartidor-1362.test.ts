@@ -85,6 +85,35 @@ describe('#1362 propiedad y precios en handlers reales', () => {
     try {await intentar(b);expect(await fotografiar()).toEqual(antes)}
     finally {await testPrisma.trabajador.update({where:{id:b.trabajador},data:{activo:true}})}
   })
+  it('recogida de botellón: mismo comando se confirma sin duplicar; referencia alterada o autor cambiado no divulga datos', async () => {
+    const recoger=(await import('@/app/api/embarques/[id]/botellones/route')).POST
+    const p=await testPrisma.pedido.create({data:{clienteId:a.cliente,embarqueId:a.embarque,canal:'DOMICILIO',origen:'PEDIDO',estado:'EN_RUTA',estadoEntrega:'EN_RUTA',estadoPago:'PENDIENTE',recogerBotellon:true,total:15000,totalPagado:0,saldo:15000,cBotellonDomPed:2,precioBotellonDom:7500,items:{create:[{producto:'BOTELLON',cantPedido:2,cantEntrega:0,precio:7500,subtotal:15000}]}}})
+    const referencia=randomUUID()
+    const body={accion:'RECOGIDA',pedidoId:p.id,cantidad:1,offlineId:referencia}
+    const enviar=(data:object)=>recoger(new NextRequest('http://localhost:3000/api/embarques/'+a.embarque+'/botellones',{method:'POST',headers:{'content-type':'application/json','X-Bambu-Owner-Id':actor.id},body:JSON.stringify(data)}),params(a.embarque))
+    Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
+    expect((await enviar(body)).status).toBe(201)
+    const repetido=await enviar(body)
+    expect(repetido.status).toBe(200)
+    expect((await repetido.json()).deduped).toBe(true)
+    for (const alterado of [{...body,cantidad:2},{...body,pedidoId:b.pedido},{...body,accion:'ENTREGA'}]) {
+      const r=await enviar(alterado); expect(r.status).toBe(409)
+      expect((await r.json()).movimiento).toBeUndefined()
+    }
+    await testPrisma.embarque.update({where:{id:b.embarque},data:{estado:'CERRADO'}})
+    await testPrisma.embarque.update({where:{id:a.embarque},data:{trabajadorId:b.trabajador}})
+    try {
+      Object.assign(actor,{id:b.usuario,role:'REPARTIDOR'})
+      const r=await enviar(body)
+      expect(r.status).toBe(409)
+      expect((await r.json()).movimiento).toBeUndefined()
+    } finally {
+      await testPrisma.embarque.update({where:{id:a.embarque},data:{trabajadorId:a.trabajador}})
+      await testPrisma.embarque.update({where:{id:b.embarque},data:{estado:'EN_RUTA'}})
+    }
+    expect(await testPrisma.embarqueMovimiento.count({where:{offlineId:referencia}})).toBe(1)
+    // No añadir estados financieros ni eliminar un hecho físico para restaurar el fixture.
+  })
   it('un cambio de política en la próxima lectura oculta montos, no cantidades', async () => {
     Object.assign(actor,{id:a.usuario,role:'REPARTIDOR'})
     const get = (await import('@/app/api/embarques/[id]/route')).GET

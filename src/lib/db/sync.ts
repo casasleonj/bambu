@@ -264,7 +264,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
   for (const req of requestQueue) {
     // Un dispositivo compartido no puede enviar altas de otro usuario.
     // Los comandos legados sin autor quedan conservados para revisión.
-    if ((req.localEndpoint === 'crear-cliente' && !req.ownerId) || (req.ownerId && req.ownerId !== actorId)) {
+    if ((['crear-cliente','embarque-botellones'].includes(req.localEndpoint) && !req.ownerId) || (req.ownerId && req.ownerId !== actorId)) {
       failed++
       continue
     }
@@ -384,7 +384,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
           { localId: req.offlineId, endpoint: req.localEndpoint, attempts: newAttempts },
           'Sync: request completada',
         )
-      } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && req.localEndpoint === 'cerrar-embarque'))) {
+      } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && ['cerrar-embarque','embarque-botellones'].includes(req.localEndpoint)))) {
         // La cookie pudo cambiar después de comprobar actorId. No consumir
         // intentos ni mandar a revisión un comando del dueño original.
         await offlineDb.requestQueue.update(req.id!, {
@@ -403,11 +403,11 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
         const esProduccion = req.url.split('?')[0].endsWith('/api/produccion')
         // Un 409 de cierre sin dedup explícito NO prueba que se haya aplicado.
         const cierreRechazado = req.localEndpoint === 'cerrar-embarque' && /^\/api\/embarques\/[^/]+\/cerrar$/.test(req.url)
-        if ((cierreRechazado || esComandoRuta || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
+        if ((cierreRechazado || esComandoRuta || req.localEndpoint === 'embarque-botellones' || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
-          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
+          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : req.localEndpoint === 'embarque-botellones' ? 'La recogida requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
           await revisarRuta(reason)
-          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : undefined)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : req.localEndpoint === 'embarque-botellones' ? (typeof data.error?.code === 'string' ? data.error.code : 'RECOGIDA_CONFLICTO_409') : undefined)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++
         } else {
