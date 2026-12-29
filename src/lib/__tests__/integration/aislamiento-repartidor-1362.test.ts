@@ -152,6 +152,7 @@ describe('#1362 propiedad y precios en handlers reales', () => {
       expect((await ejecutar({...body,offlineId:randomUUID()},a.usuario,true)).status).toBe(409)
     }finally {await testPrisma.embarque.update({where:{id:a.embarque},data:{estado:'EN_RUTA'}})}
     expect(await testPrisma.gpsTrack.count({where:{offlineId:referencia}})).toBe(1)
+    expect((await testPrisma.gpsTrack.findUniqueOrThrow({where:{offlineId:referencia}})).timestamp.toISOString()).toBe(body.timestamp)
     const semilla=await getRepartidorUser()
     const usuarioNuevo=await testPrisma.user.create({data:{username:'qa1362-c',password:semilla.password,nombre:'QA C',rol:'REPARTIDOR'}})
     await testPrisma.trabajador.update({where:{id:a.trabajador},data:{userId:usuarioNuevo.id}})
@@ -260,6 +261,57 @@ describe('#1362 propiedad y precios en handlers reales', () => {
     expect((await leer()).id).toBe(primerPreparado.id)
     await testPrisma.embarque.updateMany({ where: { id: { in: [primerPreparado.id, segundoPreparado.id] } }, data: { estado: 'CERRADO' } })
     expect(await leer()).toBeNull()
+  })
+
+  it('repartidor propio activo registra venta libre y entrega con pago una sola vez; preparado no permite vender', async()=>{
+    const semilla=await getRepartidorUser()
+    const usuario=await testPrisma.user.create({data:{username:'qa1362-positivo',password:semilla.password,nombre:'QA positivo',rol:'REPARTIDOR'}})
+    const trabajador=await testPrisma.trabajador.create({data:{nombre:'QA positivo',rol:'REPARTIDOR',usaMoto:true,userId:usuario.id,activo:true}})
+    const e=await testPrisma.embarque.create({data:{trabajadorId:trabajador.id,fecha:new Date(),estado:'ABIERTO',pacasAgua:20,
+      productos:{create:[{producto:'PACA_AGUA',cargadas:20}]},cargas:{create:[{productos:{create:[{producto:'PACA_AGUA',cantidad:20}]}}]}}})
+    const c=await testPrisma.cliente.create({data:{nombre:'QA titular positivo',telefono:'3001362999',verificado:true,activo:true}})
+    const p=await testPrisma.pedido.create({data:{clienteId:c.id,embarqueId:e.id,canal:'DOMICILIO',origen:'PEDIDO',estado:'EN_RUTA',estadoEntrega:'EN_RUTA',estadoPago:'PENDIENTE',total:23000,totalPagado:0,saldo:23000,cPacaAguaPed:10,precioPacaAgua:2300,items:{create:[{producto:'PACA_AGUA',cantPedido:10,cantEntrega:0,precio:2300,subtotal:23000}]}}})
+    await testPrisma.factura.create({data:{numero:'QA1362-'+randomUUID(),clienteId:c.id,pedidoId:p.id,subtotal:23000,total:23000,saldo:23000,montoPagado:0,estado:'EMITIDA'}})
+    const clave='BLOQUEAR_PRECIOS_REPARTIDOR'
+    const cfg=await testPrisma.config.findUnique({where:{clave}})
+    await testPrisma.config.upsert({where:{clave},create:{clave,valor:'false'},update:{valor:'false'}})
+    vi.stubEnv('EMBARQUE_ENTREGA_VIVA_DESDE','2020-01-01T00:00:00.000Z')
+    try {
+      Object.assign(actor,{id:usuario.id,role:'REPARTIDOR'})
+      const post=(path:string,body:object,owner=actor.id)=>new NextRequest('http://localhost:3000/api/'+path,{method:'POST',headers:{'content-type':'application/json','X-Bambu-Owner-Id':owner},body:JSON.stringify(body)})
+      const vender=(await import('@/app/api/pedidos/venta-libre/route')).POST
+      const entregar=(await import('@/app/api/pedidos/[id]/entrega/route')).POST
+      const venta={clienteId:'CONSUMIDOR_FINAL',embarqueId:e.id,items:[{producto:'PACA_AGUA',cantidad:1}],pagos:[{metodo:'EFECTIVO',monto:2800}],offlineId:randomUUID(),fotoEntrega:'qa-foto.jpg',gpsLat:10.04,gpsLng:-73.23}
+      const noSale=await vender(post('pedidos/venta-libre',venta))
+      expect(noSale.status).toBe(400)
+      expect(await testPrisma.pedido.count({where:{offlineId:venta.offlineId}})).toBe(0)
+      await testPrisma.embarque.update({where:{id:e.id},data:{estado:'EN_RUTA'}})
+      const res=await vender(post('pedidos/venta-libre',venta))
+      expect(res.status,JSON.stringify(await res.clone().json())).toBe(201)
+      const ventaGuardada=await testPrisma.pedido.findUniqueOrThrow({where:{offlineId:venta.offlineId}})
+      expect(await res.json()).toEqual({success:true,pedido:{id:ventaGuardada.id,numero:ventaGuardada.numero}})
+      expect((await vender(post('pedidos/venta-libre',venta))).status).toBe(201)
+      expect(await testPrisma.pago.count({where:{pedidoId:ventaGuardada.id}})).toBe(1)
+      const cuerpo={itemsEntregados:[{producto:'PACA_AGUA',cantidad:10}],pagos:[{metodo:'EFECTIVO',monto:23000}],embarqueId:e.id,embarqueEntregaId:e.id,offlineId:randomUUID(),fotoEntrega:'qa-foto.jpg',gpsLat:10.04,gpsLng:-73.23}
+      const entrega=await entregar(post('pedidos/'+p.id+'/entrega',cuerpo),params(p.id))
+      expect(entrega.status,JSON.stringify(await entrega.clone().json())).toBe(200)
+      expect((await entrega.json()).pedido).toEqual({id:p.id,numero:p.numero})
+      expect((await entregar(post('pedidos/'+p.id+'/entrega',cuerpo),params(p.id))).status).toBe(200)
+      expect(await testPrisma.pago.count({where:{pedidoId:p.id}})).toBe(1)
+      const guardado=await testPrisma.pedido.findUniqueOrThrow({where:{id:p.id}})
+      expect(guardado.estadoEntrega).toBe('ENTREGADO');expect(Number(guardado.saldo)).toBe(0)
+      Object.assign(actor,{id:b.usuario,role:'REPARTIDOR'})
+      const ajeno=await vender(post('pedidos/venta-libre',venta))
+      expect(ajeno.status).toBe(403);expect((await ajeno.json()).error.code).toBe('EMBARQUE_NO_PERTENECE')
+      const cookieDistinta=await entregar(post('pedidos/'+p.id+'/entrega',cuerpo,usuario.id),params(p.id))
+      expect(cookieDistinta.status).toBe(403);expect((await cookieDistinta.json()).error.code).toBe('ACTOR_OFFLINE_DISTINTO')
+      expect(await testPrisma.pedido.count({where:{offlineId:venta.offlineId}})).toBe(1)
+      expect(await testPrisma.pago.count({where:{pedidoId:p.id}})).toBe(1)
+    } finally {
+      vi.unstubAllEnvs()
+      if(cfg)await testPrisma.config.update({where:{clave},data:{valor:cfg.valor}})
+      else await testPrisma.config.delete({where:{clave}})
+    }
   })
 
 })

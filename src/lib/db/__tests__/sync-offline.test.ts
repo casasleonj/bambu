@@ -445,6 +445,26 @@ describe('syncWithServer', () => {
     expect(mockDb.comandosRuta.delete).not.toHaveBeenCalled()
   })
 
+  it.each(['RUTA_NO_PERMITIDA_ROL','PEDIDO_NO_PERTENECE','EMBARQUE_NO_PERTENECE','PRECIO_NO_AUTORIZADO'])('#1362: 403 definitivo conserva comando propio para revisión (%s)',async(code)=>{
+    const req={id:433,url:'/api/pedidos/venta-libre',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'venta-libre',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({success:false,error:{code}})})
+    const r=await syncWithServer('autor',false,true)
+    expect(r.failedPermanently).toBe(1)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:'autor',body:req.body,errorCode:code}))
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(req.id)
+  })
+  it('#1362: 403 de cambio de cuenta conserva la cola y el intento',async()=>{
+    const req={id:433,url:'/api/pedidos/venta-libre',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'venta-libre',createdAt:new Date(),attempts:2}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({success:false,error:{code:'ACTOR_OFFLINE_DISTINTO'}})})
+    const r=await syncWithServer('autor',false,true)
+    expect(r.failedPermanently).toBe(0)
+    expect(mockDb.requestQueue.update).toHaveBeenCalledWith(req.id,expect.objectContaining({attempts:2}))
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+  })
+
   it.each([409,200])('#429: conflicto o pagosNoAplicados se conservan para revisar (%s)',async(status)=>{
     const req={id:429,url:'/api/pedidos/p/entrega',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'entregar-pedido',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
@@ -524,7 +544,9 @@ describe('syncWithServer', () => {
     const r=await syncWithServer('autor-b')
     expect(r.synced).toBe(0)
     expect(mockFetch).not.toHaveBeenCalled()
-    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalledWith(2301)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(2302)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:undefined,offlineId:'legado',body:req.body,errorCode:'AUTOR_OFFLINE_NO_VERIFICADO'}))
   })
   it('#1362: rechazo 409 de recogida no es entrega confirmada; conserva autor y comando en revisión', async () => {
     const req={id:2303,url:'/api/embarques/e1/botellones',method:'POST',ownerId:'autor-a',body:'{"offlineId":"qa-recogida"}',offlineId:'qa-recogida',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}

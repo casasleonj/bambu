@@ -739,7 +739,7 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
       <div className="grid grid-cols-2 gap-3">
         <button
           onClick={() => setShowVentaLibre(true)}
-          disabled={!embarque}
+          disabled={embarque?.estado !== 'EN_RUTA'}
           data-testid="btn-venta-libre"
           className="flex items-center justify-center gap-2 px-4 py-3 bg-rose-600 text-white rounded-xl font-medium hover:bg-rose-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
         >

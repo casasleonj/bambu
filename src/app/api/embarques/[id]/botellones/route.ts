@@ -125,20 +125,19 @@ export async function POST(
   if (role instanceof Response) return role
   const { id } = await params
   const session = auth as { user?: { id?: string; role?: string } }
-  const hasAccess = await requireOwnership('embarque', id, { id: session.user?.id || '', role: session.user?.role })
-  if (!hasAccess) return apiError('Forbidden', 403)
+  const actorId = session.user?.id
+  const ownerId = request.headers.get('X-Bambu-Owner-Id')
+  if (!actorId || (ownerId && ownerId !== actorId) || (request.headers.get('X-Bambu-Replay') === 'offline' && !ownerId)) {
+    return apiError('Verifica la cuenta autora de la recogida antes de reenviarla.', 403, { code: ownerId ? 'ACTOR_OFFLINE_DISTINTO' : 'AUTOR_OFFLINE_NO_VERIFICADO' })
+  }
+  const hasAccess = await requireOwnership('embarque', id, { id: actorId, role: session.user?.role })
+  if (!hasAccess) return apiError('No tiene acceso a este embarque', 403, { code: 'EMBARQUE_NO_PERTENECE' })
 
   try {
     const body = await request.json()
     const parsed = BotellonesSchema.safeParse(body)
     if (!parsed.success) {
       return apiError(formatZodError(parsed.error), 400)
-    }
-
-    const actorId = session.user?.id
-    const ownerId = request.headers.get('X-Bambu-Owner-Id')
-    if (!actorId || (ownerId && ownerId !== actorId) || (request.headers.get('X-Bambu-Replay') === 'offline' && !ownerId)) {
-      return apiError('Verifica la cuenta autora de la recogida antes de reenviarla.', 403)
     }
 
     if (parsed.data.accion === 'ENTREGA') {

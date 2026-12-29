@@ -14,7 +14,7 @@ export function accesoApiRepartidor(pathname: string, method: string): boolean {
   // La ruta estática tiene prioridad sobre [id]; nunca tratarla como misión.
   if (path === '/api/embarques/stats') return false
   if (method === 'GET' || method === 'HEAD') {
-    return ['/api/embarques', '/api/push/vapid-public-key'].includes(path)
+    return ['/api/embarques', '/api/realtime', '/api/push/vapid-public-key'].includes(path)
       || DETALLE.test(path) || BOTELLONES.test(path) || OPTIMIZAR.test(path) || DEUDAS.test(path)
   }
   if (method === 'POST') {

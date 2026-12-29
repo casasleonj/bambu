@@ -16,7 +16,8 @@ test.describe('Aislamiento de dos repartidores #1362', () => {
       const username = 'qa-1362-' + randomUUID()
       const usuario = await db.user.create({ data: { username, password: seed.password, nombre: 'QA 1362 ' + etiqueta, rol: 'REPARTIDOR' } })
       await db.trabajador.update({ where: { id: trabajador.id }, data: { userId: usuario.id } })
-      const cliente = (await createCliente(page)).cliente
+      const nombreCliente = 'QA 1362 cliente ' + etiqueta + ' ' + randomUUID()
+      const cliente = (await createCliente(page,{nombre:nombreCliente})).cliente
       const pedidoRes = await apiPost(page, '/api/pedidos', {
         clienteId: cliente.id, canal: 'DOMICILIO', ventaRapida: false,
         items: [{ producto: 'PACA_AGUA', cantidad: 2 }],
@@ -26,7 +27,7 @@ test.describe('Aislamiento de dos repartidores #1362', () => {
       const p = (await pedidoRes.json()).pedido
       const embarque = (await createEmbarque(page, trabajador.id, 2)).embarque
       expect((await apiPost(page, '/api/pedidos/' + p.id + '/enviar', { embarqueId: embarque.id })).status()).toBe(201)
-      return { username, pedidoId: p.id, embarqueId: embarque.id, clienteId: cliente.id, trabajadorId: trabajador.id }
+      return { username, pedidoId: p.id, embarqueId: embarque.id, clienteId: cliente.id, trabajadorId: trabajador.id, nombreCliente }
     }
     const a = await crear('A')
     const b = await crear('B')
@@ -54,7 +55,18 @@ test.describe('Aislamiento de dos repartidores #1362', () => {
           '/api/embarques/' + ajeno.embarqueId + '/optimizar-orden',
         ]) expect((await request.get(BASE + path)).status(), path).toBe(403)
         await goto(driver, '/repartidor')
-        await expect(driver.locator('body')).toContainText(/Mi Ruta|Embarque|Ruta/i)
+        await expect(driver.getByText(mi.nombreCliente,{exact:true})).toBeVisible()
+        await expect(driver.getByText(ajeno.nombreCliente,{exact:true})).toHaveCount(0)
+        await expect(driver.getByTestId('btn-venta-libre')).toBeDisabled()
+        const denegado=await apiPost(driver,'/api/embarques/'+mi.embarqueId+'/cerrar',{})
+        expect(denegado.status()).toBe(403)
+        expect((await denegado.json()).error.code).toBe('RUTA_NO_PERMITIDA_ROL')
+        const envio=await apiPost(page,'/api/embarques/'+mi.embarqueId+'/enviar',{})
+        expect(envio.ok(),await envio.text()).toBe(true)
+        await goto(driver,'/repartidor')
+        await expect(driver.getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
+        await expect(driver.getByText(mi.nombreCliente,{exact:true})).toBeVisible()
+        await expect(driver.getByTestId('btn-venta-libre')).toBeEnabled()
         await goto(driver, '/pedidos')
         expect(new URL(driver.url()).pathname).not.toBe('/pedidos')
       } finally { await ctx.close() }

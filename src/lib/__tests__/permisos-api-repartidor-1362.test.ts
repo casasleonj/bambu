@@ -19,7 +19,7 @@ describe('#1362 contrato API operativo de Mi Ruta', () => {
     ['POST', '/api/pedidos/pedA/entrega'], ['GET', '/api/pedidos/pedA/entrega/deudas'],
     ['POST', '/api/pedidos/pedA/extra-ruta/preview'], ['POST', '/api/pedidos/venta-libre'],
     ['POST', '/api/gps-track'], ['POST', '/api/push/subscribe'],
-    ['GET', '/api/push/vapid-public-key'], ['DELETE', '/api/push/unsubscribe'],
+    ['GET', '/api/realtime'], ['GET', '/api/push/vapid-public-key'], ['DELETE', '/api/push/unsubscribe'],
   ])('permite %s %s, sujeto a autorización del handler', (method, path) => {
     expect(accesoApiRepartidor(path, method)).toBe(true)
   })

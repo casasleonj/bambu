@@ -67,8 +67,12 @@ const authenticatedProxy = authProxy(async (request, _event: NextFetchEvent) => 
       )
     }
 
+    const autorCola = request.headers.get('X-Bambu-Owner-Id')
+    if (autorCola && autorCola !== request.auth.user.id) {
+      return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403, { code: 'ACTOR_OFFLINE_DISTINTO' })
+    }
     if (request.auth.user.role === 'REPARTIDOR' && !accesoApiRepartidor(pathname, request.method)) {
-      return apiError('No tiene permisos para esta acción', 403)
+      return apiError('No tiene permisos para esta acción', 403, { code: 'RUTA_NO_PERMITIDA_ROL' })
     }
 
     // S-1 fix: CSRF check BEFORE rate limiting so failed CSRF

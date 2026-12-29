@@ -157,9 +157,10 @@ export async function syncWithServer(actorId?: string, retryAuthBlocked = false,
 async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, soloPropios = false): Promise<SyncResult> {
   const elegible = (req: { ownerId?: string; localEndpoint: string }) => {
     if (req.ownerId) return req.ownerId === actorId
-    // Los legados de oficina conservan su mecanismo de revisión anterior.
-    // La ruta jamás puede adoptar trabajo sin autor ni migrar colas legadas.
-    return !soloPropios && !['crear-cliente','embarque-botellones'].includes(req.localEndpoint)
+    // La ruta jamás adopta trabajo sin autor. Una recogida antigua sin autor
+    // se conserva para revisión manual, nunca se envía con otra cookie.
+    return !soloPropios && req.localEndpoint !== 'crear-cliente'
+      && (req.localEndpoint !== 'embarque-botellones' || !!actorId)
   }
   const contarRestantes = async () => soloPropios
     ? offlineDb.requestQueue.filter(elegible).count()
@@ -168,6 +169,10 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
   // syncWithServer() corre cada 30s desde connectivity-indicator aunque
   // no haya datos offline. Este early return evita el bucle de procesamiento
   // (null-safe: iterar array vacío es inmediato y no requiere guard).
+  // SyncQueueItem (legacy) no contiene ownerId: no hay forma segura de
+  // atribuir esas filas a un repartidor. queuePedidoOffline actual escribirá
+  // directamente requestQueue con dueño; su fila pedidos es un espejo local,
+  // no una segunda operación. No contarla ni enviarla dos veces.
   const legacyQueue = soloPropios ? [] : await offlineDb.syncQueue.orderBy('createdAt').limit(BATCH_SIZE).toArray()
   const requestQueue = await offlineDb.requestQueue.orderBy('createdAt').filter(elegible).limit(BATCH_SIZE).toArray()
   if (legacyQueue.length === 0 && requestQueue.length === 0) {
@@ -275,6 +280,13 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
     // Un dispositivo compartido no puede enviar altas de otro usuario.
     // Los comandos legados sin autor quedan conservados para revisión.
     if (!elegible(req)) continue
+    if (!req.ownerId && req.localEndpoint === 'embarque-botellones') {
+      const motivo = 'Recogida antigua sin autor verificable. Requiere revisión de la evidencia.'
+      await moveToDLQ(req, motivo, 'AUTOR_OFFLINE_NO_VERIFICADO')
+      dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', motivo)
+      failedPermanently++
+      continue
+    }
     // Si el mismo comando volvió a dar 401, dejarlo pendiente y ofrecer
     // reintento explícito. No saltar una operación que puede ser dependencia
     // de la siguiente ni reintentar automáticamente sin límite.
@@ -311,6 +323,13 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
     // El replay HTTP crudo no puede encadenar POST→PUT, así que se procesa aparte:
     // POST embarque → PUT pedidoIds → reportar los que otro ya tomó (nunca pisar).
     if (req.localEndpoint === 'embarque-con-pedidos') {
+      if (soloPropios) {
+        const motivo = 'La planificación de embarques requiere revisión de oficina.'
+        await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, motivo, 'RUTA_NO_PERMITIDA_ROL')
+        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', motivo)
+        failedPermanently++
+        continue
+      }
       const r = await procesarEmbarqueConPedidos(req)
       if (r.outcome === 'sessionVerificationRequired') {
         logger.warn({ localId: req.offlineId }, 'Sync: 401 en embarque-con-pedidos, comprobación de sesión pendiente')
@@ -392,8 +411,18 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
           'Sync: request completada',
         )
       } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && ['cerrar-embarque','embarque-botellones'].includes(req.localEndpoint)))) {
-        // La cookie pudo cambiar después de comprobar actorId. No consumir
-        // intentos ni mandar a revisión un comando del dueño original.
+        const data = await res.json().catch(() => ({}))
+        const code: unknown = data.error?.code
+        if (typeof code === 'string' && ['RUTA_NO_PERMITIDA_ROL', 'PEDIDO_NO_PERTENECE', 'EMBARQUE_NO_PERTENECE', 'PRECIO_NO_AUTORIZADO', 'AUTOR_OFFLINE_NO_VERIFICADO'].includes(code)) {
+          const reason = 'La operación requiere revisión de oficina antes de volver a enviarla.'
+          await revisarRuta(reason)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, code)
+          await markOfflineItemConflict(req.offlineId)
+          dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
+          failedPermanently++
+          continue
+        }
+        // Cookie distinta o 403 legado ambiguo: no consumir intentos.
         await offlineDb.requestQueue.update(req.id!, {
           attempts: req.attempts ?? 0,
           lastError: 'Verifica la sesión y los permisos antes de reenviar esta operación.',

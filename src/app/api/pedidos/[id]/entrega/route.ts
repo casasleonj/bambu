@@ -34,7 +34,7 @@ export async function POST(
   const user = (authResult as { user?: { id?: string; role?: string } }).user
   // Protección de cola/reanudación ante cambio de sesión a mitad de envío.
   const ownerId = request.headers?.get('X-Bambu-Owner-Id')
-  if ((ownerId && ownerId !== user?.id) || (user?.role === 'REPARTIDOR' && request.headers?.get('X-Bambu-Replay') === 'offline' && !ownerId)) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
+  if ((ownerId && ownerId !== user?.id) || (user?.role === 'REPARTIDOR' && request.headers?.get('X-Bambu-Replay') === 'offline' && !ownerId)) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403, { code: ownerId ? 'ACTOR_OFFLINE_DISTINTO' : 'AUTOR_OFFLINE_NO_VERIFICADO' })
   try {
     const body = await request.json()
     const parsed = EntregaSchema.safeParse(body)
@@ -82,7 +82,7 @@ export async function POST(
         const hecho = previo && offlineId ? await prisma.entregaExigible.findUnique({
           where: { pedidoId_eventoId: { pedidoId: id, eventoId: offlineId } }, select: { huella: true },
         }) : null
-        if (!hecho?.huella) return apiError('No tiene permisos para entregar este pedido', 403)
+        if (!hecho?.huella) return apiError('No tiene permisos para entregar este pedido', 403, { code: 'PEDIDO_NO_PERTENECE' })
       }
     }
 
@@ -104,7 +104,7 @@ export async function POST(
         return apiError('El embarque de captura está cancelado', 400)
       }
       if (user?.role === 'REPARTIDOR' && emb.trabajador?.userId !== user.id) {
-        return apiError('EMBARQUE_NO_PERTENECE: no puede atribuir un cobro a un embarque ajeno', 403)
+        return apiError('EMBARQUE_NO_PERTENECE: no puede atribuir un cobro a un embarque ajeno', 403, { code: 'EMBARQUE_NO_PERTENECE' })
       }
     }
 
@@ -126,7 +126,7 @@ export async function POST(
         return apiError('ENTREGA_EMBARQUE_ABIERTO: el embarque aún no sale; si el cliente retiró el pedido, regístralo como retiro', 400)
       }
       if (user?.role === 'REPARTIDOR' && embFisico.trabajador?.userId !== user.id) {
-        return apiError('EMBARQUE_NO_PERTENECE: no puede atribuir una entrega a un embarque ajeno', 403)
+        return apiError('EMBARQUE_NO_PERTENECE: no puede atribuir una entrega a un embarque ajeno', 403, { code: 'EMBARQUE_NO_PERTENECE' })
       }
     }
 
