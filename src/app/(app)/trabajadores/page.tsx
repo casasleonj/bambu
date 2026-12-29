@@ -13,6 +13,7 @@ export default async function TrabajadoresPage() {
   const trabajadores = await prisma.trabajador.findMany({
     // #863: catálogo administrativo completo; el cliente filtra activos por defecto.
     orderBy: { nombre: 'asc' },
+    ...(rol === 'ADMIN' ? { include: { user: { select: { username: true } } } } : {}),
   })
 
   // #566: deuda pendiente calculada en el servidor (una consulta agrupada).

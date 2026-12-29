@@ -10,7 +10,7 @@ export interface AdminUser {
   puedeConfirmarPagos?: boolean
   puedeModificarPrecios?: boolean
   createdAt: string
-  trabajador?: { nombre: string } | null
+  trabajador?: { id: string; nombre: string; rol: string; activo: boolean; usaMoto: boolean; capacidadKg: number } | null
 }
 
 export const ROL_OPTIONS = ['ADMIN', 'ASISTENTE', 'CONTADOR', 'REPARTIDOR', 'SELLADOR']
@@ -30,3 +30,14 @@ export const ROL_COLORS: Record<string, string> = {
   REPARTIDOR: 'bg-orange-100 text-orange-800',
   SELLADOR: 'bg-blue-100 text-blue-800',
 }
+
+export interface TrabajadorParaVinculo {
+  id: string
+  nombre: string
+  rol: string
+  activo: boolean
+  usaMoto: boolean
+  capacidadKg: number
+  userId: string | null
+}
+export type CatalogoVinculo = { estado: 'cargando' | 'listo' | 'error'; datos: TrabajadorParaVinculo[] }

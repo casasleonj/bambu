@@ -2,6 +2,8 @@ export type FrecuenciaPago = 'SEMANAL' | 'QUINCENAL' | 'MENSUAL' | 'FECHAS'
 
 export interface Trabajador {
   id: string
+  userId?: string | null
+  user?: { username: string } | null
   nombre: string
   rol: string
   tipoPago: string

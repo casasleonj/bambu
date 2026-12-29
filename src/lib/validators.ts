@@ -1335,6 +1335,7 @@ export const UserCreateSchema = z.object({
   rol: z.enum(['ADMIN', 'ASISTENTE', 'CONTADOR', 'REPARTIDOR', 'SELLADOR']),
   nombre: z.string().min(1, 'Nombre requerido').max(100),
   apellido: z.string().max(100),
+  trabajadorId: z.string().min(1).max(128).optional(),
 })
 
 export const UserUpdateSchema = z.object({
@@ -1344,6 +1345,7 @@ export const UserUpdateSchema = z.object({
   password: z.string().min(6, 'Contraseña debe tener al menos 6 caracteres').optional(),
   nombre: z.string().min(1, 'Nombre requerido').max(100).optional(),
   apellido: z.string().max(100).optional(),
+  trabajadorId: z.string().min(1).max(128).optional(),
   puedeAutorizarExcepcionCredito: z.boolean().optional(),
   puedeAutorizarReduccionComercial: z.boolean().optional(),
   puedeConfirmarPagos: z.boolean().optional(),

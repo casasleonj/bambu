@@ -7,6 +7,7 @@ import { UserUpdateSchema } from '@/lib/validators'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
+import { TRABAJADOR_VINCULO_SELECT, VinculoTrabajadorError, vincularUsuarioTrabajador, validarCambioRolConVinculo } from '@/lib/vinculo-usuario-trabajador'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import {
   resolverCambioAutorizador,
@@ -53,7 +54,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
         puedeConfirmarPagos: true,
         puedeModificarPrecios: true,
         createdAt: true,
-        trabajador: { select: { id: true, nombre: true } },
+        trabajador: { select: TRABAJADOR_VINCULO_SELECT },
       },
     })
     if (!user) return apiError('Usuario no encontrado', 404)
@@ -79,7 +80,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return apiError('Datos invalidos', 400, { formErrors: [parsed.error.issues.map(e => e.message).join(', ')] })
     }
 
-    const { username, rol, activo, password, nombre, apellido, puedeAutorizarExcepcionCredito, puedeAutorizarReduccionComercial, puedeConfirmarPagos, puedeModificarPrecios } = parsed.data
+    const { username, rol, activo, password, nombre, apellido, puedeAutorizarExcepcionCredito, puedeAutorizarReduccionComercial, puedeConfirmarPagos, puedeModificarPrecios, trabajadorId } = parsed.data
 
     // FIX F-27a/F-27b: read+check+update DENTRO de tx con optimistic lock.
     // Antes: findUnique (línea 58) + update directo. Dos races:
@@ -125,7 +126,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         data.puedeModificarPrecios = puedeModificarPrecios
       }
 
-      if (Object.keys(data).length === 0) {
+      if (Object.keys(data).length === 0 && trabajadorId === undefined) {
         throw new Error('USER_NO_DATA')
       }
 
@@ -135,6 +136,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         select: { updatedAt: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true, puedeModificarPrecios: true },
       })
       if (!existingTarget) throw new Error('USER_NOT_FOUND')
+      // El vínculo inicial no activa ni cambia el rol de una cuenta existente.
+      if (trabajadorId !== undefined && ((rol !== undefined && rol !== existingTarget.rol) || (activo !== undefined && activo !== existingTarget.activo))) {
+        throw new VinculoTrabajadorError(409, 'VINCULO_REQUIERE_CUENTA_ESTABLE', 'Guarda primero el estado y rol del usuario; después vincula el trabajador.')
+      }
 
       // P0-3: reglas del permiso de autorizar excepciones de crédito. El lock
       // serializa dos cambios simultáneos que podrían dejar el sistema sin autorizador.
@@ -202,13 +207,19 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
-      // Update con condición sobre updatedAt
-      const updateResult = await tx.user.updateMany({
-        where: { id, updatedAt: existingTarget.updatedAt },
-        data,
-      })
-      if (updateResult.count === 0) {
-        throw new Error('USER_MODIFICADO_POR_OTRO_USUARIO')
+      // Update con condición sobre updatedAt. Si solo cambia el vínculo, no tocar datos/rol del usuario.
+      if (Object.keys(data).length > 0) {
+        const updateResult = await tx.user.updateMany({
+          where: { id, updatedAt: existingTarget.updatedAt },
+          data,
+        })
+        if (updateResult.count === 0) throw new Error('USER_MODIFICADO_POR_OTRO_USUARIO')
+      }
+      if (rol !== undefined && rol !== existingTarget.rol) {
+        await validarCambioRolConVinculo(tx, id, existingTarget.rol, rol)
+      }
+      if (trabajadorId !== undefined) {
+        await vincularUsuarioTrabajador(tx, { usuarioId: id, trabajadorId, actorId: adminId })
       }
 
       if (activo === false) await tx.sesionActiva.deleteMany({ where: { usuarioId: id } })
@@ -216,29 +227,33 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       // Re-leer para devolver el estado final
       return tx.user.findUnique({
         where: { id },
-        select: { id: true, username: true, nombre: true, apellido: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true, puedeModificarPrecios: true },
+        select: { id: true, username: true, nombre: true, apellido: true, rol: true, activo: true, puedeAutorizarExcepcionCredito: true, puedeAutorizarReduccionComercial: true, puedeConfirmarPagos: true, puedeModificarPrecios: true, trabajador: { select: TRABAJADOR_VINCULO_SELECT } },
       })
     })
 
     if (!user) return apiError('Usuario no encontrado', 404)
 
-    logAudit({
-      entidad: 'User',
-      registroId: user.id,
-      accion: 'UPDATE',
-      datos: {
-        cambios: 'user update',
-        resetPassword: !!password,
-        puedeAutorizarExcepcionCredito: user.puedeAutorizarExcepcionCredito,
-        puedeAutorizarReduccionComercial: user.puedeAutorizarReduccionComercial,
-        puedeConfirmarPagos: user.puedeConfirmarPagos,
-        puedeModificarPrecios: user.puedeModificarPrecios,
-      },
-      usuarioId: adminId,
-    }).catch(() => {})
+    // Un vínculo inicial ya tiene auditoría transaccional; no registrar una edición inexistente.
+    if (Object.keys(parsed.data).some(campo => campo !== 'trabajadorId')) {
+      logAudit({
+        entidad: 'User',
+        registroId: user.id,
+        accion: 'UPDATE',
+        datos: {
+          cambios: 'user update',
+          resetPassword: !!password,
+          puedeAutorizarExcepcionCredito: user.puedeAutorizarExcepcionCredito,
+          puedeAutorizarReduccionComercial: user.puedeAutorizarReduccionComercial,
+          puedeConfirmarPagos: user.puedeConfirmarPagos,
+          puedeModificarPrecios: user.puedeModificarPrecios,
+        },
+        usuarioId: adminId,
+      }).catch(() => {})
+    }
 
     return apiSuccess({ user })
   } catch (error) {
+    if (error instanceof VinculoTrabajadorError) return apiError(error.message, error.status, { code: error.code })
     // FIX F-27a/F-27b: mapear errores thrown desde la tx
     if (error instanceof Error) {
       if (error.message === 'USER_USERNAME_TAKEN') {

@@ -13,6 +13,7 @@ export function TrabajadorCard({
   onDelete,
   onRetryDeuda,
   onVerDeuda,
+  onVincularUsuario,
   soloLectura = false,
 }: {
   trabajador: Trabajador
@@ -22,6 +23,7 @@ export function TrabajadorCard({
   onRetryDeuda?: () => void
   /** #566: clic en la insignia → detalle de cada deuda (sin esto la insignia es solo texto) */
   onVerDeuda?: (t: Trabajador) => void
+  onVincularUsuario?: (t: Trabajador) => void
   /** Sin editar ni desactivar (todo rol que no sea ADMIN) */
   soloLectura?: boolean
 }) {
@@ -102,6 +104,17 @@ export function TrabajadorCard({
           <div className="flex items-center gap-2">
             <span className="font-medium text-zinc-500 dark:text-zinc-500">Capacidad:</span>
             <span>{trabajador.capacidadKg} kg</span>
+          </div>
+        )}
+
+        {!soloLectura && (trabajador.userId !== undefined || trabajador.user !== undefined) && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="trabajador-vinculo-usuario">
+            <span className="font-medium text-zinc-500 dark:text-zinc-500">Usuario:</span>
+            <span>{trabajador.user?.username ?? (trabajador.userId ? 'Vinculado' : 'Sin vínculo')}</span>
+            {!trabajador.userId && !trabajador.user && trabajador.activo && onVincularUsuario && (
+              <button type="button" onClick={() => onVincularUsuario(trabajador)}
+                className="inline-flex min-h-11 items-center text-xs font-semibold text-emerald-700 underline hover:text-emerald-800 dark:text-emerald-400">Vincular</button>
+            )}
           </div>
         )}
 

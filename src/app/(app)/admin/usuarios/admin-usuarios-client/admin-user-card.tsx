@@ -78,6 +78,7 @@ export function AdminUserCard({
             <span>{user.trabajador.nombre}</span>
           </div>
         )}
+        {!user.trabajador && user.rol === 'REPARTIDOR' && <p className="text-xs text-amber-700">Sin vínculo: no podrá acceder a Mi Ruta.</p>}
         <div className="flex items-center gap-2">
           <span className="font-medium text-zinc-500">Creado:</span>
           <span>{new Date(user.createdAt).toLocaleDateString('es-CO')}</span>

@@ -7,6 +7,7 @@ import type { RolUsuario } from '@prisma/client'
 import { apiSuccess, apiError } from '@/lib/api-response'
 import { logAudit } from '@/lib/audit'
 import { logger } from '@/lib/logger'
+import { TRABAJADOR_VINCULO_SELECT, VinculoTrabajadorError, vincularUsuarioTrabajador } from '@/lib/vinculo-usuario-trabajador'
 
 export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
         puedeConfirmarPagos: true,
         puedeModificarPrecios: true,
         createdAt: true,
-        trabajador: { select: { nombre: true } },
+        trabajador: { select: TRABAJADOR_VINCULO_SELECT },
       },
       orderBy: { username: 'asc' },
     })
@@ -73,7 +74,7 @@ export async function POST(request: NextRequest) {
       return apiError('Datos invalidos', 400, { formErrors: [parsed.error.issues.map(e => e.message).join(', ')] })
     }
 
-    const { username, password, rol, nombre, apellido } = parsed.data
+    const { username, password, rol, nombre, apellido, trabajadorId } = parsed.data
 
     // FIX F-31: findUnique + create DENTRO de prisma.$transaction.
     // Antes: el findUnique (línea 74) corría FUERA de tx. Dos
@@ -92,10 +93,14 @@ export async function POST(request: NextRequest) {
         throw new Error('USER_USERNAME_EXISTS')
       }
 
-      return tx.user.create({
+      const creado = await tx.user.create({
         data: { username, password: hashed, rol: rol as RolUsuario, nombre, apellido },
         select: { id: true, username: true, nombre: true, apellido: true, rol: true, activo: true, createdAt: true },
       })
+      if (trabajadorId !== undefined) {
+        await vincularUsuarioTrabajador(tx, { usuarioId: creado.id, trabajadorId, actorId: adminId })
+      }
+      return creado
     })
 
     logAudit({
@@ -108,6 +113,7 @@ export async function POST(request: NextRequest) {
 
     return apiSuccess({ user }, 201)
   } catch (error) {
+    if (error instanceof VinculoTrabajadorError) return apiError(error.message, error.status, { code: error.code })
     // FIX F-31: mapear error thrown desde la tx
     if (error instanceof Error && error.message === 'USER_USERNAME_EXISTS') {
       return apiError('El nombre de usuario ya existe', 409)
