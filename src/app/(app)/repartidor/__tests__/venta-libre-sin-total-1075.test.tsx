@@ -9,6 +9,7 @@ vi.mock('@/lib/fetch-resilient', () => ({ fetchResilient: (...a: unknown[]) => f
 vi.mock('@/lib/db/offline', () => ({
   offlineDb: { pedidos: { where: () => ({ equals: () => ({ count: async () => 0 }) }) }, failedItems: { count: async () => 0, where: () => ({ equals: () => ({ toArray: async () => [] }) }) } },
   queuePedidoOffline: vi.fn(),
+  leerColaPropia: vi.fn(async () => ({ pending: 0, failed: [] })),
 }))
 vi.mock('@/lib/db/sync', () => ({ syncWithServer: vi.fn() }))
 vi.mock('@/hooks/use-online-status', () => ({ useOnlineStatus: () => true }))
@@ -24,6 +25,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), info: vi.fn(), warning: vi
 vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span>{p.alt}</span> }))
 
 import { RepartidorClient } from '../repartidor-client'
+import { leerColaPropia } from '@/lib/db/offline'
 
 const EMBARQUE = { id: 'e1', numero: 187, numeroDia: 4, numeroViajeDia: 1, estado: 'EN_RUTA', pacasAgua: 0, pacasHielo: 0, pedidos: [] }
 
@@ -34,7 +36,19 @@ function abrirVentaLibre(userId="qa-actor") {
   return vista
 }
 
-beforeEach(() => { limpiarPruebasRuta(); vi.clearAllMocks(); fetchResilient.mockResolvedValue({ status: 'ok', statusCode: 200, data: { success: true } }) })
+beforeEach(() => { limpiarPruebasRuta(); vi.clearAllMocks(); vi.mocked(leerColaPropia).mockResolvedValue({pending:0,failed:[]}); fetchResilient.mockResolvedValue({ status: 'ok', statusCode: 200, data: { success: true } }) })
+
+it('#1362: al cambiar de actor no muestra el rechazo o conteo del anterior', async () => {
+  const fallo={id:1362,ownerId:'qa-actor',url:'/api/pedidos/venta-libre',method:'POST' as const,body:'{}',offlineId:'solo-a',localEndpoint:'venta-libre',attempts:1,lastError:'Revisión',firstAttemptAt:new Date(),failedAt:new Date()}
+  vi.mocked(leerColaPropia).mockImplementation(async (actor) => actor==='qa-actor' ? {pending:2,failed:[fallo]} : {pending:0,failed:[]})
+  const vista=abrirVentaLibre()
+  expect(await screen.findByText(/Ref. solo-a/)).toBeTruthy()
+  expect(screen.getByText('2 pendientes')).toBeTruthy()
+  vista.rerender(<RepartidorClient userId="otro-actor" trabajador={{id:'t2',nombre:'Otro'}} embarque={EMBARQUE} userRole="REPARTIDOR"/>)
+  await waitFor(()=>expect(leerColaPropia).toHaveBeenCalledWith('otro-actor'))
+  expect(screen.queryByText(/Ref. solo-a/)).toBeNull()
+  expect(screen.queryByText('2 pendientes')).toBeNull()
+})
 
 describe('#1075 · venta libre del repartidor sin total inventado', () => {
   it('con productos dice «Se calcula al confirmar» y no muestra una cifra de dinero', async () => {

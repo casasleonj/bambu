@@ -144,25 +144,35 @@ async function moveToDLQ(
   )
 }
 
-export async function syncWithServer(actorId?: string, retryAuthBlocked = false): Promise<SyncResult> {
+export async function syncWithServer(actorId?: string, retryAuthBlocked = false, soloPropios = false): Promise<SyncResult> {
   if (syncPromise) {
     return { synced: 0, failed: 0, conflicts: 0, remaining: 0, drained: false, failedPermanently: 0, sessionExpired: false, alreadyRunning: true }
   }
-  syncPromise = doSyncWithServer(actorId, retryAuthBlocked).finally(() => {
+  syncPromise = doSyncWithServer(actorId, retryAuthBlocked, soloPropios).finally(() => {
     syncPromise = null
   })
   return syncPromise
 }
 
-async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Promise<SyncResult> {
+async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, soloPropios = false): Promise<SyncResult> {
+  const elegible = (req: { ownerId?: string; localEndpoint: string }) => {
+    if (req.ownerId) return req.ownerId === actorId
+    // Los legados de oficina conservan su mecanismo de revisión anterior.
+    // La ruta jamás puede adoptar trabajo sin autor ni migrar colas legadas.
+    return !soloPropios && !['crear-cliente','embarque-botellones'].includes(req.localEndpoint)
+  }
+  const contarRestantes = async () => soloPropios
+    ? offlineDb.requestQueue.filter(elegible).count()
+    : (await offlineDb.requestQueue.count()) + (await offlineDb.syncQueue.count())
   // Early return: si ambas colas están vacías, salir sin procesar.
   // syncWithServer() corre cada 30s desde connectivity-indicator aunque
   // no haya datos offline. Este early return evita el bucle de procesamiento
   // (null-safe: iterar array vacío es inmediato y no requiere guard).
-  const legacyQueue = await offlineDb.syncQueue.orderBy('createdAt').limit(BATCH_SIZE).toArray()
-  const requestQueue = await offlineDb.requestQueue.orderBy('createdAt').limit(BATCH_SIZE).toArray()
+  const legacyQueue = soloPropios ? [] : await offlineDb.syncQueue.orderBy('createdAt').limit(BATCH_SIZE).toArray()
+  const requestQueue = await offlineDb.requestQueue.orderBy('createdAt').filter(elegible).limit(BATCH_SIZE).toArray()
   if (legacyQueue.length === 0 && requestQueue.length === 0) {
-    return { synced: 0, failed: 0, conflicts: 0, remaining: 0, drained: true, failedPermanently: 0, sessionExpired: false }
+    const remaining = await contarRestantes()
+    return { synced: 0, failed: 0, conflicts: 0, remaining, drained: remaining === 0, failedPermanently: 0, sessionExpired: false }
   }
 
   let synced = 0
@@ -179,7 +189,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
       authRejections,
       lastError: authRejections >= 2 ? 'Autenticación rechazada nuevamente. Reintenta la sincronización manualmente.' : 'Sesión por verificar',
     })
-    const remaining = await offlineDb.requestQueue.count() + await offlineDb.syncQueue.count()
+    const remaining = await contarRestantes()
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT, { detail: { statusCode: 401, url: req.url } }))
     }
@@ -264,15 +274,12 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
   for (const req of requestQueue) {
     // Un dispositivo compartido no puede enviar altas de otro usuario.
     // Los comandos legados sin autor quedan conservados para revisión.
-    if ((['crear-cliente','embarque-botellones'].includes(req.localEndpoint) && !req.ownerId) || (req.ownerId && req.ownerId !== actorId)) {
-      failed++
-      continue
-    }
+    if (!elegible(req)) continue
     // Si el mismo comando volvió a dar 401, dejarlo pendiente y ofrecer
     // reintento explícito. No saltar una operación que puede ser dependencia
     // de la siguiente ni reintentar automáticamente sin límite.
     if ((req.authRejections ?? 0) >= 2 && !retryAuthBlocked) {
-      const remaining = await offlineDb.requestQueue.count() + await offlineDb.syncQueue.count()
+      const remaining = await contarRestantes()
       return { synced, failed, conflicts, remaining, drained: false, failedPermanently, sessionExpired, authRetryRequired: true }
     }
     const esComandoRuta = !!req.ownerId && ['venta-libre','entregar-pedido','recarga'].includes(req.localEndpoint)
@@ -476,9 +483,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false): Pro
     }
   }
 
-  const remainingRequest = await offlineDb.requestQueue.count()
-  const remainingSync = await offlineDb.syncQueue.count()
-  const remaining = remainingRequest + remainingSync
+  const remaining = await contarRestantes()
 
   if (failedPermanently > 0) {
     logger.warn(

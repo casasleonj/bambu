@@ -8,7 +8,7 @@ import { usePollingRefetch } from '@/hooks/use-polling-refetch'
 import { useRealtimeListener } from '@/hooks/use-realtime-listener'
 import { formatCurrency } from '@/lib/utils'
 import { Modal } from '@/components/modal'
-import { offlineDb, queuePedidoOffline, type FailedItem } from '@/lib/db/offline'
+import { offlineDb, queuePedidoOffline, leerColaPropia, type FailedItem } from '@/lib/db/offline'
 import { leerBorradorVentaLibre, mensajeFalloParaUsuario } from '@/lib/db/mensaje-fallo-usuario'
 import { syncWithServer } from '@/lib/db/sync'
 import { useOnlineStatus } from '@/hooks/use-online-status'
@@ -219,13 +219,9 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
   const productosDomicilio = new Set(productosDomicilioIds.map(id => PRODUCTO_INFO[id].codigo))
 
   const updatePendingCount = useCallback(async () => {
-    const [pedidoCount, failedCount, fallidasVenta] = await Promise.all([
-      offlineDb.pedidos.where('syncStatus').equals('pending').count(),
-      offlineDb.failedItems.count(),
-      offlineDb.failedItems.where('localEndpoint').equals('venta-libre').toArray(),
-    ])
-    setPendingCount(pedidoCount + failedCount)
-    setVentasFallidas(fallidasVenta.filter(v=>!v.ownerId || v.ownerId===userId))
+    const { pending, failed } = await leerColaPropia(userId)
+    setPendingCount(pending)
+    setVentasFallidas(failed.filter(v => v.localEndpoint === 'venta-libre'))
   }, [userId])
 
   useEffect(() => {
@@ -275,7 +271,7 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
     }
     setSyncing(true)
     try {
-      const result = await syncWithServer(userId)
+      const result = await syncWithServer(userId, false, true)
       toast.success(`Sincronizado: ${result.synced} ok, ${result.conflicts} conflictos, ${result.failed} fallos`)
       updatePendingCount()
     } catch (e) {

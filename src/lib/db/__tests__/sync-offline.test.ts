@@ -12,6 +12,7 @@ class FakeTable {
   where = vi.fn(() => ({ equals: vi.fn(() => ({ first: vi.fn(), toArray: vi.fn().mockResolvedValue([]) })) }))
   modify = vi.fn()
   orderBy = vi.fn(() => ({ limit: vi.fn(() => ({ toArray: vi.fn() })) }))
+  filter = vi.fn()
 }
 
 class FakeDexie {
@@ -157,11 +158,14 @@ describe('queuePedidoOffline', () => {
 })
 
 function mockOrderByToArray(table: FakeTable, items: unknown[]) {
-  vi.mocked(table.orderBy).mockReturnValue({
-    limit: vi.fn().mockReturnValue({
-      toArray: vi.fn().mockResolvedValue(items),
-    }),
-  } as never)
+  const collection = (rows: unknown[]) => ({
+    limit: vi.fn((n: number) => collection(rows.slice(0, n))),
+    filter: vi.fn((predicate: (row: unknown) => boolean) => collection(rows.filter(predicate))),
+    toArray: vi.fn().mockResolvedValue(rows),
+    count: vi.fn().mockResolvedValue(rows.length),
+  })
+  vi.mocked(table.orderBy).mockReturnValue(collection(items) as never)
+  vi.mocked(table.filter).mockImplementation((predicate: (row: unknown) => boolean) => collection(items.filter(predicate)) as never)
 }
 
 function mockWhereFirst(table: FakeTable, item: unknown, modifyMock?: ReturnType<typeof vi.fn>) {
@@ -473,6 +477,44 @@ describe('syncWithServer', () => {
     expect(r.synced).toBe(1)
     expect(mockDb.comandosRuta.delete).toHaveBeenCalledWith(c.scope)
     expect(mockFetch.mock.calls[0][1].headers).toMatchObject({'X-Bambu-Owner-Id':'autor'})
+  })
+
+  it('#1362: 25 comandos de otro actor no bloquean el primero propio posterior', async () => {
+    const base={url:'/api/embarques/e1/botellones',method:'POST',body:'{}',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    const ajenos=Array.from({length:25},(_,i)=>({...base,id:i+1,offlineId:'ajeno-'+i,ownerId:'otro'}))
+    const propio={...base,id:26,offlineId:'propio',ownerId:'autor'}
+    mockOrderByToArray(mockDb.requestQueue,[...ajenos,propio])
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const result=await syncWithServer('autor')
+    expect(result.synced).toBe(1)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(26)
+  })
+
+  it('#1362: modo ruta no remite ni migra legados sin autor, ni cuenta otros usuarios', async () => {
+    const base={url:'/api/pedidos/venta-libre',method:'POST',body:'{}',localEndpoint:'venta-libre',createdAt:new Date(),attempts:0}
+    const legado={...base,id:1,offlineId:'legado'}
+    const ajeno={...base,id:2,offlineId:'ajeno',ownerId:'otro'}
+    const propio={...base,id:3,offlineId:'propio',ownerId:'autor'}
+    mockOrderByToArray(mockDb.requestQueue,[legado,ajeno,propio])
+    mockOrderByToArray(mockDb.syncQueue,[{id:4,table:'pedidos',operation:'create',localId:'viejo',createdAt:new Date()}])
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const result=await syncWithServer('autor',false,true)
+    expect(result.synced).toBe(1)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(3)
+    expect(mockDb.syncQueue.delete).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.add).not.toHaveBeenCalled()
+  })
+  it('#1362: muestra sólo conteos y rechazos del autor conocido', async () => {
+    const {leerColaPropia}=await import('@/lib/db/offline')
+    mockOrderByToArray(mockDb.requestQueue,[{ownerId:'a'},{ownerId:'b'},{}])
+    mockOrderByToArray(mockDb.failedItems,[{ownerId:'a',offlineId:'a'},{ownerId:'b',offlineId:'b'},{offlineId:'legado'}])
+    expect(await leerColaPropia('a')).toEqual({pending:1,failed:[{ownerId:'a',offlineId:'a'}]})
+    expect(await leerColaPropia('b')).toEqual({pending:1,failed:[{ownerId:'b',offlineId:'b'}]})
+    expect(await leerColaPropia()).toEqual({pending:0,failed:[]})
   })
 
   it('#1362: recogida con autor ajeno o legado sin autor no se reenvía', async () => {
