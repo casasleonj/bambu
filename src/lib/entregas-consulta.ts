@@ -21,7 +21,7 @@ export interface EntregaConsulta {
   /** Origen físico del delta: null es retiro/venta directa, ausente es desconocido. */
   embarqueSalidaId?: string | null;
   regalosPedido?: boolean;
-  fuente: "AUDITORIA" | "MOVIMIENTO" | "HISTORICO";
+  fuente: "AUDITORIA" | "MOVIMIENTO" | "EXIGIBLE_CIERRE" | "HISTORICO";
   precisionDia?: boolean;
   incompleto?: boolean;
   /** #989: auditoría anterior a #516 que declara una entrega COMPLETA (`parcial:false`, ENTREGADO).
@@ -61,6 +61,37 @@ function diaBogota(d: Date) {
   return new Date(
     `${d.toLocaleDateString("en-CA", { timeZone: "America/Bogota" })}T00:00:00-05:00`,
   );
+}
+/** #1241/#1335: hecho físico que el propio cierre ya guardó por pedido.
+ * La clave es del servidor y carece de huella de comando (una entrega normal
+ * conserva su huella incluso si el cliente escoge un offlineId con ese prefijo).
+ * No interpretar un exigible comercial, un movimiento agregado ni el vínculo
+ * mutable del pedido como evidencia de origen físico.
+ */
+function leerHechoCierre(pedidoId: string, fila: {
+  id: string; eventoId: string | null; huella: string | null;
+  entregadoAt: Date; lineas: unknown;
+}): EntregaConsulta | null {
+  if (fila.huella !== null || typeof fila.eventoId !== "string" ||
+      !Number.isFinite(+fila.entregadoAt) || !Array.isArray(fila.lineas) || !fila.lineas.length) return null;
+  const [clase, mision, pedido, ...resto] = fila.eventoId.split(":");
+  if (clase !== "cierre" || !mision || pedido !== pedidoId || resto.length) return null;
+  const productos = new Set(["PACA_AGUA", "PACA_HIELO", "BOTELLON", "BOLSA_AGUA", "BOLSA_HIELO"]);
+  const cantidades: NonNullable<EntregaConsulta["cantidades"]> = [];
+  for (const raw of fila.lineas) {
+    const l = objeto(raw);
+    if (!l || typeof l.producto !== "string" || !productos.has(l.producto) ||
+        !Number.isSafeInteger(l.cantidad) || Number(l.cantidad) <= 0 ||
+        !Number.isSafeInteger(l.cantidadPrevia) || Number(l.cantidadPrevia) < 0) return null;
+    // Cerrador legado no admite un nuevo delta con regalos en esa línea.
+    cantidades.push({ producto: l.producto, cantidad: Number(l.cantidad), cantidadRegalo: 0 });
+  }
+  return {
+    id: fila.id, pedidoId, fecha: fila.entregadoAt, cantidades,
+    // El hecho acredita misión, no quién hizo físicamente la entrega.
+    repartidorId: null, embarqueId: mision, embarqueSalidaId: mision,
+    fuente: "EXIGIBLE_CIERRE",
+  };
 }
 function limitarRango(hechos: EntregaConsulta[], r?: Rango) {
   if (!r) return hechos;
@@ -148,20 +179,18 @@ export async function leerEntregasConsulta(
         ...(ids ? { id: { in: ids } } : {}),
         ...(!ids
           ? {
-              entregadoAt: rango
-                ? {
-                    gte:
-                      rango.desde.getUTCFullYear() < 1000
-                        ? rango.desde
-                        : diaBogota(rango.desde),
-                    lt:
-                      rango.hasta.getUTCFullYear() > 9000
-                        ? rango.hasta
-                        : new Date(
-                            +diaBogota(new Date(+rango.hasta - 1)) + 86400000,
-                          ),
-                  }
-                : { not: null },
+              OR: [
+                { entregadoAt: rango
+                  ? {
+                      gte: rango.desde.getUTCFullYear() < 1000 ? rango.desde : diaBogota(rango.desde),
+                      lt: rango.hasta.getUTCFullYear() > 9000 ? rango.hasta :
+                        new Date(+diaBogota(new Date(+rango.hasta - 1)) + 86400000),
+                    }
+                  : { not: null } },
+                // Puede ser una entrega parcial anterior al último entregadoAt.
+                { entregasExigibles: { some: { eventoId: { startsWith: "cierre:" }, huella: null,
+                  ...(rango ? { entregadoAt: { gte: rango.desde, lt: rango.hasta } } : {}) } } },
+              ],
             }
           : {}),
         estadoEntrega: { notIn: ["ANULADO", "CANCELADO"] },
@@ -174,6 +203,10 @@ export async function leerEntregasConsulta(
         entregadoAt: true,
         entregadoPorId: true,
         origen: true,
+        entregasExigibles: {
+          where: { eventoId: { startsWith: "cierre:" }, huella: null },
+          select: { id: true, eventoId: true, huella: true, entregadoAt: true, lineas: true },
+        },
         // #989: ajustes y reducciones invalidan cualquier inferencia desde el acumulado.
         _count: { select: { ajustesCantidad: true, reduccionesComerciales: true } },
         items: {
@@ -348,7 +381,20 @@ export async function leerEntregasConsulta(
       ...(m.embarqueId ? { embarqueSalidaId: m.embarqueId } : {}),
     });
   }
+  // Reutilizar únicamente los hechos exactos del cerrador. Si una captura
+  // de auditoría o ledger ya declara esa identidad, es el espejo del mismo
+  // evento y no se añade un segundo delta. Las sumas se validan abajo contra
+  // todo el acumulado vigente, incluyendo entregas parciales y regalos.
+  const identidadesMovimiento = new Set(movimientos.flatMap(m => {
+    const meta = leerMetadata(m.metadata);
+    return meta.eventoEntregaId ? [meta.eventoEntregaId] : [];
+  }));
   for (const p of historicos) {
+    for (const fila of p.entregasExigibles ?? []) {
+      if (fila.eventoId && (espejos.has(fila.eventoId) || identidadesMovimiento.has(fila.eventoId))) continue;
+      const hecho = leerHechoCierre(p.id, fila);
+      if (hecho) resultado.push(hecho);
+    }
     const evidencias = resultado.filter((e) => e.pedidoId === p.id);
     const conocido = new Map<string, number>();
     for (const e of evidencias)
