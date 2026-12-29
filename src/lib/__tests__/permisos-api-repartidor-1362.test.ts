@@ -19,6 +19,7 @@ describe('#1362 contrato API operativo de Mi Ruta', () => {
     ['POST', '/api/pedidos/pedA/entrega'], ['GET', '/api/pedidos/pedA/entrega/deudas'],
     ['POST', '/api/pedidos/pedA/extra-ruta/preview'], ['POST', '/api/pedidos/venta-libre'],
     ['POST', '/api/gps-track'], ['POST', '/api/push/subscribe'],
+    ['GET', '/api/trabajadores/propio/deudas-pendientes'], ['HEAD', '/api/trabajadores/propio/deudas-pendientes'],
     ['GET', '/api/realtime'], ['GET', '/api/push/vapid-public-key'], ['DELETE', '/api/push/unsubscribe'],
   ])('permite %s %s, sujeto a autorización del handler', (method, path) => {
     expect(accesoApiRepartidor(path, method)).toBe(true)
@@ -30,7 +31,9 @@ describe('#1362 contrato API operativo de Mi Ruta', () => {
     ['GET', '/api/pedidos'], ['GET', '/api/pedidos/pedA'],
     ['POST', '/api/pedidos/pedA/corregir-precio'], ['POST', '/api/pedidos/pedA/enviar'],
     ['GET', '/api/rutas'], ['GET', '/api/clientes'], ['GET', '/api/productos/configs'],
-    ['GET', '/api/trabajadores'], ['GET', '/api/users'], ['GET', '/api/caja'],
+    ['GET', '/api/trabajadores'], ['GET', '/api/trabajadores/deudas-resumen'],
+    ['GET', '/api/trabajadores/propio'], ['POST', '/api/trabajadores/propio/deudas-pendientes'],
+    ['GET', '/api/users'], ['GET', '/api/caja'],
     ['GET', '/api/nomina'], ['POST', '/api/push/unsubscribe'],
   ])('rechaza %s %s', (method, path) => {
     expect(accesoApiRepartidor(path, method)).toBe(false)
