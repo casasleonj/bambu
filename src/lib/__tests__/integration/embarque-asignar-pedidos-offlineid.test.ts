@@ -77,6 +77,24 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
   afterAll(async () => { await disconnect() })
   beforeEach(() => { mockAuth.mockResolvedValue({ user: { id: adminId, role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' }) })
 
+  it('replay del POST tras un 401 durante PUT conserva el embarque y permite asignar sin duplicar carga', async () => {
+    const trabajadorId = (await testPrisma.trabajador.create({data:{nombre:'QA replay 401',rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})).id
+    const offlineId = `replay-401-${Date.now()}`
+    const body = { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 5 }], offlineId }
+    const post = () => POST(new NextRequest('http://localhost/api/embarques',{ method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body) }))
+    const primero = await post()
+    expect(primero.ok).toBe(true)
+    const embarqueId = (await primero.json()).embarque.id
+    const segundo = await post()
+    expect(segundo.ok).toBe(true)
+    expect((await segundo.json()).embarque.id).toBe(embarqueId)
+    expect(await testPrisma.embarque.count({where:{offlineId}})).toBe(1)
+    const pedidoId = await pedidoNuevo(5)
+    expect((await asignar(embarqueId, {pedidoIds:[pedidoId]})).status).toBe(200)
+    expect(await embarqueDe(pedidoId)).toBe(embarqueId)
+    expect((await testPrisma.embarqueProducto.findFirstOrThrow({where:{embarqueId,producto:'PACA_AGUA'}})).cargadas).toBe(5)
+  })
+
   it('PUT con el MISMO offlineId del POST es un reintento: no asigna (por eso el wizard no debe enviarlo)', async () => {
     const offlineId = `wiz-${Date.now()}-a`
     const e = await crearEmbarque(offlineId)

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { resetAndSeed } from './setup'
 import { enforceSessionLimit, verifyActiveSession, revokeSession, sessionExists } from '@/lib/session-store'
+import { getSessionMaxAgeMs } from '@/lib/session-limits'
 import { SessionUnavailableError } from '@/lib/session-status'
 import type { Role } from '@/lib/constants'
 
@@ -11,7 +12,7 @@ async function account(role: Role = 'ADMIN') {
   const user = await prisma.user.create({ data: { username: `session760-${randomUUID()}`, password: 'not-used-for-login', nombre: 'Prueba', rol: role } })
   owned.push(user.id)
   const sessionId = randomUUID()
-  await enforceSessionLimit({ usuarioId: user.id, rol: role, newSessionId: sessionId, slidingMaxAgeMs: role === 'REPARTIDOR' ? 21600000 : 1800000 })
+  await enforceSessionLimit({ usuarioId: user.id, rol: role, newSessionId: sessionId, slidingMaxAgeMs: getSessionMaxAgeMs(role) })
   return { user, sessionId }
 }
 
@@ -25,15 +26,15 @@ afterAll(async () => {
   await prisma.$disconnect()
 })
 
-it('renews the database window without an independent token deadline', async () => {
+it('renews the database window on human activity without an independent token deadline', async () => {
   const { user, sessionId } = await account()
   await prisma.sesionActiva.update({ where: { sessionId }, data: { lastActive: new Date(Date.now() - 120000), expiresAt: new Date(Date.now() + 60000) } })
-  const result = await verifyActiveSession(sessionId, user.id)
+  const result = await verifyActiveSession(sessionId, user.id, { humanActivity: true })
   expect(result.status).toBe('valid')
   if (result.status !== 'valid') throw new Error('Expected valid session')
   const row = await prisma.sesionActiva.findUniqueOrThrow({ where: { sessionId } })
   expect(result.expiresAt).toBe(row.expiresAt.getTime())
-  expect(result.expiresAt).toBeGreaterThan(Date.now() + 1790000)
+  expect(result.expiresAt).toBeGreaterThan(Date.now() + 4 * 3600000 - 10000)
 })
 
 it('never revives an expired or deleted session', async () => {
@@ -57,15 +58,15 @@ it('does not inherit the six-hour window after REPARTIDOR becomes ADMIN', async 
   const result = await verifyActiveSession(sessionId, user.id)
   expect(result.status).toBe('valid')
   if (result.status !== 'valid') throw new Error('Expected valid session')
-  expect(result.maxAgeMs).toBe(1800000)
+  expect(result.maxAgeMs).toBe(4 * 3600000)
   expect(result.user.role).toBe('ADMIN')
-  expect(result.expiresAt).toBeLessThanOrEqual(Date.now() + 1800000)
+  expect(result.expiresAt).toBeLessThanOrEqual(Date.now() + 4 * 3600000)
   expect((await prisma.sesionActiva.findUniqueOrThrow({ where: { sessionId } })).rol).toBe('ADMIN')
 })
 
 it('reconciles the lower limit without dropping the current session', async () => {
   const { user, sessionId } = await account()
-  await enforceSessionLimit({ usuarioId: user.id, rol: 'ADMIN', newSessionId: randomUUID(), slidingMaxAgeMs: 1800000 })
+  await enforceSessionLimit({ usuarioId: user.id, rol: 'ADMIN', newSessionId: randomUUID(), slidingMaxAgeMs: getSessionMaxAgeMs('ADMIN') })
   await prisma.user.update({ where: { id: user.id }, data: { rol: 'REPARTIDOR' } })
   expect((await verifyActiveSession(sessionId, user.id)).status).toBe('valid')
   expect(await prisma.sesionActiva.count({ where: { usuarioId: user.id } })).toBe(1)
@@ -99,4 +100,89 @@ it('revocation wins over concurrent renewals without inserting a replacement row
   await Promise.all([...[1, 2, 3, 4].map(() => verifyActiveSession(sessionId, user.id)), revokeSession(sessionId)])
   expect(await verifyActiveSession(sessionId, user.id)).toEqual({ status: 'invalid' })
   expect(await prisma.sesionActiva.count({ where: { sessionId } })).toBe(0)
+})
+
+it.each(['ADMIN', 'ASISTENTE'] as const)('4h de inactividad humana para %s: polling no cambia lastActive y actividad sí', async role => {
+  const { user, sessionId } = await account(role)
+  const base = new Date(Date.now() - 3 * 3600000)
+  const vence = new Date(base.getTime() + 4 * 3600000)
+  await prisma.sesionActiva.update({ where: { sessionId }, data: { lastActive: base, expiresAt: vence } })
+  for (let n = 0; n < 3; n++) expect((await verifyActiveSession(sessionId, user.id)).status).toBe('valid')
+  expect(await prisma.sesionActiva.findUniqueOrThrow({ where: { sessionId } })).toMatchObject({ lastActive: base, expiresAt: vence })
+  const actividad = await verifyActiveSession(sessionId, user.id, { humanActivity: true })
+  expect(actividad.status).toBe('valid')
+  const actualizada = await prisma.sesionActiva.findUniqueOrThrow({ where: { sessionId } })
+  expect(actualizada.lastActive.getTime()).toBeGreaterThan(base.getTime())
+  expect(actualizada.expiresAt.getTime() - actualizada.lastActive.getTime()).toBe(4 * 3600000)
+  await prisma.sesionActiva.update({ where: { sessionId }, data: { lastActive: new Date(Date.now() - 4 * 3600000 - 1000), expiresAt: new Date(Date.now() - 1000) } })
+  expect(await verifyActiveSession(sessionId, user.id, { humanActivity: true })).toEqual({ status: 'invalid' })
+})
+
+it('al adoptar 4h, una fila antigua vigente amplía el plazo desde lastActive sin reactivarla', async () => {
+  const { user, sessionId } = await account()
+  const base = new Date(Date.now() - 10 * 60000)
+  await prisma.sesionActiva.update({ where: { sessionId }, data: { lastActive: base, expiresAt: new Date(base.getTime() + 30 * 60000) } })
+  expect((await verifyActiveSession(sessionId, user.id)).status).toBe('valid')
+  expect(await prisma.sesionActiva.findUniqueOrThrow({ where: { sessionId } })).toMatchObject({
+    lastActive: base, expiresAt: new Date(base.getTime() + 4 * 3600000),
+  })
+})
+
+it.each(['ADMIN', 'ASISTENTE'] as const)('dos sesiones por %s: A/B/C/D sin actividad expulsan A y B, actividad A altera LRU', async role => {
+  const inicial = await account(role)
+  const otro = await account(role)
+  const usuarioId = inicial.user.id
+  const crear = async () => {
+    const id = randomUUID()
+    const r = await enforceSessionLimit({ usuarioId, rol: role, newSessionId: id, slidingMaxAgeMs: getSessionMaxAgeMs(role) })
+    return { id, r }
+  }
+  const b = await crear()
+  const now = Date.now()
+  await prisma.sesionActiva.update({ where: { sessionId: inicial.sessionId }, data: { createdAt: new Date(now - 120000), lastActive: new Date(now - 120000) } })
+  await prisma.sesionActiva.update({ where: { sessionId: b.id }, data: { createdAt: new Date(now - 60000), lastActive: new Date(now - 60000) } })
+  await verifyActiveSession(inicial.sessionId, usuarioId) // polling: no alterar orden
+  const c = await crear()
+  expect(c.r.evictedSessionIds).toEqual([inicial.sessionId])
+  const d = await crear()
+  expect(d.r.evictedSessionIds).toEqual([b.id])
+  expect((await verifyActiveSession(c.id, usuarioId)).status).toBe('valid')
+  expect((await verifyActiveSession(d.id, usuarioId)).status).toBe('valid')
+  expect((await verifyActiveSession(otro.sessionId, otro.user.id)).status).toBe('valid')
+  // C se reanuda por actividad humana, por lo tanto D es la menos activa.
+  await prisma.sesionActiva.update({ where: { sessionId: c.id }, data: { lastActive: new Date(now - 180000) } })
+  await prisma.sesionActiva.update({ where: { sessionId: d.id }, data: { lastActive: new Date(now - 60000) } })
+  await verifyActiveSession(c.id, usuarioId, { humanActivity: true })
+  const e = await crear()
+  expect(e.r.evictedSessionIds).toEqual([d.id])
+  expect((await verifyActiveSession(c.id, usuarioId)).status).toBe('valid')
+  expect(await prisma.sesionActiva.count({ where: { usuarioId } })).toBe(2)
+})
+
+it('inicios concurrentes nunca elevan el límite de ADMIN por encima de dos ni afectan otra cuenta', async () => {
+  const primero = await account('ADMIN')
+  const otro = await account('ADMIN')
+  const ids = Array.from({length: 3}, () => randomUUID())
+  const resultado = await Promise.allSettled(ids.map(newSessionId => enforceSessionLimit({
+    usuarioId: primero.user.id, rol: 'ADMIN', newSessionId, slidingMaxAgeMs: getSessionMaxAgeMs('ADMIN'),
+  })))
+  // Serializable puede devolver error transitorio tras agotar sus reintentos,
+  // pero jamás aceptar una tercera sesión vigente.
+  expect(resultado.filter(r => r.status === 'fulfilled').length).toBeGreaterThanOrEqual(2)
+  const filas = await prisma.sesionActiva.findMany({ where: { usuarioId: primero.user.id } })
+  expect(filas).toHaveLength(2)
+  expect((await verifyActiveSession(otro.sessionId, otro.user.id)).status).toBe('valid')
+})
+
+it('cambio REPARTIDOR → ADMIN después de cinco horas revoca en PostgreSQL y no revive al volver al rol anterior', async () => {
+  const { user, sessionId } = await account('REPARTIDOR')
+  const anterior = new Date(Date.now() - 5 * 3600000)
+  await prisma.sesionActiva.update({ where: { sessionId }, data: {
+    lastActive: anterior, expiresAt: new Date(anterior.getTime() + 6 * 3600000),
+  } })
+  await prisma.user.update({ where: { id: user.id }, data: { rol: 'ADMIN' } })
+  expect(await verifyActiveSession(sessionId, user.id)).toEqual({ status: 'invalid' })
+  expect(await prisma.sesionActiva.count({ where: { sessionId } })).toBe(0)
+  await prisma.user.update({ where: { id: user.id }, data: { rol: 'REPARTIDOR' } })
+  expect(await verifyActiveSession(sessionId, user.id, { humanActivity: true })).toEqual({ status: 'invalid' })
 })

@@ -10,6 +10,7 @@ import { PushOptInProvider } from '@/components/push-opt-in-provider'
 import { AppShell } from './app-shell'
 import { MustChangePasswordGuard } from '@/components/must-change-password-guard'
 import { SessionExpiryGuard } from '@/components/session-expiry-guard'
+import { SessionActivity } from '@/components/session-activity'
 import { auth } from '@/lib/auth'
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -54,6 +55,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <RealtimeProvider>
         <MustChangePasswordGuard />
         <SessionExpiryGuard />
+        <SessionActivity />
         <InAppPushListener />
         <RealtimeStatusBanner />
         <PushOptInProvider>

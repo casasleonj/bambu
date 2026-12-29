@@ -39,6 +39,7 @@ export function ConnectivityIndicator() {
   const [mounted, setMounted] = useState(false)
   const [pendingCount, setPendingCount] = useState(0)
   const [failedCount, setFailedCount] = useState(0)
+  const [authRetryRequired, setAuthRetryRequired] = useState(false)
   const { status: sseStatus, disabled: realtimeDisabled } = useRealtimeStatus()
 
   useEffect(() => {
@@ -83,11 +84,15 @@ export function ConnectivityIndicator() {
     }
   }, [mounted])
 
-  const doSync = useCallback(async () => {
+  const doSync = useCallback(async (retryAuthBlocked = false) => {
     if (!mounted || !isOnline() || syncing) return
     setSyncing(true)
     try {
-      const result = await syncWithServer(actorId)
+      const result = await (retryAuthBlocked ? syncWithServer(actorId, true) : syncWithServer(actorId))
+      if (result.authRetryRequired && !authRetryRequired) {
+        toast.error('La sincronización necesita un reintento. Tus cambios siguen pendientes; toca el indicador de conexión.')
+      }
+      setAuthRetryRequired(Boolean(result.authRetryRequired))
       logger.info({ ...result }, 'Sync result')
       // FIX: antes solo avisaba en sync manual y una única vez por sesión
       // (sessionStorage guard). Un rechazo permanente (ej. límite de fiado
@@ -107,7 +112,7 @@ export function ConnectivityIndicator() {
       setPendingCount(count)
       setFailedCount(failed)
     }
-  }, [mounted, syncing, actorId])
+  }, [mounted, syncing, actorId, authRetryRequired])
 
   // Skip polling when in Playwright test mode (avoids networkidle timeout)
   const isPlaywright = typeof window !== 'undefined' && (window as unknown as { __PLAYWRIGHT_TEST__?: boolean }).__PLAYWRIGHT_TEST__
@@ -132,7 +137,7 @@ export function ConnectivityIndicator() {
 
   useEffect(() => {
     if (!mounted || isPlaywright) return
-    const id = setInterval(doSync, SYNC_INTERVAL_MS)
+    const id = setInterval(() => { void doSync() }, SYNC_INTERVAL_MS)
     return () => clearInterval(id)
   }, [mounted, doSync, isPlaywright])
 
@@ -237,11 +242,15 @@ export function ConnectivityIndicator() {
     tooltip = 'Hay internet, pero el canal en vivo aún no se estableció. La app seguirá intentando.'
   }
 
+  if (authRetryRequired && online && !syncing && pendingCount > 0) {
+    label = 'Reintentar'
+    tooltip = 'La sincronización recibió un rechazo de autenticación repetido. Tus cambios siguen pendientes; toca para reintentar.'
+  }
   const showPending = pendingCount > 0
   const canSync = online && !syncing && pendingCount > 0
 
   const handleClick = () => {
-    if (canSync) doSync()
+    if (canSync) void doSync(true)
   }
 
   // El botón es hover/clickeable SIEMPRE (aunque no haya syncing pendiente)

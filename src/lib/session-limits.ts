@@ -46,6 +46,11 @@ export function isLoginCapableRole(role: string | undefined): role is Role {
   return role !== undefined && Object.hasOwn(SESSION_LIMITS, role)
 }
 
+export function isOfficeIdleRole(role: string | undefined): boolean {
+  return role === ROLES.ADMIN || role === ROLES.ASISTENTE
+}
+
+/** La oficina vence tras cuatro horas de inactividad humana, no de polling. */
 export function getSessionMaxAgeMs(role: Role): number {
-  return (role === ROLES.REPARTIDOR ? 6 * 60 : 30) * 60 * 1000
+  return (isOfficeIdleRole(role) ? 4 * 60 : role === ROLES.REPARTIDOR ? 6 * 60 : 30) * 60 * 1000
 }
