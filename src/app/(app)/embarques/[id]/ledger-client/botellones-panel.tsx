@@ -9,6 +9,7 @@ import type { Movimiento, PedidoBotellonOption } from './types'
 
 interface BotellonesPanelProps {
   embarqueId: string
+  userId?: string
   movimientos: Movimiento[]
   pedidos: PedidoBotellonOption[]
   onCreated: (movimiento: Movimiento) => void
@@ -26,7 +27,7 @@ function pedidoDe(m: Movimiento): string | null {
  * #353: los botellones son de los clientes y viajan con su pedido. La recogida (vacío) se registra sobre el pedido
  * de botellón del cliente; la devolución (lleno) es la entrega de ese mismo pedido. No hay entrega suelta.
  */
-export function BotellonesPanel({ embarqueId, movimientos, pedidos, onCreated, canRegister }: BotellonesPanelProps) {
+export function BotellonesPanel({ embarqueId, userId, movimientos, pedidos, onCreated, canRegister }: BotellonesPanelProps) {
   const [eligiendo, setEligiendo] = useState(false)
   const [pedidoId, setPedidoId] = useState('')
   const [cantidad, setCantidad] = useState('')
@@ -79,7 +80,7 @@ export function BotellonesPanel({ embarqueId, movimientos, pedidos, onCreated, c
       {
         method: 'POST',
         body: { accion: 'RECOGIDA', pedidoId: elegido.id, cantidad: cantidadNum, offlineId: generateUUID() },
-        localEndpoint: 'embarque-botellones',
+        localEndpoint: 'embarque-botellones', ownerId: userId, onlineOnly: !userId,
       },
     )
     if (result.status === 'offline') {

@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
   if (roleCheck instanceof Response) return roleCheck
   // Protección de cola/reanudación ante cambio de sesión a mitad de envío.
   const ownerId = request.headers?.get('X-Bambu-Owner-Id')
-  if (ownerId && ownerId !== authResult.user?.id) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403)
+  if ((ownerId && ownerId !== authResult.user?.id) || (authResult.user?.role === ROLES.REPARTIDOR && request.headers?.get('X-Bambu-Replay') === 'offline' && !ownerId)) return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403, { code: ownerId ? 'ACTOR_OFFLINE_DISTINTO' : 'AUTOR_OFFLINE_NO_VERIFICADO' })
 
   try {
     const body = await request.json()
@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
     if (bloquearPrecios && authResult.user?.role === 'REPARTIDOR') {
       const hasPrecioManual = items.some(i => i.precioManual !== undefined)
       if (hasPrecioManual) {
-        return apiError('Los repartidores no pueden modificar precios', 403)
+        return apiError('Los repartidores no pueden modificar precios', 403, { code: 'PRECIO_NO_AUTORIZADO' })
       }
     }
     // #1057: un precio a mano solo lo pone quien tiene el permiso.
@@ -183,7 +183,7 @@ export async function POST(request: NextRequest) {
       ])
       if (!mision) return apiError('Embarque no válido o cerrado', 400)
       if (authResult.user?.role === 'REPARTIDOR' && (!authResult.user?.id || mision.trabajador.userId !== authResult.user.id))
-        return apiError('No tienes acceso a este embarque', 403)
+        return apiError('No tienes acceso a este embarque', 403, { code: 'EMBARQUE_NO_PERTENECE' })
       if (!yaGuardada && (mision.estado === 'ABIERTO' || mision.estado === 'EN_RUTA')) {
         const uploadedUrl = await uploadBase64Foto(fotoEntrega, `venta-libre/${generateUUID()}.jpg`)
         if (uploadedUrl) fotoUrl = uploadedUrl
@@ -242,6 +242,9 @@ export async function POST(request: NextRequest) {
               (existente.embarqueOrigenId ?? existente.embarqueId) !== embarqueId)
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
+          if (userRole === 'REPARTIDOR' && existente.createdById !== userId)
+            throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
+
           if ((pedidoOrigenId && !existente.huellaVentaRuta) || (existente.huellaVentaRuta && existente.huellaVentaRuta !== huellaVentaRuta))
             throw new Error('VENTA_LIBRE_REFERENCIA_DISTINTA')
 
@@ -263,7 +266,10 @@ export async function POST(request: NextRequest) {
 
       if (fechaExtra && fechaExtra < todayStringBogota()) throw new Error('VENTA_LIBRE_FECHA_PASADA')
 
-      if (embarque.estado !== 'ABIERTO' && embarque.estado !== 'EN_RUTA')
+      if (userRole === 'REPARTIDOR' && !embarque.trabajador.activo)
+        throw new Error('EMBARQUE_NO_PERTENECE')
+
+      if ((userRole === 'REPARTIDOR' && embarque.estado !== 'EN_RUTA') || (embarque.estado !== 'ABIERTO' && embarque.estado !== 'EN_RUTA'))
         throw new Error('EMBARQUE_INVALIDO')
 
       const origen = pedidoOrigenId ? await tx.pedido.findUnique({
@@ -601,7 +607,12 @@ export async function POST(request: NextRequest) {
       return pedido
     })
 
-    if (reenvioDeGuardada) return apiSuccess({ pedido: result }, 201)
+    // El conductor solo necesita el acuse para limpiar su comando durable;
+    // el pedido completo puede traer montos ocultos o haber sido reasignado.
+    const respuestaPedido = authResult.user?.role === 'REPARTIDOR'
+      ? { id: result.id, numero: result.numero }
+      : result
+    if (reenvioDeGuardada) return apiSuccess({ pedido: respuestaPedido }, 201)
 
     // #1060 F5: el precio a mano que puso quien tiene el permiso queda marcado como autorizado (autor y fecha),
     // igual que al crear un pedido; el de una venta de la cola sin permiso queda sin marca para que lo revise un titular.
@@ -614,7 +625,7 @@ export async function POST(request: NextRequest) {
     publishRealtimeEvent('pedido.created', result.id).catch(() => {})
     publishRealtimeEvent('embarque.updated', embarqueId).catch(() => {})
 
-    return apiSuccess({ pedido: result }, 201)
+    return apiSuccess({ pedido: respuestaPedido }, 201)
   } catch (error) {
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     const rechazoCliente = respuestaErrorCliente(error)
@@ -627,7 +638,7 @@ export async function POST(request: NextRequest) {
       if (error.message === 'VENTA_LIBRE_FECHA_PASADA') return apiError('La fecha acordada ya pasó. Revisa la programación.', 400)
       if (error.message === 'VENTA_LIBRE_REFERENCIA_DISTINTA') return apiError('Esta referencia corresponde a otra operación. Verifica antes de reenviar.', 409)
       if (error.message === 'EMBARQUE_INVALIDO') return apiError('Embarque no válido o cerrado', 400)
-      if (error.message === 'EMBARQUE_NO_PERTENECE') return apiError('No tienes acceso a este embarque', 403)
+      if (error.message === 'EMBARQUE_NO_PERTENECE') return apiError('No tienes acceso a este embarque', 403, { code: 'EMBARQUE_NO_PERTENECE' })
       if (error.message === 'CLIENTE_NOT_FOUND') return apiError('Cliente no encontrado', 404)
       if (error.message === 'PAGO_COMPLETO_OBLIGATORIO') return apiError('Cliente no verificado/anónimo debe pagar completo', 400)
       if (error.message.startsWith('CLIENTE_DEBE:')) return apiError(error.message.replace('CLIENTE_DEBE: ', ''), 400)

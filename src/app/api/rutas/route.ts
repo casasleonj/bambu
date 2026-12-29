@@ -35,6 +35,8 @@ export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
 
+  if (authResult.user?.role === ROLES.REPARTIDOR) return apiError('No tiene permisos', 403)
+
   const pagination = getPaginationParams(request.nextUrl.searchParams)
 
   try {

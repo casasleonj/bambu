@@ -799,6 +799,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
           {activeTab === 'fisico' ? (
             <LedgerTab
               embarqueId={embarque.id}
+              userId={userId ?? undefined}
               canManage={canManage}
               canRegisterBotellon={canRegisterBotellon}
               canRegisterSustitucion={canRegisterSustitucion}

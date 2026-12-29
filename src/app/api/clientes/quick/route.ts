@@ -12,7 +12,7 @@ import { respuestaErrorCliente } from '@/lib/clientes-error'
 import { clienteDeClaveAnterior } from '@/lib/clientes-unificacion'
 
 /**
- * POST /api/clientes/quick
+ * POST /api/clientes/quick — alta rápida reservada a oficina (#1362).
  *
  * FIX F-N5/F-N6: creación rápida de cliente con dedup offline-first
  * y protección contra race conditions.
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
   const roleCheck = await requireRole(
-    [ROLES.ADMIN, ROLES.ASISTENTE, ROLES.CONTADOR, ROLES.REPARTIDOR],
+    [ROLES.ADMIN, ROLES.ASISTENTE, ROLES.CONTADOR],
     authResult,
   )
   if (roleCheck instanceof Response) return roleCheck

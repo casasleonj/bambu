@@ -1,5 +1,5 @@
-import { type Page } from '@playwright/test'
-import { fullLogin, prisma, createEmbarque } from '../../fixtures-paranoid'
+import { expect, type Page } from '@playwright/test'
+import { fullLogin, prisma, apiCall, BASE } from '../../fixtures-paranoid'
 
 // FIX: apuntaba a una ruta absoluta ('/tmp/opencode/1x1.jpg') que nunca se
 // genera en ningún setup del repo -- ENOENT garantizado en cualquier entorno
@@ -23,6 +23,9 @@ export async function getRepartidorTrabajadorId() {
 }
 
 export async function setupEmbarque(page: Page) {
+  // Nunca limpiar o crear fixtures fuera de un servidor/base locales.
+  const hosts=['127.0.0.1','localhost']
+  if(!process.env.DATABASE_URL || !hosts.includes(new URL(process.env.DATABASE_URL).hostname) || !hosts.includes(new URL(BASE).hostname))throw new Error('Laboratorio local requerido')
   await fullLogin(page, 'admin', 'admin123')
   const trabajadorId = await getRepartidorTrabajadorId()
   // Limpiar embarques abiertos previos del repartidor para evitar datos acumulados.
@@ -48,7 +51,25 @@ export async function setupEmbarque(page: Page) {
       prisma.embarque.deleteMany({ where: { id: { in: ids } } }),
     ])
   }
-  await createEmbarque(page, trabajadorId)
+  // Las pruebas venden hasta dos unidades, el vehículo debe salir con carga real.
+  const lectura=await apiCall(page,'/api/stock-estimado')
+  expect(lectura.ok(),await lectura.text()).toBe(true)
+  const anterior=(await lectura.json()).estimado
+  const establecer=await apiCall(page,'/api/stock-estimado',{method:'POST',body:{agua:10000,hielo:1000,botellon:100}})
+  expect(establecer.ok(),await establecer.text()).toBe(true)
+  try {
+    const creado=await apiCall(page,'/api/embarques',{method:'POST',body:{trabajadorId,horaSalida:'08:00',carga:[{producto:'PACA_AGUA',cargadas:10}]}})
+    expect(creado.status(),await creado.text()).toBe(201)
+    const id=(await creado.json()).embarque?.id
+    expect(id).toBeTruthy()
+    const despacho=await apiCall(page,'/api/embarques/'+id+'/enviar',{method:'POST',body:{}})
+    expect(despacho.ok(),await despacho.text()).toBe(true)
+  } finally {
+    const restaurado=anterior
+      ? await apiCall(page,'/api/stock-estimado',{method:'POST',body:{agua:anterior.agua,hielo:anterior.hielo,botellon:anterior.botellon??0}})
+      : await apiCall(page,'/api/stock-estimado',{method:'DELETE'})
+    expect(restaurado.ok(),await restaurado.text()).toBe(true)
+  }
 }
 
 export async function clearOfflineDb(page: Page) {
@@ -82,10 +103,13 @@ export async function abrirRepartidor(page: Page) {
   await mockGeolocation(page)
   await loginRepartidor(page)
   await page.goto('/repartidor')
-  await page.waitForSelector('[data-testid="btn-venta-libre"]', { state: 'visible' })
+  await expect(page.getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
+  await expect(page.getByTestId('btn-venta-libre').first()).toBeEnabled()
 }
 
 export async function guardarVentaLibreOffline(page: Page, monto = '2800') {
+  await expect(page.getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
+  await expect(page.getByTestId('btn-venta-libre').first()).toBeEnabled()
   await page.context().setOffline(true)
   // Esperar a que el estado de red se propague y el DOM se estabilice
   await page.waitForTimeout(300)

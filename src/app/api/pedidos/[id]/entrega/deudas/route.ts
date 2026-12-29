@@ -24,7 +24,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (await getConfigBool('BLOQUEAR_PRECIOS_REPARTIDOR', false)) return apiSuccess({ deudas: null })
   }
   try {
-    const pedido = await prisma.pedido.findUnique({ where: { id }, select: { id: true, clienteId: true, fecha: true, numero: true } })
+    const pedido = await prisma.pedido.findFirst({ where: { id, ...(user.role === 'REPARTIDOR' ? { embarque: { trabajador: { userId: user.id, activo: true } } } : {}) }, select: { id: true, clienteId: true, fecha: true, numero: true } })
     if (!pedido) return apiError('Pedido no encontrado', 404)
     const deudas = await leerDeudasRuta([pedido])
     return apiSuccess({ deudas: deudas[pedido.id] ?? null })

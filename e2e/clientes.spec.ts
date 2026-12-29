@@ -477,15 +477,15 @@ test.describe('Quick Create API', () => {
     expect(res.status()).toBe(400)
   })
 
-  test('POST quick funciona para REPARTIDOR', async ({ page }) => {
+  test('#1362 quick no permite nueva alta al REPARTIDOR; oficina sí puede crearla', async ({ page }) => {
+    const body = { nombre: 'Alta reservada a oficina', telefono: `3${String(Date.now()).slice(-9)}`, direccion: 'Calle 1' }
     await loginAs(page, 'repartidor')
-    const res = await apiPost(page, '/api/clientes/quick', {
-      nombre: 'Repartidor Quick',
-      telefono: `3${String(Date.now()).slice(-9)}`,
-      direccion: 'Calle 1'})
-    expect([200, 201]).toContain(res.status())
-    const body = await res.json()
-    expect(body.cliente.id).toBeTruthy()
+    const res = await apiPost(page, '/api/clientes/quick', body)
+    expect(res.status()).toBe(403)
+    await loginAs(page, 'admin')
+    const office = await apiPost(page, '/api/clientes/quick', body)
+    expect(office.status()).toBe(201)
+    expect((await office.json()).cliente.nombre).toBe(body.nombre)
   })
 })
 
@@ -895,15 +895,22 @@ test.describe('Clientes Role-Based Access', () => {
     expect(res.status()).toBe(403)
   })
 
-  test('REPARTIDOR puede usar quick create', async ({ page }) => {
+  test('#1362 REPARTIDOR no puede consultar una ficha por duplicado o replay quick', async ({ page }) => {
+    const body = { nombre: 'Ficha de oficina', telefono: `3${String(Date.now()).slice(-9)}`, direccion: 'Calle 1', offlineId: crypto.randomUUID() }
+    await loginAs(page, 'admin')
+    const creada = await apiPost(page, '/api/clientes/quick', body)
+    expect(creada.status()).toBe(201)
+    const id = (await creada.json()).cliente.id
     await loginAs(page, 'repartidor')
-    const res = await apiPost(page, '/api/clientes/quick', {
-      nombre: 'Quick Repartidor',
-      telefono: `3${String(Date.now()).slice(-9)}`,
-      direccion: 'Calle 1'})
-    expect([200, 201]).toContain(res.status())
-    const body = await res.json()
-    expect(body.cliente.id).toBeTruthy()
+    for (const solicitud of [body, { ...body, offlineId: crypto.randomUUID() }]) {
+      const res = await apiPost(page, '/api/clientes/quick', solicitud)
+      expect(res.status()).toBe(403)
+      expect(await res.text()).not.toContain(id)
+    }
+    await loginAs(page, 'admin')
+    const replay = await apiPost(page, '/api/clientes/quick', body)
+    expect(replay.status()).toBe(200)
+    expect((await replay.json()).cliente.id).toBe(id)
   })
 
   test('Sesion no autenticada retorna 401', async ({ page }) => {

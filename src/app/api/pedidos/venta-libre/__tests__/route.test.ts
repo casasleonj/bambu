@@ -26,9 +26,14 @@ const mockPrismaEmbarque = {
   findUnique: vi.fn(),
   findUniqueOrThrow: (args: unknown) => mockPrismaEmbarque.findUnique(args),
 }
-// Estas pruebas de precio usan la planificación ABIERTO legada sin carga
-// acreditada. Las pruebas PG #452 ejercen la carga física canónica.
+// Pruebas de política de precio: para los positivos del repartidor se
+// simula una carga verificada. #1362/#452 verifican custodia y pagos reales en PG.
 const mockCargaFindFirst = vi.fn().mockResolvedValue(null)
+vi.mock('@/modules/embarques/domain/services/disponibilidad-fisica.service',async importOriginal=>{
+  const real=await importOriginal<typeof import('@/modules/embarques/domain/services/disponibilidad-fisica.service')>()
+  const stock={PACA_AGUA:10,PACA_HIELO:0,BOTELLON:0,BOLSA_AGUA:0,BOLSA_HIELO:0}
+  return {...real,calcularDisponibilidadFisicaPrisma:async()=>({disponible:stock})}
+})
 const mockPrismaCliente = {
   findUnique: vi.fn(),
   update: vi.fn(),
@@ -229,9 +234,9 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     mockIsBase64Image.mockReturnValue(false)
     mockPrismaEmbarque.findUnique.mockResolvedValue({
       id: 'emb1',
-      estado: 'ABIERTO',
+      estado: 'EN_RUTA',
       trabajadorId: 't1',
-      trabajador: { user: { id: 'u1' } },
+      trabajador: { user: { id: 'u1' }, activo: true },
     })
     mockPrismaCliente.findUnique.mockResolvedValue({
       id: 'c1',
@@ -268,9 +273,18 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     })
 
     it('allows REPARTIDOR without precioManual', async () => {
+      mockCargaFindFirst.mockResolvedValue({id:'carga-qa'})
       mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
       const res = await POST(makeRequest(validBody))
       expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)
+    })
+
+    it('rechaza venta nueva del repartidor en preparación',async()=>{
+      mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
+      mockPrismaEmbarque.findUnique.mockResolvedValue({id:'emb1',estado:'ABIERTO',trabajadorId:'t1',trabajador:{user:{id:'u-repar'},activo:true}})
+      const res=await POST(makeRequest(validBody))
+      expect(res.status).toBe(400)
+      expect(mockPrismaPedido.create).not.toHaveBeenCalled()
     })
 
     it('allows ADMIN with precioManual when it has the price permission (BLOQUEAR rule is repartidor-only)', async () => {
@@ -304,6 +318,7 @@ describe('POST /api/pedidos/venta-libre — BLOQUEAR_PRECIOS_REPARTIDOR', () => 
     beforeEach(() => mockGetConfigBool.mockResolvedValue(false))
 
     it('allows REPARTIDOR with precioManual when it has the price permission', async () => {
+      mockCargaFindFirst.mockResolvedValue({id:'carga-qa'})
       mockAuth.mockResolvedValue({ user: { id: 'u-repar', role: 'REPARTIDOR' } })
       const res = await POST(makeRequest(bodyWithPrecioManual))
       expect(res.status, JSON.stringify(await res.clone().json())).toBe(201)

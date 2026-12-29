@@ -42,17 +42,17 @@ describe('POST /api/gps-track — estructura', () => {
   })
 
   it('verifica que el embarque existe', () => {
-    expect(routeSource).toMatch(/prisma\.embarque\.findUnique\s*\(\s*\{[\s\S]*?where:\s*\{\s*id:\s*embarqueId\s*\}/)
+    expect(routeSource).toMatch(/tx\.embarque\.findUnique\s*\(\s*\{[\s\S]*?where:\s*\{\s*id:\s*embarqueId\s*\}/)
   })
 
   it('restringe a REPARTIDOR a sus propios embarques', () => {
-    expect(routeSource).toMatch(/user\?\.role\s*===\s*ROLES\.REPARTIDOR/)
+    expect(routeSource).toMatch(/user\.role\s*===\s*ROLES\.REPARTIDOR/)
     expect(routeSource).toMatch(/embarque\.trabajador\.userId\s*!==\s*user\.id/)
     expect(routeSource).toMatch(/apiError\s*\(\s*['"]No tiene permisos para registrar GPS en este embarque['"]\s*,\s*403\s*\)/)
   })
 
-  it('crea el track con prisma.gpsTrack.create', () => {
-    expect(routeSource).toMatch(/prisma\.gpsTrack\.create\s*\(\s*\{/)
+  it('crea el track dentro de la transacción', () => {
+    expect(routeSource).toMatch(/tx\.gpsTrack\.create\s*\(\s*\{/)
   })
 
   it('persiste accuracy opcional', () => {
@@ -72,7 +72,7 @@ describe('POST /api/gps-track — estructura', () => {
   })
 
   it('devuelve 201 con el track creado', () => {
-    expect(routeSource).toMatch(/apiSuccess\s*\(\s*\{\s*track\s*\}\s*,\s*201\s*\)/)
+    expect(routeSource).toMatch(/resultado\.deduped\s*\?\s*200\s*:\s*201/)
   })
 
   it('loggea la creación via logAudit', () => {

@@ -6,6 +6,8 @@ import { withoutSessionCookies } from '@/lib/session-cookies'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { isRouteAllowed, getRedirectForRole } from '@/lib/permissions'
 import { validateCsrf } from '@/lib/csrf'
+import { accesoApiRepartidor } from '@/lib/permisos-api-repartidor'
+import { apiError } from '@/lib/api-response'
 import { setRequestIdProvider } from '@/lib/logger'
 import type { Role } from '@/lib/constants'
 
@@ -63,6 +65,14 @@ const authenticatedProxy = authProxy(async (request, _event: NextFetchEvent) => 
         { error: 'Unauthorized' },
         { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } },
       )
+    }
+
+    const autorCola = request.headers.get('X-Bambu-Owner-Id')
+    if (autorCola && autorCola !== request.auth.user.id) {
+      return apiError('Inicia sesión como el autor de esta operación pendiente para verificarla.', 403, { code: 'ACTOR_OFFLINE_DISTINTO' })
+    }
+    if (request.auth.user.role === 'REPARTIDOR' && !accesoApiRepartidor(pathname, request.method)) {
+      return apiError('No tiene permisos para esta acción', 403, { code: 'RUTA_NO_PERMITIDA_ROL' })
     }
 
     // S-1 fix: CSRF check BEFORE rate limiting so failed CSRF
@@ -141,6 +151,7 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
 
 export const config = {
   matcher: [
+    '/api/((?!auth(?:/|$)).*)', // IDs dinámicos no son assets: no omitir la autorización por extensión.
     /*
      * Match all paths except:
      * - login (auth page — must be excluded to prevent redirect loop)

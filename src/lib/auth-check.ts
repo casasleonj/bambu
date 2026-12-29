@@ -141,22 +141,24 @@ export async function requireOwnership(
   // permite editar pedidos para ese rol sin distinción.
   if (user.role === 'ASISTENTE' && (entity === 'embarque' || entity === 'pedido')) return true;
 
+  if (user.role !== 'REPARTIDOR' || !user.id) return false;
+
   if (entity === 'embarque') {
     // Find the trabajador linked to this user, then check if it matches the embarque's trabajador
     const embarque = await prisma.embarque.findUnique({
       where: { id: resourceId },
-      select: { trabajador: { select: { userId: true } } },
+      select: { trabajador: { select: { userId: true, activo: true } } },
     });
-    return embarque?.trabajador?.userId === user.id;
+    return embarque?.trabajador?.activo === true && embarque.trabajador.userId === user.id;
   }
 
   if (entity === 'pedido') {
     // A repartidor can see a pedido if it's assigned to one of their embarques
     const pedido = await prisma.pedido.findUnique({
       where: { id: resourceId },
-      select: { embarque: { select: { trabajador: { select: { userId: true } } } } },
+      select: { embarque: { select: { trabajador: { select: { userId: true, activo: true } } } } },
     });
-    return pedido?.embarque?.trabajador?.userId === user.id;
+    return pedido?.embarque?.trabajador?.activo === true && pedido.embarque.trabajador.userId === user.id;
   }
 
   return false;

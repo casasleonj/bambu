@@ -48,6 +48,9 @@ function getUserFromSession(authResult: unknown) {
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
+  // El detalle administrativo trae facturas, pagos y ficha completa. Mi Ruta
+  // solo usa su DTO de embarque y el endpoint de deuda exigible autorizado.
+  if (authResult.user?.role === ROLES.REPARTIDOR) return apiError('No tiene permisos', 403)
   const { id } = await params
   const hasAccess = await requireOwnership('pedido', id, getUserFromSession(authResult))
   if (!hasAccess) return apiError('Forbidden', 403)

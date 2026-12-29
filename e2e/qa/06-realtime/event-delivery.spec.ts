@@ -147,7 +147,7 @@ test.describe('M6: realtime event delivery', () => {
     await closeRealtime(page)
   })
 
-  test('RT-E2E-04: broadcast sin filtro de rol', async ({ page, browser }) => {
+  test('RT-E2E-04: repartidor recibe eventos de su misión, no clientes o embarques ajenos', async ({ page, browser }) => {
     await fullLogin(page)
     const adminConnected = await openRealtime(page)
     test.skip(!adminConnected, 'Realtime not available; start server with REDIS_URL')
@@ -178,7 +178,23 @@ test.describe('M6: realtime event delivery', () => {
     expect(res.status()).toBe(201)
 
     await waitForEvent(page, 'cliente.created')
-    await waitForEvent(repPage, 'cliente.created')
+    const session = await (await apiCall(repPage, '/api/auth/session')).json()
+    const trabajadores = await (await apiCall(page, '/api/trabajadores?rol=REPARTIDOR&activo=true&usaMoto=true')).json()
+    const propio = trabajadores.trabajadores.find((t: {userId?:string}) => t.userId === session.user.id)
+    expect(propio?.id).toBeTruthy()
+    const ajeno = await createTrabajador(page, { usaMoto: true })
+    const idAjeno = ajeno.trabajador?.id || ajeno.id
+    if (!idAjeno) throw new Error('No se creó trabajador ajeno de prueba')
+    const embAjeno = await createEmbarque(page, idAjeno)
+    const idEmbarqueAjeno = embAjeno.embarque?.id || embAjeno.id
+    expect(idEmbarqueAjeno).toBeTruthy()
+    const embPropio = await createEmbarque(page, propio.id)
+    const idEmbarquePropio = embPropio.embarque?.id || embPropio.id
+    if (!idEmbarquePropio) throw new Error('No se creó misión propia de prueba')
+    await expect.poll(async () => repPage.evaluate(id =>
+      (window.__rtEvents || []).some(e => e.type === 'embarque.created' && e.id === id), idEmbarquePropio)).toBe(true)
+    const eventos = await repPage.evaluate(() => window.__rtEvents || [])
+    expect(eventos.some(e => e.type === 'cliente.created' || e.id === idEmbarqueAjeno)).toBe(false)
 
     await closeRealtime(page)
     await closeRealtime(repPage)

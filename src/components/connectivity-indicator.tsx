@@ -1,7 +1,7 @@
 'use client'
 
 import { useSession } from 'next-auth/react'
-import { useState, useEffect, useCallback, useContext } from 'react'
+import { useState, useEffect, useCallback, useContext, useRef } from 'react'
 import { syncWithServer, isOnline } from '@/lib/db/sync'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { offlineDb } from '@/lib/db/offline'
@@ -12,16 +12,16 @@ import { toast } from 'sonner'
 const SYNC_INTERVAL_MS = 30000
 const QUEUE_POLL_MS = 5000 // Poll queue size for UI counter (cheap read)
 
-async function getPendingCount(): Promise<number> {
-  const [requestCount, syncCount] = await Promise.all([
-    offlineDb.requestQueue.count(),
-    offlineDb.syncQueue.count(),
+async function getQueueCounts(actorId?: string, soloPropios = false): Promise<[number, number]> {
+  if (soloPropios) {
+    if (!actorId) return [0, 0]
+    const propio = (row: { ownerId?: string }) => row.ownerId === actorId
+    return Promise.all([offlineDb.requestQueue.filter(propio).count(), offlineDb.failedItems.filter(propio).count()])
+  }
+  const [requestCount, syncCount, failedCount] = await Promise.all([
+    offlineDb.requestQueue.count(), offlineDb.syncQueue.count(), offlineDb.failedItems.count(),
   ])
-  return requestCount + syncCount
-}
-
-async function getFailedCount(): Promise<number> {
-  return offlineDb.failedItems.count()
+  return [requestCount + syncCount, failedCount]
 }
 
 function useRealtimeStatus(): {
@@ -33,7 +33,18 @@ function useRealtimeStatus(): {
 }
 
 export function ConnectivityIndicator() {
-  const actorId = useSession().data?.user?.id ?? undefined
+  const usuario = useSession().data?.user
+  const actorId = usuario?.id ?? undefined
+  const soloPropios = !actorId || usuario?.role === 'REPARTIDOR'
+  return <IndicadorSesion key={`${actorId ?? 'sin-sesion'}:${usuario?.role ?? ''}`} actorId={actorId} soloPropios={soloPropios} />
+}
+
+function IndicadorSesion({ actorId, soloPropios }: { actorId?: string; soloPropios: boolean }) {
+  const vigente = useRef(true)
+  useEffect(() => {
+    vigente.current = true
+    return () => { vigente.current = false }
+  }, [])
   const [online, setOnline] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [mounted, setMounted] = useState(false)
@@ -85,10 +96,11 @@ export function ConnectivityIndicator() {
   }, [mounted])
 
   const doSync = useCallback(async (retryAuthBlocked = false) => {
-    if (!mounted || !isOnline() || syncing) return
+    if (!mounted || !actorId || !isOnline() || syncing) return
     setSyncing(true)
     try {
-      const result = await (retryAuthBlocked ? syncWithServer(actorId, true) : syncWithServer(actorId))
+      const result = await syncWithServer(actorId, retryAuthBlocked, soloPropios)
+      if (!vigente.current) return
       if (result.authRetryRequired && !authRetryRequired) {
         toast.error('La sincronización necesita un reintento. Tus cambios siguen pendientes; toca el indicador de conexión.')
       }
@@ -106,13 +118,14 @@ export function ConnectivityIndicator() {
         toast.error(`Hay ${result.failedPermanently} cambio(s) que no se pudieron sincronizar. Revisá los detalles en la lista.`)
       }
     } finally {
-      setSyncing(false)
-      // Update counters after sync
-      const [count, failed] = await Promise.all([getPendingCount(), getFailedCount()])
-      setPendingCount(count)
-      setFailedCount(failed)
+      if (vigente.current) {
+        setSyncing(false)
+        // Update counters after sync
+        const [count, failed] = await getQueueCounts(actorId, soloPropios)
+        if (vigente.current) { setPendingCount(count); setFailedCount(failed) }
+      }
     }
-  }, [mounted, syncing, actorId, authRetryRequired])
+  }, [mounted, syncing, actorId, authRetryRequired, soloPropios])
 
   // Skip polling when in Playwright test mode (avoids networkidle timeout)
   const isPlaywright = typeof window !== 'undefined' && (window as unknown as { __PLAYWRIGHT_TEST__?: boolean }).__PLAYWRIGHT_TEST__
@@ -122,9 +135,8 @@ export function ConnectivityIndicator() {
     if (!mounted) return
     const updateCount = async () => {
       try {
-        const [count, failed] = await Promise.all([getPendingCount(), getFailedCount()])
-        setPendingCount(count)
-        setFailedCount(failed)
+        const [count, failed] = await getQueueCounts(actorId, soloPropios)
+        if (vigente.current) { setPendingCount(count); setFailedCount(failed) }
       } catch (e) {
         logger.error({ err: e instanceof Error ? e.message : 'Unknown' }, 'Failed to count offline queues')
       }
@@ -133,7 +145,7 @@ export function ConnectivityIndicator() {
     if (isPlaywright) return // skip polling in tests
     const id = setInterval(updateCount, QUEUE_POLL_MS)
     return () => clearInterval(id)
-  }, [mounted, isPlaywright])
+  }, [mounted, isPlaywright, actorId, soloPropios])
 
   useEffect(() => {
     if (!mounted || isPlaywright) return

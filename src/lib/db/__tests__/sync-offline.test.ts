@@ -12,6 +12,7 @@ class FakeTable {
   where = vi.fn(() => ({ equals: vi.fn(() => ({ first: vi.fn(), toArray: vi.fn().mockResolvedValue([]) })) }))
   modify = vi.fn()
   orderBy = vi.fn(() => ({ limit: vi.fn(() => ({ toArray: vi.fn() })) }))
+  filter = vi.fn()
 }
 
 class FakeDexie {
@@ -157,11 +158,14 @@ describe('queuePedidoOffline', () => {
 })
 
 function mockOrderByToArray(table: FakeTable, items: unknown[]) {
-  vi.mocked(table.orderBy).mockReturnValue({
-    limit: vi.fn().mockReturnValue({
-      toArray: vi.fn().mockResolvedValue(items),
-    }),
-  } as never)
+  const collection = (rows: unknown[]) => ({
+    limit: vi.fn((n: number) => collection(rows.slice(0, n))),
+    filter: vi.fn((predicate: (row: unknown) => boolean) => collection(rows.filter(predicate))),
+    toArray: vi.fn().mockResolvedValue(rows),
+    count: vi.fn().mockResolvedValue(rows.length),
+  })
+  vi.mocked(table.orderBy).mockReturnValue(collection(items) as never)
+  vi.mocked(table.filter).mockImplementation((predicate: (row: unknown) => boolean) => collection(items.filter(predicate)) as never)
 }
 
 function mockWhereFirst(table: FakeTable, item: unknown, modifyMock?: ReturnType<typeof vi.fn>) {
@@ -441,6 +445,26 @@ describe('syncWithServer', () => {
     expect(mockDb.comandosRuta.delete).not.toHaveBeenCalled()
   })
 
+  it.each(['RUTA_NO_PERMITIDA_ROL','PEDIDO_NO_PERTENECE','EMBARQUE_NO_PERTENECE','PRECIO_NO_AUTORIZADO'])('#1362: 403 definitivo conserva comando propio para revisión (%s)',async(code)=>{
+    const req={id:433,url:'/api/pedidos/venta-libre',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'venta-libre',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({success:false,error:{code}})})
+    const r=await syncWithServer('autor',false,true)
+    expect(r.failedPermanently).toBe(1)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:'autor',body:req.body,errorCode:code}))
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(req.id)
+  })
+  it('#1362: 403 de cambio de cuenta conserva la cola y el intento',async()=>{
+    const req={id:433,url:'/api/pedidos/venta-libre',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'venta-libre',createdAt:new Date(),attempts:2}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({success:false,error:{code:'ACTOR_OFFLINE_DISTINTO'}})})
+    const r=await syncWithServer('autor',false,true)
+    expect(r.failedPermanently).toBe(0)
+    expect(mockDb.requestQueue.update).toHaveBeenCalledWith(req.id,expect.objectContaining({attempts:2}))
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+  })
+
   it.each([409,200])('#429: conflicto o pagosNoAplicados se conservan para revisar (%s)',async(status)=>{
     const req={id:429,url:'/api/pedidos/p/entrega',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'entregar-pedido',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
@@ -475,6 +499,63 @@ describe('syncWithServer', () => {
     expect(mockFetch.mock.calls[0][1].headers).toMatchObject({'X-Bambu-Owner-Id':'autor'})
   })
 
+  it('#1362: 25 comandos de otro actor no bloquean el primero propio posterior', async () => {
+    const base={url:'/api/embarques/e1/botellones',method:'POST',body:'{}',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    const ajenos=Array.from({length:25},(_,i)=>({...base,id:i+1,offlineId:'ajeno-'+i,ownerId:'otro'}))
+    const propio={...base,id:26,offlineId:'propio',ownerId:'autor'}
+    mockOrderByToArray(mockDb.requestQueue,[...ajenos,propio])
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const result=await syncWithServer('autor')
+    expect(result.synced).toBe(1)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(26)
+  })
+
+  it('#1362: modo ruta no remite ni migra legados sin autor, ni cuenta otros usuarios', async () => {
+    const base={url:'/api/pedidos/venta-libre',method:'POST',body:'{}',localEndpoint:'venta-libre',createdAt:new Date(),attempts:0}
+    const legado={...base,id:1,offlineId:'legado'}
+    const ajeno={...base,id:2,offlineId:'ajeno',ownerId:'otro'}
+    const propio={...base,id:3,offlineId:'propio',ownerId:'autor'}
+    mockOrderByToArray(mockDb.requestQueue,[legado,ajeno,propio])
+    mockOrderByToArray(mockDb.syncQueue,[{id:4,table:'pedidos',operation:'create',localId:'viejo',createdAt:new Date()}])
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const result=await syncWithServer('autor',false,true)
+    expect(result.synced).toBe(1)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(3)
+    expect(mockDb.syncQueue.delete).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.add).not.toHaveBeenCalled()
+  })
+  it('#1362: muestra sólo conteos y rechazos del autor conocido', async () => {
+    const {leerColaPropia}=await import('@/lib/db/offline')
+    mockOrderByToArray(mockDb.requestQueue,[{ownerId:'a'},{ownerId:'b'},{}])
+    mockOrderByToArray(mockDb.failedItems,[{ownerId:'a',offlineId:'a'},{ownerId:'b',offlineId:'b'},{offlineId:'legado'}])
+    expect(await leerColaPropia('a')).toEqual({pending:1,failed:[{ownerId:'a',offlineId:'a'}]})
+    expect(await leerColaPropia('b')).toEqual({pending:1,failed:[{ownerId:'b',offlineId:'b'}]})
+    expect(await leerColaPropia()).toEqual({pending:0,failed:[]})
+  })
+
+  it('#1362: recogida con autor ajeno o legado sin autor no se reenvía', async () => {
+    const req={id:2301,url:'/api/embarques/e1/botellones',method:'POST',ownerId:'autor-a',body:'{"offlineId":"qa-recogida"}',offlineId:'qa-recogida',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req,{...req,id:2302,offlineId:'legado',ownerId:undefined}])
+    vi.mocked(mockDb.requestQueue.count).mockResolvedValue(2)
+    const r=await syncWithServer('autor-b')
+    expect(r.synced).toBe(0)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalledWith(2301)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(2302)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:undefined,offlineId:'legado',body:req.body,errorCode:'AUTOR_OFFLINE_NO_VERIFICADO'}))
+  })
+  it('#1362: rechazo 409 de recogida no es entrega confirmada; conserva autor y comando en revisión', async () => {
+    const req={id:2303,url:'/api/embarques/e1/botellones',method:'POST',ownerId:'autor-a',body:'{"offlineId":"qa-recogida"}',offlineId:'qa-recogida',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code:'REFERENCIA_MOVIMIENTO_DISTINTA',message:'Revisa la recogida'}})})
+    const r=await syncWithServer('autor-a')
+    expect(r).toMatchObject({synced:0,conflicts:0,failedPermanently:1})
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:req.ownerId,body:req.body,errorCode:'REFERENCIA_MOVIMIENTO_DISTINTA'}))
+  })
   it('#515: DEUDA_CAMBIO409 conserva el cobro para revisión y no anuncia pago aplicado', async () => {
     const req = { id: 51, url: '/api/pedidos/pagar-fiado', method: 'POST',
       body: JSON.stringify({ clienteId: 'cliente', offlineId: 'cobro-51', versionDeuda: 'anterior', pagos: [{ metodo: 'EFECTIVO', monto: 1000 }] }),

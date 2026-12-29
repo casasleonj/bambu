@@ -120,10 +120,15 @@ test.describe('M7 DLQ 4xx', () => {
         await expect(page.getByTestId('failed-sync-counter')).toBeVisible()
         await expect(page.getByTestId('failed-sync-counter')).toHaveAttribute('title', '1 cambio fallido de sincronizar')
         expect(await leerColas(page)).toEqual(persistido)
-        // El botón actual cuenta pendientes + fallidos. Un segundo sync no
-        // debe reenviar el rechazo permanente ni duplicar su evidencia.
-        await page.getByTestId('btn-sync-repartidor').first().click()
-        await expect(page.getByText(/^Sincronizado:/)).toBeVisible()
+        // Solo la cola pendiente es reenviable. El fallo permanente queda
+        // visible para revisión, sin ofrecer el botón de reenvío.
+        await expect(page.getByText(/No repitas el cobro/)).toBeVisible()
+        await expect(page.getByTestId('btn-sync-repartidor').first()).toBeDisabled()
+        expect(pendiente.ownerId).toBeTruthy()
+        // Incluso invocando el sincronizador del propio actor no se repite
+        // un rechazo permanente ni se pierde la evidencia.
+        const otro=await page.evaluate(ownerId=>window.__bambu!.syncWithServer(ownerId),pendiente.ownerId!)
+        expect(otro).toMatchObject({synced:0,remaining:0})
         expect(await leerColas(page)).toEqual(persistido)
         expect(envios).toBe(1)
       } finally {

@@ -50,32 +50,30 @@ describe('PWA headers', () => {
 })
 
 describe('Proxy matcher', () => {
+  // Next ejecuta el proxy si coincide CUALQUIERA de los matchers.
+  // Un matcher específico API precede al genérico de páginas.
+  const matches = (path: string) => (proxyConfig.matcher as string[])
+    .some(matcher => new RegExp('^' + matcher.slice(1) + '$').test(path))
   it('excludes PWA manifest from auth redirect', () => {
-    const matchers = proxyConfig.matcher as string[]
-    // The matcher pattern begins with a literal `/` that consumes the leading
-    // slash of the pathname, so we test the remainder of the path anchored to
-    // the start (matching Next.js path-to-regexp semantics).
-    const matcherRegex = new RegExp('^' + matchers[0].slice(1) + '$')
-
-    expect(matcherRegex.test('manifest.json')).toBe(false)
+    expect(matches('manifest.json')).toBe(false)
   })
 
   it('excludes static image assets from auth redirect', () => {
-    const matchers = proxyConfig.matcher as string[]
-    const matcherRegex = new RegExp('^' + matchers[0].slice(1) + '$')
-
-    expect(matcherRegex.test('icons/icon-192x192.png')).toBe(false)
-    expect(matcherRegex.test('icons/badge-72x72.png')).toBe(false)
-    expect(matcherRegex.test('icons/apple-touch-icon.png')).toBe(false)
-    expect(matcherRegex.test('screenshots/dashboard-narrow.png')).toBe(false)
+    expect(matches('icons/icon-192x192.png')).toBe(false)
+    expect(matches('icons/badge-72x72.png')).toBe(false)
+    expect(matches('icons/apple-touch-icon.png')).toBe(false)
+    expect(matches('screenshots/dashboard-narrow.png')).toBe(false)
   })
 
   it('still matches protected page routes', () => {
-    const matchers = proxyConfig.matcher as string[]
-    const matcherRegex = new RegExp('^' + matchers[0].slice(1) + '$')
+    expect(matches('dashboard')).toBe(true)
+    expect(matches('pedidos')).toBe(true)
+  })
 
-    expect(matcherRegex.test('dashboard')).toBe(true)
-    expect(matcherRegex.test('pedidos')).toBe(true)
+  it('protege IDs API incluso con extensiones y no intercepta Auth.js', () => {
+    expect(matches('api/embarques/ajeno.json')).toBe(true)
+    expect(matches('api/pedidos/ajeno/entrega')).toBe(true)
+    expect(matches('api/auth/session')).toBe(false)
   })
 })
 
