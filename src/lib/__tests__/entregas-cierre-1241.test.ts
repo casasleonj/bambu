@@ -44,8 +44,15 @@ function mock(pedidos: ReturnType<typeof pedido>[], auditorias: ReturnType<typeo
     return true
   }
   return { pedido: {findMany: vi.fn(async ({where}) => pedidos.filter(p=>match(p,where)))},
-    historial: {findMany:vi.fn(async ({where}) => (where.accion==='ACUMULADO_SALIDA_MISION'?previas:auditorias).filter(a=>!where.registroId || where.registroId.in.includes(a.registroId)))},
-    embarqueMovimiento: {findMany:vi.fn(async ({where})=>movimientos.filter(m=>!where.OR || where.OR.some((x:{metadata:{equals:string}})=>x.metadata.equals===m.metadata.pedidoId)))},
+    historial: {findMany:vi.fn(async ({where}) => {
+      if(where.accion==='ACUMULADO_SALIDA_MISION') return previas.filter(a=>where.registroId.in.includes(a.registroId))
+      return auditorias.filter(a=>(!where.registroId || where.registroId.in.includes(a.registroId)) &&
+        (!where.AND || where.AND.every((x:{OR?:Array<{fecha?:Parameters<typeof en>[1];datos?:{contains:string}}>})=>!x.OR || x.OR.some(y=>
+          (y.fecha&&en(a.fecha,y.fecha)) || (y.datos&&a.datos.includes(y.datos.contains))))))
+    })},
+    embarqueMovimiento: {findMany:vi.fn(async ({where})=>movimientos.filter(m=>
+      (!where.createdAt || en(m.createdAt,where.createdAt)) &&
+      (!where.OR || where.OR.some((x:{metadata:{equals:string}})=>x.metadata.equals===m.metadata.pedidoId))))},
   } as unknown as Prisma.TransactionClient
 }
 describe('#1241: hechos de conciliación por jornada sin recrear entregas',()=>{

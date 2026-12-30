@@ -569,6 +569,31 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
 
 
   describe('#1241: conciliación en fecha de entrega, no de creación', () => {
+    it('consulta por jornada conserva parcial de oficina de ayer y delta de misión de hoy', async () => {
+      const { startOfDayInBogota, dayInBogota }=await import('@/lib/date-helpers')
+      const { detalleUnidadesEntregadasDelDia }=await import('@/lib/unidades-entregadas-dia')
+      const { leerEntregasConsulta }=await import('@/lib/entregas-consulta')
+      const hoy=startOfDayInBogota(dayInBogota(new Date())),ayer=new Date(+hoy-86400000),manana=new Date(+hoy+86400000)
+      const rA={desde:ayer,hasta:hoy},rH={desde:hoy,hasta:manana}
+      const antesA=(await detalleUnidadesEntregadasDelDia(testPrisma,rA)).unidades.agua
+      const antesH=(await detalleUnidadesEntregadasDelDia(testPrisma,rH)).unidades.agua
+      const m=await crearEmbarque({PACA_AGUA:10})
+      const {pedido}=await crearPedidoPrepago({embarqueId:m.id,producto:'PACA_AGUA',cantPedido:15,entAcum:5})
+      const fecha=new Date(+ayer+3600000)
+      await testPrisma.pedido.update({where:{id:pedido.id},data:{fecha,entregadoAt:fecha}})
+      await testPrisma.historial.create({data:{entidad:'Pedido',registroId:pedido.id,accion:'UPDATE',fecha,
+        datos:JSON.stringify({accion:'ENTREGA_OFICINA',consultaEntrega:{version:1,fecha:fecha.toISOString(),precisionFecha:'INSTANTE',
+          eventoEntregaId:null,embarqueSalidaId:null,repartidorId:null,cantidades:[{producto:'PACA_AGUA',cantidad:5}]}})}})
+      await buildUseCase().execute({id:m.id,pedidos:[{pedidoId:pedido.id,entregado:'COMPLETO',productosEntregados:entregaDe('PACA_AGUA',10),pagos:[]}],gastos:[],dineroEntregado:0})
+      const a=await detalleUnidadesEntregadasDelDia(testPrisma,rA),b=await detalleUnidadesEntregadasDelDia(testPrisma,rH)
+      expect(a.unidades.agua-antesA).toBe(5)
+      expect(b.unidades.agua-antesH).toBe(10)
+      expect(a.unidades.aproximados.some(p=>p.pedidoId===pedido.id)).toBe(false)
+      expect(b.unidades.aproximados.some(p=>p.pedidoId===pedido.id)).toBe(false)
+      const hechos=(await leerEntregasConsulta(testPrisma,{rango:rH})).filter(h=>h.pedidoId===pedido.id)
+      expect(hechos).toHaveLength(1);expect(hechos[0]).toMatchObject({fuente:'EXIGIBLE_CIERRE',cantidades:[{producto:'PACA_AGUA',cantidad:10,cantidadRegalo:0}]})
+      expect(hechos[0].incompleto).not.toBe(true)
+    })
     it.each(['true','false'])('el hecho físico sobrevive con exigibles %s, sin duplicar comisión o recaudo', async (flag) => {
       const { startOfDayInBogota, dayInBogota } = await import('@/lib/date-helpers')
       const { detalleUnidadesEntregadasDelDia } = await import('@/lib/unidades-entregadas-dia')
