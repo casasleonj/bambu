@@ -95,6 +95,8 @@ describe('MaterializarPlanUseCase', () => {
     await uc2.execute({ planId: 'plan1', version: 1, maxUnidades: 70 })
 
     expect(crearEmbarque.mock.calls[0][0].offlineId).toBe(key1)
+    // No reinterpretar una saga histórica sin vínculo de grupo como alta v2.
+    expect(crearEmbarque.mock.calls[0][0].versionAlta).toBeUndefined()
   })
 
   it('grupo sin repartidor → fallido, no llama CrearEmbarque', async () => {

@@ -142,6 +142,24 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(movimientos.map(x => x.cantidad)).toEqual([5, 5])
   })
 
+  it('reintento de alta histórica de plan sin clave durable conserva la reserva legada', async () => {
+    const trabajadorId = (await testPrisma.trabajador.create({data:{nombre:'QA plan histórico',rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})).id
+    const offlineId = randomUUID()
+    const body = {trabajadorId,horaSalida:'08:00',carga:[{producto:'PACA_AGUA',cargadas:5}],offlineId}
+    const post = () => POST(new NextRequest('http://localhost/api/embarques',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}))
+    const alta = await post();expect(alta.status).toBe(201)
+    const id = (await alta.json()).embarque.id
+    // Solo fixture sintético: forma de un alta anterior al protocolo durable.
+    await testPrisma.embarqueCarga.update({where:{offlineId:'alta-embarque:'+offlineId},data:{offlineId:null}})
+    const replay = await post();expect(replay.status).toBe(201);expect((await replay.json()).embarque.id).toBe(id)
+    const salida = await enviar(new NextRequest('http://localhost/api/embarques/'+id+'/enviar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({offlineId:randomUUID()})}),{params:Promise.resolve({id})})
+    expect(salida.status,await salida.clone().text()).toBe(200)
+    const anterior = await post();expect(anterior.status).toBe(409)
+    expect((await anterior.json()).error.code).toBe('EMBARQUE_CLAVE_ALTA_REQUERIDA')
+    expect(await testPrisma.embarque.count({where:{trabajadorId}})).toBe(1)
+    expect(await testPrisma.embarqueMovimiento.count({where:{embarqueId:id,tipo:'CARGA'}})).toBe(1)
+  })
+
   it('POST v2 concurrente con la misma clave conserva una sola carga y rechaza reapropiación', async () => {
     const trabajadorId = (await testPrisma.trabajador.create({ data: { nombre: 'QA alta concurrente', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })).id
     const otro = (await testPrisma.trabajador.create({ data: { nombre: 'QA otro trabajador', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })).id
