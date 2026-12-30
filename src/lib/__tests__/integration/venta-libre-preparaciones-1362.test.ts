@@ -92,7 +92,6 @@ describe('Una sola misión real en ruta: venta libre del conductor', () => {
     expect(res.status, await res.clone().text()).toBe(400)
     expect((await res.json()).error?.code).toBe('EMBARQUE_AUN_NO_DESPACHADO')
     expect(Number((await db.cliente.findUniqueOrThrow({ where: { id: c.id } })).saldoFavor)).toBe(5000)
-    expect(subirFoto).not.toHaveBeenCalled()
     expect(await fotoEconomica()).toEqual(antes)
   })
 

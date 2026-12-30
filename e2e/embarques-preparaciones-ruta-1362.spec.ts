@@ -24,7 +24,8 @@ async function preparar(page: Page, trabajadorId: string, pedido: { id: string; 
   await page.getByTestId('wizard-crear').click()
   await expect(page.getByTestId('wizard-resultado')).toContainText('Embarque creado con 1 pedido(s)', { timeout: 15000 })
   await page.getByTestId('wizard-ir-detalle').click()
-  await page.waitForURL(/\/embarques\/[^/?#]+$/, { timeout: 15000 })
+  // Primer detalle en entorno local puede compilar durante más de 15 s (R4: 19 s).
+  await page.waitForURL(/\/embarques\/[^/?#]+$/, { timeout: 60000, waitUntil: 'domcontentloaded' })
   const id = new URL(page.url()).pathname.split('/').pop()!
   const fila = await db.embarque.findUniqueOrThrow({
     where: { id }, select: { id: true, numero: true, numeroViajeDia: true, trabajadorId: true, estado: true, pedidos: { select: { id: true } } },

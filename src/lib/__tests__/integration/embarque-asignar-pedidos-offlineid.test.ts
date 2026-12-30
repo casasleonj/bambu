@@ -142,6 +142,77 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(movimientos.map(x => x.cantidad)).toEqual([5, 5])
   })
 
+  it('POST v2 concurrente con la misma clave conserva una sola carga y rechaza reapropiación', async () => {
+    const trabajadorId = (await testPrisma.trabajador.create({ data: { nombre: 'QA alta concurrente', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })).id
+    const otro = (await testPrisma.trabajador.create({ data: { nombre: 'QA otro trabajador', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })).id
+    const clave = randomUUID()
+    const [a,b] = await Promise.all([crearEmbarque(clave, 5, trabajadorId), crearEmbarque(clave, 5, trabajadorId)])
+    expect([a.status,b.status]).toEqual([201,201])
+    expect(a.id).toBe(b.id)
+    expect((await crearEmbarque(clave, 5, otro)).status).toBe(409)
+    expect(await testPrisma.embarqueCarga.count({where:{embarqueId:a.id}})).toBe(1)
+    expect(await testPrisma.embarqueMovimiento.count({where:{embarqueId:a.id,tipo:'CARGA'}})).toBe(1)
+    const claveVacia = randomUUID()
+    const vacia = await crearEmbarque(claveVacia, 0, trabajadorId)
+    expect(vacia.status).toBe(201)
+    expect(await crearEmbarque(claveVacia, 0, trabajadorId)).toEqual(vacia)
+    expect(await testPrisma.embarqueMovimiento.count({where:{embarqueId:vacia.id,tipo:'CARGA'}})).toBe(0)
+  })
+  it('replay v2 tras despacho, cierre y devolución real no duplica movimientos', async () => {
+    const trabajadorId = (await testPrisma.trabajador.create({ data: { nombre: 'QA replay cerrado', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })).id
+    const clave = randomUUID()
+    const alta = await crearEmbarque(clave, 5, trabajadorId)
+    expect(alta.status).toBe(201)
+    const salida = await enviar(new NextRequest('http://localhost/api/embarques/' + alta.id + '/enviar', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ offlineId: randomUUID() }),
+    }), { params: Promise.resolve({ id: alta.id }) })
+    expect(salida.status, await salida.clone().text()).toBe(200)
+    await cerrarMisionVacia(alta.id)
+    expect((await testPrisma.embarque.findUniqueOrThrow({where:{id:alta.id}})).estado).toBe('CERRADO')
+    const movimientos = await testPrisma.embarqueMovimiento.findMany({where:{embarqueId:alta.id},orderBy:{id:'asc'}})
+    expect(movimientos.some(m => m.tipo === 'RETORNO')).toBe(true)
+    expect(await crearEmbarque(clave, 5, trabajadorId)).toEqual(alta)
+    expect(await testPrisma.embarqueMovimiento.findMany({where:{embarqueId:alta.id},orderBy:{id:'asc'}})).toEqual(movimientos)
+  })
+
+  it('conserva la creación original después de editar, entregar, cobrar y devolver', async () => {
+    const trabajadorId = (await testPrisma.trabajador.create({ data: { nombre: 'QA replay conciliado', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })).id
+    const clave = randomUUID()
+    const a = await crearEmbarque(clave, 5, trabajadorId)
+    expect(a.status).toBe(201)
+    const editarClave = randomUUID()
+    expect((await asignar(a.id, { carga: [{ producto: 'PACA_AGUA', cargadas: 6 }], offlineId: editarClave })).status).toBe(200)
+    expect(await crearEmbarque(clave, 5, trabajadorId)).toEqual(a)
+    expect((await crearEmbarque(clave, 6, trabajadorId)).status).toBe(409)
+    const pedidoId = await pedidoNuevo(2)
+    expect((await asignar(a.id, { pedidoIds: [pedidoId] })).status).toBe(200)
+    const salida = await enviar(new NextRequest('http://localhost/api/embarques/' + a.id + '/enviar', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ offlineId: randomUUID() }),
+    }), { params: Promise.resolve({ id: a.id }) })
+    expect(salida.status, await salida.clone().text()).toBe(200)
+    const monto = Number((await testPrisma.pedido.findUniqueOrThrow({where:{id:pedidoId}})).total)
+    const cierreClave = randomUUID()
+    await ejecutarCierre({
+      id:a.id, pedidos:[{pedidoId,entregado:'COMPLETO',productosEntregados:{cPacaAguaEnt:2,cPacaHieloEnt:0,cBotellonFabEnt:0,cBotellonDomEnt:0,cBolsaAguaEnt:0,cBolsaHieloEnt:0},pagos:[{metodo:'EFECTIVO',monto}]}],
+      productosRetorno:[{producto:'PACA_AGUA',devueltas:4,cambios:0,rotas:0}],dineroEntregado:monto,offlineId:cierreClave,
+    })
+    const snapshot = async () => ({
+      embarque:await testPrisma.embarque.findUniqueOrThrow({where:{id:a.id}}),
+      pedido:await testPrisma.pedido.findUniqueOrThrow({where:{id:pedidoId}}),
+      movimientos:await testPrisma.embarqueMovimiento.findMany({where:{embarqueId:a.id},orderBy:{id:'asc'}}),
+      pagos:await testPrisma.pago.findMany({where:{pedidoId},orderBy:{id:'asc'}})
+    })
+    const antes = await snapshot()
+    expect(antes.embarque.estado).toBe('CERRADO')
+    expect(antes.pedido.cPacaAguaEnt).toBe(2)
+    expect(antes.movimientos.some(m=>m.tipo==='ENTREGA'&&m.cantidad===2)).toBe(true)
+    expect(antes.movimientos.some(m=>m.tipo==='RETORNO'&&m.cantidad===4)).toBe(true)
+    expect(antes.pagos).toHaveLength(1)
+    expect(await crearEmbarque(clave,5,trabajadorId)).toEqual(a)
+    expect((await asignar(a.id,{offlineId:clave,obs:'QA intento tardío'})).status).toBeGreaterThanOrEqual(400)
+    expect(await snapshot()).toEqual(antes)
+  })
+
   it.each([false, true])('POST permite dos preparaciones y un único despacho concurrente (orden inverso: %s)', async (inverso) => {
     const trabajador = await testPrisma.trabajador.create({ data: { nombre: 'Rep Preparaciones', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })
     const a = await crearEmbarque(randomUUID(), 5, trabajador.id)
@@ -750,6 +821,10 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
   })
 
   async function cerrarMisionVacia(id: string, pedidos: { pedidoId: string; entregado: "NO_ENTREGADO"; nuevoEmbarqueId: string; pagos: [] }[] = []) {
+    return ejecutarCierre({ id, pedidos, productosRetorno: [{ producto: 'PACA_AGUA', devueltas: 5, cambios: 0, rotas: 0 }], dineroEntregado: 0 })
+  }
+
+  async function ejecutarCierre(input: import('@/modules/embarques/application/dto').CerrarEmbarqueInput) {
     const { CerrarEmbarqueUseCase } = await import('@/modules/embarques/application/use-cases/CerrarEmbarqueUseCase')
     const { PrismaEmbarqueRepository } = await import('@/modules/embarques/infrastructure/repositories/PrismaEmbarqueRepository')
     const { PrismaGastoEmbarqueRepository } = await import('@/modules/embarques/infrastructure/repositories/PrismaGastoEmbarqueRepository')
@@ -757,7 +832,7 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     const { PrismaTransactionManager } = await import('@/modules/embarques/infrastructure/transactions/PrismaTransactionManager')
     return new CerrarEmbarqueUseCase(new PrismaEmbarqueRepository(), new PrismaGastoEmbarqueRepository(),
       new PrismaEmbarqueProductoRepository(), new PrismaTransactionManager(), adminId, 'ADMIN')
-      .execute({ id, pedidos, productosRetorno: [{ producto: 'PACA_AGUA', devueltas: 5, cambios: 0, rotas: 0 }], dineroEntregado: 0 })
+      .execute(input)
   }
 
   it('#452: un cierre no puede dejar un pedido asignado EN_RUTA tras conciliar la misión', async () => {

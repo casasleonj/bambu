@@ -47,10 +47,11 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
     // La carga inicial permanece y su offlineId es único.
     const alta = await client.embarqueCarga.findUnique({
       where: { offlineId: claveAltaEmbarque(offlineId) },
-      select: { embarqueId: true, productos: { select: { producto: true, cantidad: true } }, movimientos: { select: { tipo: true } } },
+      select: { embarqueId: true, productos: { select: { producto: true, cantidad: true } }, movimientos: { select: { tipo: true, producto: true, cantidad: true } } },
     })
     if (alta) {
-      if (!alta.movimientos.length || alta.movimientos.some(m => m.tipo !== 'CARGA'))
+      if (alta.movimientos.length !== alta.productos.length || alta.productos.some(p =>
+          alta.movimientos.filter(m => m.tipo === 'CARGA' && m.producto === p.producto && m.cantidad === p.cantidad).length !== 1))
         throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
       if (opciones && (alta.productos.length !== Object.values(opciones.carga).filter(n => n > 0).length ||
           alta.productos.some(p => opciones.carga[p.producto] !== p.cantidad)))

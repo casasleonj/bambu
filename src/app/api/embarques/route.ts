@@ -321,7 +321,7 @@ export async function POST(request: NextRequest) {
     if (message === 'EMBARQUE_CLAVE_ALTA_REQUERIDA')
       return apiError('Actualiza la aplicación para preparar otro embarque sin duplicar la carga.', 409, { code: message })
     if (message === 'EMBARQUE_REFERENCIA_DISTINTA')
-      return apiError('La referencia de creación ya pertenece a otro repartidor.', 409, { code: message })
+      return apiError('La referencia de creación no coincide con el embarque original o su carga.', 409, { code: message })
     if (message.startsWith('STOCK_INSUFFICIENT')) {
       return apiError(message.replace('STOCK_INSUFFICIENT: ', 'Stock insuficiente: '), 400)
     }
