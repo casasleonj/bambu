@@ -210,3 +210,63 @@ describe('BaseCajaModal', () => {
     })
   })
 })
+
+// Aviso de días por cerrar: debe nombrar el primer día SIN cerrar (el mismo que bloquea en /cierre),
+// no la fecha del último cierre, y no avisar por días sin movimientos (se saltan solos, #306).
+const toastWarning = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { warning: toastWarning, error: vi.fn(), success: vi.fn() } }))
+
+describe('BaseCajaModal: aviso de días por cerrar', () => {
+  const DIA_MS = 86_400_000
+  const hoy = todayInBogota()
+  const diaRelativo = (n: number) => new Date(Date.parse(`${hoy}T12:00:00Z`) + n * DIA_MS).toISOString().slice(0, 10)
+  const anteayer = diaRelativo(-2)
+  const ayer = diaRelativo(-1)
+  const medianocheBogota = (fecha: string) => `${fecha}T05:00:00.000Z`
+
+  function mockRed(pendientes: Array<{ fecha: string; operaciones: number; obligatorio: boolean }>) {
+    fetchMock.mockReset()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/cierre/last') return { ok: true, json: async () => ({ cierre: { fecha: medianocheBogota(anteayer) } }) } as Response
+      if (url.startsWith('/api/config')) return { ok: true, json: async () => ({ config: { valor: '50000' } }) } as Response
+      if (url === '/api/cierre/pendientes') return { ok: true, json: async () => ({ hoy, dias: pendientes }) } as Response
+      throw new Error(`fetch inesperado: ${url}`)
+    })
+  }
+
+  beforeEach(() => {
+    sesion.rol = 'ADMIN'
+    toastWarning.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    sessionStorage.clear()
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('nombra el primer día sin cerrar (ayer), no la fecha del último cierre, sin ruta cruda ni voseo', async () => {
+    mockRed([
+      { fecha: ayer, operaciones: 138, obligatorio: true },
+      { fecha: hoy, operaciones: 136, obligatorio: true },
+    ])
+    render(<BaseCajaModal />)
+    await waitFor(() => expect(toastWarning).toHaveBeenCalledTimes(1))
+    const [texto, opciones] = toastWarning.mock.calls[0] as [string, { action: { label: string } }]
+    expect(texto).not.toContain(anteayer)
+    expect(texto).not.toContain('/cierre')
+    expect(texto).not.toMatch(/Revisá/)
+    const [, m, d] = ayer.split('-').map(Number)
+    const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+    expect(texto).toContain(`${d} de ${meses[m - 1]}`)
+    expect(opciones.action.label).toBe('Ir a cerrar')
+  })
+
+  it('no avisa si el día sin cerrar no tuvo movimientos (se salta solo)', async () => {
+    mockRed([
+      { fecha: ayer, operaciones: 0, obligatorio: false },
+      { fecha: hoy, operaciones: 5, obligatorio: true },
+    ])
+    render(<BaseCajaModal />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/cierre/pendientes'))
+    await act(async () => { await Promise.resolve() })
+    expect(toastWarning).not.toHaveBeenCalled()
+  })
+})
