@@ -16,7 +16,7 @@ export interface EventoDia {
   repartidorId: string | null
   cantidades: Array<{ producto: string; cantidad: number }> | null
   incompleto?: boolean
-  fuente: 'AUDITORIA' | 'MOVIMIENTO' | 'HISTORICO'
+  fuente: 'AUDITORIA' | 'MOVIMIENTO' | 'EXIGIBLE_CIERRE' | 'HISTORICO'
 }
 
 const vacio = (): UnidadesReparto => ({ agua: 0, hielo: 0, botellon: 0 })
