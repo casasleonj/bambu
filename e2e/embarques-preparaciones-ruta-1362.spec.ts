@@ -227,4 +227,21 @@ test.describe('Preparaciones paralelas y Mi Ruta #1362', () => {
       await ctx.close()
     }
   })
+
+  test('oficina en móvil prepara otro embarque sin sustituir el primero', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const trabajador = (await createTrabajador(page, { nombre: 'QA móvil preparaciones ' + randomUUID(), rol: 'REPARTIDOR', usaMoto: true })).trabajador
+    expect(trabajador?.id).toBeTruthy()
+    const primero = await crearPedido(page)
+    const segundo = await crearPedido(page)
+    const a = await preparar(page, trabajador.id, primero)
+    const b = await preparar(page, trabajador.id, segundo)
+    expect(a.id).not.toBe(b.id)
+    const filas = await db.embarque.findMany({ where: { trabajadorId: trabajador.id }, select: { id: true, estado: true, numeroViajeDia: true } })
+    expect(filas).toHaveLength(2)
+    expect(filas).toEqual(expect.arrayContaining([
+      { id: a.id, estado: 'ABIERTO', numeroViajeDia: null },
+      { id: b.id, estado: 'ABIERTO', numeroViajeDia: null },
+    ]))
+  })
 })
