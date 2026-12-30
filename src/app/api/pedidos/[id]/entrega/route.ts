@@ -208,6 +208,16 @@ export async function POST(
       ] }, select: { id:true } })
     )
     if (!fueRegistrada && fotoEntrega && isBase64Image(fotoEntrega)) {
+      if (rolActor === 'REPARTIDOR') {
+        // Preflight sin efectos: no subir evidencia de una misión preparada.
+        // El caso de uso vuelve a confirmar bajo candados después del replay.
+        const [pedidoActual, captura] = await Promise.all([
+          prisma.pedido.findUnique({ where: { id }, select: { embarque: { select: { estado: true } } } }),
+          embarqueId ? prisma.embarque.findUnique({ where: { id: embarqueId }, select: { estado: true } }) : null,
+        ])
+        if (pedidoActual?.embarque?.estado === 'ABIERTO' || captura?.estado === 'ABIERTO')
+          return apiError('El embarque aún no sale a ruta; no puedes registrar entregas o cobros.', 409, { code: 'EMBARQUE_AUN_NO_DESPACHADO' })
+      }
       const fileName = `entrega/${id}/${generateUUID()}.jpg`
       const uploadedUrl = await uploadBase64Foto(fotoEntrega, fileName)
       if (uploadedUrl) {
@@ -397,6 +407,8 @@ export async function POST(
     if (error instanceof BonoSaldoFavorError) return apiError(error.message, error.status, { code: error.code })
     const regaloError = mapRegaloPedidoError(error)
     if (regaloError) return apiError(regaloError.message, regaloError.status, { code: regaloError.code })
+    if (error instanceof Error && error.message === 'EMBARQUE_AUN_NO_DESPACHADO')
+      return apiError('El embarque aún no sale a ruta; no puedes registrar entregas o cobros.', 409, { code: 'EMBARQUE_AUN_NO_DESPACHADO' })
     if (error instanceof Error && error.message === 'EMBARQUE_ENTREGA_INVALIDO')
       return apiError('La misión de entrega ya no está disponible. Actualiza el pedido antes de registrar.', 409, { code: 'EMBARQUE_ENTREGA_INVALIDO' })
     if (error instanceof Error && error.message.startsWith('REDUCCION_RUTA:')) {

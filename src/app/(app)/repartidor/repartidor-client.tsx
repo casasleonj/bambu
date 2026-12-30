@@ -339,6 +339,10 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
       toast.error('No tienes un embarque abierto')
       return
     }
+    if (userRole === 'REPARTIDOR' && embarque.estado !== 'EN_RUTA' && !ventaGuardada) {
+      toast.error('El embarque aún no sale a ruta; no puedes registrar ventas.')
+      return
+    }
     if (!ventaGuardada && extraOrigen && (!online || (!ventaInciertaRef.current && (!cotizacionVigente || (!extraPosterior && !cotizacionVigente.libre && !puedeReasignar))))) {
       toast.error('Consulta el precio y la disponibilidad antes de ofrecer el adicional.')
       return

@@ -108,15 +108,17 @@ export class EntregarPedidoUseCase {
       if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
       // #452: la salida física y la disponibilidad de la carga deben verse
       // atómicamente. PEDIDO ya está adquirido; CARGA(s) en orden estable.
-      const misiones = [...new Set([pedido.embarqueId, input.embarqueEntregaId].filter((id): id is string => !!id))].sort()
+      const misiones = [...new Set([pedido.embarqueId, input.embarqueEntregaId, input.actorRepartidor ? input.embarqueId : null].filter((id): id is string => !!id))].sort()
       for (const id of misiones) await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', id)
       if (misiones.length) {
         pedido = await this.pedidoRepo.findById(PedidoId.from(input.pedidoId), tx)
         if (!pedido) throw new Error('PEDIDO_NOT_FOUND')
       }
-      const actorTieneMision = !input.actorRepartidor || Boolean(input.actorId && pedido.embarqueId &&
-        (!input.embarqueEntregaId || input.embarqueEntregaId === pedido.embarqueId) &&
-        await tx.embarque.findFirst({ where: { id: pedido.embarqueId, trabajador: { userId: input.actorId, activo: true }, estado: { not: 'CANCELADO' } }, select: { id: true } }))
+      const misionActor = input.actorRepartidor && input.actorId && pedido.embarqueId &&
+        (!input.embarqueEntregaId || input.embarqueEntregaId === pedido.embarqueId)
+        ? await tx.embarque.findFirst({ where: { id: pedido.embarqueId, trabajador: { userId: input.actorId, activo: true }, estado: { not: 'CANCELADO' } }, select: { id: true, estado: true } })
+        : null
+      const actorTieneMision = !input.actorRepartidor || Boolean(misionActor)
       const tieneRegalos = pedido.items.some(i => i.cantRegaloPedido > 0)
       if (tieneRegalos && !input.offlineId) throw new RegaloPedidoError('REGALO_CLAVE_REQUERIDA')
 
@@ -157,6 +159,21 @@ export class EntregarPedidoUseCase {
       // También revalidamos el dueño actual bajo PEDIDO y CARGA para el
       // cliente legacy que no envía cantidadesEsperadas.
       if (!actorTieneMision) throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
+
+      // Una preparación no autoriza un hecho físico ni una captura de dinero,
+      // aunque un pedido legado figure EN_RUTA. Se evalúa tras comprobar el
+      // replay exacto: el sync tardío de una misión CERRADA sigue permitido.
+      if (input.actorRepartidor) {
+        if (misionActor?.estado === 'ABIERTO') throw new Error('EMBARQUE_AUN_NO_DESPACHADO')
+        if (input.embarqueId) {
+          const captura = await tx.embarque.findUnique({ where: { id: input.embarqueId }, select: {
+            estado: true, trabajador: { select: { userId: true, activo: true } },
+          } })
+          if (!captura || captura.estado === 'CANCELADO' || !captura.trabajador.activo || captura.trabajador.userId !== input.actorId)
+            throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
+          if (captura.estado === 'ABIERTO') throw new Error('EMBARQUE_AUN_NO_DESPACHADO')
+        }
+      }
 
       // FASE 1 (ADR-IDEMPOTENCIA-001): dedup por clave idempotente persistida.
       // Un replay con el mismo offlineId retorna deduped:true aunque el estado
