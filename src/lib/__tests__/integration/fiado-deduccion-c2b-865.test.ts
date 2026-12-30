@@ -198,6 +198,32 @@ describe('#865 C2b — guardas SQL en laboratorio rollback, sin activar producto
       expect(await leerEstadoCargoHistorico865(tx,c.cargo.cargoId)).toMatchObject({recuperado:1000000,pendiente:1300000})
     })
   })
+  it('nómina con otros descuentos y ordinarias: límite sobre disponible, no bruto original',async()=>{
+    await laboratorio(async tx=>{
+      const c=await caso(tx);await abrirC2b(tx)
+      const d=await tx.deudaTrabajador.create({data:{trabajadorId:c.trabajadorId,tipo:'PRESTAMO',montoOriginal:20000,montoPendiente:10000,descripcion:'QA ordinaria ya liquidada'}})
+      await tx.nomina.update({where:{id:c.nomina.id},data:{totalDescuentos:50000,descuentoDeudas:10000,total:40000}})
+      await tx.deduccionDeuda.create({data:{nominaId:c.nomina.id,deudaId:d.id,monto:10000}})
+      // 100k−50k disponibles; autorización 40% de 50k =20k,
+      // ordinarias 10k más fiado 15k incumple aun por SQL directo.
+      await expect(c.run.$transaction(t=>t.fiadoDeduccionPago.create({data:{...c.header,otrasDeducciones:50000,ordinarias:10000,retenido:15000,neto:25000}}))).rejects.toThrow('chk_865_deduccion_pago_tope_disponible')
+      const req={nominaId:c.nomina.id,actorId:c.f.admin.id,autorizacionId:c.autorizacion.id,requestKey:'QA865-C2B:'+randomUUID(),
+        cargos:[{cargoId:c.cargo.cargoId,montoCentavos:1000000,saldoEsperadoCentavos:2300000}],netoEsperadoCentavos:3000000,metodo:'EFECTIVO' as const,fueraDeCaja:false}
+      await pagarNominaConDeduccionParaPruebas865(c.run,req);await comprobar(tx)
+      expect(Number((await tx.gasto.findUniqueOrThrow({where:{nominaId:c.nomina.id}})).monto)).toBe(30000)
+      expect(Number((await tx.deudaTrabajador.findUniqueOrThrow({where:{id:d.id}})).montoPendiente)).toBe(10000)
+      expect(await leerEstadoCargoHistorico865(tx,c.cargo.cargoId)).toMatchObject({recuperado:1000000,pendiente:1300000})
+    })
+  })
+  it('alcance malformado no convierte texto libre de autorización en un descuento',async()=>{
+    await laboratorio(async tx=>{
+      const c=await caso(tx);await abrirC2b(tx)
+      await tx.autorizacionDescuentoDeuda.update({where:{id:c.autorizacion.id},data:{referencia:JSON.stringify({tipo:'QA865-C2B',cargos:[{cargoId:c.cargo.cargoId,maxCentavos:'no-numero'}]})}})
+      await tx.fiadoDeduccionPago.create({data:c.header})
+      await expect(c.run.$transaction(t=>t.fiadoDeduccionCargo.create({data:c.linea}))).rejects.toThrow('DEDUCCION_865_ALCANCE_NO_ACREDITADO')
+      expect(await tx.fiadoDeduccionCargo.count({where:{cargoId:c.cargo.cargoId}})).toBe(0)
+    })
+  })
   it('rechaza autorización revocada y referencia de otro pago',async()=>{
     await laboratorio(async tx=>{
       const c=await caso(tx);await abrirC2b(tx)

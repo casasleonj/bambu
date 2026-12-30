@@ -64,8 +64,10 @@ export function proyectarDeduccionPagada865(input: {
   const sum = deudas.reduce((n,d) => n + d.montoCentavos, 0)
   if (!money(sum) || sum !== l.deducciones865Centavos || l.brutoCentavos - l.otrasDeduccionesCentavos - l.descuentosDeudaOrdinariaCentavos - sum !== l.netoAntesRedondeoCentavos)
     throw new Error('DEDUCCION_865_LIQUIDACION_INCONSISTENTE')
-  // #569: mismo tope conjunto de deudas, no un porcentaje por cada cargo.
-  const tope = Math.floor(l.brutoCentavos * Math.min(a.porcentaje,TOPE_CONJUNTO_PORCENTAJE) / 10_000) * 100
+  // #569: base disponible tras otros descuentos de la liquidación.
+  // Las deudas ordinarias ya comprometidas consumen el mismo límite.
+  const base = Math.max(0,l.brutoCentavos-l.otrasDeduccionesCentavos)
+  const tope = Math.floor(base * Math.min(a.porcentaje,TOPE_CONJUNTO_PORCENTAJE) / 10_000) * 100
   if (l.descuentosDeudaOrdinariaCentavos + sum > tope) throw new Error('DEDUCCION_865_TOPE_CONJUNTO')
   const cargos = [...deudas].sort((x,y) => x.cargoId.localeCompare(y.cargoId)).map(d => ({
     cargoId:d.cargoId,saldoAntes:d.pendienteCentavos,saldoDespues:d.pendienteCentavos-d.montoCentavos,montoCentavos:d.montoCentavos,

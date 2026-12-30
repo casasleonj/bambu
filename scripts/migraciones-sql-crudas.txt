@@ -125,4 +125,5 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #865 C2a: recuperación por recibo, inactiva.
 20261230_fiado_recuperacion_c2a_865_additive
-20261230_fiado_recuperacion_c2b_865_deduccion_additive # #865 C2b-A: después de C2a, inactiva
+# #865 C2b-A: después de C2a, inactiva
+20261230_fiado_recuperacion_c2b_865_deduccion_additive

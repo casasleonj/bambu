@@ -1,6 +1,9 @@
 -- #865 C2b: estructura inactiva para la retención de fiado en un pago real.
 -- NO activar ni reemplazar aún los escritores/guardas C1 y C2a.
 BEGIN;
+-- Acotar espera DDL: no encolar tráfico indefinidamente en una futura ventana aprobada.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 CREATE TABLE IF NOT EXISTS public."FiadoDeduccionPago" (
  id text PRIMARY KEY,
  "nominaId" text REFERENCES public."Nomina"(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
@@ -47,6 +50,10 @@ DO $$ BEGIN
    AND bruto-"otrasDeducciones"-ordinarias-retenido=neto
    AND porcentaje IN (30,40,50) AND retenido+ordinarias<=floor(bruto*porcentaje/100)
    AND "fechaContable"=("pagadoAt" AT TIME ZONE 'America/Bogota')::date AND "pagadoAt"<="createdAt");
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='chk_865_deduccion_pago_tope_disponible' AND conrelid='public."FiadoDeduccionPago"'::regclass) THEN
+  ALTER TABLE public."FiadoDeduccionPago" ADD CONSTRAINT chk_865_deduccion_pago_tope_disponible CHECK(
+   retenido+ordinarias<=floor(greatest(0,bruto-"otrasDeducciones")*porcentaje/100));
  END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='chk_865_deduccion_cargo_valido' AND conrelid='public."FiadoDeduccionCargo"'::regclass) THEN
   ALTER TABLE public."FiadoDeduccionCargo" ADD CONSTRAINT chk_865_deduccion_cargo_valido CHECK(
@@ -109,12 +116,20 @@ BEGIN
  JOIN public."AutorizacionDescuentoDeuda" x ON x.id=p."autorizacionId" WHERE p.id=NEW."pagoId" FOR SHARE OF x;
  IF NOT FOUND OR a."trabajadorId"<>raiz."trabajadorId" OR a."revocadaAt" IS NOT NULL
  THEN RAISE EXCEPTION 'DEDUCCION_865_AUTORIZACION_INVALIDA' USING ERRCODE='P0001'; END IF;
+ -- La referencia QA no es autorización escrita real: rechazarla fuera
+ -- del laboratorio incluso ante una apertura manual indebida de la compuerta.
+ IF NOT (
+   (current_database()='bambu_qa865_c1' AND current_user='qa865c1' AND current_setting('port')='55469'
+     AND current_setting('data_directory') ~ '/qa865-c2b\.[A-Za-z0-9]+/data$')
+   OR (current_database()='bambu' AND current_user='bambu' AND current_setting('port')='5432'
+     AND current_setting('data_directory') LIKE '/var/lib/postgresql/%')
+ ) THEN RAISE EXCEPTION 'DEDUCCION_865_ALCANCE_NO_ACREDITADO' USING ERRCODE='P0001'; END IF;
  BEGIN alcance:=a.referencia::jsonb; EXCEPTION WHEN OTHERS THEN RAISE EXCEPTION 'DEDUCCION_865_ALCANCE_NO_ACREDITADO' USING ERRCODE='P0001'; END;
  IF alcance->>'tipo' IS DISTINCT FROM 'QA865-C2B' OR jsonb_typeof(alcance->'cargos') IS DISTINCT FROM 'array' OR NOT EXISTS(
   SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(alcance->'cargos')='array' THEN alcance->'cargos' ELSE '[]'::jsonb END) j
-  WHERE j->>'cargoId'=NEW."cargoId" AND jsonb_typeof(j->'maxCentavos')='number'
-  AND (j->>'maxCentavos')::numeric=trunc((j->>'maxCentavos')::numeric) AND (j->>'maxCentavos')::numeric BETWEEN 1 AND 9999999999
-  AND (j->>'maxCentavos')::numeric >= NEW.monto*100 + COALESCE((SELECT sum(l.monto*100) FROM public."FiadoDeduccionCargo" l JOIN public."FiadoDeduccionPago" q ON q.id=l."pagoId" WHERE l."cargoId"=NEW."cargoId" AND q."autorizacionId"=a.id),0))
+  CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(j->'maxCentavos')='number' THEN (j->>'maxCentavos')::numeric END AS maximo) m
+  WHERE j->>'cargoId'=NEW."cargoId" AND m.maximo=trunc(m.maximo) AND m.maximo BETWEEN 1 AND 9999999999
+  AND m.maximo >= NEW.monto*100 + COALESCE((SELECT sum(l.monto*100) FROM public."FiadoDeduccionCargo" l JOIN public."FiadoDeduccionPago" q ON q.id=l."pagoId" WHERE l."cargoId"=NEW."cargoId" AND q."autorizacionId"=a.id),0))
  THEN RAISE EXCEPTION 'DEDUCCION_865_ALCANCE_NO_ACREDITADO' USING ERRCODE='P0001'; END IF;
  IF NOT EXISTS(SELECT 1 FROM public."DeudaTrabajador" d JOIN public."ResponsibilityCase" k ON k.id=raiz."casoId"
   WHERE d.id=raiz."deudaId" AND d.tipo='FIADO_NO_COBRADO' AND d."trabajadorId"=raiz."trabajadorId"
@@ -251,8 +266,14 @@ BEGIN
   ligado:=EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE p."nominaId"=OLD."nominaId" OR p."pagoComisionId"=OLD."pagoComisionId");
   IF TG_OP='UPDATE' THEN ligado:=ligado OR EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE p."nominaId"=NEW."nominaId" OR p."pagoComisionId"=NEW."pagoComisionId"); END IF;
  ELSIF TG_TABLE_NAME='Historial' THEN
-  ligado:=EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE OLD.id='deduccion-fiado865:'||p."requestKey");
-  IF TG_OP='UPDATE' THEN ligado:=ligado OR EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE NEW.id='deduccion-fiado865:'||p."requestKey"); END IF;
+  IF starts_with(OLD.id,'deduccion-fiado865:') THEN
+   ligado:=EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE p."requestKey"=substr(OLD.id,length('deduccion-fiado865:')+1));
+  END IF;
+  IF TG_OP='UPDATE' THEN
+   IF starts_with(NEW.id,'deduccion-fiado865:') THEN
+    ligado:=ligado OR EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE p."requestKey"=substr(NEW.id,length('deduccion-fiado865:')+1));
+   END IF;
+  END IF;
  ELSIF TG_TABLE_NAME='CorreccionGasto' THEN
   ligado:=EXISTS(SELECT 1 FROM public."Gasto" g JOIN public."FiadoDeduccionPago" p ON p."nominaId"=g."nominaId" WHERE g.id=NEW."gastoId");
  END IF;

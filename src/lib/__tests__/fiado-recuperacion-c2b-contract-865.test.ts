@@ -18,6 +18,12 @@ describe('C2b #865 — deducción efectivamente pagada, contrato inactivo',()=>{
   it('cuenta deuda ordinaria y fiado en un único límite',()=>{
     expect(()=>proyectarDeduccionPagada865({...input,autorizacion:{...autorizacion,porcentaje:30}})).toThrow('DEDUCCION_865_TOPE_CONJUNTO')
   })
+  it('la base disponible de nómina descuenta otros conceptos antes del tope conjunto',()=>{
+    const l={...liquidacion,otrasDeduccionesCentavos:5000000,descuentosDeudaOrdinariaCentavos:1000000,deducciones865Centavos:1000000,netoAntesRedondeoCentavos:3000000}
+    const ds=[{...deudas[0],montoCentavos:1000000}]
+    expect(proyectarDeduccionPagada865({...input,liquidacion:l,deudas:ds})).toMatchObject({topeCentavos:2000000})
+    expect(()=>proyectarDeduccionPagada865({...input,liquidacion:{...l,deducciones865Centavos:1500000,netoAntesRedondeoCentavos:2500000},deudas:[{...ds[0],montoCentavos:1500000}]})).toThrow('DEDUCCION_865_TOPE_CONJUNTO')
+  })
   it.each([null,{...autorizacion,revocadaAt:ahora},{...autorizacion,trabajadorId:'otro'},{...autorizacion,porcentaje:51}])('rechaza autorización no vigente o ajena',a=>{
     expect(()=>proyectarDeduccionPagada865({...input,autorizacion:a})).toThrow('DEDUCCION_865_AUTORIZACION_INVALIDA')
   })

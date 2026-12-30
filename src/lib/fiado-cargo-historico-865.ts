@@ -230,6 +230,7 @@ export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, 
        !audit||audit.entidad!=='FiadoDeduccionPago'||audit.registroId!==p.id||audit.usuarioId!==p.actorId||audit.accion!=='CREATE'||
        datos.operacion!=='DEDUCCION_FIADO_865'||datos.fuenteKey!==key||
        !p.bruto.minus(p.otrasDeducciones).minus(p.ordinarias).minus(p.retenido).equals(p.neto)||
+       p.ordinarias.plus(p.retenido).greaterThan(Prisma.Decimal.max(0,p.bruto.minus(p.otrasDeducciones)).mul(p.porcentaje).div(100).floor())||
        !ordinarias.equals(p.ordinarias)||!lineas.reduce((n,x)=>n.plus(x.monto),new Prisma.Decimal(0)).equals(p.retenido)||
        ids.size!==lineas.length||lineas.some(x=>x.cargo.trabajadorId!==d.trabajadorId||x.deduccion.deudaId!==x.cargo.deudaId||
          x.deduccion.nominaId!==p.nominaId||x.deduccion.pagoComisionId!==p.pagoComisionId||!x.deduccion.monto.equals(x.monto)))
