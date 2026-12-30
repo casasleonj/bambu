@@ -101,7 +101,9 @@ test.describe('Preparaciones paralelas y Mi Ruta #1362', () => {
       await goto(driver, '/repartidor')
       // Antes de salir, Mi Ruta puede mostrar la preparación propia, pero no
       // ofrece operaciones físicas ni cobros. B sí tiene un botellón por recoger.
-      await expect(driver.getByTestId('estado-viaje-activo')).toHaveText('ABIERTO')
+      const estadoVisible = driver.locator('[data-testid="estado-viaje-activo"]:visible')
+      await expect(estadoVisible).toHaveCount(1)
+      await expect(driver.locator('main').getByTestId('estado-viaje-activo')).toHaveText('ABIERTO')
       await expect(driver.getByText('ID #' + b.numero, { exact: true })).toBeVisible()
       await expect(driver.getByText('#' + pB.numero, { exact: true })).toBeVisible()
       await expect(driver.getByText('Botellón por recoger', { exact: true })).toBeVisible()
@@ -119,7 +121,8 @@ test.describe('Preparaciones paralelas y Mi Ruta #1362', () => {
       await driver.bringToFront()
       await goto(driver, '/repartidor')
       const verificarRuta = async (...ajenos: number[]) => {
-        await expect(driver.getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
+        await expect(estadoVisible).toHaveCount(1)
+        await expect(driver.locator('main').getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
         await expect(driver.getByText('Embarque 1', { exact: true })).toBeVisible()
         await expect(driver.getByText('ID #' + a.numero, { exact: true })).toBeVisible()
         await expect(driver.getByText('#' + pA.numero, { exact: true })).toBeVisible()

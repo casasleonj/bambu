@@ -43,7 +43,7 @@ describe('Una sola misión real en ruta: venta libre del conductor', () => {
     items: [{ producto: 'PACA_AGUA', cantidad: 1 }],
     pagos: [{ metodo: 'EFECTIVO', monto: 2800 }],
   })
-  const ejecutar = (body: ReturnType<typeof cuerpo>) => vender(new NextRequest('http://localhost/api/pedidos/venta-libre', {
+  const ejecutar = (body: ReturnType<typeof cuerpo> & { clienteId: string }) => vender(new NextRequest('http://localhost/api/pedidos/venta-libre', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bambu-Owner-Id': actor.id }, body: JSON.stringify(body),
   }))
   const fotoEconomica = () => Promise.all([db.pedido.count(), db.factura.count(), db.pago.count(), db.embarqueMovimiento.count()])
@@ -81,6 +81,19 @@ describe('Una sola misión real en ruta: venta libre del conductor', () => {
       body: JSON.stringify({ accion: 'RECOGIDA', cantidad: 1, pedidoId, offlineId }),
     }), { params: Promise.resolve({ id }) },
   )
+  it('una venta con BONO no consume crédito de cliente identificado en una preparación', async () => {
+    const c = await db.cliente.create({ data: {
+      nombre: 'QA bono preparado', telefono: randomUUID(), activo: true, direccion: 'Calle QA', verificado: true, saldoFavor: 5000,
+    } })
+    const antes = await fotoEconomica()
+    const body = { ...cuerpo(preparada), clienteId: c.id, pagos: [{ metodo: 'BONO', monto: 2800 }] }
+    const res = await ejecutar(body)
+    expect(res.status, await res.clone().text()).toBe(400)
+    expect((await res.json()).error?.code).toBe('EMBARQUE_AUN_NO_DESPACHADO')
+    expect(Number((await db.cliente.findUniqueOrThrow({ where: { id: c.id } })).saldoFavor)).toBe(5000)
+    expect(await fotoEconomica()).toEqual(antes)
+  })
+
   it('rechaza una recogida física del conductor en preparación propia, sin crear RETORNO; oficina conserva su operación', async () => {
     const p = await pedidoBotellon(preparada)
     const ref = randomUUID()
@@ -137,7 +150,9 @@ describe('Una sola misión real en ruta: venta libre del conductor', () => {
     const body = { offlineId: randomUUID(), itemsEntregados: [{ producto: 'PACA_AGUA', cantidad: 1 }],
       pagos: [{ metodo: 'EFECTIVO', monto: 2300 }], embarqueId: preparada, fotoEntrega: 'qa-only', gpsLat: 10.04, gpsLng: -73.23 }
     const antes = [await fotoEconomica(), await db.entregaExigible.count()]
-    expect((await ejecutarEntrega({ ...body, embarqueEntregaId: preparada })).status).toBe(400)
+    const fisica = await ejecutarEntrega({ ...body, embarqueEntregaId: preparada })
+    expect(fisica.status).toBe(400)
+    expect((await fisica.json()).error?.code).toBe('EMBARQUE_AUN_NO_DESPACHADO')
     const legacy = await ejecutarEntrega(body)
     const respuestaLegacy = await legacy.json()
     expect(legacy.status, JSON.stringify(respuestaLegacy)).toBe(409)
@@ -188,6 +203,16 @@ describe('Una sola misión real en ruta: venta libre del conductor', () => {
     expect(cobroPreparacion.status, JSON.stringify(await cobroPreparacion.clone().json())).toBe(409)
     expect((await cobroPreparacion.json()).error?.code).toBe('EMBARQUE_AUN_NO_DESPACHADO')
     expect([await fotoEconomica(), await db.entregaExigible.count()]).toEqual(antes)
+    // Otra misión propia cerrada no es el contexto de esta nueva entrega.
+    await db.embarque.update({ where: { id: preparada }, data: { estado: 'CERRADO' } })
+    try {
+      const cerradaDistinta = await ejecutarEntrega({ ...body, embarqueId: preparada })
+      expect(cerradaDistinta.status, await cerradaDistinta.clone().text()).toBe(409)
+      expect((await cerradaDistinta.json()).error?.code).toBe('ENTREGA_CAMBIO_CONCURRENTE')
+      expect([await fotoEconomica(), await db.entregaExigible.count()]).toEqual(antes)
+    } finally {
+      await db.embarque.update({ where: { id: preparada }, data: { estado: 'ABIERTO' } })
+    }
     const valido = { ...body, embarqueId: enRuta }
     const primero = await ejecutarEntrega(valido)
     expect(primero.status, JSON.stringify(await primero.clone().json())).toBe(200)

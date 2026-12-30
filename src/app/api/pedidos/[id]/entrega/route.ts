@@ -123,7 +123,7 @@ export async function POST(
       // El vehículo no puede haber entregado nada de un embarque que aún no salió.
       // Un embarque solo avanza de estado, así que esto no rechaza un sync tardío legítimo.
       if (embFisico.estado === 'ABIERTO') {
-        return apiError('ENTREGA_EMBARQUE_ABIERTO: el embarque aún no sale; si el cliente retiró el pedido, regístralo como retiro', 400)
+        return apiError('ENTREGA_EMBARQUE_ABIERTO: el embarque aún no sale; si el cliente retiró el pedido, regístralo como retiro', 400, { code: 'EMBARQUE_AUN_NO_DESPACHADO' })
       }
       if (user?.role === 'REPARTIDOR' && embFisico.trabajador?.userId !== user.id) {
         return apiError('EMBARQUE_NO_PERTENECE: no puede atribuir una entrega a un embarque ajeno', 403, { code: 'EMBARQUE_NO_PERTENECE' })

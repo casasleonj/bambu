@@ -8,9 +8,10 @@ import { prisma } from '@/lib/prisma'
 import { startOfDayBogota, inicioDiaSiguienteBogota } from '@/lib/dates'
 import { getNextNumero } from '@/lib/sequence'
 import { EmbarqueMapper } from '../mappers/EmbarqueMapper'
-import type {
-  IEmbarqueRepository,
-  EmbarqueFilter,
+import {
+  claveAltaEmbarque,
+  type IEmbarqueRepository,
+  type EmbarqueFilter,
 } from '../../domain/repositories/IEmbarqueRepository'
 import type { TransactionClient } from '../transactions/PrismaTransactionManager'
 import { Embarque } from '../../domain/entities/Embarque'
@@ -42,6 +43,13 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
 
   async findByOfflineId(offlineId: string, tx?: unknown): Promise<Embarque | null> {
     const client = getTx(tx)
+    // Despacho, edición y cierre pueden sustituir Embarque.offlineId.
+    // La carga inicial permanece y su offlineId es único.
+    const alta = await client.embarqueCarga.findUnique({
+      where: { offlineId: claveAltaEmbarque(offlineId) },
+      select: { embarqueId: true },
+    })
+    if (alta) return this.findById(alta.embarqueId, tx)
     const raw = await client.embarque.findFirst({
       where: { offlineId },
       include: {
@@ -67,7 +75,7 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
       where: {
         trabajadorId,
         fecha: { gte: startOfDay, lt: inicioManana },
-        // Consulta legada de activos; no es un bloqueo de nuevas preparaciones.
+        // Protección legada de solicitudes de alta sin una referencia estable.
         estado: { in: ['ABIERTO', 'EN_RUTA'] },
       },
       include: {

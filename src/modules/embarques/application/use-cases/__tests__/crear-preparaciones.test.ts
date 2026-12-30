@@ -46,6 +46,13 @@ describe('CrearEmbarqueUseCase — varias preparaciones', () => {
     expect(f.repo.create.mock.calls.every(([data]) => !('numeroViajeDia' in data))).toBe(true)
   })
 
+  it('sin clave, conserva la protección contra una segunda reserva accidental', async () => {
+    const f = fixture()
+    await expect(f.uc.execute(f.input)).rejects.toThrow('EMBARQUE_CLAVE_ALTA_REQUERIDA')
+    expect(f.repo.create).not.toHaveBeenCalled()
+    expect(f.tx.embarqueCarga.create).not.toHaveBeenCalled()
+  })
+
   it('rechaza falta de stock estimado sin crear ni una carga nueva', async () => {
     const f = fixture()
     f.stock.getStockEstimado.mockResolvedValue({ PACA_AGUA: 1 })
@@ -63,7 +70,7 @@ describe('CrearEmbarqueUseCase — varias preparaciones', () => {
 
   it('reintentar el mismo ID devuelve la preparación y no vuelve a registrar su carga', async () => {
     const f = fixture()
-    f.repo.findByOfflineId.mockResolvedValue({ id: { value: 'e-antiguo' } })
+    f.repo.findByOfflineId.mockResolvedValue({ id: { value: 'e-antiguo' }, trabajadorId: 't1' })
     await expect(f.uc.execute({ ...f.input, offlineId: 'mismo' })).resolves.toMatchObject({ id: 'e-antiguo' })
     expect(f.repo.create).not.toHaveBeenCalled()
     expect(f.tx.embarqueCarga.create).not.toHaveBeenCalled()

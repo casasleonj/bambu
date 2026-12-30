@@ -5,7 +5,7 @@ import { exigirTrabajadorAptoReparto } from '@/lib/trabajador-reparto'
  * Creates a new embarque with stock and capacity validation.
  */
 
-import type { IEmbarqueRepository } from '../../domain/repositories/IEmbarqueRepository'
+import { claveAltaEmbarque, type IEmbarqueRepository } from '../../domain/repositories/IEmbarqueRepository'
 import type { ITrabajadorEmbarqueRepository } from '../../domain/repositories/ITrabajadorEmbarqueRepository'
 import type { IStockEmbarqueRepository } from '../../domain/repositories/IStockEmbarqueRepository'
 import type { IEmbarqueProductoRepository } from '../../domain/repositories/IEmbarqueProductoRepository'
@@ -40,6 +40,7 @@ export class CrearEmbarqueUseCase {
       if (input.offlineId) {
         const existente = await this.embarqueRepo.findByOfflineId(input.offlineId, tx)
         if (existente) {
+          if (existente.trabajadorId !== input.trabajadorId) throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
           return EmbarqueDTOMapper.toDetalle(existente)
         }
       }
@@ -84,6 +85,13 @@ export class CrearEmbarqueUseCase {
       // La creación sigue validando/reservando bodega y capacidad individual.
       // El límite de UNA misión EN_RUTA lo aplica exclusivamente el despacho
       // transaccional (prepararDespachoJornada); crear ABIERTO no es despachar.
+
+      // Compatibilidad con clientes antiguos: la misma solicitud sin clave
+      // no se puede distinguir de una segunda alta intencional. Conservamos
+      // su protección anterior bajo el mismo lock; el wizard sí envía clave.
+      if (!input.offlineId?.trim() && await this.embarqueRepo.findByTrabajadorAndFecha(input.trabajadorId, startOfDayBogota(), tx)) {
+        throw new Error('EMBARQUE_CLAVE_ALTA_REQUERIDA')
+      }
 
       // 7. Get next sequence number
       const numeroDia = await this.embarqueRepo.getNextNumeroDia(new Date(), tx)
@@ -138,6 +146,7 @@ export class CrearEmbarqueUseCase {
           vehiculo: null,
           capacidadKg,
           availabilityBasis: input.availabilityBasis ?? 'ESTIMATED',
+          ...(input.offlineId ? { offlineId: claveAltaEmbarque(input.offlineId) } : {}),
           productos: {
             create: Object.entries(input.carga)
               .filter(([, cant]) => cant > 0)

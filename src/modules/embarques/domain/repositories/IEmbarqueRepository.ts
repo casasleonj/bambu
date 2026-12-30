@@ -18,18 +18,21 @@ export interface EmbarqueFilter {
   all?: boolean
 }
 
+/** Clave persistente de la carga inicial, independiente de la última acción del embarque. */
+export const claveAltaEmbarque = (offlineId: string): string => `alta-embarque:${offlineId}`
+
 export interface IEmbarqueRepository {
   findById(id: string, tx?: unknown): Promise<Embarque | null>
   /**
    * Devuelve el embarque creado con un `offlineId` determinado (dedup
-   * offline-first). `Embarque.offlineId` no es unique en schema, así que
-   * se busca con findFirst; el caller (use case) lo invoca dentro de su lock.
+   * offline-first). Prioriza la carga inicial con clave única; mantiene
+   * la lectura legada de la última acción para altas anteriores.
    */
   findByOfflineId(offlineId: string, tx?: unknown): Promise<Embarque | null>
   /**
    * Consulta legada de un embarque activo en una fecha; ignora CERRADO y CANCELADO.
-   * Ya no decide si se puede crear: varios ABIERTO son válidos, y el despacho
-   * serializable es la autoridad del máximo de un EN_RUTA por repartidor.
+   * Solo se usa para proteger solicitudes antiguas sin clave de creación.
+   * Varias altas con claves diferentes están permitidas; el despacho limita EN_RUTA.
    */
   findByTrabajadorAndFecha(trabajadorId: string, fecha: Date, tx?: unknown): Promise<Embarque | null>
   findMany(filters: EmbarqueFilter, tx?: unknown): Promise<Embarque[]>

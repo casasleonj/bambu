@@ -8,6 +8,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { randomUUID } from 'node:crypto'
 
 vi.mock('next/cache', () => ({
   unstable_cache: (fn: (...args: unknown[]) => unknown) => fn,
@@ -96,10 +97,40 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect((await testPrisma.embarqueProducto.findFirstOrThrow({where:{embarqueId,producto:'PACA_AGUA'}})).cargadas).toBe(5)
   })
 
-  it('POST permite dos preparaciones del mismo repartidor, cada pedido se asigna a una sola', async () => {
+  it('POST legacy sin clave no reserva dos veces; con clave sí prepara otro embarque y conserva el replay tras despachar', async () => {
+    const trabajadorId = (await testPrisma.trabajador.create({data:{nombre:'QA legado alta',rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})).id
+    const body = { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 5 }] }
+    const post = (offlineId?: string) => POST(new NextRequest('http://localhost/api/embarques', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, offlineId }),
+    }))
+    const r = await Promise.all([post(), post()])
+    expect(r.map(x => x.status).sort()).toEqual([201, 409])
+    expect((await r.find(x => x.status === 409)!.json()).error.code).toBe('EMBARQUE_CLAVE_ALTA_REQUERIDA')
+    const clave = randomUUID()
+    const nueva = await post(clave)
+    expect(nueva.status).toBe(201)
+    const id = (await nueva.json()).embarque.id
+    const pedidoId = await pedidoNuevo(2)
+    expect((await asignar(id, { pedidoIds: [pedidoId] })).status).toBe(200)
+    const despacho = await enviar(new NextRequest('http://localhost/api/embarques/' + id + '/enviar', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ offlineId: randomUUID() }),
+    }), { params: Promise.resolve({ id }) })
+    expect(despacho.status, await despacho.clone().text()).toBe(200)
+    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id } })).offlineId).not.toBe(clave)
+    const repetida = await post(clave)
+    expect(repetida.status).toBe(201)
+    expect((await repetida.json()).embarque.id).toBe(id)
+    const filas = await testPrisma.embarque.findMany({ where: { trabajadorId } })
+    expect(filas).toHaveLength(2)
+    expect(await testPrisma.embarqueCarga.count({ where: { embarqueId: { in: filas.map(x => x.id) } } })).toBe(2)
+    const movimientos = await testPrisma.embarqueMovimiento.findMany({ where: { embarqueId: { in: filas.map(x => x.id) }, tipo: 'CARGA' } })
+    expect(movimientos.map(x => x.cantidad)).toEqual([5, 5])
+  })
+
+  it.each([false, true])('POST permite dos preparaciones y un único despacho concurrente (orden inverso: %s)', async (inverso) => {
     const trabajador = await testPrisma.trabajador.create({ data: { nombre: 'Rep Preparaciones', rol: 'REPARTIDOR', usaMoto: true, capacidadKg: 500 } })
-    const a = await crearEmbarque('qa-prepara-a', 5, trabajador.id)
-    const b = await crearEmbarque('qa-prepara-b', 5, trabajador.id)
+    const a = await crearEmbarque(randomUUID(), 5, trabajador.id)
+    const b = await crearEmbarque(randomUUID(), 5, trabajador.id)
     expect([a.status, b.status]).toEqual([201, 201])
     expect(a.id).not.toBe(b.id)
     const p = await pedidoNuevo(2), q = await pedidoNuevo(2)
@@ -111,8 +142,12 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ estado: 'ABIERTO', numeroViajeDia: null })
     expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: b.id } })).toMatchObject({ estado: 'ABIERTO', numeroViajeDia: null })
     const despacharA = () => enviar(new NextRequest('http://localhost/api/embarques/' + a.id + '/enviar', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }), { params: Promise.resolve({ id:a.id }) })
-    const resultados = await Promise.all([despacharA(), asignar(b.id, { estado: 'EN_RUTA' })])
+    const despacharB = () => asignar(b.id, { estado: 'EN_RUTA' })
+    const resultados = await Promise.all(inverso ? [despacharB(), despacharA()] : [despacharA(), despacharB()])
     expect(resultados.map(r=>r.status).sort()).toEqual([200, 400])
+    const fallo = resultados.find(r => r.status === 400)!
+    const json = fallo instanceof Response ? await fallo.json() : fallo.body
+    expect(json.error?.message).toMatch(/ya tiene el embarque ID #.* en ruta/i)
     const filas = await testPrisma.embarque.findMany({ where: { trabajadorId: trabajador.id } })
     expect(filas.filter(e=>e.estado==='EN_RUTA').map(e=>e.numeroViajeDia)).toEqual([1])
     expect(filas.filter(e=>e.estado==='ABIERTO').map(e=>e.numeroViajeDia)).toEqual([null])

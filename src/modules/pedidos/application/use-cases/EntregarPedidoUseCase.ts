@@ -172,6 +172,7 @@ export class EntregarPedidoUseCase {
           if (!captura || captura.estado === 'CANCELADO' || !captura.trabajador.activo || captura.trabajador.userId !== input.actorId)
             throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
           if (captura.estado === 'ABIERTO') throw new Error('EMBARQUE_AUN_NO_DESPACHADO')
+          if (input.embarqueId !== misionActor?.id) throw new Error('ENTREGA_CAMBIO_CONCURRENTE')
         }
       }
 

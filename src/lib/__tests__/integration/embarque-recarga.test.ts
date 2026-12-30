@@ -82,7 +82,7 @@ describe('Preparaciones — CrearEmbarqueUseCase permite 2+ cargas independiente
     const trabajadorId = await crearTrabajadorRepartidor('Test Repartidor EnRuta')
     const primero = await crearEmbarque(trabajadorId)
     await testPrisma.embarque.update({ where: { id: primero.id }, data: { estado: 'EN_RUTA' } })
-    const segundo = await crearEmbarque(trabajadorId)
+    const segundo = await crearEmbarque(trabajadorId, 5, false, randomUUID())
     expect(segundo.id).not.toBe(primero.id)
     expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: primero.id } })).toMatchObject({ estado: 'EN_RUTA' })
     expect(await testPrisma.embarque.findUniqueOrThrow({ where: { id: segundo.id } })).toMatchObject({ estado: 'ABIERTO', numeroViajeDia: null })
