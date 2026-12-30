@@ -10,5 +10,6 @@ export async function assertC1Lab(db: Pick<PrismaClient, '$queryRaw'>) {
   `
   const ci=process.env.GITHUB_ACTIONS==='true'&&process.env.CI==='true'&&v.db==='bambu'&&v.usr==='bambu'&&v.port==='5432'&&v.dir.startsWith('/var/lib/postgresql/')
   const local=v.db==='bambu_qa865_c1'&&v.usr==='qa865c1'&&v.port==='55467'&&/\/qa865-c1(?:-final)?\.[A-Za-z0-9]+\/data$/.test(v.dir)
-  if(!ci&&!local)throw new Error('C1 identidad de laboratorio no acreditada')
+  const c2b=v.db==='bambu_qa865_c1'&&v.usr==='qa865c1'&&v.port==='55469'&&/\/qa865-c2b\.[A-Za-z0-9]+\/data$/.test(v.dir)
+  if(!ci&&!local&&!c2b)throw new Error('C1 identidad de laboratorio no acreditada')
 }
