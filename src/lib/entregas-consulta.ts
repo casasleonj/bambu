@@ -70,8 +70,8 @@ function diaBogota(d: Date) {
  */
 function leerHechoCierre(pedidoId: string, fila: {
   id: string; eventoId: string | null; huella: string | null;
-  entregadoAt: Date; lineas: unknown;
-}): EntregaConsulta | null {
+  entregadoAt: Date; createdAt: Date; lineas: unknown;
+}, incluirRegistro: boolean): EntregaConsulta | null {
   if (fila.huella !== null || typeof fila.eventoId !== "string" ||
       !Number.isFinite(+fila.entregadoAt) || !Array.isArray(fila.lineas) || !fila.lineas.length) return null;
   const [clase, mision, pedido, ...resto] = fila.eventoId.split(":");
@@ -88,6 +88,7 @@ function leerHechoCierre(pedidoId: string, fila: {
   }
   return {
     id: fila.id, pedidoId, fecha: fila.entregadoAt, cantidades,
+    ...(incluirRegistro ? { registradoAt: fila.createdAt } : {}),
     // El hecho acredita misión, no quién hizo físicamente la entrega.
     repartidorId: null, embarqueId: mision, embarqueSalidaId: mision,
     fuente: "EXIGIBLE_CIERRE",
@@ -202,10 +203,11 @@ export async function leerEntregasConsulta(
         fecha: true,
         entregadoAt: true,
         entregadoPorId: true,
+        embarqueId: true,
         origen: true,
         entregasExigibles: {
           where: { eventoId: { startsWith: "cierre:" }, huella: null },
-          select: { id: true, eventoId: true, huella: true, entregadoAt: true, lineas: true },
+          select: { id: true, eventoId: true, huella: true, entregadoAt: true, createdAt: true, lineas: true },
         },
         // #989: ajustes y reducciones invalidan cualquier inferencia desde el acumulado.
         _count: { select: { ajustesCantidad: true, reduccionesComerciales: true } },
@@ -389,12 +391,46 @@ export async function leerEntregasConsulta(
     const meta = leerMetadata(m.metadata);
     return meta.eventoEntregaId ? [meta.eventoEntregaId] : [];
   }));
-  for (const p of historicos) {
-    for (const fila of p.entregasExigibles ?? []) {
-      if (fila.eventoId && (espejos.has(fila.eventoId) || identidadesMovimiento.has(fila.eventoId))) continue;
-      const hecho = leerHechoCierre(p.id, fila);
-      if (hecho) resultado.push(hecho);
+  // Una clave antigua también debe tener un vínculo de misión corroborado:
+  // la asignación actual, o el snapshot explícito al salir de una misión
+  // anterior (#447). El código del cerrador guarda ese snapshot al desasignar
+  // un parcial. No deducir origen por cercanía temporal ni por importe.
+  const posibles = historicos.flatMap(p => (p.entregasExigibles ?? []).flatMap(fila => {
+    if (fila.eventoId && (espejos.has(fila.eventoId) || identidadesMovimiento.has(fila.eventoId))) return [];
+    const hecho = leerHechoCierre(p.id, fila, incluirRegistroAuditoria === true);
+    return hecho ? [{ pedido: p, hecho, fila }] : [];
+  }));
+  const idsPrevios = [...new Set(posibles.filter(x => x.hecho.embarqueId !== x.pedido.embarqueId).map(x => x.pedido.id))];
+  const salidasPrevias = idsPrevios.length ? await tx.historial.findMany({
+    where: { entidad: "Pedido", accion: "ACUMULADO_SALIDA_MISION", registroId: { in: idsPrevios } },
+    select: { registroId: true, datos: true },
+  }) : [];
+  const misionesPrevias = new Map<string,Set<string>>();
+  for (const salida of salidasPrevias) {
+    try {
+      const d = objeto(JSON.parse(salida.datos));
+      if (typeof d?.embarqueId !== "string" || !objeto(d.acumulado)) continue;
+      const ids = misionesPrevias.get(salida.registroId) ?? new Set<string>();
+      ids.add(d.embarqueId);
+      misionesPrevias.set(salida.registroId, ids);
+    } catch { /* Un snapshot corrupto no demuestra pertenencia previa. */ }
+  }
+  for (const { pedido, hecho, fila } of posibles.sort((a,b) => +a.hecho.fecha - +b.hecho.fecha || a.hecho.id.localeCompare(b.hecho.id))) {
+    if (!hecho.embarqueId || (hecho.embarqueId !== pedido.embarqueId && !misionesPrevias.get(pedido.id)?.has(hecho.embarqueId))) continue;
+    // No aceptar un delta de agua/hielo/bolsas cuya cantidad previa
+    // contradiga los hechos anteriores. Botellón legado tiene dos columnas
+    // de canal independientes: su total se comprueba por SKU abajo.
+    for (const raw of fila.lineas as unknown[]) {
+      const l = objeto(raw)!;
+      if (l.producto === "BOTELLON") continue;
+      const antes = resultado.filter(e=>e.pedidoId===pedido.id && +e.fecha < +hecho.fecha);
+      const anterior = antes.flatMap(e=>e.cantidades??[]).filter(x=>x.producto===l.producto)
+        .reduce((n,x)=>n+x.cantidad-(x.cantidadRegalo??0),0);
+      if (anterior !== l.cantidadPrevia) hecho.incompleto = true;
     }
+    resultado.push(hecho);
+  }
+  for (const p of historicos) {
     const evidencias = resultado.filter((e) => e.pedidoId === p.id);
     const conocido = new Map<string, number>();
     for (const e of evidencias)

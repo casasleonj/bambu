@@ -12,11 +12,11 @@ const en = (d: Date, r: { gte?: Date; lt?: Date; not?: null }) =>
   (!r.gte || d >= r.gte) && (!r.lt || d < r.lt)
 function hecho(id: string, cantidad: number, mision = 'mision', fecha = fechaEntrega, previa = 0, huella: string | null = null) {
   return { id: `hecho-${mision}-${id}`, eventoId: `cierre:${mision}:${id}`, huella,
-    entregadoAt: fecha, lineas: [{ producto: 'PACA_AGUA', cantidad, cantidadPrevia: previa, precioCents: 230000 }] }
+    entregadoAt: fecha, createdAt: new Date(+fecha+10), lineas: [{ producto: 'PACA_AGUA', cantidad, cantidadPrevia: previa, precioCents: 230000 }] }
 }
 function pedido(id: string, cantidad: number, eventos = [hecho(id,cantidad)]) {
   return { id, numero: 101, fecha: new Date(+d28 + 10000), entregadoAt: fechaEntrega,
-    canal: 'DOMICILIO', origen: 'PEDIDO', estadoEntrega: 'ENTREGADO', entregadoPorId: null,
+    canal: 'DOMICILIO', origen: 'PEDIDO', estadoEntrega: 'ENTREGADO', entregadoPorId: null, embarqueId: 'mision' as string|null,
     cPacaAguaEnt: cantidad, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0,
     items: [{ producto: 'PACA_AGUA', cantPedido: cantidad, cantEntrega: cantidad, cantRegaloPedido: 0, cantRegaloEntrega: 0 }],
     entregasExigibles: eventos, _count: { ajustesCantidad: 0, reduccionesComerciales: 0 } }
@@ -27,7 +27,8 @@ function audit(id: string, cantidad: number, fecha: Date, eventoId: string | nul
       eventoEntregaId: eventoId, repartidorId: null, embarqueSalidaId: eventoId ? 'mision' : null,
       cantidades: [{ producto: 'PACA_AGUA', cantidad }] } }) }
 }
-function mock(pedidos: ReturnType<typeof pedido>[], auditorias: ReturnType<typeof audit>[] = []) {
+function mock(pedidos: ReturnType<typeof pedido>[], auditorias: ReturnType<typeof audit>[] = [],
+  previas: Array<{registroId:string;datos:string}> = [], movimientos: Array<{id:string;producto:string;cantidad:number;metadata:Record<string,unknown>;createdAt:Date;embarqueId:string;embarque:{trabajadorId:string}}> = []) {
   // La consulta se evalúa contra el WHERE real: no devolver los pedidos del
   // día erróneo por un mock que ignore filtros o rangos.
   const match = (p: ReturnType<typeof pedido>, w: Record<string, unknown>): boolean => {
@@ -43,22 +44,24 @@ function mock(pedidos: ReturnType<typeof pedido>[], auditorias: ReturnType<typeo
     return true
   }
   return { pedido: {findMany: vi.fn(async ({where}) => pedidos.filter(p=>match(p,where)))},
-    historial: {findMany:vi.fn(async ({where}) => auditorias.filter(a=>!where.registroId || where.registroId.in.includes(a.registroId)))},
-    embarqueMovimiento: {findMany:vi.fn(async ()=>[])},
+    historial: {findMany:vi.fn(async ({where}) => (where.accion==='ACUMULADO_SALIDA_MISION'?previas:auditorias).filter(a=>!where.registroId || where.registroId.in.includes(a.registroId)))},
+    embarqueMovimiento: {findMany:vi.fn(async ({where})=>movimientos.filter(m=>!where.OR || where.OR.some((x:{metadata:{equals:string}})=>x.metadata.equals===m.metadata.pedidoId)))},
   } as unknown as Prisma.TransactionClient
 }
 describe('#1241: hechos de conciliación por jornada sin recrear entregas',()=>{
   it('tres órdenes de ayer entregadas hoy: 72 ayer, 60 hoy',async()=>{
-    const db = mock([pedido('1',10),pedido('2',30),pedido('3',20)])
+    const directa={...pedido('directa',12,[]),embarqueId:null,entregadoAt:new Date(+d28+1000)}
+    const db = mock([directa,pedido('1',10),pedido('2',30),pedido('3',20)],[audit('directa',12,directa.entregadoAt)])
     const a=await detalleUnidadesEntregadasDelDia(db,ayer), b=await detalleUnidadesEntregadasDelDia(db,hoy)
-    expect(a.unidades.agua).toBe(0); expect(72-a.unidades.agua).toBe(72)
-    expect(b.unidades.agua).toBe(60); expect(b.unidades.aproximados).toEqual([])
+    expect(a.unidades.agua).toBe(12); expect(84-a.unidades.agua).toBe(72)
+    expect(b.unidades.agua).toBe(60); expect(a.unidades.agua+b.unidades.agua).toBe(72); expect(b.unidades.aproximados).toEqual([])
     expect(b.detalle.every(x=>x.embarqueSalidaId==='mision')).toBe(true)
     expect(await leerEntregasConsulta(db,{ids:['1']})).toEqual([expect.objectContaining({fuente:'EXIGIBLE_CIERRE',embarqueId:'mision',embarqueSalidaId:'mision',repartidorId:null,cantidades:[{producto:'PACA_AGUA',cantidad:10,cantidadRegalo:0}]})])
   })
   it('dos conciliaciones en días diferentes no dependen de la fecha de última entrega',async()=>{
     const antes = new Date(+d28 + 3600000)
-    const db=mock([pedido('p',16,[hecho('p',6,'m1',antes),hecho('p',10,'m2',fechaEntrega,6)])])
+    const db=mock([{...pedido('p',16,[hecho('p',6,'m1',antes),hecho('p',10,'m2',fechaEntrega,6)]),embarqueId:'m2'}],[],
+      [{registroId:'p',datos:JSON.stringify({embarqueId:'m1',acumulado:{cPacaAguaEnt:6}})}])
     expect((await detalleUnidadesEntregadasDelDia(db,ayer)).unidades.agua).toBe(6)
     expect((await detalleUnidadesEntregadasDelDia(db,hoy)).unidades.agua).toBe(10)
   })
@@ -72,6 +75,37 @@ describe('#1241: hechos de conciliación por jornada sin recrear entregas',()=>{
     const db=mock([pedido('p',10)],[audit('p',10,fechaEntrega,'cierre:mision:p')])
     expect((await detalleUnidadesEntregadasDelDia(db,hoy)).unidades.agua).toBe(10)
     expect(await leerEntregasConsulta(db,{ids:['p']})).toHaveLength(1)
+  })
+  it('el movimiento con identidad exacta es un espejo, no otra entrega',async()=>{
+    const movimiento={id:'mov',producto:'PACA_AGUA',cantidad:10,metadata:{pedidoId:'p',captura:'ENTREGA_PEDIDO',eventoEntregaId:'cierre:mision:p'},createdAt:fechaEntrega,embarqueId:'mision',embarque:{trabajadorId:'r'}}
+    const db=mock([pedido('p',10)],[],[],[movimiento])
+    const hechos=await leerEntregasConsulta(db,{ids:['p']})
+    expect(hechos).toHaveLength(1); expect(hechos[0].fuente).toBe('MOVIMIENTO')
+    expect((await detalleUnidadesEntregadasDelDia(db,hoy)).unidades.agua).toBe(10)
+  })
+  it('una auditoría sin identidad no se deduplica por coincidencia de hora y cantidad',async()=>{
+    const db=mock([pedido('p',10)],[audit('p',10,fechaEntrega)])
+    const hechos=await leerEntregasConsulta(db,{ids:['p']})
+    expect(hechos.some(h=>h.incompleto)).toBe(true)
+    expect(hechos.filter(h=>h.cantidades!==null)).toHaveLength(0)
+  })
+  it('la clave sin vínculo actual ni snapshot anterior no prueba misión',async()=>{
+    const db=mock([{...pedido('p',10),embarqueId:'otra'}])
+    expect((await leerEntregasConsulta(db,{ids:['p']})).some(h=>h.fuente==='EXIGIBLE_CIERRE')).toBe(false)
+  })
+  it('la cantidad previa discordante no certifica un hecho aunque el total cuadre',async()=>{
+    const db=mock([pedido('p',10,[hecho('p',10,'mision',fechaEntrega,5)])])
+    expect((await leerEntregasConsulta(db,{ids:['p']})).some(h=>h.incompleto)).toBe(true)
+  })
+  it('medianoche Bogotá pertenece exclusivamente a la jornada nueva',async()=>{
+    const db=mock([pedido('p',10,[hecho('p',10,'mision',d29)])])
+    expect((await detalleUnidadesEntregadasDelDia(db,ayer)).unidades.agua).toBe(0)
+    expect((await detalleUnidadesEntregadasDelDia(db,hoy)).unidades.agua).toBe(10)
+  })
+  it('no presume regalo entregado a partir de cierre comercial',async()=>{
+    const p=pedido('p',10); p.items[0].cantRegaloPedido=1;p.items[0].cantRegaloEntrega=1
+    const hechos=await leerEntregasConsulta(mock([p]),{ids:['p']})
+    expect(hechos.some(h=>h.incompleto)).toBe(true)
   })
   it('un offlineId con prefijo de cierre y huella de comando no acredita misión',async()=>{
     const db=mock([pedido('p',10,[hecho('p',10,'mision',fechaEntrega,0,'hash-comando')])])

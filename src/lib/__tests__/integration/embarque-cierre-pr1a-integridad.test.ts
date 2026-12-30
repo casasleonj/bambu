@@ -578,28 +578,47 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
       const rA = { desde: ayer, hasta: hoy }, rH = { desde: hoy, hasta: manana }
       const anteriorA = (await detalleUnidadesEntregadasDelDia(testPrisma,rA)).unidades.agua
       const anteriorH = (await detalleUnidadesEntregadasDelDia(testPrisma,rH)).unidades.agua
+      // Caso control del día D: una venta real de 12 no desaparece.
+      const fechaDirecta=new Date(+ayer+1000)
+      const directa=await testPrisma.pedido.create({data:{clienteId,canal:'PUNTO',origen:'VENTA_RAPIDA',fecha:fechaDirecta,entregadoAt:fechaDirecta,
+        estado:'ENTREGADO',estadoEntrega:'ENTREGADO',estadoPago:'PAGADO',cPacaAguaPed:12,cPacaAguaEnt:12,precioPacaAgua:1000,
+        total:12000,totalPagado:12000,saldo:0,items:{create:{producto:'PACA_AGUA',cantPedido:12,cantEntrega:12,precio:1000,subtotal:12000}}}})
+      await testPrisma.historial.create({data:{entidad:'Pedido',registroId:directa.id,accion:'UPDATE',fecha:fechaDirecta,datos:JSON.stringify({
+        accion:'ENTREGA_OFICINA',consultaEntrega:{version:1,fecha:fechaDirecta.toISOString(),eventoEntregaId:null,embarqueSalidaId:null,cantidades:[{producto:'PACA_AGUA',cantidad:12}]}})}})
       const emb = await crearEmbarque({ PACA_AGUA: 60 })
       const pedidos = []
       for (const cant of [10,30,20]) {
-        const { pedido } = await crearPedidoPrepago({ embarqueId:emb.id,producto:'PACA_AGUA',cantPedido:cant })
+        const { pedido, factura } = await crearPedidoPrepago({ embarqueId:emb.id,producto:'PACA_AGUA',cantPedido:cant })
         await testPrisma.pedido.update({where:{id:pedido.id}, data:{fecha:new Date(+ayer+3600000)}})
-        pedidos.push({pedidoId:pedido.id, entregado:'COMPLETO' as const, productosEntregados:entregaDe('PACA_AGUA',cant), pagos:[]})
+        if(cant===10){
+          await testPrisma.pago.deleteMany({where:{pedidoId:pedido.id}})
+          await testPrisma.pedido.update({where:{id:pedido.id},data:{totalPagado:0,saldo:10000,estadoPago:'PENDIENTE'}})
+          await testPrisma.factura.update({where:{id:factura.id},data:{montoPagado:0,saldo:10000,estado:'EMITIDA'}})
+        }
+        pedidos.push({pedidoId:pedido.id, entregado:'COMPLETO' as const, productosEntregados:entregaDe('PACA_AGUA',cant),
+          pagos:cant===10?[{metodo:'EFECTIVO' as const,monto:10000}]:[]})
       }
       const anterior = process.env.FIADO_ENTREGA_PARCIAL
       process.env.FIADO_ENTREGA_PARCIAL = flag
       try {
-        await buildUseCase().execute({id:emb.id,offlineId:`qa1241-${emb.id}`,pedidos,gastos:[],dineroEntregado:0})
-        await buildUseCase().execute({id:emb.id,offlineId:`qa1241-${emb.id}`,pedidos,gastos:[],dineroEntregado:0})
+        await buildUseCase().execute({id:emb.id,offlineId:`qa1241-${emb.id}`,pedidos,gastos:[],dineroEntregado:10000})
+        await buildUseCase().execute({id:emb.id,offlineId:`qa1241-${emb.id}`,pedidos,gastos:[],dineroEntregado:10000})
         const ids=pedidos.map(p=>p.pedidoId)
         const hechos=await leerEntregasConsulta(testPrisma,{ids})
         expect(hechos).toHaveLength(3)
         expect(hechos.every(h=>h.fuente==='EXIGIBLE_CIERRE'&&!h.incompleto&&h.embarqueSalidaId===emb.id&&h.embarqueId===emb.id)).toBe(true)
         const a=await detalleUnidadesEntregadasDelDia(testPrisma,rA), b=await detalleUnidadesEntregadasDelDia(testPrisma,rH)
-        expect(a.unidades.agua).toBe(anteriorA)
-        expect(72-(a.unidades.agua-anteriorA)).toBe(72)
+        expect(a.unidades.agua-anteriorA).toBe(12)
+        expect(84-(a.unidades.agua-anteriorA)).toBe(72)
         expect(b.unidades.agua-anteriorH).toBe(60)
+        expect(a.unidades.agua+b.unidades.agua-anteriorA-anteriorH).toBe(72)
         expect(await testPrisma.entregaExigible.count({where:{pedidoId:{in:ids}}})).toBe(3)
         expect(await testPrisma.pago.count({where:{pedidoId:{in:ids}}})).toBe(3)
+        const cobrado=await testPrisma.pedido.findUniqueOrThrow({where:{id:ids[0]},include:{pagos:true,factura:true}})
+        expect(cobrado.pagos).toHaveLength(1)
+        expect(Number(cobrado.pagos[0].monto)).toBe(10000)
+        expect(Number(cobrado.totalPagado)).toBe(10000);expect(Number(cobrado.saldo)).toBe(0)
+        expect(Number(cobrado.factura!.montoPagado)).toBe(10000);expect(Number(cobrado.factura!.saldo)).toBe(0)
         const { leerFuentesComisionRepartidor }=await import('@/lib/comision-repartidor')
         const com=await leerFuentesComisionRepartidor(testPrisma,emb.trabajadorId,ayer,new Date(+manana-1))
         expect(com.fuentes.filter(f=>f.origen==='SIN_EMBARQUE')).toHaveLength(0)
@@ -829,6 +848,12 @@ describe('PR-1A — integridad del procesamiento de pedidos en el cierre', () =>
         await buildUseCase().execute({id:emb2.id,pedidos:[{pedidoId:pendiente.id,entregado:'PARCIAL',productosEntregados:entregaDe('PACA_AGUA',4),pagos:[]}],gastos:[],dineroEntregado:0})
         expect(await testPrisma.entregaExigible.count({where:{pedidoId:pendiente.id}})).toBe(1)
         expect((await leerExigibles(testPrisma,{id:pendiente.id})).get(pendiente.id)).toBe(0)
+        const parcial=await testPrisma.pedido.findUniqueOrThrow({where:{id:pendiente.id},include:{factura:true,pagos:true}})
+        expect(parcial.estadoEntrega).toBe('PENDIENTE')
+        expect(parcial.estadoPago).toBe('PENDIENTE')
+        expect(Number(parcial.totalPagado)).toBe(0);expect(Number(parcial.saldo)).toBe(10000)
+        expect(Number(parcial.factura!.montoPagado)).toBe(0);expect(Number(parcial.factura!.saldo)).toBe(10000)
+        expect(parcial.pagos).toHaveLength(0)
 
       } finally { if(prior===undefined) delete process.env.FIADO_ENTREGA_PARCIAL; else process.env.FIADO_ENTREGA_PARCIAL=prior }
     })
