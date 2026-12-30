@@ -344,7 +344,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
         dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'conflict', r.reason)
         conflicts++
       } else if (r.outcome === 'dlq') {
-        await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, r.reason ?? 'error')
+        await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, r.reason ?? 'error', r.errorCode)
         await markOfflineItemConflict(req.offlineId)
         dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', r.reason)
         failedPermanently++
@@ -439,11 +439,13 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
         const esProduccion = req.url.split('?')[0].endsWith('/api/produccion')
         // Un 409 de cierre sin dedup explícito NO prueba que se haya aplicado.
         const cierreRechazado = req.localEndpoint === 'cerrar-embarque' && /^\/api\/embarques\/[^/]+\/cerrar$/.test(req.url)
-        if ((cierreRechazado || esComandoRuta || req.localEndpoint === 'embarque-botellones' || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
+        // Una creación rechazada no acredita una carga guardada.
+        const altaEmbarqueRechazada = req.localEndpoint === "crear-embarque" && req.url.split("?")[0] === "/api/embarques"
+        if ((altaEmbarqueRechazada || cierreRechazado || esComandoRuta || req.localEndpoint === 'embarque-botellones' || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
-          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : req.localEndpoint === 'embarque-botellones' ? 'La recogida requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
+          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : req.localEndpoint === 'embarque-botellones' ? 'La recogida requiere revisión antes de registrarse.' : altaEmbarqueRechazada ? 'Revisa la preparación del embarque antes de registrarla.' : 'El cobro requiere revisión antes de registrarse.')
           await revisarRuta(reason)
-          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : req.localEndpoint === 'embarque-botellones' ? (typeof data.error?.code === 'string' ? data.error.code : 'RECOGIDA_CONFLICTO_409') : undefined)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : req.localEndpoint === 'embarque-botellones' ? (typeof data.error?.code === 'string' ? data.error.code : 'RECOGIDA_CONFLICTO_409') : altaEmbarqueRechazada ? (typeof data.error?.code === 'string' ? data.error.code : 'ALTA_EMBARQUE_CONFLICTO_409') : undefined)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++
         } else {
@@ -544,7 +546,7 @@ async function procesarEmbarqueConPedidos(req: {
   offlineId: string
   body: string
   pedidoIds?: string[]
-}): Promise<{ outcome: EmbarquePedidosOutcome; reason?: string }> {
+}): Promise<{ outcome: EmbarquePedidosOutcome; reason?: string; errorCode?: string }> {
   let postRes: Response
   try {
     postRes = await fetch('/api/embarques', {
@@ -561,8 +563,9 @@ async function procesarEmbarqueConPedidos(req: {
   const postData = await postRes.json().catch(() => ({}))
   if (!postRes.ok) {
     if (isRetryableStatus(postRes.status)) return { outcome: 'failed', reason: `HTTP ${postRes.status}` }
-    const msg = (postData as { error?: { message?: string } })?.error?.message ?? `HTTP ${postRes.status}`
-    return { outcome: 'dlq', reason: msg }
+    const err = (postData as { error?: { message?: string; code?: unknown } })?.error
+    const msg = err?.message ?? `HTTP ${postRes.status}`
+    return { outcome: 'dlq', reason: msg, ...(typeof err?.code === 'string' ? { errorCode: err.code } : {}) }
   }
 
   const embarqueId = (postData as { embarque?: { id?: string } })?.embarque?.id

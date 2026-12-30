@@ -5,7 +5,7 @@ import { exigirTrabajadorAptoReparto } from '@/lib/trabajador-reparto'
  * Creates a new embarque with stock and capacity validation.
  */
 
-import type { IEmbarqueRepository } from '../../domain/repositories/IEmbarqueRepository'
+import { claveAltaEmbarque, PREFIJO_ALTA_EMBARQUE, type IEmbarqueRepository } from '../../domain/repositories/IEmbarqueRepository'
 import type { ITrabajadorEmbarqueRepository } from '../../domain/repositories/ITrabajadorEmbarqueRepository'
 import type { IStockEmbarqueRepository } from '../../domain/repositories/IStockEmbarqueRepository'
 import type { IEmbarqueProductoRepository } from '../../domain/repositories/IEmbarqueProductoRepository'
@@ -15,6 +15,7 @@ import type { CrearEmbarqueInput, EmbarqueDetalleDTO } from '../dto'
 import { EmbarqueDTOMapper } from '../dto/EmbarqueDTOMapper'
 import type { ITransactionManager } from '../../infrastructure/transactions/PrismaTransactionManager'
 import { bloquearStockBodegaTx } from '@/lib/stock'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { startOfDayBogota } from '@/lib/dates'
 
 export class CrearEmbarqueUseCase {
@@ -29,18 +30,23 @@ export class CrearEmbarqueUseCase {
   private readonly validation = new EmbarqueValidationService()
 
   async execute(input: CrearEmbarqueInput): Promise<EmbarqueDetalleDTO> {
-    // FASE 0 (ADR-CONCURRENCIA-001, §6 "Carga activa"): lock por trabajador-día.
-    // `numeroDia` se genera con getNextNumeroDia (MAX+1 por trabajador+fecha),
-    // por lo que el agregado concurrente es el slot del trabajador en el día,
-    // no el embarque global. Distintos trabajadores ya no se serializan entre sí.
+    // FASE 0 (ADR-CONCURRENCIA-001, §6): lock por trabajador-día.
+    // Conserva el lock de altas/reintentos y la bodega compartida.
+    // numeroDia es el folio legado de creación; numeroViajeDia se asigna al despacho.
+    const offlineId = input.offlineId?.trim() || undefined
+    if (offlineId?.startsWith(PREFIJO_ALTA_EMBARQUE)) throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
+    if (input.versionAlta === 2 && !offlineId) throw new Error('EMBARQUE_CLAVE_ALTA_REQUERIDA')
     const fechaStr = startOfDayBogota().toISOString().slice(0, 10)
     return this.txManager.executeWithLock('EMBARQUE_CARGA', `${input.trabajadorId}:${fechaStr}`, async (tx) => {
       // 0. Dedup offline-first (ADR-OFFLINE-001): si ya existe un embarque
       // creado con el mismo offlineId (replay tras reconexión), devolvemos el
       // existente en vez de crear un duplicado.
-      if (input.offlineId) {
-        const existente = await this.embarqueRepo.findByOfflineId(input.offlineId, tx)
+      if (offlineId) {
+        // También serializa una referencia repetida entre fechas o repartidores.
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', claveAltaEmbarque(offlineId))
+        const existente = await this.embarqueRepo.findByOfflineId(offlineId, tx, { soloAlta: input.versionAlta === 2, carga: input.carga })
         if (existente) {
+          if (existente.trabajadorId !== input.trabajadorId) throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
           return EmbarqueDTOMapper.toDetalle(existente)
         }
       }
@@ -80,13 +86,19 @@ export class CrearEmbarqueUseCase {
         }
       }
 
-      // 6. Check no duplicate embarque for worker today
-      // FIX Fase 2 §3.3: antes usaba setHours(0,0,0,0) naive (UTC en Vercel).
-      // Ahora usa zona Bogotá explícita.
-      const today = startOfDayBogota()
-      const existing = await this.embarqueRepo.findByTrabajadorAndFecha(input.trabajadorId, today, tx)
-      if (existing) {
-        throw new Error('El trabajador ya tiene un embarque abierto hoy')
+      // Decisión PO 2026-12-28: se pueden preparar varias cargas independientes
+      // de un mismo repartidor, incluso mientras una anterior esté en ruta.
+      // La creación sigue validando/reservando bodega y capacidad individual.
+      // El límite de UNA misión EN_RUTA lo aplica exclusivamente el despacho
+      // transaccional (prepararDespachoJornada); crear ABIERTO no es despachar.
+
+      // Compatibilidad: una cola anterior a este cambio puede conservar una
+      // referencia de alta ya sobrescrita por un despacho. No inferimos que
+      // es una preparación nueva: mantenemos el guard anterior para v1.
+      // Solo la UI nueva declara v2 con clave estable; el planificador conserva
+      // versión legada por sus reintentos históricos.
+      if (input.versionAlta !== 2 && await this.embarqueRepo.findByTrabajadorAndFecha(input.trabajadorId, startOfDayBogota(), tx)) {
+        throw new Error('EMBARQUE_CLAVE_ALTA_REQUERIDA')
       }
 
       // 7. Get next sequence number
@@ -109,7 +121,7 @@ export class CrearEmbarqueUseCase {
           createdById: input.createdById,
           numero,
           numeroDia,
-          offlineId: input.offlineId,
+          offlineId,
         },
         tx,
       )
@@ -142,6 +154,7 @@ export class CrearEmbarqueUseCase {
           vehiculo: null,
           capacidadKg,
           availabilityBasis: input.availabilityBasis ?? 'ESTIMATED',
+          ...(offlineId ? { offlineId: claveAltaEmbarque(offlineId) } : {}),
           productos: {
             create: Object.entries(input.carga)
               .filter(([, cant]) => cant > 0)

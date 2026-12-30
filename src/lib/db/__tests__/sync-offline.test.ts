@@ -224,6 +224,24 @@ describe('syncWithServer', () => {
     expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(1)
   })
 
+  it.each(['crear-embarque', 'embarque-con-pedidos'])('#1331: %s conserva versionAlta y referencia exacta', async (localEndpoint) => {
+    const body = JSON.stringify({ trabajadorId: 'qa-trabajador', offlineId: 'qa-alta', versionAlta: 2, carga: [{ producto: 'PACA_AGUA', cargadas: 5 }] })
+    const req = { id: 1331, url: '/api/embarques', method: 'POST', body, offlineId: 'qa-alta', localEndpoint, createdAt: new Date(), attempts: 0 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ embarque: { id: 'e-qa' } }) })
+    expect((await syncWithServer()).synced).toBe(1)
+    expect(mockFetch).toHaveBeenCalledWith('/api/embarques', expect.objectContaining({ body }))
+  })
+  it.each([
+    ['crear-embarque','EMBARQUE_CLAVE_ALTA_REQUERIDA'], ['crear-embarque','EMBARQUE_REFERENCIA_DISTINTA'],
+    ['embarque-con-pedidos','EMBARQUE_CLAVE_ALTA_REQUERIDA'], ['embarque-con-pedidos','EMBARQUE_REFERENCIA_DISTINTA'],
+  ])('#1331: %s rechazada %s queda en revisión, no sincronizada', async (localEndpoint, code) => {
+    const req = { id: 1331, url: '/api/embarques', method: 'POST', ownerId: 'autor', body: '{"offlineId":"qa-alta","versionAlta":2}', offlineId: 'qa-alta', localEndpoint, createdAt: new Date(), attempts: 0 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: { code, message: 'Revisa la preparación' } }) })
+    expect(await syncWithServer('autor')).toMatchObject({ synced: 0, conflicts: 0, failedPermanently: 1 })
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ ownerId: req.ownerId, offlineId: req.offlineId, body: req.body, errorCode: code }))
+  })
   it('#630 B1a: un replay offline preserva los timestamps originales, no los del intento', async () => {
     const instant = '2032-04-12T04:59:00.000Z'
     const body = JSON.stringify({

@@ -8,9 +8,10 @@ import { prisma } from '@/lib/prisma'
 import { startOfDayBogota, inicioDiaSiguienteBogota } from '@/lib/dates'
 import { getNextNumero } from '@/lib/sequence'
 import { EmbarqueMapper } from '../mappers/EmbarqueMapper'
-import type {
-  IEmbarqueRepository,
-  EmbarqueFilter,
+import {
+  claveAltaEmbarque,
+  type IEmbarqueRepository,
+  type EmbarqueFilter,
 } from '../../domain/repositories/IEmbarqueRepository'
 import type { TransactionClient } from '../transactions/PrismaTransactionManager'
 import { Embarque } from '../../domain/entities/Embarque'
@@ -40,8 +41,25 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
     return EmbarqueMapper.fromPrisma(raw)
   }
 
-  async findByOfflineId(offlineId: string, tx?: unknown): Promise<Embarque | null> {
+  async findByOfflineId(offlineId: string, tx?: unknown, opciones?: { soloAlta: boolean; carga: Record<string, number> }): Promise<Embarque | null> {
     const client = getTx(tx)
+    // Despacho, edición y cierre pueden sustituir Embarque.offlineId.
+    // La carga inicial permanece y su offlineId es único.
+    const alta = await client.embarqueCarga.findUnique({
+      where: { offlineId: claveAltaEmbarque(offlineId) },
+      select: { embarqueId: true, productos: { select: { producto: true, cantidad: true } }, movimientos: { select: { tipo: true, producto: true, cantidad: true } } },
+    })
+    if (alta) {
+      if (alta.movimientos.length !== alta.productos.length || alta.productos.some(p =>
+          alta.movimientos.filter(m => m.tipo === 'CARGA' && m.producto === p.producto && m.cantidad === p.cantidad).length !== 1))
+        throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
+      if (opciones && (alta.productos.length !== Object.values(opciones.carga).filter(n => n > 0).length ||
+          alta.productos.some(p => opciones.carga[p.producto] !== p.cantidad)))
+        throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
+      return this.findById(alta.embarqueId, tx)
+    }
+    // Solo operaciones previas al protocolo 2 pueden usar el campo mutable.
+    if (opciones?.soloAlta) return null
     const raw = await client.embarque.findFirst({
       where: { offlineId },
       include: {
@@ -67,8 +85,7 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
       where: {
         trabajadorId,
         fecha: { gte: startOfDay, lt: inicioManana },
-        // Sólo un embarque ACTIVO bloquea uno nuevo el mismo día — CERRADO/
-        // CANCELADO no cuentan, así se habilitan recargas (2+ viajes/día).
+        // Protección legada de solicitudes de alta sin una referencia estable.
         estado: { in: ['ABIERTO', 'EN_RUTA'] },
       },
       include: {

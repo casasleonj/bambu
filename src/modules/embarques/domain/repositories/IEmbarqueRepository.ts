@@ -18,20 +18,22 @@ export interface EmbarqueFilter {
   all?: boolean
 }
 
+/** Clave persistente de la carga inicial, independiente de la última acción del embarque. */
+export const PREFIJO_ALTA_EMBARQUE = 'alta-embarque:'
+export const claveAltaEmbarque = (offlineId: string): string => PREFIJO_ALTA_EMBARQUE + offlineId
+
 export interface IEmbarqueRepository {
   findById(id: string, tx?: unknown): Promise<Embarque | null>
   /**
    * Devuelve el embarque creado con un `offlineId` determinado (dedup
-   * offline-first). `Embarque.offlineId` no es unique en schema, así que
-   * se busca con findFirst; el caller (use case) lo invoca dentro de su lock.
+   * offline-first). Prioriza la carga inicial con clave única; mantiene
+   * la lectura legada de la última acción para altas anteriores.
    */
-  findByOfflineId(offlineId: string, tx?: unknown): Promise<Embarque | null>
+  findByOfflineId(offlineId: string, tx?: unknown, opciones?: { soloAlta: boolean; carga: Record<string, number> }): Promise<Embarque | null>
   /**
-   * Devuelve el embarque de `fecha` del trabajador sólo si está ABIERTO o
-   * EN_RUTA (activo); ignora CERRADO y CANCELADO. Permite que un trabajador
-   * tenga múltiples embarques el mismo día (recargas) mientras no tenga más
-   * de uno activo a la vez. Usado por CrearEmbarqueUseCase para bloquear la
-   * creación de un nuevo embarque mientras el anterior sigue en curso.
+   * Consulta legada de un embarque activo en una fecha; ignora CERRADO y CANCELADO.
+   * Solo se usa para proteger solicitudes antiguas sin clave de creación.
+   * Varias altas con claves diferentes están permitidas; el despacho limita EN_RUTA.
    */
   findByTrabajadorAndFecha(trabajadorId: string, fecha: Date, tx?: unknown): Promise<Embarque | null>
   findMany(filters: EmbarqueFilter, tx?: unknown): Promise<Embarque[]>

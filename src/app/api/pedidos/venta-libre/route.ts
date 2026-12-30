@@ -178,12 +178,21 @@ export async function POST(request: NextRequest) {
     let fotoUrl = fotoEntrega
     if (entregarAhora && fotoEntrega && isBase64Image(fotoEntrega)) {
       const [mision, yaGuardada] = await Promise.all([
-        prisma.embarque.findUnique({ where: { id: embarqueId }, select: { estado: true, trabajador: { select: { userId: true } } } }),
+        prisma.embarque.findUnique({ where: { id: embarqueId }, select: { estado: true, trabajador: { select: { userId: true, activo: true } } } }),
         offlineId ? prisma.pedido.findUnique({ where: { offlineId }, select: { id: true } }) : null,
       ])
       if (!mision) return apiError('Embarque no válido o cerrado', 400)
       if (authResult.user?.role === 'REPARTIDOR' && (!authResult.user?.id || mision.trabajador.userId !== authResult.user.id))
         return apiError('No tienes acceso a este embarque', 403, { code: 'EMBARQUE_NO_PERTENECE' })
+      // Una referencia ya guardada puede verificarse después del cierre; no
+      // volver a subir su foto. Las nuevas ventas del repartidor requieren una
+      // misión realmente despachada (preflight para evitar I/O innecesario).
+      if (!yaGuardada && authResult.user?.role === 'REPARTIDOR') {
+        if (!mision.trabajador.activo) return apiError('No tienes acceso a este embarque', 403, { code: 'EMBARQUE_NO_PERTENECE' })
+        if (mision.estado === 'ABIERTO') {
+          return apiError('El embarque aún no sale a ruta; no puedes registrar ventas.', 400, { code: 'EMBARQUE_AUN_NO_DESPACHADO' })
+        }
+      }
       if (!yaGuardada && (mision.estado === 'ABIERTO' || mision.estado === 'EN_RUTA')) {
         const uploadedUrl = await uploadBase64Foto(fotoEntrega, `venta-libre/${generateUUID()}.jpg`)
         if (uploadedUrl) fotoUrl = uploadedUrl
@@ -268,6 +277,9 @@ export async function POST(request: NextRequest) {
 
       if (userRole === 'REPARTIDOR' && !embarque.trabajador.activo)
         throw new Error('EMBARQUE_NO_PERTENECE')
+
+      if (userRole === 'REPARTIDOR' && embarque.estado === 'ABIERTO')
+        throw new Error('EMBARQUE_AUN_NO_DESPACHADO')
 
       if ((userRole === 'REPARTIDOR' && embarque.estado !== 'EN_RUTA') || (embarque.estado !== 'ABIERTO' && embarque.estado !== 'EN_RUTA'))
         throw new Error('EMBARQUE_INVALIDO')
@@ -637,6 +649,7 @@ export async function POST(request: NextRequest) {
       if (error.message === 'EXTRA_PRECIO_CAMBIO') return apiError('Cambió el precio de las unidades adicionales. Actualiza antes de cobrar.', 409)
       if (error.message === 'VENTA_LIBRE_FECHA_PASADA') return apiError('La fecha acordada ya pasó. Revisa la programación.', 400)
       if (error.message === 'VENTA_LIBRE_REFERENCIA_DISTINTA') return apiError('Esta referencia corresponde a otra operación. Verifica antes de reenviar.', 409)
+      if (error.message === 'EMBARQUE_AUN_NO_DESPACHADO') return apiError('El embarque aún no sale a ruta; no puedes registrar ventas.', 400, { code: 'EMBARQUE_AUN_NO_DESPACHADO' })
       if (error.message === 'EMBARQUE_INVALIDO') return apiError('Embarque no válido o cerrado', 400)
       if (error.message === 'EMBARQUE_NO_PERTENECE') return apiError('No tienes acceso a este embarque', 403, { code: 'EMBARQUE_NO_PERTENECE' })
       if (error.message === 'CLIENTE_NOT_FOUND') return apiError('Cliente no encontrado', 404)

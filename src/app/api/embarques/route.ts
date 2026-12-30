@@ -295,6 +295,7 @@ export async function POST(request: NextRequest) {
       verificarStock: true,
       maxUnidades,
       offlineId: parsed.data.offlineId,
+      versionAlta: parsed.data.versionAlta,
     })
 
     logAudit({
@@ -317,6 +318,10 @@ export async function POST(request: NextRequest) {
     if (message.includes('no tiene moto')) {
       return apiError('Este trabajador no tiene moto asignada', 400)
     }
+    if (message === 'EMBARQUE_CLAVE_ALTA_REQUERIDA')
+      return apiError('Actualiza la aplicación para preparar otro embarque sin duplicar la carga.', 409, { code: message })
+    if (message === 'EMBARQUE_REFERENCIA_DISTINTA')
+      return apiError('La referencia de creación no coincide con el embarque original o su carga.', 409, { code: message })
     if (message.startsWith('STOCK_INSUFFICIENT')) {
       return apiError(message.replace('STOCK_INSUFFICIENT: ', 'Stock insuficiente: '), 400)
     }
@@ -325,9 +330,6 @@ export async function POST(request: NextRequest) {
     }
     if (message.includes('peso') || message.includes('capacidad')) {
       return apiError('La carga excede la capacidad de la moto', 400)
-    }
-    if (message.includes('ya tiene un embarque')) {
-      return apiError('El trabajador ya tiene un embarque abierto hoy', 409)
     }
     if (message.includes('P2002') || message.includes('unique constraint')) {
       return apiError('Ya existe un embarque con ese numero para este repartidor hoy', 409)

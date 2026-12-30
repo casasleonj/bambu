@@ -108,6 +108,8 @@ export class MaterializarPlanUseCase {
           verificarStock: true,
           maxUnidades: input.maxUnidades,
           offlineId: offlineIdGrupo(input.planId, input.version, g.id),
+          // Los reintentos de planes históricos conservan protocolo legado;
+          // el grupo no acredita una clave v2 anterior al despliegue.
         })
 
         // Verificar que los pedidos siguen libres antes de asignarlos.
