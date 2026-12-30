@@ -30,7 +30,8 @@ import { construirCatalogoBarrios } from '@/lib/barrios/grupo-barrio'
 import { fuenteTextoBarrioCanonico, resolverGrupoBarrioEmbarque } from '@/lib/barrios/agrupacion-embarque'
 import { mapsLinkParaCompartirPedido } from '@/lib/geo/pedido-coords'
 import { enrichPedidosWithNegocio } from '@/lib/embarque-pedido-enrich'
-import { getConfigInt } from '@/lib/config'
+import { getConfigInt, getConfigBool } from '@/lib/config'
+import { leerMiRuta } from '@/lib/mi-ruta-servidor'
 import { horaDelDiaBogota } from '@/lib/dates'
 import { MAX_UNIDADES } from '@/modules/embarques/domain/services/embarque-validation.service'
 
@@ -39,6 +40,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (authResult instanceof Response) return authResult
   const { id } = await params
   const session = authResult as { user?: { id?: string; role?: string } }
+  if (session.user?.role === ROLES.REPARTIDOR) {
+    try {
+      const preciosOcultos = await getConfigBool('BLOQUEAR_PRECIOS_REPARTIDOR', false)
+      const ruta = session.user.id && await leerMiRuta(session.user.id, preciosOcultos, id)
+      if (!ruta) return apiError('Forbidden', 403)
+      const response = apiSuccess({ embarque: ruta.embarque, preciosOcultos })
+      response.headers.set('Cache-Control', 'private, no-store')
+      return response
+    } catch {
+      return apiError('Error', 500)
+    }
+  }
   const hasAccess = await requireOwnership('embarque', id, { id: session.user?.id || '', role: session.user?.role })
     if (!hasAccess) return apiError('Forbidden', 403)
   try {

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import type { NotificationEventType, NotificationEventMeta } from '@/lib/notifications/event-types'
+import { esSolicitudCredito, rolOficinaSolicitudCredito, usuarioElegibleSolicitudCredito } from '@/lib/notifications/credito-destinatarios'
 
 const SELECTABLE_ROLES = ['ADMIN', 'ASISTENTE', 'CONTADOR'] as const
 type SelectableRole = (typeof SELECTABLE_ROLES)[number]
@@ -21,6 +22,7 @@ interface UsuarioOption {
   nombre: string
   apellido: string
   rol: string
+  puedeAutorizarExcepcionCredito?: boolean
 }
 
 interface NotificationRuleDTO {
@@ -79,6 +81,7 @@ export default function AdminNotificacionesClient({
       'Cierre',
       'Gastos/Compras',
       'Antifraude',
+      'Crédito',
     ]
     return orden.map((grupo) => ({
       grupo,
@@ -124,7 +127,16 @@ export default function AdminNotificacionesClient({
         body: JSON.stringify({ rules: Object.values(rules) }),
       })
       if (!res.ok) {
-        toast.error('No se pudieron guardar las reglas de notificación')
+        const mensaje = res.status === 400
+          ? 'Hay reglas no válidas. Revisa los cambios antes de guardar de nuevo.'
+          : res.status === 401
+            ? 'Tu sesión expiró. Inicia sesión nuevamente.'
+            : res.status === 403
+              ? 'No tienes permiso para guardar las reglas.'
+              : res.status === 429
+                ? 'Demasiados intentos. Espera un momento y vuelve a guardar.'
+                : 'No se pudieron guardar las reglas de notificación. Intenta de nuevo.'
+        toast.error(mensaje)
         return
       }
       toast.success('Reglas de notificación guardadas')
@@ -151,6 +163,13 @@ export default function AdminNotificacionesClient({
             {eventTypes.map((eventType) => {
               const meta = eventMeta[eventType]
               const state = rules[eventType]
+              const solicitudCredito = esSolicitudCredito(eventType)
+              const rolesVisibles = solicitudCredito ? SELECTABLE_ROLES.filter(rolOficinaSolicitudCredito) : SELECTABLE_ROLES
+              const usuariosVisibles = solicitudCredito ? usuarios.filter(usuarioElegibleSolicitudCredito) : usuarios
+              const preferenciaNoElegible = solicitudCredito && (
+                state.roles.some(r => !rolOficinaSolicitudCredito(r)) ||
+                state.targetUserIds.some(id => !usuariosVisibles.some(u => u.id === id))
+              )
               return (
                 <div
                   key={eventType}
@@ -173,8 +192,14 @@ export default function AdminNotificacionesClient({
                     </label>
                   </div>
 
+                  {solicitudCredito && (
+                    <p className="text-xs text-gray-600">
+                      Solo reciben este aviso administradores y asistentes con autorización de crédito vigente.
+                      {preferenciaNoElegible && <span className="block text-amber-700">Hay destinatarios configurados sin permiso actual. Se conservan sus preferencias, pero no recibirán este aviso.</span>}
+                    </p>
+                  )}
                   <div className="flex flex-wrap gap-3">
-                    {SELECTABLE_ROLES.map((role) => (
+                    {rolesVisibles.map((role) => (
                       <label key={role} className="flex items-center gap-1.5 text-xs text-gray-700">
                         <input
                           type="checkbox"
@@ -187,11 +212,11 @@ export default function AdminNotificacionesClient({
                     ))}
                   </div>
 
-                  {usuarios.length > 0 && (
+                  {usuariosVisibles.length > 0 && (
                     <div className="pt-1">
                       <p className="text-[11px] text-gray-500 mb-1.5">Personas específicas</p>
                       <div className="flex flex-wrap gap-3">
-                        {usuarios.map((u) => (
+                        {usuariosVisibles.map((u) => (
                           <label key={u.id} className="flex items-center gap-1.5 text-xs text-gray-700">
                             <input
                               type="checkbox"

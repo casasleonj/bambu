@@ -152,6 +152,7 @@ export class CerrarEmbarqueUseCase {
         input.pedidos.map((p) => p.pedidoId),
       )
       await validarAdicionalesCierre(client, input, pedidosRaw, this.userRole)
+      const previasCapturadas = !modoVivo ? await this.salidasMision.leerPreviasLegadas(client,input.id,pedidosRaw,false,embarque.createdAt):undefined
       const entregasDelCierre: EntregaDelCierre[] = []
 
       // #446: «cambios» = Σ sustituciones registradas. Un número tecleado que no
@@ -215,7 +216,7 @@ export class CerrarEmbarqueUseCase {
         ? await this.salidasMision.calcular(client, input.id, embarque, pedidosRaw, entregasDelCierre, input.ventasLibres ?? [])
         : null
       const entregadasLegadas = !modoVivo
-        ? await this.salidasMision.entregadasLegadas(client, input.id, pedidosRaw, input.ventasLibres ?? [], entregasDelCierre) : undefined
+        ? await this.salidasMision.entregadasLegadas(client, input.id, pedidosRaw, input.ventasLibres ?? [], entregasDelCierre,false,previasCapturadas) : undefined
       // 5. Reconcile products
       const { totalDiscrepancia, discrepanciasPorProducto, productosConciliados } = await this.conciliarProductos(
         client, input.id, embarque,

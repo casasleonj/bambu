@@ -16,7 +16,7 @@ export interface ResumenConfirmacionCierre {
   /** #885: «Entregado hoy», para ver las tres cifras antes de confirmar. */
   entregado?: number
   /** #1029 HU-03-B: inventario final que se guarda; `marca` = no cuadra y queda para revisar. */
-  inventario?: { nombre: string; valor: number; calculado: boolean; marca?: string }[]
+  inventario?: { nombre: string; valor: number; calculado: boolean; marca?: string; sinFaltanteComprobado?: true }[]
 }
 
 export function CierreConfirmacion({ resumen, onResolver }: {
@@ -75,7 +75,7 @@ export function CierreConfirmacion({ resumen, onResolver }: {
                   <span className="text-slate-500">{l.nombre}</span>
                   <span className="font-semibold tabular-nums">{l.valor}{l.calculado && <span className="ml-2 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">Calculado</span>}</span>
                 </div>
-                {l.marca && <p className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">{l.nombre} no cuadra: {l.marca}. Queda en «Casos por revisar» con tu explicación.</p>}
+                {l.marca && <p className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">{l.sinFaltanteComprobado ? <>{l.nombre}: {l.marca}. No confirma un faltante físico.</> : <>{l.nombre} no cuadra: {l.marca}.</>} Queda en «Casos por revisar» con tu explicación.</p>}
               </div>
             ))}
           </div>

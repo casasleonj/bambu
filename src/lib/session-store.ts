@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { Prisma } from '@prisma/client'
-import { getSessionLimit, getSessionMaxAgeMs, isLoginCapableRole } from '@/lib/session-limits'
+import { getSessionLimit, getSessionMaxAgeMs, isLoginCapableRole, isOfficeIdleRole } from '@/lib/session-limits'
 import { executeSerializableWithRetry } from '@/lib/serializable'
 import { logger } from '@/lib/logger'
 import type { Role } from '@/lib/constants'
@@ -132,7 +132,7 @@ export type ActiveSessionVerification =
   }
 
 /** One authority for validity and renewal. Never recreates a revoked row. */
-export async function verifyActiveSession(sessionId: string, usuarioId: string): Promise<ActiveSessionVerification> {
+export async function verifyActiveSession(sessionId: string, usuarioId: string, options: { humanActivity?: boolean } = {}): Promise<ActiveSessionVerification> {
   try {
     return await executeSerializableWithRetry(async (tx): Promise<ActiveSessionVerification> => {
       const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
@@ -157,15 +157,39 @@ export async function verifyActiveSession(sessionId: string, usuarioId: string):
       const maxAgeMs = getSessionMaxAgeMs(user.rol)
       const changedRole = row.rol !== user.rol
       let expiresAt = row.expiresAt
-      // Bound writes without letting the token invent an independently renewed deadline.
-      if (changedRole || now.getTime() - row.lastActive.getTime() >= 60_000) {
-        if (changedRole) await reconcileRoleInTransaction(tx, usuarioId, user.rol, sessionId, now)
-        expiresAt = new Date(changedRole
+      let lastActive = row.lastActive
+      // En oficina, leer/verificar (SSR, API, polling, SSE) no es actividad
+      // humana. En los otros roles conservamos la renovación anterior.
+      const office = isOfficeIdleRole(user.rol)
+      // Adopción de política: solo filas antiguas todavía vigentes que tienen
+      // la ventana de 30min exacta. No mover lastActive ni resucitar expiradas.
+      const legacyOffice = office && !changedRole &&
+        row.expiresAt.getTime() - row.lastActive.getTime() === 30 * 60_000
+      if (office) {
+        const deadline = row.lastActive.getTime() + maxAgeMs
+        expiresAt = new Date(changedRole || legacyOffice ? deadline : Math.min(deadline, row.expiresAt.getTime()))
+        if (expiresAt <= now) {
+          // Si el plazo efectivo nuevo es menor que el almacenado (p.ej.
+          // REPARTIDOR → ADMIN), invalidar definitivamente esta credencial.
+          // Un cambio posterior de rol no puede hacerla válida de nuevo.
+          await tx.sesionActiva.deleteMany({ where: { id: row.id, usuarioId, sessionId } })
+          return { status: 'invalid' }
+        }
+      }
+      // El primer gesto real de oficina cuenta incluso dentro del primer
+      // minuto; el cliente limita sus señales. Un cambio administrativo de
+      // rol reconcilia permisos/límite, pero no simula actividad humana.
+      if (changedRole) await reconcileRoleInTransaction(tx, usuarioId, user.rol, sessionId, now)
+      if ((office && options.humanActivity === true) || (!office && (changedRole || now.getTime() - row.lastActive.getTime() >= 60_000))) {
+        expiresAt = new Date(changedRole || office
           ? now.getTime() + maxAgeMs
           : Math.max(row.expiresAt.getTime(), now.getTime() + maxAgeMs))
+        lastActive = new Date(Math.max(row.lastActive.getTime(), now.getTime()))
+      }
+      if (changedRole || expiresAt.getTime() !== row.expiresAt.getTime() || lastActive.getTime() !== row.lastActive.getTime()) {
         const renewed = await tx.sesionActiva.updateMany({
           where: { id: row.id, usuarioId, sessionId, expiresAt: { gt: now } },
-          data: { rol: user.rol, lastActive: new Date(Math.max(row.lastActive.getTime(), now.getTime())), expiresAt },
+          data: { rol: user.rol, lastActive, expiresAt },
         })
         if (renewed.count !== 1) return { status: 'unavailable' }
       }
@@ -178,6 +202,30 @@ export async function verifyActiveSession(sessionId: string, usuarioId: string):
     logger.warn({ err: error instanceof Error ? error.message : 'Unknown error' }, 'No se pudo verificar la sesión')
     return { status: 'unavailable' }
   }
+}
+
+/**
+ * #1362: revalidar una conexión SSE ya abierta antes de divulgar una
+ * invalidación. Sólo lectura indexada, usando el reloj de PostgreSQL.
+ * No renueva plazos, escribe, reconcilia roles ni abre una transacción por
+ * evento: el cliente se reconecta y auth() recupera el rol vigente.
+ */
+export async function sesionSseVigente(sessionId: string, usuarioId: string, rol: string): Promise<boolean> {
+  if (!sessionId || !usuarioId || !isLoginCapableRole(rol)) return false
+  const [fila] = await prisma.$queryRaw<Array<{
+    rol: string; activo: boolean; username: string; mustChangePassword: boolean
+    sesionVersion: number; usuarioVersion: number
+  }>>`
+    SELECT u.rol, u.activo, u.username, u."mustChangePassword",
+      s."credencialVersion" AS "sesionVersion", u."credencialVersion" AS "usuarioVersion"
+    FROM "SesionActiva" s
+    JOIN "User" u ON u.id = s."usuarioId"
+    WHERE s."sessionId" = ${sessionId} AND s."usuarioId" = ${usuarioId}
+      AND s."expiresAt" > clock_timestamp()
+  `
+  return Boolean(fila && fila.activo && fila.rol === rol && !fila.mustChangePassword
+    && !esUsuarioSistema(fila.username)
+    && versionCoincide({ sesion: fila.sesionVersion, usuario: fila.usuarioVersion }))
 }
 
 /**

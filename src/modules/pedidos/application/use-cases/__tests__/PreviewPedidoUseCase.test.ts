@@ -139,6 +139,22 @@ describe('PreviewPedidoUseCase — pricing + payment projection', () => {
     ).rejects.toThrow(ClienteNotFoundError)
   })
 
+  it('nueva demanda del negocio usa sus precios y destino sin sustituir al titular', async () => {
+    const deps = makeDeps()
+    vi.mocked(deps.pedidoRepo.findById).mockResolvedValue({ clienteId: 'c1', negocioId: 'bravo', canal: { get: () => 'DOMICILIO' } } as never)
+    vi.mocked(deps.clienteRepo.findNegocioById).mockResolvedValue({ id: 'bravo', nombre: 'Tienda Bravo', direccion: 'Calle Bravo', barrio: 'Norte', preciosEspeciales: null })
+    const base = { clienteId: 'c1', negocioId: 'bravo', canal: 'DOMICILIO' as const, pedidoOrigenId: 'orig', items: [{ producto: 'PACA_AGUA' as const, cantidad: 10 }], actorId: 'u1' }
+    const resultado = await new PreviewPedidoUseCase(deps).execute(base)
+    expect(deps.pricingPort.loadPricingContext).toHaveBeenCalledWith('c1', 'bravo', ['PACA_AGUA'])
+    expect(resultado.entrega).toBeDefined()
+    if (!resultado.entrega) throw new Error('El preview no resolvió el destino del negocio original')
+    expect(resultado.entrega.direccion).toBe('Calle Bravo')
+    for (const alteracion of [{ negocioId: undefined }, { negocioId: 'otra' }, { clienteId: 'otro' }, { canal: 'PUNTO' as const }]) {
+      await expect(new PreviewPedidoUseCase(deps).execute({ ...base, ...alteracion })).rejects.toThrow('PEDIDO_ORIGEN_IDENTIDAD_INVALIDA')
+    }
+    expect(deps.pricingPort.loadPricingContext).toHaveBeenCalledTimes(1)
+  })
+
   it('lanza PedidoOrigenNotFoundError si pedidoOrigenId no existe', async () => {
     const deps = makeDeps()
     ;(deps.pedidoRepo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(null)

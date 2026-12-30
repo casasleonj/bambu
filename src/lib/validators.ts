@@ -1,3 +1,4 @@
+import { NotificationEventType } from '@prisma/client'
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 import { categoriaGastoValida, normalizarCategoriaGasto } from '@/lib/gastos-categorias'
 import { UnitPrice, MAX_UNIT_PRICE } from '@/shared/domain/unit-price'
@@ -1334,6 +1335,7 @@ export const UserCreateSchema = z.object({
   rol: z.enum(['ADMIN', 'ASISTENTE', 'CONTADOR', 'REPARTIDOR', 'SELLADOR']),
   nombre: z.string().min(1, 'Nombre requerido').max(100),
   apellido: z.string().max(100),
+  trabajadorId: z.string().min(1).max(128).optional(),
 })
 
 export const UserUpdateSchema = z.object({
@@ -1343,6 +1345,7 @@ export const UserUpdateSchema = z.object({
   password: z.string().min(6, 'Contraseña debe tener al menos 6 caracteres').optional(),
   nombre: z.string().min(1, 'Nombre requerido').max(100).optional(),
   apellido: z.string().max(100).optional(),
+  trabajadorId: z.string().min(1).max(128).optional(),
   puedeAutorizarExcepcionCredito: z.boolean().optional(),
   puedeAutorizarReduccionComercial: z.boolean().optional(),
   puedeConfirmarPagos: z.boolean().optional(),
@@ -1438,19 +1441,9 @@ export const CasoEventoCreateSchema = z.object({
 export const NotificationRulesUpdateSchema = z.object({
   rules: z.array(
     z.object({
-      eventType: z.enum([
-        'CLIENTE_CREADO',
-        'PEDIDO_CREADO',
-        'EMBARQUE_CERRADO',
-        'PEDIDO_ENTREGADO',
-        'PEDIDO_CULMINADO',
-        'FIADO_GENERADO',
-        'ABONO_APLICADO',
-        'CIERRE_DIA_COMPLETADO',
-        'GASTO_CREADO',
-        'COMPRA_CREADA',
-        'CASO_ALTA',
-      ]),
+      // Mismo enum persistente que usa la matriz de notificaciones. No mantener
+      // una segunda lista que deje de aceptar eventos incorporados al sistema.
+      eventType: z.enum(NotificationEventType),
       enabled: z.boolean(),
       roles: z.array(z.enum(['ADMIN', 'ASISTENTE', 'CONTADOR'])),
       targetUserIds: z.array(z.string().min(1)),

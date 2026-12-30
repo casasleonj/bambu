@@ -101,6 +101,32 @@ describe('G11 — nueva demanda → Pedido nuevo relacionado (pedidoOrigenId)', 
     expect(nuevo.total).not.toBe(original.total)
   })
 
+  it('#1035: conserva negocio, titular, precio y factura; no permite redirigir a otro destino', async () => {
+    const cliente = await createTestCliente('Titular1035')
+    const negocio = await testPrisma.negocio.create({ data: { clienteId: cliente.id, nombre: 'Tienda Bravo QA', direccion: 'Calle Bravo QA', barrio: 'Norte QA', preciosEspeciales: JSON.stringify({ DOMICILIO: { PACA_AGUA: 2300 } }) } })
+    const otro = await testPrisma.negocio.create({ data: { clienteId: cliente.id, nombre: 'Otra tienda QA' } })
+    const base = { clienteId: cliente.id, negocioId: negocio.id, canal: 'DOMICILIO' as const, origen: 'PEDIDO' as const, items: [{ producto: 'PACA_AGUA' as const, cantidad: 10 }], pagos: [], createdById: adminId, createdByRole: 'ADMIN' }
+    const { pedido: original } = await buildUseCase().execute({ ...base, offlineId: uniqueId('1035-original') })
+    const antes = await testPrisma.pedido.findUniqueOrThrow({ where: { id: original.id } })
+    const nueva = { ...base, pedidoOrigenId: original.id, items: [{ producto: 'PACA_AGUA' as const, cantidad: 2 }], offlineId: uniqueId('1035-nueva') }
+    for (const alteracion of [{ negocioId: undefined }, { negocioId: otro.id }, { clienteId }, { canal: 'PUNTO' as const }]) {
+      await expect(buildUseCase().execute({ ...nueva, ...alteracion })).rejects.toThrow('PEDIDO_ORIGEN_IDENTIDAD_INVALIDA')
+    }
+    const { pedido: creado } = await buildUseCase().execute(nueva)
+    const repetido = await buildUseCase().execute(nueva)
+    expect(repetido.deduped).toBe(true)
+    expect(repetido.pedido.id).toBe(creado.id)
+    expect(creado.total).toBe(4600)
+    const row = await testPrisma.pedido.findUniqueOrThrow({ where: { id: creado.id }, include: { negocio: true, factura: true } })
+    expect(row.clienteId).toBe(cliente.id)
+    expect(row.negocioId).toBe(negocio.id)
+    expect(row.negocio?.direccion).toBe('Calle Bravo QA')
+    expect(row.negocio?.barrio).toBe('Norte QA')
+    expect(row.factura?.negocioId).toBe(negocio.id)
+    expect(row.pedidoOrigenId).toBe(original.id)
+    expect(await testPrisma.pedido.findUniqueOrThrow({ where: { id: original.id } })).toEqual(antes)
+  })
+
   it('rechaza pedidoOrigenId que no existe', async () => {
     await expect(
       buildUseCase().execute({

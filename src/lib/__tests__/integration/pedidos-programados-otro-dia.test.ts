@@ -123,15 +123,67 @@ describe("Pedidos de Hoy: lo programado para otro día cuenta en su día (Postgr
     expect(r.resumen!.importe).toBe(27000);
   });
 
-  it("«Operación de hoy» no suma la demanda de lo programado para mañana sin entregas hoy", async () => {
+  it("«Operación de hoy» solo cuenta la entrega anticipada, no los remanentes futuros", async () => {
     const { r } = await lista({ resumen: "1" });
     const b = r.resumen!.balanceOperativo!;
     const fila = b.productos.find((p) => p.producto === PRODUCTO)!;
-    // De hoy: sin fecha 3 + para hoy 3 + entregado hoy 3 + parcial hoy 3 = 12.
-    expect(fila.grupos.pedidosHoy.porGestionar).toBe(12);
+    // De hoy: sin fecha 3 + para hoy 3 + entrega anticipada 3 + parcial anticipada 1 = 10.
+    expect(fila.grupos.pedidosHoy.porGestionar).toBe(10);
+    expect(fila.grupos.pedidosHoy.faltan).toBe(6);
+    expect(fila.anticipadas).toEqual({ entregadasHoy: 4, faltanFuturas: 2 });
     expect(fila.grupos.pedidosHoy.entregadasHoy).toBe(4);
     // Anteriores: no entregado ayer 3 + ayer para hoy 3 (ayer para mañana queda fuera, #927).
     expect(fila.grupos.pendientesAnteriores.porGestionar).toBe(6);
     expect(b.pedidosUnicos.total).toBe(6);
+    expect(fila.total.faltan).toBe(12);
+    expect(r.resumen!.operacionDia!.productos.find(p => p.producto === PRODUCTO)?.entregadasHoy).toBe(4);
+
+    const agrupada = await consulta({ resumen: "1", agrupar: "barrio" });
+    expect(agrupada.resumen!.balanceOperativo).toEqual(b);
+    expect(agrupada.resumen!.importe).toBe(r.resumen!.importe);
+
+    // #836 es el foco por fecha prometida explícita, no toda la actividad de Hoy.
+    const prevista = await lista({ foco: "paraHoy", resumen: "1" });
+    expect(prevista.ids).not.toContain(ids.hoyParaMananaParcialHoy);
+    expect(prevista.r.resumen?.balanceOperativo).toBeUndefined();
   });
+
+  it("reprogramar tras una entrega y reducir demanda preserva la actividad física y aplaza el remanente", async () => {
+    const id = await pedido({ creado: AYER, entrega: en(HOY, "11:00"), demanda: 25, entregadoHoy: 3 });
+    const antes = (await consulta({ resumen: "1" })).resumen!.balanceOperativo!.productos.find(p => p.producto === PRODUCTO)!;
+    expect(antes.total.faltan).toBe(34); // 12 existentes + 22 de este pedido.
+    await testPrisma.pedido.update({ where: { id }, data: { fechaEntrega: en(MANANA, "12:00") } });
+    await testPrisma.pedidoItem.updateMany({ where: { pedidoId: id }, data: { cantPedido: 20 } });
+    await testPrisma.historial.create({ data: {
+      entidad: "Pedido", registroId: id, accion: "UPDATE", fecha: en(HOY, "10:00"),
+      datos: JSON.stringify({ consultaDemanda: { version: 1, tipo: "EDICION",
+        antes: [{ producto: PRODUCTO, cantidad: 25 }], despues: [{ producto: PRODUCTO, cantidad: 20 }],
+      } }),
+    } });
+    const r = (await consulta({ resumen: "1" })).resumen!;
+    const fila = r.balanceOperativo!.productos.find(p => p.producto === PRODUCTO)!;
+    expect(fila.total.faltan).toBe(12);
+    expect(fila.total.ajustes).toBe(0);
+    expect(fila.total.entregadasHoy).toBe(7);
+    expect(fila.anticipadas).toEqual({ entregadasHoy: 7, faltanFuturas: 19 });
+    expect(r.operacionDia!.productos.find(p => p.producto === PRODUCTO)?.entregadasHoy).toBe(7);
+  });
+
+  it("cancelado futuro sin entregas no aumenta cola; cancelado parcial sin desglose queda por conciliar", async () => {
+    const vacio = await pedido({ creado: AYER, entrega: en(MANANA, "12:00"), demanda: 20 });
+    const parcial = await pedido({ creado: AYER, entrega: en(MANANA, "12:00"), demanda: 20, entregadoHoy: 3 });
+    for (const [id, entregado] of [[vacio, 0], [parcial, 3]] as const) {
+      await testPrisma.pedido.update({ where: { id }, data: { estado: "CANCELADO", estadoEntrega: "CANCELADO", estadoPago: "ANULADO", total: 0, totalPagado: 0, saldo: 0 } });
+      await testPrisma.historial.create({ data: {
+        entidad: "Pedido", registroId: id, accion: "UPDATE", fecha: en(HOY, "10:00"),
+        datos: JSON.stringify({ consultaDemanda: { version: 1, tipo: "CANCELACION",
+          antes: [{ producto: PRODUCTO, cantidad: 20 }], despues: [{ producto: PRODUCTO, cantidad: entregado }],
+        } }),
+      } });
+    }
+    const b = (await consulta({ resumen: "1" })).resumen!.balanceOperativo!;
+    expect(b.productos.find(p => p.producto === PRODUCTO)!.total.faltan).toBe(12);
+    expect(b.porConciliar.pedidosSinDesglose).toBe(1);
+  });
+
 });

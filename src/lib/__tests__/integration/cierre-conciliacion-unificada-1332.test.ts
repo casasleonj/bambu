@@ -13,16 +13,29 @@ import { POST, DELETE } from '@/app/api/embarques/[id]/gastos/route'
 import { POST as CERRAR } from '@/app/api/embarques/[id]/cerrar/route'
 import { GET as DETALLE } from '@/app/api/embarques/[id]/route'
 vi.mock('@/lib/auth-check', () => ({
-  requireAuth: async () => ({ user: { id: adminId, role: actorRole } }),
+  requireAuth: async () => ({ user: { id: actorUserId ?? adminId, role: actorRole } }),
   requireRole: async () => null,
   requireOwnership: async () => true,
 }))
 let adminId:string
 let actorRole = 'ADMIN'
+let actorUserId:string|undefined
 function cierre(repo=new PrismaEmbarqueRepository()) { return new CerrarEmbarqueUseCase(repo,new PrismaGastoEmbarqueRepository(),new PrismaEmbarqueProductoRepository(),new PrismaTransactionManager(),adminId,'ADMIN') }
 async function mision(baseDinero=30000) {
   const t=await db.trabajador.create({data:{nombre:'QA1332 B',rol:'REPARTIDOR',usaMoto:true}})
   return db.embarque.create({data:{trabajadorId:t.id,estado:'EN_RUTA',fecha:new Date(),baseDinero}})
+}
+
+async function vincularRepartidor(trabajadorId:string) {
+  const seed=await db.user.findUniqueOrThrow({where:{username:'repartidor'}})
+  const usuario=await db.user.create({data:{username:'qa1332-'+randomUUID(),password:seed.password,nombre:'QA1332',rol:'REPARTIDOR'}})
+  await db.trabajador.update({where:{id:trabajadorId},data:{userId:usuario.id}})
+  return usuario.id
+}
+async function leerDetalle(id:string,full:boolean) {
+  const res=await DETALLE(new NextRequest('http://localhost/api/embarques/'+id+(full?'?full=true':'')),{params:Promise.resolve({id})})
+  expect(res.status).toBe(200)
+  return (await res.json()).embarque.pedidos
 }
 
 describe('#1332 B conciliación unificada real',()=>{
@@ -40,13 +53,17 @@ describe('#1332 B conciliación unificada real',()=>{
     const cliente=await getSeededCliente()
     const p=await db.pedido.create({data:{clienteId:cliente.id,embarqueId:e.id,canal:'DOMICILIO',origen:'PEDIDO',estadoEntrega:'EN_RUTA',estado:'EN_RUTA',estadoPago:'PARCIAL',total:23000,totalPagado:5000,saldo:18000,cPacaAguaPed:10,precioPacaAgua:2300,items:{create:[{producto:'PACA_AGUA',cantPedido:10,cantEntrega:0,precio:2300,subtotal:23000}]}}})
     const pg=await db.pago.create({data:{pedidoId:p.id,metodo:'NEQUI',monto:5000,confirmacion:'REPORTADO'}})
-    const leer=async(full:boolean)=> (await (await DETALLE(new NextRequest('http://localhost/api/embarques/'+e.id+(full?'?full=true':'')),{params:Promise.resolve({id:e.id})})).json()).embarque.pedidos.find((x:{id:string})=>x.id===p.id)
+    const leer=async(full:boolean)=> (await leerDetalle(e.id,full)).find((x:{id:string})=>x.id===p.id)
     try {
       expect((await leer(true)).pagos).toEqual([expect.objectContaining({id:pg.id,metodo:'NEQUI',confirmacion:'REPORTADO',monto:'5000'})])
       expect((await leer(false)).pagos).toBeUndefined()
       actorRole='ASISTENTE';expect((await leer(true)).pagos).toHaveLength(1)
-      actorRole='REPARTIDOR';expect((await leer(true)).pagos).toBeUndefined()
-    } finally { actorRole='ADMIN' }
+      actorRole='REPARTIDOR'
+      expect((await DETALLE(new NextRequest('http://localhost/api/embarques/'+e.id+'?full=true'),{params:Promise.resolve({id:e.id})})).status).toBe(403)
+      actorUserId=await vincularRepartidor(e.trabajadorId)
+      expect((await leer(true)).pagos).toBeUndefined()
+      expect((await leer(true)).saldo).toBe(18000)
+    } finally { actorRole='ADMIN';actorUserId=undefined }
   })
   it('C1b: lectura de oficina respeta negocio, override, hora y deuda exigible de su propia cuenta', async()=>{
     const e=await mision()
@@ -58,7 +75,7 @@ describe('#1332 B conciliación unificada real',()=>{
     await db.pedido.create({data:{...base,negocioId:null,total:9000,saldo:9000}})
     const orden=await db.pedido.create({data:{...base,embarqueId:e.id,estadoEntrega:'EN_RUTA',estado:'EN_RUTA',total:23000,saldo:23000,cPacaAguaPed:10,cPacaAguaEnt:0,precioPacaAgua:2300,entregaNoAntesDe:'10:30',fechaEntrega:dia}})
     const override=await db.pedido.create({data:{...base,embarqueId:e.id,estadoEntrega:'EN_RUTA',estado:'EN_RUTA',total:23000,saldo:23000,cPacaAguaPed:10,cPacaAguaEnt:0,precioPacaAgua:2300,direccionEntrega:'Otro sitio',barrioEntrega:'Otro barrio'}})
-    const leer=async(full:boolean)=> (await (await DETALLE(new NextRequest('http://localhost/api/embarques/'+e.id+(full?'?full=true':'')),{params:Promise.resolve({id:e.id})})).json()).embarque.pedidos
+    const leer=async(full:boolean)=> leerDetalle(e.id,full)
     try{
       for(const rol of ['ADMIN','ASISTENTE']){
         actorRole=rol
@@ -69,10 +86,15 @@ describe('#1332 B conciliación unificada real',()=>{
         expect(filas.find((x:{id:string})=>x.id===override.id)).toMatchObject({barrioCli:'Otro barrio',ubicacionEntregaUrl:null})
         expect((await leer(false)).find((x:{id:string})=>x.id===orden.id).fiadosAnteriores).toBeUndefined()
       }
-      actorRole='REPARTIDOR'
-      expect((await leer(true)).find((x:{id:string})=>x.id===orden.id).fiadosAnteriores).toBeUndefined()
-      expect((await leer(true)).find((x:{id:string})=>x.id===orden.id).entregaNoAntesDe).toBeUndefined()
-    } finally {actorRole='ADMIN'}
+      actorRole='REPARTIDOR';actorUserId=await vincularRepartidor(e.trabajadorId)
+      const filasPropias=await leer(true)
+      const propia=filasPropias.find((x:{id:string})=>x.id===orden.id)
+      expect(propia.fiadosAnteriores).toBeUndefined()
+      expect(propia.entregaNoAntesDe).toBe('10:30')
+      expect(propia).toMatchObject({direccionTexto:'Calle negocio',barrioTexto:'San José'})
+      expect(filasPropias.find((x:{id:string})=>x.id===override.id)).toMatchObject({direccionTexto:'Otro sitio',barrioTexto:'Otro barrio'})
+      expect(propia.pagos).toBeUndefined()
+    } finally {actorRole='ADMIN';actorUserId=undefined}
   })
   it('C1b: la deuda propia sin otros pedidos es fiado solo cuando #796 verifica el corte', async()=>{
     const e=await mision()

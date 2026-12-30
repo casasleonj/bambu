@@ -1,5 +1,7 @@
 'use client'
 
+import estilosResponsive from './cierre-responsive.module.css'
+
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 import { ComisionRepartidorDetalle } from '@/components/comision-repartidor-detalle'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
@@ -27,13 +29,13 @@ import { agruparPedidosCierre } from './tarjeta-pedido'
 import { PedidoCuadre } from './pedido-cuadre'
 import { ConciliacionProductos, filasConciliacionVisibles } from './conciliacion-productos'
 import { PedidoCuadreV2 } from './pedido-cuadre-v2'
-import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, preciosAdicionales, motivosAdicionales } from './adicional-cierre'
+import { AdicionalCierre, esAdicional, claveAdicional, itemsAdicionales, preciosAdicionales, motivosAdicionales, cantidadInicialAdicional } from './adicional-cierre'
 import { isConsumidorFinalCanonical } from '@/lib/cliente-canonical'
 import { VentaLibreRow } from './venta-libre-row'
 import { VentaLibreRowV2 } from './venta-libre-row-v2'
 import { VentasRutaResumen } from './ventas-ruta-resumen'
 import { cierreV2Enabled } from '@/lib/flags'
-import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, CONSUMIDOR_FINAL_ID, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
+import { cantidadesNuevasIniciales, comandoEntregaCierre, lineasEntrega, cambiosPorProducto, clasificarErrorPreview, conciliar, debeEntregarEnEfectivo, entregadoAcumulado, ingresosPedidoCierre, ingresosVentaLibreCierre, pedidoEntregable, sumarSoltados, CONSUMIDOR_FINAL_ID, pedidoPrecioVentaLibre, preciosDesdeResolver, notaReduccionPendiente, regalosRegistrados, totalRecibidoConRuta, totalVentaLibre, type PreciosVentaLibre, type StockPorProducto, type SustitucionCierre } from './cierre-logic'
 import { ConfirmModal } from './confirm-modal'
 import type { RecibidoMision } from '@/lib/cierre-recibido-ruta'
 import type { DeudasRuta } from '@/lib/cobro-entrega'
@@ -105,17 +107,27 @@ export default function CerrarEmbarqueClient() {
   // #1224: lo que el repartidor ya recibió en la calle (hoja «Entregar») y lo que cada cliente debía de antes. Entra
   // en «Debe entregar» para que la pantalla y la caja del servidor den lo mismo.
   const [ruta, setRuta] = useState<{ recibido: RecibidoMision; deudas: Record<string, DeudasRuta>; previas: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados: Partial<CuadrePedido['productosEntregados']> | null } | null>(null)
+  const [conflictoEvidenciaRuta,setConflictoEvidenciaRuta]=useState<{embarqueId:string;mensaje:string}|null>(null)
+  const rutaErrorEvidencia=conflictoEvidenciaRuta?.embarqueId===embarqueId?conflictoEvidenciaRuta.mensaje:null
   const [rutaEstado, setRutaEstado] = useState<'cargando' | 'ok' | 'error'>('cargando')
   const [rutaVersion, setRutaVersion] = useState(0)
   useEffect(() => {
     let cancelled = false
     fetch(`/api/embarques/${embarqueId}/cerrar/recibido`, { credentials: 'include' })
-      .then((res) => (res.ok
-        ? (res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta>; previas?: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados?: Partial<CuadrePedido['productosEntregados']> }>)
-        : Promise.reject(new Error(String(res.status)))))
+      .then(async res => {
+        if (res.ok) return res.json() as Promise<{ recibido?: RecibidoMision; deudas?: Record<string, DeudasRuta>; previas?: Record<string, Partial<CuadrePedido['productosEntregados']>>; soltados?: Partial<CuadrePedido['productosEntregados']> }>
+        if (res.status===409) {
+          const data=await res.json().catch(()=>null)
+          if (!cancelled && data?.error?.code==='ENTREGA_MISION_SIN_EVIDENCIA') {
+            setRuta(null);setConflictoEvidenciaRuta({embarqueId,mensaje:data.error.message})
+          }
+        }
+        throw new Error(String(res.status))
+      })
       .then((data) => {
         if (cancelled) return
         setRuta(data.recibido ? { recibido: data.recibido, deudas: data.deudas ?? {}, previas: data.previas ?? {}, soltados: data.soltados ?? null } : null)
+        if(data.recibido)setConflictoEvidenciaRuta(null)
         setRutaEstado('ok')
       })
       .catch(() => {
@@ -151,9 +163,38 @@ export default function CerrarEmbarqueClient() {
   const [obsGeneral, setObsGeneral] = useState('')
   const [confirmKey, setConfirmKey] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState(0)
+  const wizardRef = useRef<HTMLDivElement>(null)
+  const cabeceraRef = useRef<HTMLDivElement>(null)
+  const navegarPasoRef = useRef(false)
+  useEffect(() => {
+    if (!navegarPasoRef.current) return
+    navegarPasoRef.current = false
+    wizardRef.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+    cabeceraRef.current?.querySelector<HTMLButtonElement>('[aria-current="step"]')?.focus({ preventScroll: true })
+  }, [activeSection])
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    // Android suele redimensionar el contenido; otros navegadores solo
+    // reducen el viewport visual. No desplazar formularios al abrir/cerrar
+    // el teclado si el control enfocado ya está visible.
+    const asegurarFocoVisible = () => {
+      const campo = document.activeElement
+      if (!(campo instanceof HTMLInputElement || campo instanceof HTMLTextAreaElement) || !wizardRef.current?.contains(campo)) return
+      if (campo instanceof HTMLInputElement && ['checkbox', 'radio', 'button', 'submit', 'hidden'].includes(campo.type)) return
+      const rect = campo.getBoundingClientRect()
+      const superior = viewport.offsetTop + 64 // barra global (no la del wizard)
+      const inferior = viewport.offsetTop + viewport.height - 12
+      if (rect.top < superior || rect.bottom > inferior)
+        window.scrollBy({ top: rect.top + rect.height / 2 - (superior + inferior) / 2, behavior: 'auto' })
+    }
+    viewport.addEventListener('resize', asegurarFocoVisible)
+    return () => viewport.removeEventListener('resize', asegurarFocoVisible)
+  }, [])
   const [previewEpoch, setPreviewEpoch] = useState(0)
   const [previewResult, setPreviewResult] = useState<ResultadoPreview | null>(null)
   function irPaso(paso: number) {
+    navegarPasoRef.current = paso !== activeSection
     setActiveSection(paso)
     setConfirmKey(null)
     if (paso === 3) setPreviewEpoch(n => n + 1)
@@ -353,11 +394,11 @@ export default function CerrarEmbarqueClient() {
     })
   }
 
-  function agregarAdicional(pedido: Embarque['pedidos'][number]) {
+  function agregarAdicional(pedido: Embarque['pedidos'][number], producto?:string) {
     setVentasLibres(prev=>prev.some(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)?prev:[...prev,{
       clienteId:pedido.clienteId, negocioId:pedido.negocioId??undefined,pedidoOrigenId:pedido.id,
       clienteNombre:pedido.nombreNegocioCli||pedido.nombreCli,cPacaAgua:0,cPacaHielo:0,cBotellonFab:0,cBotellonDom:0,cBolsaAgua:0,cBolsaHielo:0,
-      pagos:[],obs:'',preciosAdicionalEsperados:[],
+      pagos:[],obs:'',preciosAdicionalEsperados:[],...cantidadInicialAdicional(producto),
     }])
   }
   function cambiarAdicional(id:string,c:Partial<VentaLibre>) {
@@ -651,7 +692,7 @@ export default function CerrarEmbarqueClient() {
   // el cuerpo sea idéntico. Solo el error de la petición vigente admite el
   // fallback offline-first existente.
   const payloadPreview = JSON.stringify(buildCierrePayload())
-  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, sustVersion, sustEstado, efectivoAnotado, soloServidorPrecio, payloadPreview])
+  const clavePreview = JSON.stringify([embarqueId, previewEpoch, rutaVersion, rutaEstado, rutaErrorEvidencia, sustVersion, sustEstado, efectivoAnotado, soloServidorPrecio, payloadPreview])
   const { preview, previewLoading, previewError, previewRechazo } = previewVigente(previewResult, clavePreview)
   const puedePedirPreview = activeSection === 3 && !!embarque && !precioBloqueaCierre
   useEffect(() => {
@@ -942,7 +983,10 @@ export default function CerrarEmbarqueClient() {
       if(soloServidorPrecio && !revisionServidorPrecioVigente(preview?.revisionConciliacion)) return {valido:false,motivos:['Con esta corrección pendiente, el cierre necesita una nueva revisión del servidor y no se guarda sin conexión.']}
       if (precioBloqueaCierre) return {valido:false,motivos:['Revisa los datos actualizados antes de continuar.']}
       if (conflictoDirecto) return { valido:false, motivos:['El cuadre cambió. Guarda las anotaciones y vuelve a verificar los datos.'] }
-      const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, previewRechazo)
+      // Un rechazo de negocio conocido no se transforma en un fallo de red
+      // permisivo si el siguiente preview no pudo conectarse. El aviso sólo
+      // se limpia al verificar nuevamente la lectura de la misma misión.
+      const base = pasoConfirmarValido(!!preview && !previewError, previewLoading, previewError, rutaErrorEvidencia ?? previewRechazo)
       if (!fisico.valido || !conteoEfectivo.valido) return { valido: false, motivos: [...fisico.motivos, ...conteoEfectivo.motivos, ...base.motivos], advertencias: base.advertencias }
 
       // V2 (ADR-CIERRE-002 §5): un sobrante de caja sobre el umbral exige nota, igual que el faltante.
@@ -961,14 +1005,13 @@ export default function CerrarEmbarqueClient() {
   ]
 
   return (
-    <div className="w-full min-w-0 max-w-5xl mx-auto">
-      {/* Header sticky */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 bg-white border-b shadow-sm">
+    <div ref={wizardRef} className={`w-full min-w-0 max-w-5xl mx-auto ${estilosResponsive.wizard}`} data-testid="cierre-wizard">
+      <div ref={cabeceraRef} className={`bg-white border-b shadow-sm ${estilosResponsive.header}`} data-testid="cierre-wizard-header">
         <div className="max-w-5xl mx-auto px-3 py-2 sm:px-4 sm:py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
             <div>
               <button onClick={() => router.push('/embarques')} className="text-sm text-blue-600 hover:underline">← Embarques</button>
-              <h1 className="text-xl font-bold text-gray-900">
+              <h1 className="text-lg sm:text-xl font-bold text-gray-900">
                 Cerrar embarque{embarque.numeroViajeDia != null && ` ${embarque.numeroViajeDia}`}
               </h1>
               <p className="text-sm text-gray-500">
@@ -977,13 +1020,13 @@ export default function CerrarEmbarqueClient() {
                 {embarque.horaSalida && ` · Salió: ${new Date(embarque.horaSalida).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`}
               </p>
             </div>
-            <div className={`px-3 py-1.5 rounded-lg border text-sm ${capacidad.color}`}>
+            <div className={`px-2 py-1 rounded-md border text-xs sm:text-sm ${capacidad.color}`}>
               {capacidad.icon} {capacidad.label} · {calculos.pesoKg.toFixed(1)}kg / {calculos.capacidadKg}kg
             </div>
           </div>
 
           {/* Wizard steps (Fase 7): se puede retroceder, no saltar hacia adelante */}
-          <div className="grid min-w-0 w-full grid-cols-2 gap-1 sm:grid-cols-4" role="navigation" aria-label="Pasos del cierre">
+          <div className="grid min-w-0 w-full grid-cols-4 gap-1" role="navigation" aria-label="Pasos del cierre">
             {sections.map((sec, i) => {
               const isPast = i < activeSection
               const isCurrent = i === activeSection
@@ -994,7 +1037,8 @@ export default function CerrarEmbarqueClient() {
                   onClick={() => { if (isPast) irPaso(i) }}
                   disabled={!isPast && !isCurrent}
                   aria-current={isCurrent ? "step" : undefined}
-                  className={`min-w-0 min-h-11 px-1.5 py-2 rounded-lg text-xs sm:text-sm font-medium break-words transition ${
+                  aria-label={sec.label === 'Conciliación' ? 'Conciliación (Conciliar)' : sec.count === null ? sec.label : `${sec.label} · ${sec.count}`}
+                  className={`min-w-0 min-h-11 px-0.5 py-1.5 sm:px-1.5 sm:py-2 rounded-md text-[11px] sm:text-sm font-medium leading-tight break-words transition ${
                     isCurrent
                       ? 'bg-blue-600 text-white'
                       : isPast
@@ -1003,9 +1047,9 @@ export default function CerrarEmbarqueClient() {
                   }`}
                 >
                   {isPast && <span className="mr-1">✓</span>}
-                  {sec.label}
+                  {sec.label === 'Conciliación' ? <><span className="min-[400px]:hidden">Conciliar</span><span className="hidden min-[400px]:inline">{sec.label}</span></> : sec.label}
                   {sec.count !== null && (
-                    <span className={`ml-1 px-1.5 py-0.5 rounded-full text-xs ${
+                    <span className={`mx-auto mt-0.5 block w-fit rounded-full px-1 py-0.5 text-[10px] sm:ml-1 sm:mt-0 sm:inline sm:text-xs ${
                       isCurrent ? 'bg-blue-500 text-blue-100' : 'bg-gray-200 text-gray-500'
                     }`}>
                       {sec.count}
@@ -1018,7 +1062,7 @@ export default function CerrarEmbarqueClient() {
         </div>
       </div>
 
-      <div className="min-w-0 px-3 py-6 space-y-6 sm:px-4">
+      <div className="min-w-0 px-3 py-3 space-y-4 sm:px-4 sm:py-6 sm:space-y-6">
         {conflictoDirecto && <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm" role="alert">
           <p className="font-semibold">El cuadre cambió. Conserva las anotaciones antes de actualizar.</p>
           <button type="button" className="mt-2 min-h-11 rounded-lg border border-red-300 bg-white px-3" onClick={()=>void guardarCierreObsoleto(conflictoDirecto,borradorRestaurado?.id).then(()=>window.location.reload()).catch(()=>toast.error('Aún no se pudo guardar; las anotaciones siguen aquí.'))}>Guardar anotaciones y actualizar</button>
@@ -1068,11 +1112,21 @@ export default function CerrarEmbarqueClient() {
               const edicion = editorPrecio?.pedidoId===pedido.id && puedeCorregirPrecio ? { producto: editorPrecio.producto, render: (celdas: CeldasPrecioInline) => <CorreccionPrecioPanel
                 pedidoId={pedido.id} lineas={(pedido.items??[]).filter(i=>(i.cantPedido??0)>0).map(i=>({producto:i.producto,cantPedido:i.cantPedido??0,precio:Number(i.precio)}))}
                 userRole="ADMIN" corregible inline={{producto:editorPrecio.producto,celdas,onCancelar:()=>setEditorPrecio(null),onEnviar:c=>enviarPrecio(pedido.id,c)}} /> } : undefined
+              const adicional = ventasLibres.find(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)
+              const admiteAdicional = !!actorId && !isConsumidorFinalCanonical(pedido.clienteId)
+              const productosAdicionales = productosDomicilio.map(p=>p.codigo)
+              const lineasOriginales = lineasEntrega(pedido, cuadre.productosEntregados)
+              const regalos = regalosRegistrados(pedido)
+              const accionFilaDisponible = v2 && admiteAdicional && !adicional && !editorPrecio &&
+                lineasOriginales.some(l=>l.pidio>0 && productosAdicionales.includes(l.codigo) && !regalos.some(g=>g.producto===l.codigo))
+              const originales = Object.fromEntries(lineasOriginales.map(l=>[l.codigo,l.ahora]))
               const propsPrecio={
                 onEditarPrecio:puedeCorregirPrecio && !editorPrecio ? (producto:string)=>setEditorPrecio({pedidoId:pedido.id,producto}) : undefined,
                 editorPrecio:edicion,
-                editorAdicional:actorId && !isConsumidorFinalCanonical(pedido.clienteId) ? <AdicionalCierre key={pedido.id} pedido={pedido} embarqueId={embarqueId}
-                  venta={ventasLibres.find(v=>esAdicional(v)&&v.pedidoOrigenId===pedido.id)} productos={productosDomicilio}
+                onPedirMas:accionFilaDisponible ? (producto:string)=>agregarAdicional(pedido,producto) : undefined,
+                productosAdicionales,
+                editorAdicional:admiteAdicional ? <AdicionalCierre key={pedido.id} pedido={pedido} embarqueId={embarqueId}
+                  venta={adicional} productos={productosDomicilio} originales={originales} accionFilaDisponible={accionFilaDisponible}
                   onAgregar={()=>agregarAdicional(pedido)} onCambiar={c=>cambiarAdicional(pedido.id,c)} onCotizar={cotizarAdicional} onQuitar={()=>quitarAdicional(pedido.id)}/> : null,
               }
               if (v2) {
@@ -1357,7 +1411,7 @@ export default function CerrarEmbarqueClient() {
                 )}
                 {rutaEstado === 'error' && (
                   <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900" data-testid="cuadre-ruta-error">
-                    No se pudo leer lo que el repartidor recibió en la calle: el efectivo cobrado puede salir menor. Al cerrar, el servidor lo suma igual.
+                    {rutaErrorEvidencia ?? 'No se pudo leer lo que el repartidor recibió en la calle: el efectivo cobrado puede salir menor. Al cerrar, el servidor lo suma igual.'}
                     <button type="button" onClick={reintentarRuta} className="ml-2 min-h-11 font-medium underline">Reintentar</button>
                   </div>
                 )}
@@ -1540,7 +1594,7 @@ export default function CerrarEmbarqueClient() {
         )}
 
         {/* Wizard navigation (Fase 7) */}
-        <div className="flex flex-col gap-3 pb-8 sticky bottom-0 bg-white border-t pt-4">
+        <div className={`flex flex-col gap-3 pb-4 bg-white border-t pt-3 ${estilosResponsive.actions}`} data-testid="cierre-wizard-actions">
           {pasoValidez[activeSection].motivos.length > 0 && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
               <p className="font-medium">Para continuar:</p>
@@ -1579,7 +1633,7 @@ export default function CerrarEmbarqueClient() {
                 data-testid="siguiente-paso"
                 onClick={() => irPaso(activeSection + 1)}
                 disabled={!pasoValidez[activeSection].valido}
-                className="col-span-2 min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className={`${activeSection > 0 ? 'col-span-2' : ''} min-w-0 min-h-11 px-3 py-3 sm:flex-1 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium disabled:opacity-50 disabled:cursor-not-allowed`}
               >
                 Siguiente →
               </button>

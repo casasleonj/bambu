@@ -13,6 +13,7 @@ const diaBogota = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota',
 
 export interface RecogidaBotellonProps {
   embarqueId: string
+  userId?: string
   /** Solo en ruta se recoge: el botellón se recoge en casa del cliente. */
   enRuta: boolean
   pedido: {
@@ -36,7 +37,7 @@ export interface RecogidaBotellonProps {
  * #353: el botellón es del cliente. El repartidor recoge el vacío sobre el pedido de botellón del cliente; ese mismo
  * pedido se entrega lleno después, en este u otro embarque. No crea pedidos nuevos.
  */
-export function RecogidaBotellon({ embarqueId, enRuta, pedido, recogida, pendienteEnvio, onRegistrada, userRole, preciosOcultos = false }: RecogidaBotellonProps) {
+export function RecogidaBotellon({ embarqueId, enRuta, pedido, recogida, pendienteEnvio, onRegistrada, userId, userRole, preciosOcultos = false }: RecogidaBotellonProps) {
   const [confirmando, setConfirmando] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -81,7 +82,7 @@ export function RecogidaBotellon({ embarqueId, enRuta, pedido, recogida, pendien
     const result = await fetchResilient<{ movimiento: { id: string } }>(`/api/embarques/${embarqueId}/botellones`, {
       method: 'POST',
       body: { accion: 'RECOGIDA', pedidoId: pedido.id, cantidad: pedido.botellones, offlineId: generateUUID() },
-      localEndpoint: 'embarque-botellones',
+      localEndpoint: 'embarque-botellones', ownerId: userId, onlineOnly: !userId,
     })
     setGuardando(false)
     if (result.status === 'error') {

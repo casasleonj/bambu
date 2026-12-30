@@ -116,3 +116,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 # #452: protección por destino y huella del comando adicional; trigger de límite inmutable por embarque.
 20261224_proteccion_entrega_452_additive
 20261227_embarque_jornada_1347_additive
+
+# #755: distinguir gastos operativos externos y conservar flags de ajustes cerrados.
+20261228_gastos_fuera_caja_755_additive

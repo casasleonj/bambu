@@ -44,8 +44,8 @@ test('ADMIN admite 2 sesiones y expulsa la menos activa, no necesariamente la pr
 
     const first = await readSession(page1)
     const second = await readSession(page2)
-    // Unmount pollers before establishing deterministic LRU evidence. A real
-    // Provider poll is activity and must not race this fixture.
+    // Unmount pollers for deterministic LRU evidence. En oficina el polling
+    // no es actividad humana; esta prueba fija el orden de dos gestos previos.
     await page1.goto('/api/health')
     await page2.goto('/api/health')
     await db.sesionActiva.update({ where: { sessionId: first.user!.sessionId! }, data: { lastActive: new Date() } })
@@ -300,4 +300,47 @@ test('logout móvil: revocación no confirmada, reintento y regreso seguro al lo
   await expect(page.getByText('Cerraste la sesión en este navegador.')).toBeVisible()
   await page.goto('/mi-perfil')
   await expect(page).toHaveURL(/\/login/)
+})
+
+// Sin actividad adicional, A y B salen en orden; polling en oficina no altera LRU.
+test('cuatro contextos ADMIN: C revoca A y D revoca B, otro usuario queda intacto', async ({ browser }) => {
+  const contexts = await Promise.all(Array.from({ length: 5 }, () => browser.newContext()))
+  try {
+    const [a, b, c, d, otro] = await Promise.all(contexts.map(ctx => ctx.newPage()))
+    for (const page of [a, b, c, d, otro]) await skipBaseCaja(page)
+    await login(otro, 'asistente', 'asist123')
+    const otroId = (await readSession(otro)).user!.sessionId!
+    await login(a, 'admin', 'admin123')
+    const aId = (await readSession(a)).user!.sessionId!
+    await login(b, 'admin', 'admin123')
+    const bId = (await readSession(b)).user!.sessionId!
+    // Desmontar listeners antes de ajustar las marcas del laboratorio.
+    await a.goto('/api/health')
+    await b.goto('/api/health')
+    const now = Date.now()
+    // Simular 15 y 14 minutos desde última interacción sin esperar en reloj real.
+    for (const [id, minutos] of [[aId, 15], [bId, 14]] as const) {
+      const lastActive = new Date(now - minutos * 60000)
+      await db.sesionActiva.update({ where: { sessionId: id }, data: {
+        lastActive, expiresAt: new Date(lastActive.getTime() + 4 * 3600000),
+      } })
+    }
+    expect((await readSession(a)).authStatus).toBe('valid')
+    await login(c, 'admin', 'admin123')
+    const cId = (await readSession(c)).user!.sessionId!
+    expect((await readSession(a)).authStatus).toBe('invalid')
+    await login(d, 'admin', 'admin123')
+    const dId = (await readSession(d)).user!.sessionId!
+    expect((await readSession(b)).authStatus).toBe('invalid')
+    await a.goto('/dashboard')
+    await expect(a).toHaveURL(/\/login/)
+    await b.goto('/dashboard')
+    await expect(b).toHaveURL(/\/login/)
+    expect((await readSession(c)).user?.sessionId).toBe(cId)
+    expect((await readSession(d)).user?.sessionId).toBe(dId)
+    expect((await readSession(otro)).user?.sessionId).toBe(otroId)
+    expect(await db.sesionActiva.count({ where: { usuarioId: (await readSession(c)).user!.id! } })).toBe(2)
+  } finally {
+    await Promise.all(contexts.map(ctx => ctx.close()))
+  }
 })

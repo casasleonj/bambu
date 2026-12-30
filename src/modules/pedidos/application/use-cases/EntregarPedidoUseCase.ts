@@ -116,7 +116,7 @@ export class EntregarPedidoUseCase {
       }
       const actorTieneMision = !input.actorRepartidor || Boolean(input.actorId && pedido.embarqueId &&
         (!input.embarqueEntregaId || input.embarqueEntregaId === pedido.embarqueId) &&
-        await tx.embarque.findFirst({ where: { id: pedido.embarqueId, trabajador: { userId: input.actorId }, estado: { not: 'CANCELADO' } }, select: { id: true } }))
+        await tx.embarque.findFirst({ where: { id: pedido.embarqueId, trabajador: { userId: input.actorId, activo: true }, estado: { not: 'CANCELADO' } }, select: { id: true } }))
       const tieneRegalos = pedido.items.some(i => i.cantRegaloPedido > 0)
       if (tieneRegalos && !input.offlineId) throw new RegaloPedidoError('REGALO_CLAVE_REQUERIDA')
 

@@ -16,7 +16,9 @@ import { logger } from '@/lib/logger'
 import { detalleUnidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
 import { leerVentasEntregadasDiaPorPedido } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 import { leerEntregasConsulta } from '@/lib/entregas-consulta'
-import { resolverStockInicial } from '@/lib/stock-inicial'
+import { resolverStockInicial, resolverStockInicialDetallado } from '@/lib/stock-inicial'
+import { leerInventarioUbicaciones } from '@/lib/cierre-inventario-ubicaciones'
+import { PRODUCTOS_INVENTARIO, type ProductoInventario } from '@/lib/salidas-fabrica'
 import { PAGO_DE_PEDIDO_VIGENTE } from '@/lib/pago-confirmacion'
 import { desglosarCobros, detallarPorConfirmar, listarGastosDelDia } from '@/lib/cierre-desglose-cobros'
 import { leerFiadosDeEntregasDelDia } from '@/lib/cierre-fiados-por-entrega'
@@ -62,7 +64,7 @@ export function buildPorConfirmar(pagosHoy: PagoMetodoMonto[], diasPrevios: Dias
 
 
 /** #511/#513: único resumen financiero, siempre leído del servidor. */
-export async function construirResumenCierre(prisma: Prisma.TransactionClient, fechaStr: string) {
+export async function construirResumenCierre(prisma: Prisma.TransactionClient, fechaStr: string, incluirUbicaciones=false) {
   const startOfDay = startOfDayInBogota(fechaStr)
   const endOfDay = new Date(startOfDay.getTime() + 86_400_000)
   const dateRange = { gte: startOfDay, lt: endOfDay }
@@ -179,7 +181,7 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       // #646: cada gasto del día (descripción, categoría, hora, quién lo registró e importe) para el desplegable del cierre.
       prisma.gasto.findMany({
         where: { fecha: dateRange },
-        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, version: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, nominaId: true, createdBy: { select: { nombre: true, username: true } } },
+        select: { id: true, categoria: true, descripcion: true, monto: true, metodoPago: true, fueraDeCaja: true, version: true, fecha: true, responsable: true, embarqueId: true, trabajadorId: true, esPagoPersonal: true, nominaId: true, createdBy: { select: { nombre: true, username: true } } },
         orderBy: [{ fecha: 'asc' }, { id: 'asc' }],
       }),
     ])
@@ -369,11 +371,35 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
     const itemDe = (p: typeof primera | undefined, producto: string) => p?.items.find(i => i.producto === producto)
     // #1029 HU-03-B: el inventario final es el último conteo menos lo que salió de la fábrica después de contar, más lo
     // que volvió. Hasta ahora (o el fin del día si ya pasó). Sin salidas ni entradas es el conteo, como antes.
-    const hastaInventario = new Date(Math.min(Date.now(), endOfDay.getTime()))
+    const ahoraInventario=new Date()
+    const hastaInventario = new Date(Math.min(+ahoraInventario, endOfDay.getTime()))
     const inventario = await calcularInventarioCierre(prisma, produccion, hastaInventario)
     // Ajustes de la revisión de casos que entraron en este día (entran sumando al esperado, no cambian el inicial).
     const aj = await ajustesInventarioEntre(prisma, { desde: startOfDay, hasta: endOfDay })
     const ajustesInventario = { agua: aj.PACA_AGUA, hielo: aj.PACA_HIELO, botellon: aj.BOTELLON }
+    // #1029: desglose de ubicación exclusivamente en GET de un día abierto.
+    // No se introduce en el snapshot/POST ni cambia los campos de fábrica.
+    const inicialDetallado=incluirUbicaciones?await resolverStockInicialDetallado(prisma,startOfDay):undefined
+    const stockInicialSugerido=inicialDetallado?{
+      stockIniAgua:inicialDetallado.stockIniAgua,stockIniHielo:inicialDetallado.stockIniHielo,stockIniBotellon:inicialDetallado.stockIniBotellon,
+      ...(inicialDetallado.incertidumbreFisica?.length?{incertidumbreFisica:inicialDetallado.incertidumbreFisica}:{}),
+      ...(inicialDetallado.incertidumbreProduccion?{incertidumbreProduccion:inicialDetallado.incertidumbreProduccion}:{}),
+    }:undefined
+    let ubicaciones:Awaited<ReturnType<typeof leerInventarioUbicaciones>>=undefined
+    if(inicialDetallado){
+      const clave={PACA_AGUA:'agua',PACA_HIELO:'hielo',BOTELLON:'botellon'} as const
+      const aproximadas=new Set<ProductoInventario>(PRODUCTOS_INVENTARIO.filter(p=>unidadesAproximadas.some(a=>a.unidades[clave[p]]>0)))
+      // El vínculo actual/ausente no demuestra el origen de una entrega
+      // antigua. Si falta su procedencia, no proclamar cuadre por ubicación.
+      const origenIncierto=new Set<ProductoInventario>(PRODUCTOS_INVENTARIO.filter(p=>detalleDia.detalle.some(l=>l.producto===p&&l.embarqueSalidaId===undefined&&l.cantidad>0)))
+      const perdida=(p:string)=>sumaItems(p,'filtradas')+sumaItems(p,'rotas')+sumaItems(p,'consumoInterno')
+      ubicaciones=await leerInventarioUbicaciones(prisma,{fecha:fechaStr,corte:hastaInventario,inventario,inicial:inicialDetallado,aproximadas,origenIncierto,
+        esperado:{
+          PACA_AGUA:inicialDetallado.stockIniAgua+sumaItems('PACA_AGUA','producido')-aguaVendida-perdida('PACA_AGUA')+ajustesInventario.agua,
+          PACA_HIELO:inicialDetallado.stockIniHielo+sumaItems('PACA_HIELO','producido')-hieloVendido-perdida('PACA_HIELO')+ajustesInventario.hielo,
+          BOTELLON:inicialDetallado.stockIniBotellon+sumaItems('BOTELLON','producido')-botellonVendido+ajustesInventario.botellon,
+        }},startOfDay,endOfDay,ahoraInventario)
+    }
     const produccionFlat = primera
       ? {
           ...primera,
@@ -581,7 +607,8 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
         ajustesInventario,
         // #545: stock inicial a mostrar cuando el día aún no tiene producción registrada
         // #668: para un cierre atrasado, solo cierres anteriores a la fecha que se cierra (no el último que exista).
-        stockInicialSugerido: await resolverStockInicial(prisma, startOfDay),
+        stockInicialSugerido: stockInicialSugerido ?? await resolverStockInicial(prisma, startOfDay),
+        ...(ubicaciones?{inventarioUbicaciones:ubicaciones}:{}),
         // #644: sueldos fijos con fecha de pago cumplida y sin pagar
         // #1029 HU-06 parte 2: cada sueldo trae el saldo de redondeo del trabajador (para el botón «Pagar $X» y su chip).
         sueldosQueTocan: await sueldosConSaldoRedondeo(prisma, await sueldosPendientesAl(prisma, fechaStr)),

@@ -778,12 +778,10 @@ test.describe('Embarques Stats — UI Filtro de Fecha', () => {
 
 test.describe('Embarques Stats — Acceso por Rol', () => {
 
-  test('REPARTIDOR can access stats endpoint', async ({ page }) => {
+  test('REPARTIDOR no accede a estadísticas globales ni por trabajador', async ({ page }) => {
     await loginAs(page, 'repartidor')
-    const res = await apiGet(page, '/api/embarques/stats')
-    expect(res.status()).toBe(200)
-    const data = await res.json()
-    expect(data.data ?? data).toBeDefined()
+    expect((await apiGet(page, '/api/embarques/stats')).status()).toBe(403)
+    expect((await apiGet(page, '/api/embarques/stats?trabajadorId=otro-trabajador')).status()).toBe(403)
   })
 
   test('unauthenticated user cannot access stats', async ({ page }) => {

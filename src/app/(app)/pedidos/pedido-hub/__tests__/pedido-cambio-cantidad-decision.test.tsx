@@ -6,7 +6,8 @@ describe('PedidoCambioCantidadDecision — punto de decisión G11 (P1/P2/P9)', (
   it('ofrece exactamente dos opciones: corrección y nueva demanda', () => {
     render(<PedidoCambioCantidadDecision onElegir={vi.fn()} onCancel={vi.fn()} />)
     expect(screen.getByTestId('cambio-causa-correccion')).toBeInTheDocument()
-    expect(screen.getByTestId('cambio-causa-nueva-demanda')).toBeInTheDocument()
+    expect(screen.getByTestId('cambio-causa-nueva-demanda')).toHaveTextContent('El cliente pidió más')
+    expect(screen.getByTestId('cambio-causa-nueva-demanda')).not.toHaveTextContent('/ menos')
   })
 
   it('NO ofrece Venta Libre ni una tercera opción de creación', () => {

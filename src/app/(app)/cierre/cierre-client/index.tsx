@@ -28,6 +28,7 @@ import { PorEntregarPorPersona } from '@/components/cierre/entrega-encargado-dia
 import CierreEfectivoEsperado, { efectivoEsperadoDelCierre } from '@/components/cierre/cierre-efectivo-esperado'
 import CierreSection from '@/components/cierre/cierre-section'
 import CierreStockBlock from '@/components/cierre/cierre-stock-block'
+import { ubicacionAfectada as requiereDesgloseUbicacion } from '@/lib/cierre-inventario-criterios'
 import { mensajeProduccionSinVerificar } from '@/lib/foto-bodega'
 import { ConciliarCargasPanel } from '@/components/cierre/conciliar-cargas-panel'
 import AvisoUnidadesAproximadas, { unidadesAproximadasDe } from '@/components/cierre/aviso-unidades-aproximadas'
@@ -57,6 +58,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const [enLinea, setEnLinea] = useState(true)
   const secuenciaCierre = useRef(0)
   const [statusCierre, setStatusCierre] = useState<'COMPLETO' | 'INCOMPLETO' | null>(null)
+  const lecturaUbicacionesRef=useRef<{fecha:string;activa:boolean}>({fecha:'',activa:false})
   const [embarquesPendientes, setEmbarquesPendientes] = useState<{ id: string; numero: number; repartidor?: string }[]>([])
   const [loading, setLoading] = useState(true)
   const [errorConsulta, setErrorConsulta] = useState<ErrorConsultaCierre | null>(null)
@@ -142,7 +144,20 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
   const mensajeInventarioIncierto = fechaProduccionIncierta
     ? mensajeProduccionSinVerificar(fechaProduccionIncierta)+(cargaSinEvidencia?' También revisa las cargas de embarque.':'')
     : 'Hay cargas de embarque sin verificar. Revisa su historial antes de cerrar.'
-  const inventarioPorMarcar = !!inv && !inventarioSinEvidencia && (
+  // Las cifras de ubicación y fábrica se leen de un mismo DTO al corte.
+  // No reconstruir con el input local (puede ser un borrador de otro instante).
+  const ubicaciones=data?.inventarioUbicaciones?.fecha===fecha&&!yaCerrado?data.inventarioUbicaciones:undefined
+  const ubicacionAfectada=(p:'PACA_AGUA'|'PACA_HIELO'|'BOTELLON')=>{
+    const u=ubicaciones?.porProducto[p]
+    return requiereDesgloseUbicacion(u)?u:undefined
+  }
+  const ubicacionAgua=ubicacionAfectada('PACA_AGUA'),ubicacionHielo=ubicacionAfectada('PACA_HIELO'),ubicacionBotellon=ubicacionAfectada('BOTELLON')
+  const difs={PACA_AGUA:ubicacionAgua?ubicacionAgua.diferencia:stockFinAgua===null?null:stockFinAgua-esperadoAgua,
+    PACA_HIELO:ubicacionHielo?ubicacionHielo.diferencia:stockFinHielo===null?null:stockFinHielo-esperadoHielo,
+    BOTELLON:ubicacionBotellon?ubicacionBotellon.diferencia:stockFinBotellon-esperadoBotellon}
+  const diferenciasUbicacion=ubicaciones?Object.values(difs):undefined
+  const ubicacionNoComparable=[ubicacionAgua,ubicacionHielo,ubicacionBotellon].some(u=>u?.diferencia===null)
+  const inventarioPorMarcar = (!ubicaciones||statusCierre!=='INCOMPLETO') && !!inv && !inventarioSinEvidencia && (
     (inv.PACA_AGUA !== undefined && (stockFinAgua !== esperadoAgua || inv.PACA_AGUA.negativoPor > 0)) ||
     (inv.PACA_HIELO !== undefined && (stockFinHielo !== esperadoHielo || inv.PACA_HIELO.negativoPor > 0)) ||
     (inv.BOTELLON !== undefined && (stockFinBotellon !== esperadoBotellon || inv.BOTELLON.negativoPor > 0)))
@@ -200,9 +215,13 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
         setStatusCierre(json.status || 'COMPLETO')
         setYaCerrado(json.status === 'CERRADO')
         setEmbarquesPendientes(json.embarquesPendientes || [])
-        // Un cobro concurrente no debe reemplazar los campos de inventario
-        // que el operador está revisando. El POST sigue validándolos.
-        if (silencioso && json.status !== 'CERRADO') return
+        // Mientras se localiza stock, el conteo de fábrica oficial es de solo
+        // lectura y debe refrescarse incluso cuando vuelve el último vehículo.
+        // Sin producción se conserva intacto el conteo manual/borrador.
+        const anterior=lecturaUbicacionesRef.current
+        lecturaUbicacionesRef.current={fecha:dateStr,activa:!!json.cierre.inventarioUbicaciones}
+        const lecturaFisica=!!json.cierre.produccion&&(lecturaUbicacionesRef.current.activa||anterior.fecha===dateStr&&anterior.activa)
+        if (silencioso && json.status !== 'CERRADO' && !lecturaFisica) return
         if (json.cierre.produccion) {
           setProdAgua(json.cierre.produccion.prodAgua || 0)
           setProdHielo(json.cierre.produccion.prodHielo || 0)
@@ -385,12 +404,19 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
     ['Botellones', 'BOTELLON', stockFinBotellon, esperadoBotellon],
   ] as const).flatMap(([nombre, clave, valor, esperado]) => {
     const c = inv?.[clave]
-    if (!c || valor === null) return []
+    if (!c || valor === null || statusCierre === 'INCOMPLETO') return []
     const dif = valor - esperado
-    const marca = c.negativoPor > 0 ? `el cálculo dio −${c.negativoPor}; se guarda 0`
-      : dif === 0 ? undefined : dif < 0 ? `faltan ${-dif}` : `sobran ${dif}`
-    return [{ nombre, valor, calculado: c.esCalculado, ...(marca ? { marca } : {}) }]
+    // El cálculo exigido por el POST permanece visible; no lo presentamos
+    // como faltante físico si la ubicación/corte todavía no es comparable.
+    const sinFaltanteComprobado = ubicacionAfectada(clave)?.diferencia === null
+    const marca = sinFaltanteComprobado && (dif !== 0 || c.negativoPor > 0)
+      ? `Diferencia del cálculo del cierre: ${dif < 0 ? `−${-dif}` : dif > 0 ? `+${dif}` : '0'}${c.negativoPor > 0 ? ` (el cálculo dio −${c.negativoPor}; se guarda 0)` : ''}`
+      : c.negativoPor > 0 ? `el cálculo dio −${c.negativoPor}; se guarda 0`
+        : dif === 0 ? undefined : dif < 0 ? `faltan ${-dif}` : `sobran ${dif}`
+    return [{ nombre, valor, calculado: c.esCalculado, ...(marca ? { marca, ...(sinFaltanteComprobado ? { sinFaltanteComprobado: true as const } : {}) } : {}) }]
   })
+
+  const revisionNoComprobada = lineasInventarioConfirmacion().some(l=>l.sinFaltanteComprobado)
 
   const handleCerrar = async (e?: React.FormEvent) => {
     e?.preventDefault()
@@ -442,7 +468,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       return
     }
     if (inventarioPorMarcar && !justificacionInventario.trim()) {
-      toast.error('El inventario no cuadra: escribe por qué en la sección 2 para cerrar.')
+      toast.error(revisionNoComprobada?'El cierre requiere revisar el inventario de fábrica al corte: escribe la observación en la sección 2.':'El inventario no cuadra: escribe por qué en la sección 2 para cerrar.')
       document.getElementById('cierre-justificacion-inventario')?.focus()
       return
     }
@@ -883,12 +909,19 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
       detail: conteosListos ? 'Tubulares y reempaques escritos' : 'Escribe tubulares de agua, de hielo y reempaques de agua (sección 5)',
     },
     {
-      label: inventarioSinEvidencia ? 'Inventario por verificar' : 'Inventario cuadrado',
-      ok: !inventarioSinEvidencia && esperadoAgua === stockFinAgua && esperadoHielo === stockFinHielo && esperadoBotellon === stockFinBotellon,
+      label: inventarioSinEvidencia || ubicacionNoComparable ? 'Inventario por verificar' : ubicaciones ? 'Inventario por ubicación' : 'Inventario cuadrado',
+      ok: !inventarioSinEvidencia && (diferenciasUbicacion ? diferenciasUbicacion.every(n=>n===0) : esperadoAgua === stockFinAgua && esperadoHielo === stockFinHielo && esperadoBotellon === stockFinBotellon),
       optional: !inventarioSinEvidencia,
       detail: (() => {
         if (inventarioSinEvidencia) return mensajeInventarioIncierto
         if (stockFinAgua === null || stockFinHielo === null) return 'Falta el conteo final: se completa en Producción'
+        if(ubicaciones){
+          const diferencias=Object.entries(difs).filter(([,d])=>d!==null&&d!==0)
+          if(ubicacionNoComparable)return 'Hay ubicaciones o un corte de inventario sin verificar; no es un faltante comprobado.'
+          if(!diferencias.length)return statusCierre==='INCOMPLETO'?'Cuadra por ubicación; falta conciliar los embarques.':'Inventario localizado cuadrado.'
+          const nombre={PACA_AGUA:'Agua',PACA_HIELO:'Hielo',BOTELLON:'Botellones'} as const
+          return diferencias.map(([p,n])=>`${nombre[p as keyof typeof nombre]}: ${n!>0?'+':''}${n}`).join(' | ')
+        }
         const diffAgua = stockFinAgua - esperadoAgua
         const diffHielo = stockFinHielo - esperadoHielo
         const diffBotellon = stockFinBotellon - esperadoBotellon
@@ -1033,13 +1066,14 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
           />
 
           {cargaSinEvidencia && userRole === 'ADMIN' && <ConciliarCargasPanel key={fecha} fecha={fecha} onActualizada={()=>{const signal=abortControllerRef.current?.signal;if(signal)void fetchCierre(fecha,signal)}} />}
+          {ubicaciones&&<p data-testid="cierre-ubicaciones-corte" className="text-xs text-muted-foreground">Ubicaciones al corte {ubicaciones.fecha===todayStringBogota()?`de las ${new Date(ubicaciones.corte).toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})}`:'del final de esta jornada'} (Bogotá). La cantidad de fábrica no incluye la carga del vehículo.</p>}
           {/* Stock blocks */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <CierreStockBlock
               label="Agua"
               icon={<Droplets className="w-5 h-5 text-blue-500" />}
-              ini={stockIniAgua}
-              prod={prodAgua}
+              ini={ubicaciones ? data?.stockInicialSugerido?.stockIniAgua ?? stockIniAgua : stockIniAgua}
+              prod={ubicaciones ? data?.produccion?.prodAgua ?? prodAgua : prodAgua}
               vend={data?.aguaVendida || 0}
               aproximadas={unidadesAproximadasDe(data?.unidadesAproximadas, 'agua')}
               perdidas={perdidasAgua}
@@ -1049,14 +1083,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               sinProduccion={sinProduccion}
               hrefConteoFinal={faltaConteoFinal && stockFinAgua === null ? hrefProduccionDelDia(fecha) : undefined}
               calculo={inv?.PACA_AGUA}
+              ubicacion={ubicacionAgua}
               produccionInciertaDesde={produccionIncierta?.PACA_AGUA}
               ajustes={ajustesAgua}
             />
             <CierreStockBlock
               label="Hielo"
               icon={<Snowflake className="w-5 h-5 text-cyan-500" />}
-              ini={stockIniHielo}
-              prod={prodHielo}
+              ini={ubicaciones ? data?.stockInicialSugerido?.stockIniHielo ?? stockIniHielo : stockIniHielo}
+              prod={ubicaciones ? data?.produccion?.prodHielo ?? prodHielo : prodHielo}
               vend={data?.hieloVendido || 0}
               aproximadas={unidadesAproximadasDe(data?.unidadesAproximadas, 'hielo')}
               perdidas={perdidasHielo}
@@ -1066,14 +1101,15 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               sinProduccion={sinProduccion}
               hrefConteoFinal={faltaConteoFinal && stockFinHielo === null ? hrefProduccionDelDia(fecha) : undefined}
               calculo={inv?.PACA_HIELO}
+              ubicacion={ubicacionHielo}
               produccionInciertaDesde={produccionIncierta?.PACA_HIELO}
               ajustes={ajustesHielo}
             />
             <CierreStockBlock
               label="Botellones"
               icon={<span aria-hidden>🫙</span>}
-              ini={stockIniBotellon}
-              prod={prodBotellon}
+              ini={ubicaciones ? data?.stockInicialSugerido?.stockIniBotellon ?? stockIniBotellon : stockIniBotellon}
+              prod={ubicaciones ? data?.produccion?.botellonesLlenados ?? prodBotellon : prodBotellon}
               vend={data?.botellonVendido || 0}
               perdidas={0}
               fin={stockFinBotellon}
@@ -1082,6 +1118,7 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
               sinProduccion={sinProduccion}
               esBotellon
               calculo={inv?.BOTELLON}
+              ubicacion={ubicacionBotellon}
               produccionInciertaDesde={produccionIncierta?.BOTELLON}
               ajustes={ajustesBotellon}
             />
@@ -1089,8 +1126,11 @@ export default function CierreClient({ initialFecha }: { initialFecha: string | 
 
           {inventarioPorMarcar && !diaCerrado && (
             <div data-testid="cierre-justificacion-inventario-bloque">
+              {lineasInventarioConfirmacion().filter(l=>l.sinFaltanteComprobado).map(l=>(
+                <p key={l.nombre} data-testid="cierre-diferencia-calculo" className="mb-2 rounded-md bg-amber-50 p-2 text-xs text-amber-900">{l.nombre}: {l.marca}. No confirma un faltante físico.</p>
+              ))}
               <label htmlFor="cierre-justificacion-inventario" className="mb-1 block text-xs font-semibold text-slate-700">
-                ¿Por qué no cuadra? * <span className="font-normal text-slate-500">(queda en la lista para revisar)</span>
+                {revisionNoComprobada?'Explica la revisión del inventario al corte *':'¿Por qué no cuadra? *'} <span className="font-normal text-slate-500">(queda en la lista para revisar)</span>
               </label>
               <textarea id="cierre-justificacion-inventario" rows={2} maxLength={500} value={justificacionInventario}
                 onChange={(e) => setJustificacionInventario(e.target.value)}

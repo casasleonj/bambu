@@ -1,3 +1,4 @@
+import { CantidadEditable } from '../../../cantidad-editable'
 import { FechaDeclaradaVentaLibreControl } from './fecha-declarada-venta-libre-control'
 import { useMemo, useState } from 'react'
 import { useProductosDomicilio } from '@/hooks/use-productos-domicilio'
@@ -167,13 +168,11 @@ export function VentaLibreRowV2({
         {productos.map(({ key, label, codigo }) => (
           <div key={key} className="min-w-0">
             <label className="text-xs text-gray-500" htmlFor={`vl-${index}-${key}`}>{label}</label>
-            <input
+            <CantidadEditable
               id={`vl-${index}-${key}`}
-              type="number"
-              inputMode="numeric"
               min={0}
               value={venta[key] as number}
-              onChange={(e) => onUpdate(index, key, Math.max(0, parseInt(e.target.value, 10) || 0))}
+              onCantidad={v => onUpdate(index, key, Math.max(0, v))}
               className="h-11 min-w-0 w-full rounded-lg border px-2 text-sm"
             />
             <div className="text-[11px] text-gray-400">{precioPendiente && (venta[key] as number) > 0 ? (precioError ? 'por verificar' : 'calculando…') : precios[codigo as keyof PreciosVentaLibre] ? `${formatCurrency(precios[codigo as keyof PreciosVentaLibre] as number)} c/u` : 'precio al guardar'}</div>

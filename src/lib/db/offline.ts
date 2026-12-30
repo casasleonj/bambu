@@ -64,6 +64,8 @@ export interface OfflineRequest {
   // Sprint 6 (G-2 DLQ): tracking de reintentos para evitar loops
   // infinitos y distinguir errores retryable de errores permanentes.
   attempts?: number
+  /** Rechazos de autenticación consecutivos; no son intentos de negocio. */
+  authRejections?: number
   lastAttemptAt?: Date
   lastError?: string
   // "Nuevo Embarque" offline: operación compuesta crear-embarque + asignar-pedidos.
@@ -148,6 +150,18 @@ class BambuOfflineDB extends Dexie {
 }
 
 export const offlineDb = new BambuOfflineDB()
+
+/** #1362: una sesión de ruta solo ve operaciones atribuidas a su actor.
+ * No se adjudican registros legados sin autor al usuario actual. */
+export async function leerColaPropia(actorId?: string): Promise<{ pending: number; failed: FailedItem[] }> {
+  if (!actorId) return { pending: 0, failed: [] }
+  const propio = (row: { ownerId?: string }) => row.ownerId === actorId
+  const [pending, failed] = await Promise.all([
+    offlineDb.requestQueue.filter(propio).count(),
+    offlineDb.failedItems.filter(propio).toArray(),
+  ])
+  return { pending, failed }
+}
 
 export async function queuePedidoOffline(data: Omit<OfflinePedido, 'id' | 'localId' | 'syncStatus' | 'createdAt' | 'updatedAt'>, ownerId?:string, captura?: { offlineId: string; instante: string }) {
   const localId = captura?.offlineId ?? generateUUID()

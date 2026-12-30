@@ -10,7 +10,7 @@
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import type { Prisma } from '@prisma/client'
 import { leerEntregasRegalosDeMisiones, type EntregaConsulta } from '@/lib/entregas-consulta'
-import { leerEntregadoMisionesAnteriores, leerEntregadoPedidosSoltados, restarMisionesAnteriores, type EntregadoPorCampo } from '@/lib/entregado-misiones-anteriores'
+import { EvidenciaEntregaMisionError, leerEntregasLegadasMisiones, leerHechosPreviasCanonicas, restarMisionesAnteriores, type EntregadoPorCampo } from '@/lib/entregado-misiones-anteriores'
 import {
   CAPTURA_ENTREGA_PEDIDO,
   embarqueUsaEntregaVivaPorFlag,
@@ -87,12 +87,24 @@ export class SalidasMisionService {
     ventasLibres: VentaLibreCantidades[],
     entregasDelCierre: EntregaDelCierre[] = [],
     botellonFisico = false,
+    previasCapturadas?: Awaited<ReturnType<SalidasMisionService['leerPreviasLegadas']>>,
   ): Promise<Record<ProductCode, number>> {
-    const sinRegalo = pedidosRaw.filter(p => !p.items.some(i => (i.cantRegaloPedido ?? 0) > 0))
-    const previas = await leerEntregadoMisionesAnteriores(client, embarqueId, sinRegalo, botellonFisico)
-    const soltados = await leerEntregadoPedidosSoltados(client, embarqueId, pedidosRaw.map(p => p.id), botellonFisico)
+    const evidencia = previasCapturadas ?? await this.leerPreviasLegadas(client,embarqueId,pedidosRaw,botellonFisico)
     const hechos = await leerEntregasRegalosDeMisiones(client, [embarqueId])
-    return this.proyectarEntregadasLegadas(pedidosRaw, ventasLibres, entregasDelCierre, previas, soltados, hechos)
+    return this.proyectarEntregadasLegadas(pedidosRaw, ventasLibres, entregasDelCierre, evidencia.previas, evidencia.soltados, hechos)
+  }
+
+  async leerPreviasLegadas(client:TxOrPrisma,embarqueId:string,pedidosRaw:PedidoRawInput[],botellonFisico=false,creadaAt?:Date){
+    const fecha = creadaAt ?? (await client.embarque.findUnique({where:{id:embarqueId},select:{createdAt:true}}))?.createdAt
+    const sinRegalo=pedidosRaw.filter(p=>!p.items.some(i=>(i.cantRegaloPedido??0)>0))
+    const lote=await leerEntregasLegadasMisiones(client,[{embarqueId,creadaAt:fecha,pedidos:sinRegalo,idsEnEmbarque:pedidosRaw.map(p=>p.id)}],
+      botellonFisico,ids=>leerHechosPreviasCanonicas(client,ids))
+    const evidencia = lote.get(embarqueId)!
+    // El lector puede mostrar la incertidumbre, pero un escritor no debe
+    // reutilizar el snapshot contradictorio para prometer mercancía o cerrar.
+    // Replay válido se resuelve antes de llegar a este cálculo.
+    if (evidencia.ambiguos.size) throw new EvidenciaEntregaMisionError()
+    return evidencia
   }
 
   /** Misma aritmética del cierre y de la lectura en lote (#1347). */

@@ -49,7 +49,14 @@ export const getConfigs = unstable_cache(
  * Returns the provided default if the key is missing.
  */
 export async function getConfigBool(clave: string, defaultValue = false): Promise<boolean> {
-  const v = await getConfig(clave)
+  // #1362: es una política de autorización, no una preferencia visual.
+  // revalidateTag('config', 'max') permite una lectura stale mientras revalida.
+  // Una vez que la oficina bloquea los precios, NO enviar montos anteriores.
+  // La ausencia conserva el valor por defecto vigente; un error de DB se
+  // propaga y bloquea la lectura/escritura en vez de suponer autorización.
+  const v = clave === 'BLOQUEAR_PRECIOS_REPARTIDOR'
+    ? (await prisma.config.findUnique({ where: { clave }, select: { valor: true } }))?.valor ?? null
+    : await getConfig(clave)
   if (v === null) return defaultValue
   return v.trim().toLowerCase() === 'true'
 }

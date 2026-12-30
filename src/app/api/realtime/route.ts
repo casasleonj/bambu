@@ -1,7 +1,9 @@
-import { requireAuth } from '@/lib/auth-check'
+import { logger } from '@/lib/logger'
+import { requireAuth, requireOwnership } from '@/lib/auth-check'
 import { checkRateLimit } from '@/lib/rate-limit'
 import type { RealtimeEvent } from '@/lib/realtime'
 import { addRealtimeListener, ensureRealtimeSubscriber } from '@/lib/realtime-subscriber'
+import { sesionSseVigente } from '@/lib/session-store'
 
 // Short-lived SSE fallback: 30s is enough for Pro and keeps cost bounded.
 export const maxDuration = 30
@@ -28,7 +30,7 @@ export async function GET(request: Request) {
     // Keep the SSE endpoint's existing anonymous-response contract.
     return session.status === 401 ? new Response('Unauthorized', { status: 401 }) : session
   }
-  if (!session?.user?.id) {
+  if (!session.user?.id || !session.user.sessionId || !session.user.role) {
     return new Response('Unauthorized', { status: 401 })
   }
 
@@ -68,50 +70,60 @@ export async function GET(request: Request) {
     return new Response('Realtime unavailable', { status: 503 })
   }
 
-  const role = session.user.role ?? ''
-  let removeListener: (() => void) | null = null
-  let heartbeat: ReturnType<typeof setInterval> | null = null
-
-  const cleanup = () => {
-    if (heartbeat) {
-      clearInterval(heartbeat)
-      heartbeat = null
-    }
-    if (removeListener) {
-      removeListener()
-      removeListener = null
-    }
-  }
-
+  const actor = { id: session.user.id, role: session.user.role, sessionId: session.user.sessionId }
+  let finalizar = () => {}
   const stream = new ReadableStream({
     start(controller) {
-      // Send initial connection ack so the client knows it's alive.
+      let cerrado = false
       controller.enqueue(sseEvent('connected', { timestamp: new Date().toISOString() }))
 
-      removeListener = addRealtimeListener((event: RealtimeEvent) => {
-        if (event.type.startsWith('caja.') && !['ADMIN', 'ASISTENTE', 'CONTADOR'].includes(role)) return
+      const onMessage = async (event: RealtimeEvent) => {
+        if (cerrado || !event || typeof event.type !== 'string' || typeof event.id !== 'string') return
+        const entidad = event.type.startsWith('pedido.') ? 'pedido'
+          : event.type.startsWith('embarque.') ? 'embarque' : null
+        if (actor.role === 'REPARTIDOR' && !entidad) return
+        if (event.type.startsWith('caja.') && !['ADMIN', 'ASISTENTE', 'CONTADOR'].includes(actor.role)) return
         try {
+          // Una sesión/rol válido al conectar no autoriza divulgar eventos
+          // después de revocación, expiración, baja o cambio de rol.
+          if (!(await sesionSseVigente(actor.sessionId, actor.id, actor.role))) {
+            finalizar()
+            return
+          }
+          if (cerrado) return
+          if (actor.role === 'REPARTIDOR') {
+            if (!entidad || !(await requireOwnership(entidad, event.id, actor))) return
+            if (cerrado) return
+            controller.enqueue(sseEvent('message', { type: event.type, id: event.id, timestamp: event.timestamp }))
+            return
+          }
           controller.enqueue(sseEvent('message', event))
-        } catch {
-          // Stream ya cerrado: darse de baja.
-          cleanup()
+        } catch (err) {
+          if (!cerrado) logger.error({ err }, 'Failed to authorize realtime message')
+          finalizar()
         }
-      })
-
-      heartbeat = setInterval(() => {
-        try {
-          controller.enqueue(sseEvent('heartbeat', { timestamp: new Date().toISOString() }))
-        } catch {
-          cleanup()
-        }
+      }
+      // #1372: conservar una suscripción Redis común; la baja de este
+      // listener no desuscribe ni cierra la conexión compartida.
+      const removeListener = addRealtimeListener(onMessage)
+      const heartbeat = setInterval(() => {
+        if (cerrado) return
+        try { controller.enqueue(sseEvent('heartbeat', { timestamp: new Date().toISOString() })) }
+        catch { finalizar() }
       }, HEARTBEAT_INTERVAL_MS)
+      finalizar = () => {
+        if (cerrado) return
+        cerrado = true
+        clearInterval(heartbeat)
+        request.signal.removeEventListener('abort', finalizar)
+        removeListener()
+        try { controller.close() } catch { /* cliente ya canceló */ }
+      }
 
-      // Cleanup when the client disconnects or the function times out.
-      request.signal.addEventListener('abort', cleanup, { once: true })
+      request.signal.addEventListener('abort', finalizar, { once: true })
+      if (request.signal.aborted) finalizar()
     },
-    cancel() {
-      cleanup()
-    },
+    cancel() { finalizar() },
   })
 
   return new Response(stream, {

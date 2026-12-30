@@ -80,6 +80,7 @@ export function ResumenConsulta({
     }
     window.dispatchEvent(new Event(EVENTO));
   };
+  const porConciliarHoy = r.balanceOperativo ? pedidosPorConciliar(r.balanceOperativo) : 0;
   const base = baseEfectiva(f),
     cobros = base === "cobro",
     entregas = base === "entrega";
@@ -181,6 +182,13 @@ export function ResumenConsulta({
           {r.operacionDiaError && (
             <span role="status">Entregas de la fecha consultada por conciliar</span>
           )}
+          {r.balanceOperativo?.productos.map(p => (
+            <span key={p.producto} data-testid={`consulta-faltan-hoy-${p.producto}`}>
+              {getProductoIconConfig(p.producto).label}: faltan hoy{porConciliarHoy > 0 ? " (verificadas)" : ""} <b>{p.total.faltan}</b>
+              {!!p.anticipadas?.faltanFuturas && <> · {p.anticipadas.faltanFuturas} previstos después de hoy (de pedidos adelantados)</>}
+            </span>
+          ))}
+          {porConciliarHoy > 0 && <span role="status" data-testid="operacion-hoy-por-conciliar-linea">⚠ {textoPedidos(porConciliarHoy)} por conciliar; faltante parcial.</span>}
           {cobros && r.cobros ? (
             <span>
               Cobros{" "}
@@ -193,7 +201,7 @@ export function ResumenConsulta({
           ) : (
             <>
               <span>
-                Importe <b>{money(r.importe)}</b>
+                {r.operacionDia ? "Importe por fecha del pedido" : "Importe"} <b>{money(r.importe)}</b>
               </span>
               <span>
                 Pagado <b>{money(r.pagado)}</b>
@@ -230,7 +238,7 @@ export function ResumenConsulta({
             <p className="mt-1 text-xs text-slate-600">Mismo criterio del Dashboard y del Cierre.</p>
             {r.balanceOperativo.productos.length === 0 && (
               <p className="mt-2 text-xs text-slate-600" data-testid="operacion-hoy-vacia">
-                Hoy no hay pedidos por gestionar ni entregas registradas.
+                {porConciliarHoy > 0 ? "Sin cantidades conciliadas para calcular el faltante." : "Hoy no hay pedidos por gestionar ni entregas registradas."}
               </p>
             )}
             {r.balanceOperativo.productos.map((p) => {
@@ -250,7 +258,7 @@ export function ResumenConsulta({
                       pueda comprobar a mano sin saber cómo funciona el programa. */}
                   <dl className="mt-1.5 space-y-0.5 tabular-nums" data-testid={`resta-${p.producto}`}>
                     <div className="flex justify-between gap-2">
-                      <dt className="text-slate-600">Lo que pidieron para hoy</dt>
+                      <dt className="text-slate-600">{p.anticipadas?.entregadasHoy ? "Demanda gestionada o exigible hoy" : "Lo que pidieron para hoy"}</dt>
                       <dd className="font-semibold text-slate-800">{fila.demanda}</dd>
                     </div>
                     {fila.ajustes !== 0 && (
@@ -268,7 +276,7 @@ export function ResumenConsulta({
                       <dd className="font-semibold text-slate-800">−{fila.entregadas}</dd>
                     </div>
                     <div className="flex justify-between gap-2 border-t border-blue-200 pt-0.5 font-bold">
-                      <dt className="text-slate-700">Falta por entregar</dt>
+                      <dt className="text-slate-700">Falta por entregar{p.anticipadas ? " hoy" : ""}</dt>
                       <dd
                         className={fila.faltan === 0 ? "text-green-700" : "text-slate-900"}
                         data-testid={`faltan-${p.producto}`}
@@ -280,6 +288,12 @@ export function ResumenConsulta({
                   <p className="mt-1 text-slate-600 tabular-nums" data-testid={`origen-${p.producto}`}>
                     Entregado de: {fila.origen}
                   </p>
+                  {p.anticipadas && (
+                    <p className="mt-1 text-slate-600" data-testid={`anticipadas-${p.producto}`}>
+                      {p.anticipadas.entregadasHoy > 0 && <>{p.anticipadas.entregadasHoy} entregadas antes de la fecha prevista. </>}
+                      {p.anticipadas.faltanFuturas} quedan para después de hoy de estos pedidos adelantados; no forman parte del faltante de hoy.
+                    </p>
+                  )}
                   {fila.grupos.length > 0 && (
                     <details className="mt-1">
                       <summary className="flex min-h-8 cursor-pointer items-center text-xs font-semibold text-blue-700">
@@ -329,15 +343,15 @@ export function ResumenConsulta({
               );
             })}
             <EconomiaHoy economia={r.economiaHoy} error={r.economiaHoyError} onReintentar={onReintentar} />
-            {pedidosPorConciliar(r.balanceOperativo) > 0 && (
+            {porConciliarHoy > 0 && (
               <p
                 role="status"
                 className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900"
                 data-testid="operacion-hoy-por-conciliar"
               >
-                ⚠ {pedidosPorConciliar(r.balanceOperativo)}{" "}
-                {pedidosPorConciliar(r.balanceOperativo) === 1 ? "pedido" : "pedidos"} por conciliar. No se les asigna
-                pendiente inicial.
+                ⚠ {textoPedidos(porConciliarHoy)} por conciliar. No se les asigna
+                pendiente inicial; el faltante es parcial.
+                {r.operacionDia && <> Entregas físicas registradas del día: {r.operacionDia.total} productos, independientemente de la conciliación.</>}
               </p>
             )}
           </div>
@@ -524,7 +538,7 @@ export function ResumenConsulta({
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               {[
                 [
-                  "🧾 Importe de los pedidos",
+                  r.operacionDia ? "🧾 Importe por fecha del pedido" : "🧾 Importe de los pedidos",
                   r.importe,
                   "Incluye lo que aún está por entregar.",
                 ],

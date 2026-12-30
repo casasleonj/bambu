@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { AUTH_EXPIRED_EVENT } from '@/lib/auth-events'
 
 class FakeTable {
   get = vi.fn()
@@ -11,6 +12,7 @@ class FakeTable {
   where = vi.fn(() => ({ equals: vi.fn(() => ({ first: vi.fn(), toArray: vi.fn().mockResolvedValue([]) })) }))
   modify = vi.fn()
   orderBy = vi.fn(() => ({ limit: vi.fn(() => ({ toArray: vi.fn() })) }))
+  filter = vi.fn()
 }
 
 class FakeDexie {
@@ -156,11 +158,14 @@ describe('queuePedidoOffline', () => {
 })
 
 function mockOrderByToArray(table: FakeTable, items: unknown[]) {
-  vi.mocked(table.orderBy).mockReturnValue({
-    limit: vi.fn().mockReturnValue({
-      toArray: vi.fn().mockResolvedValue(items),
-    }),
-  } as never)
+  const collection = (rows: unknown[]) => ({
+    limit: vi.fn((n: number) => collection(rows.slice(0, n))),
+    filter: vi.fn((predicate: (row: unknown) => boolean) => collection(rows.filter(predicate))),
+    toArray: vi.fn().mockResolvedValue(rows),
+    count: vi.fn().mockResolvedValue(rows.length),
+  })
+  vi.mocked(table.orderBy).mockReturnValue(collection(items) as never)
+  vi.mocked(table.filter).mockImplementation((predicate: (row: unknown) => boolean) => collection(items.filter(predicate)) as never)
 }
 
 function mockWhereFirst(table: FakeTable, item: unknown, modifyMock?: ReturnType<typeof vi.fn>) {
@@ -247,23 +252,31 @@ describe('syncWithServer', () => {
     expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(771)
   })
 
-  it('401: no purga colas y redirige', async () => {
+  it.each(['venta-libre', 'embarque-post', 'embarque-put'])('401 en %s: solicita verificar la sesión sin redirigir ni perder la cola', async (caso) => {
+    const compuesto = caso !== 'venta-libre'
     const req = {
       id: 1,
-      url: '/api/pedidos/venta-libre',
+      url: compuesto ? '/api/embarques' : '/api/pedidos/venta-libre',
       method: 'POST',
       body: '{}',
       offlineId: 'local-1',
-      localEndpoint: 'venta-libre',
+      localEndpoint: compuesto ? 'embarque-con-pedidos' : 'venta-libre',
+      pedidoIds: ['pedido-sintetico'],
       createdAt: new Date(),
-      attempts: 0,
+      attempts: 2,
     }
     mockOrderByToArray(mockDb.requestQueue, [req])
+    vi.mocked(mockDb.requestQueue.count).mockResolvedValue(1)
     mockWhereFirst(mockDb.pedidos, { id: 1, localId: 'local-1', syncStatus: 'pending' })
+    if (caso === 'embarque-put') {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ embarque: { id: 'e-sintetico' } }) })
+    }
     mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
 
     const originalLocation = window.location
     const locationHref = { value: originalLocation.href }
+    const verificar = vi.fn()
+    window.addEventListener(AUTH_EXPIRED_EVENT, verificar)
     Object.defineProperty(window, 'location', {
       value: {
         ...originalLocation,
@@ -273,18 +286,54 @@ describe('syncWithServer', () => {
       writable: true,
       configurable: true,
     })
+    try {
+      const result = await syncWithServer()
+      expect(verificar).toHaveBeenCalledTimes(1)
+      expect(result).toMatchObject({ sessionExpired: false, sessionVerificationRequired: true, remaining: 1, drained: false })
+      expect(mockDb.requestQueue.clear).not.toHaveBeenCalled()
+      expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+      expect(mockDb.syncQueue.clear).not.toHaveBeenCalled()
+      expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+      expect(mockDb.requestQueue.update).toHaveBeenLastCalledWith(1, expect.objectContaining({ attempts: 2 }))
+      expect(window.location.href).toBe(originalLocation.href)
+    } finally {
+      window.removeEventListener(AUTH_EXPIRED_EVENT, verificar)
+      Object.defineProperty(window, 'location', {
+        value: originalLocation, writable: true, configurable: true,
+      })
+    }
+  })
 
-    const result = await syncWithServer()
-    expect(result.sessionExpired).toBe(true)
-    expect(mockDb.requestQueue.clear).not.toHaveBeenCalled()
-    expect(mockDb.syncQueue.clear).not.toHaveBeenCalled()
-    expect(window.location.href).toBe('/login?reason=expired')
+  it('401 persistente preserva el comando, detiene los reintentos automáticos y permite reintento manual', async () => {
+    const req = {
+      id: 1, url: '/api/pedidos', method: 'POST', body: '{}',
+      offlineId: 'local-1', localEndpoint: 'crear-pedido', ownerId: 'actor',
+      createdAt: new Date(), attempts: 0, authRejections: 1,
+    }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    vi.mocked(mockDb.requestQueue.count).mockResolvedValue(1)
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
+    expect(await syncWithServer('actor')).toMatchObject({ authRetryRequired: true, remaining: 1, drained: false })
+    expect(mockDb.requestQueue.update).toHaveBeenLastCalledWith(1, expect.objectContaining({ authRejections: 2, attempts: 0 }))
+    mockOrderByToArray(mockDb.requestQueue, [{ ...req, authRejections: 2 }])
+    expect(await syncWithServer('actor')).toMatchObject({ authRetryRequired: true, remaining: 1, drained: false })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ pedido: { id: 'server-1', numero: 123 } }) })
+    const r = await syncWithServer('actor', true)
+    expect(r.synced).toBe(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(1)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
 
-    Object.defineProperty(window, 'location', {
-      value: originalLocation,
-      writable: true,
-      configurable: true,
-    })
+  it('otro status corta la sucesión de 401 del mismo comando', async () => {
+    const req = { id: 1, url: '/api/pedidos', method: 'POST', body: '{}', offlineId: 'r1',
+      localEndpoint: 'crear-pedido', ownerId: 'actor', createdAt: new Date(), attempts: 0, authRejections: 1 }
+    mockOrderByToArray(mockDb.requestQueue, [req])
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+    await syncWithServer('actor')
+    expect(mockDb.requestQueue.update).toHaveBeenCalledWith(1, { authRejections: 0 })
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
   })
 
   it('concurrente: devuelve alreadyRunning', async () => {
@@ -396,6 +445,26 @@ describe('syncWithServer', () => {
     expect(mockDb.comandosRuta.delete).not.toHaveBeenCalled()
   })
 
+  it.each(['RUTA_NO_PERMITIDA_ROL','PEDIDO_NO_PERTENECE','EMBARQUE_NO_PERTENECE','PRECIO_NO_AUTORIZADO'])('#1362: 403 definitivo conserva comando propio para revisión (%s)',async(code)=>{
+    const req={id:433,url:'/api/pedidos/venta-libre',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'venta-libre',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({success:false,error:{code}})})
+    const r=await syncWithServer('autor',false,true)
+    expect(r.failedPermanently).toBe(1)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:'autor',body:req.body,errorCode:code}))
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(req.id)
+  })
+  it('#1362: 403 de cambio de cuenta conserva la cola y el intento',async()=>{
+    const req={id:433,url:'/api/pedidos/venta-libre',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'venta-libre',createdAt:new Date(),attempts:2}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:403,json:async()=>({success:false,error:{code:'ACTOR_OFFLINE_DISTINTO'}})})
+    const r=await syncWithServer('autor',false,true)
+    expect(r.failedPermanently).toBe(0)
+    expect(mockDb.requestQueue.update).toHaveBeenCalledWith(req.id,expect.objectContaining({attempts:2}))
+    expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+  })
+
   it.each([409,200])('#429: conflicto o pagosNoAplicados se conservan para revisar (%s)',async(status)=>{
     const req={id:429,url:'/api/pedidos/p/entrega',method:'POST',ownerId:'autor',body:'{"offlineId":"k"}',offlineId:'k',localEndpoint:'entregar-pedido',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
@@ -430,6 +499,63 @@ describe('syncWithServer', () => {
     expect(mockFetch.mock.calls[0][1].headers).toMatchObject({'X-Bambu-Owner-Id':'autor'})
   })
 
+  it('#1362: 25 comandos de otro actor no bloquean el primero propio posterior', async () => {
+    const base={url:'/api/embarques/e1/botellones',method:'POST',body:'{}',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    const ajenos=Array.from({length:25},(_,i)=>({...base,id:i+1,offlineId:'ajeno-'+i,ownerId:'otro'}))
+    const propio={...base,id:26,offlineId:'propio',ownerId:'autor'}
+    mockOrderByToArray(mockDb.requestQueue,[...ajenos,propio])
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const result=await syncWithServer('autor')
+    expect(result.synced).toBe(1)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(26)
+  })
+
+  it('#1362: modo ruta no remite ni migra legados sin autor, ni cuenta otros usuarios', async () => {
+    const base={url:'/api/pedidos/venta-libre',method:'POST',body:'{}',localEndpoint:'venta-libre',createdAt:new Date(),attempts:0}
+    const legado={...base,id:1,offlineId:'legado'}
+    const ajeno={...base,id:2,offlineId:'ajeno',ownerId:'otro'}
+    const propio={...base,id:3,offlineId:'propio',ownerId:'autor'}
+    mockOrderByToArray(mockDb.requestQueue,[legado,ajeno,propio])
+    mockOrderByToArray(mockDb.syncQueue,[{id:4,table:'pedidos',operation:'create',localId:'viejo',createdAt:new Date()}])
+    mockFetch.mockResolvedValueOnce({ok:true,status:200,json:async()=>({success:true,deduped:true})})
+    const result=await syncWithServer('autor',false,true)
+    expect(result.synced).toBe(1)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledTimes(1)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(3)
+    expect(mockDb.syncQueue.delete).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.add).not.toHaveBeenCalled()
+  })
+  it('#1362: muestra sólo conteos y rechazos del autor conocido', async () => {
+    const {leerColaPropia}=await import('@/lib/db/offline')
+    mockOrderByToArray(mockDb.requestQueue,[{ownerId:'a'},{ownerId:'b'},{}])
+    mockOrderByToArray(mockDb.failedItems,[{ownerId:'a',offlineId:'a'},{ownerId:'b',offlineId:'b'},{offlineId:'legado'}])
+    expect(await leerColaPropia('a')).toEqual({pending:1,failed:[{ownerId:'a',offlineId:'a'}]})
+    expect(await leerColaPropia('b')).toEqual({pending:1,failed:[{ownerId:'b',offlineId:'b'}]})
+    expect(await leerColaPropia()).toEqual({pending:0,failed:[]})
+  })
+
+  it('#1362: recogida con autor ajeno o legado sin autor no se reenvía', async () => {
+    const req={id:2301,url:'/api/embarques/e1/botellones',method:'POST',ownerId:'autor-a',body:'{"offlineId":"qa-recogida"}',offlineId:'qa-recogida',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req,{...req,id:2302,offlineId:'legado',ownerId:undefined}])
+    vi.mocked(mockDb.requestQueue.count).mockResolvedValue(2)
+    const r=await syncWithServer('autor-b')
+    expect(r.synced).toBe(0)
+    expect(mockFetch).not.toHaveBeenCalled()
+    expect(mockDb.requestQueue.delete).not.toHaveBeenCalledWith(2301)
+    expect(mockDb.requestQueue.delete).toHaveBeenCalledWith(2302)
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:undefined,offlineId:'legado',body:req.body,errorCode:'AUTOR_OFFLINE_NO_VERIFICADO'}))
+  })
+  it('#1362: rechazo 409 de recogida no es entrega confirmada; conserva autor y comando en revisión', async () => {
+    const req={id:2303,url:'/api/embarques/e1/botellones',method:'POST',ownerId:'autor-a',body:'{"offlineId":"qa-recogida"}',offlineId:'qa-recogida',localEndpoint:'embarque-botellones',createdAt:new Date(),attempts:0}
+    mockOrderByToArray(mockDb.requestQueue,[req])
+    mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code:'REFERENCIA_MOVIMIENTO_DISTINTA',message:'Revisa la recogida'}})})
+    const r=await syncWithServer('autor-a')
+    expect(r).toMatchObject({synced:0,conflicts:0,failedPermanently:1})
+    expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:req.ownerId,body:req.body,errorCode:'REFERENCIA_MOVIMIENTO_DISTINTA'}))
+  })
   it('#515: DEUDA_CAMBIO409 conserva el cobro para revisión y no anuncia pago aplicado', async () => {
     const req = { id: 51, url: '/api/pedidos/pagar-fiado', method: 'POST',
       body: JSON.stringify({ clienteId: 'cliente', offlineId: 'cobro-51', versionDeuda: 'anterior', pagos: [{ metodo: 'EFECTIVO', monto: 1000 }] }),
@@ -470,13 +596,50 @@ describe('syncWithServer', () => {
     }finally{window.removeEventListener('bambu:sync-item-done',listener)}
   })
 
-  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO','BONO_NO_ADMITIDO_CIERRE',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
+  it.each(['PEDIDOS_SIN_RESOLVER','PEDIDO_FUERA_DEL_EMBARQUE','PEDIDO_NO_ENTREGABLE','PEDIDO_DUPLICADO','CAMBIOS_NO_COINCIDEN','EMBARQUE_CAMBIO_DURANTE_CIERRE','COBRO_CAMBIO_CONCURRENTE','REGALO_DESGLOSE_REQUERIDO','BONO_NO_ADMITIDO_CIERRE','ENTREGA_MISION_SIN_EVIDENCIA',undefined])('#1332 B 409 de cierre %s no es evidencia de aplicación',async code=>{
     const req={id:1335,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre4"}',offlineId:'qa-cierre4',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}
     mockOrderByToArray(mockDb.requestQueue,[req])
     mockFetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>({success:false,error:{code,message:'Revisar antes de cerrar'}})})
     const r=await syncWithServer('autor')
     expect(r.conflicts).toBe(0);expect(r.synced).toBe(0);expect(r.failedPermanently).toBe(1)
     expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:req.ownerId,body:req.body,errorCode:code??'CIERRE_CONFLICTO_409',lastError:'Revisar antes de cerrar'}))
+  })
+  it('#760 + #452: un 401 temporal conserva el cierre; al recuperar la sesión un 409 real exige revisión sin falso éxito', async () => {
+    const req = { id: 1452, url: '/api/embarques/e-sintetico/cerrar', method: 'POST', ownerId: 'autor',
+      body: JSON.stringify({ offlineId: 'qa-401-409', revisionConciliacion: 'b'.repeat(64), pedidos: [{ pedidoId: 'p1' }], dineroEntregado: 12500 }),
+      localDraft: { cuadres: { p1: { decisionPendiente: 'OTRA_VISITA' } } },
+      offlineId: 'qa-401-409', localEndpoint: 'cerrar-embarque', createdAt: new Date(), attempts: 0 }
+    const events: unknown[] = [], verificar = vi.fn()
+    const listener = (event: Event) => events.push((event as CustomEvent).detail)
+    window.addEventListener('bambu:sync-item-done', listener)
+    window.addEventListener(AUTH_EXPIRED_EVENT, verificar)
+    try {
+      mockOrderByToArray(mockDb.requestQueue, [req])
+      vi.mocked(mockDb.requestQueue.count).mockResolvedValue(1)
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
+      expect(await syncWithServer('autor')).toMatchObject({ synced: 0, sessionVerificationRequired: true, sessionExpired: false, remaining: 1, drained: false })
+      expect(verificar).toHaveBeenCalledTimes(1)
+      expect(mockDb.requestQueue.update).toHaveBeenLastCalledWith(req.id, expect.objectContaining({ authRejections: 1, attempts: 0 }))
+      expect(mockDb.requestQueue.delete).not.toHaveBeenCalled()
+      expect(mockDb.failedItems.add).not.toHaveBeenCalled()
+      expect(events).toEqual([])
+
+      // La verificación central confirmó la sesión, por lo que el mismo
+      // propietario puede volver a enviar EL MISMO comando y borrador.
+      mockOrderByToArray(mockDb.requestQueue, [{ ...req, authRejections: 1 }])
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ success: false, error: { code: 'ENTREGA_MISION_SIN_EVIDENCIA', message: 'Revisar antes de cerrar' } }) })
+      expect(await syncWithServer('autor')).toMatchObject({ synced: 0, conflicts: 0, failedPermanently: 1, sessionExpired: false })
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+      for (const args of mockFetch.mock.calls) expect(args).toEqual([req.url, expect.objectContaining({ body: req.body, method: req.method })])
+      expect(mockDb.requestQueue.update).toHaveBeenCalledWith(req.id, { authRejections: 0 })
+      expect(mockDb.failedItems.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId: req.ownerId, body: req.body, localDraft: req.localDraft, offlineId: req.offlineId, errorCode: 'ENTREGA_MISION_SIN_EVIDENCIA' }))
+      expect(mockDb.requestQueue.delete).toHaveBeenCalledExactlyOnceWith(req.id)
+      expect(events).toEqual([expect.objectContaining({ offlineId: req.offlineId, status: 'dlq' })])
+      expect(verificar).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('bambu:sync-item-done', listener)
+      window.removeEventListener(AUTH_EXPIRED_EVENT, verificar)
+    }
   })
   it('#1332 B un verdadero dedup 409 con evidencia explícita conserva compatibilidad',async()=>{
     const req={id:1336,url:'/api/embarques/e1/cerrar',method:'POST',ownerId:'autor',body:'{"offlineId":"qa-cierre5"}',offlineId:'qa-cierre5',localEndpoint:'cerrar-embarque',createdAt:new Date(),attempts:0}

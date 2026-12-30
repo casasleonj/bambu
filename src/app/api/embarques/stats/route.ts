@@ -15,6 +15,9 @@ export async function GET(request: NextRequest) {
   const authResult = await requireAuth()
   if (authResult instanceof Response) return authResult
   const session = authResult as { user?: { id?: string; role?: string } }
+  // #1362: estadísticas globales son de oficina. Un filtro recibido no puede
+  // sobreescribir el ámbito de un repartidor; Mi Ruta no consume este endpoint.
+  if (session.user?.role === 'REPARTIDOR') return apiError('No tiene permisos', 403)
 
   try {
     const desde = request.nextUrl.searchParams.get('desde')
@@ -23,24 +26,6 @@ export async function GET(request: NextRequest) {
     const rutaId = request.nextUrl.searchParams.get('rutaId')
 
     const where: Record<string, unknown> = {}
-
-    if (session.user?.role === 'REPARTIDOR') {
-      const trabajador = await prisma.trabajador.findFirst({
-        where: { userId: session.user.id },
-        select: { id: true },
-      })
-      if (trabajador) {
-        where.trabajadorId = trabajador.id
-      } else {
-        return apiSuccess({
-          kpiGeneral: null,
-          porTrabajador: [],
-          porRuta: [],
-          tendenciaDiaria: [],
-          embarquesDetalle: [],
-        })
-      }
-    }
 
     if (trabajadorId) {
       where.trabajadorId = trabajadorId

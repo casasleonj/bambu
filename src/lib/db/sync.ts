@@ -1,5 +1,6 @@
 import { offlineDb } from './offline'
 import { logger } from '@/lib/logger'
+import { AUTH_EXPIRED_EVENT } from '@/lib/auth-events'
 import { resolverComandoRuta,marcarRevisionComandoRuta } from './comando-ruta'
 
 export const SYNC_ITEM_DONE_EVENT = 'bambu:sync-item-done'
@@ -53,7 +54,11 @@ export interface SyncResult {
   remaining: number
   drained: boolean
   failedPermanently: number
+  /** @deprecated La cola no decide caducidad; se conserva para consumidores anteriores. */
   sessionExpired: boolean
+  /** Un 401 de una operación no confirma que la sesión actual haya vencido. */
+  sessionVerificationRequired?: boolean
+  authRetryRequired?: boolean
   alreadyRunning?: boolean
 }
 
@@ -139,32 +144,62 @@ async function moveToDLQ(
   )
 }
 
-export async function syncWithServer(actorId?: string): Promise<SyncResult> {
+export async function syncWithServer(actorId?: string, retryAuthBlocked = false, soloPropios = false): Promise<SyncResult> {
   if (syncPromise) {
     return { synced: 0, failed: 0, conflicts: 0, remaining: 0, drained: false, failedPermanently: 0, sessionExpired: false, alreadyRunning: true }
   }
-  syncPromise = doSyncWithServer(actorId).finally(() => {
+  syncPromise = doSyncWithServer(actorId, retryAuthBlocked, soloPropios).finally(() => {
     syncPromise = null
   })
   return syncPromise
 }
 
-async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
+async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, soloPropios = false): Promise<SyncResult> {
+  const elegible = (req: { ownerId?: string; localEndpoint: string }) => {
+    if (req.ownerId) return req.ownerId === actorId
+    // La ruta jamás adopta trabajo sin autor. Una recogida antigua sin autor
+    // se conserva para revisión manual, nunca se envía con otra cookie.
+    return !soloPropios && req.localEndpoint !== 'crear-cliente'
+      && (req.localEndpoint !== 'embarque-botellones' || !!actorId)
+  }
+  const contarRestantes = async () => soloPropios
+    ? offlineDb.requestQueue.filter(elegible).count()
+    : (await offlineDb.requestQueue.count()) + (await offlineDb.syncQueue.count())
   // Early return: si ambas colas están vacías, salir sin procesar.
   // syncWithServer() corre cada 30s desde connectivity-indicator aunque
   // no haya datos offline. Este early return evita el bucle de procesamiento
   // (null-safe: iterar array vacío es inmediato y no requiere guard).
-  const legacyQueue = await offlineDb.syncQueue.orderBy('createdAt').limit(BATCH_SIZE).toArray()
-  const requestQueue = await offlineDb.requestQueue.orderBy('createdAt').limit(BATCH_SIZE).toArray()
+  // SyncQueueItem (legacy) no contiene ownerId: no hay forma segura de
+  // atribuir esas filas a un repartidor. queuePedidoOffline actual escribirá
+  // directamente requestQueue con dueño; su fila pedidos es un espejo local,
+  // no una segunda operación. No contarla ni enviarla dos veces.
+  const legacyQueue = soloPropios ? [] : await offlineDb.syncQueue.orderBy('createdAt').limit(BATCH_SIZE).toArray()
+  const requestQueue = await offlineDb.requestQueue.orderBy('createdAt').filter(elegible).limit(BATCH_SIZE).toArray()
   if (legacyQueue.length === 0 && requestQueue.length === 0) {
-    return { synced: 0, failed: 0, conflicts: 0, remaining: 0, drained: true, failedPermanently: 0, sessionExpired: false }
+    const remaining = await contarRestantes()
+    return { synced: 0, failed: 0, conflicts: 0, remaining, drained: remaining === 0, failedPermanently: 0, sessionExpired: false }
   }
 
   let synced = 0
   let failed = 0
   let conflicts = 0
   let failedPermanently = 0
-  let sessionExpired = false
+  const sessionExpired = false
+  // #760: solo SessionExpiryGuard puede decidir si la credencial actual
+  // está revocada/expirada. Una respuesta 401 tardía o intermedia no basta.
+  const pausarPor401 = async (req: { id?: number; attempts?: number; authRejections?: number; url: string }) => {
+    const authRejections = (req.authRejections ?? 0) + 1
+    await offlineDb.requestQueue.update(req.id!, {
+      attempts: req.attempts ?? 0,
+      authRejections,
+      lastError: authRejections >= 2 ? 'Autenticación rechazada nuevamente. Reintenta la sincronización manualmente.' : 'Sesión por verificar',
+    })
+    const remaining = await contarRestantes()
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT, { detail: { statusCode: 401, url: req.url } }))
+    }
+    return { synced, failed, conflicts, remaining, drained: false, failedPermanently, sessionExpired, sessionVerificationRequired: true, ...(authRejections >= 2 ? { authRetryRequired: true } : {}) }
+  }
 
   // 1) Migrar syncQueue legacy a requestQueue (una sola vez, luego se borra).
   for (const item of legacyQueue) {
@@ -244,9 +279,20 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
   for (const req of requestQueue) {
     // Un dispositivo compartido no puede enviar altas de otro usuario.
     // Los comandos legados sin autor quedan conservados para revisión.
-    if ((req.localEndpoint === 'crear-cliente' && !req.ownerId) || (req.ownerId && req.ownerId !== actorId)) {
-      failed++
+    if (!elegible(req)) continue
+    if (!req.ownerId && req.localEndpoint === 'embarque-botellones') {
+      const motivo = 'Recogida antigua sin autor verificable. Requiere revisión de la evidencia.'
+      await moveToDLQ(req, motivo, 'AUTOR_OFFLINE_NO_VERIFICADO')
+      dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', motivo)
+      failedPermanently++
       continue
+    }
+    // Si el mismo comando volvió a dar 401, dejarlo pendiente y ofrecer
+    // reintento explícito. No saltar una operación que puede ser dependencia
+    // de la siguiente ni reintentar automáticamente sin límite.
+    if ((req.authRejections ?? 0) >= 2 && !retryAuthBlocked) {
+      const remaining = await contarRestantes()
+      return { synced, failed, conflicts, remaining, drained: false, failedPermanently, sessionExpired, authRetryRequired: true }
     }
     const esComandoRuta = !!req.ownerId && ['venta-libre','entregar-pedido','recarga'].includes(req.localEndpoint)
     if (esComandoRuta) {
@@ -277,12 +323,17 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
     // El replay HTTP crudo no puede encadenar POST→PUT, así que se procesa aparte:
     // POST embarque → PUT pedidoIds → reportar los que otro ya tomó (nunca pisar).
     if (req.localEndpoint === 'embarque-con-pedidos') {
+      if (soloPropios) {
+        const motivo = 'La planificación de embarques requiere revisión de oficina.'
+        await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, motivo, 'RUTA_NO_PERMITIDA_ROL')
+        dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', motivo)
+        failedPermanently++
+        continue
+      }
       const r = await procesarEmbarqueConPedidos(req)
-      if (r.outcome === 'sessionExpired') {
-        sessionExpired = true
-        logger.error({ localId: req.offlineId }, 'Sync: 401 en embarque-con-pedidos, sesión expirada')
-        if (typeof window !== 'undefined') window.location.href = '/login?reason=expired'
-        return { synced, failed, conflicts, remaining: 0, drained: true, failedPermanently, sessionExpired }
+      if (r.outcome === 'sessionVerificationRequired') {
+        logger.warn({ localId: req.offlineId }, 'Sync: 401 en embarque-con-pedidos, comprobación de sesión pendiente')
+        return pausarPor401(req)
       }
       if (r.outcome === 'synced') {
         await finalizeRequestQueueItem(req, {}, 'synced')
@@ -298,7 +349,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
         dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', r.reason)
         failedPermanently++
       } else {
-        await offlineDb.requestQueue.update(req.id!, { lastError: r.reason ?? 'retry' })
+        await offlineDb.requestQueue.update(req.id!, { lastError: r.reason ?? 'retry', ...(req.authRejections && r.reason?.startsWith('HTTP ') ? { authRejections: 0 } : {}) })
         failed++
       }
       continue
@@ -318,17 +369,19 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
       })
       clearTimeout(timeoutId)
 
-      // 401: sesión expirada. NO purgar cola; redirigir a login.
+      // No purgar ni forzar login; detener el lote conservando la operación
+      // exacta y solicitar al guard central comprobar la sesión vigente.
       if (res.status === 401) {
-        sessionExpired = true
-        logger.error(
+        logger.warn(
           { localId: req.offlineId, endpoint: req.localEndpoint },
-          'Sync: 401 recibido, sesión expirada — cola conservada, forzar logout',
+          'Sync: 401 recibido, comprobación de sesión pendiente — cola conservada',
         )
-        if (typeof window !== 'undefined') {
-          window.location.href = '/login?reason=expired'
-        }
-        return { synced, failed, conflicts, remaining: 0, drained: true, failedPermanently, sessionExpired }
+        return pausarPor401(req)
+      }
+      if (req.authRejections && !res.ok) {
+        // Solo cuentan rechazos de autenticación consecutivos; otro status
+        // abre el régimen normal de reintentos/revisión de ese comando.
+        await offlineDb.requestQueue.update(req.id!, { authRejections: 0 })
       }
 
       const revisarRuta=async(motivo:string)=>{
@@ -357,9 +410,19 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
           { localId: req.offlineId, endpoint: req.localEndpoint, attempts: newAttempts },
           'Sync: request completada',
         )
-      } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && req.localEndpoint === 'cerrar-embarque'))) {
-        // La cookie pudo cambiar después de comprobar actorId. No consumir
-        // intentos ni mandar a revisión un comando del dueño original.
+      } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && ['cerrar-embarque','embarque-botellones'].includes(req.localEndpoint)))) {
+        const data = await res.json().catch(() => ({}))
+        const code: unknown = data.error?.code
+        if (typeof code === 'string' && ['RUTA_NO_PERMITIDA_ROL', 'PEDIDO_NO_PERTENECE', 'EMBARQUE_NO_PERTENECE', 'PRECIO_NO_AUTORIZADO', 'AUTOR_OFFLINE_NO_VERIFICADO'].includes(code)) {
+          const reason = 'La operación requiere revisión de oficina antes de volver a enviarla.'
+          await revisarRuta(reason)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, code)
+          await markOfflineItemConflict(req.offlineId)
+          dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
+          failedPermanently++
+          continue
+        }
+        // Cookie distinta o 403 legado ambiguo: no consumir intentos.
         await offlineDb.requestQueue.update(req.id!, {
           attempts: req.attempts ?? 0,
           lastError: 'Verifica la sesión y los permisos antes de reenviar esta operación.',
@@ -376,11 +439,11 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
         const esProduccion = req.url.split('?')[0].endsWith('/api/produccion')
         // Un 409 de cierre sin dedup explícito NO prueba que se haya aplicado.
         const cierreRechazado = req.localEndpoint === 'cerrar-embarque' && /^\/api\/embarques\/[^/]+\/cerrar$/.test(req.url)
-        if ((cierreRechazado || esComandoRuta || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
+        if ((cierreRechazado || esComandoRuta || req.localEndpoint === 'embarque-botellones' || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
-          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
+          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : req.localEndpoint === 'embarque-botellones' ? 'La recogida requiere revisión antes de registrarse.' : 'El cobro requiere revisión antes de registrarse.')
           await revisarRuta(reason)
-          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : undefined)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : req.localEndpoint === 'embarque-botellones' ? (typeof data.error?.code === 'string' ? data.error.code : 'RECOGIDA_CONFLICTO_409') : undefined)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++
         } else {
@@ -449,9 +512,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
     }
   }
 
-  const remainingRequest = await offlineDb.requestQueue.count()
-  const remainingSync = await offlineDb.syncQueue.count()
-  const remaining = remainingRequest + remainingSync
+  const remaining = await contarRestantes()
 
   if (failedPermanently > 0) {
     logger.warn(
@@ -471,7 +532,7 @@ async function doSyncWithServer(actorId?: string): Promise<SyncResult> {
   }
 }
 
-type EmbarquePedidosOutcome = 'synced' | 'conflict' | 'failed' | 'dlq' | 'sessionExpired'
+type EmbarquePedidosOutcome = 'synced' | 'conflict' | 'failed' | 'dlq' | 'sessionVerificationRequired'
 
 /**
  * Procesa un item `embarque-con-pedidos` de la cola: crea el embarque y asigna
@@ -495,7 +556,7 @@ async function procesarEmbarqueConPedidos(req: {
   } catch {
     return { outcome: 'failed', reason: 'error de red' }
   }
-  if (postRes.status === 401) return { outcome: 'sessionExpired' }
+  if (postRes.status === 401) return { outcome: 'sessionVerificationRequired' }
 
   const postData = await postRes.json().catch(() => ({}))
   if (!postRes.ok) {
@@ -523,7 +584,7 @@ async function procesarEmbarqueConPedidos(req: {
   } catch {
     return { outcome: 'synced', reason: 'Embarque creado; asigná los pedidos desde el detalle.' }
   }
-  if (putRes.status === 401) return { outcome: 'sessionExpired' }
+  if (putRes.status === 401) return { outcome: 'sessionVerificationRequired' }
   if (putRes.ok) return { outcome: 'synced' }
   if (putRes.status === 409) {
     const j = await putRes.json().catch(() => ({}))

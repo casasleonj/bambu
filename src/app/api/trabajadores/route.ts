@@ -39,13 +39,14 @@ export async function GET(request: NextRequest) {
       where.usaMoto = usaMoto === 'true'
     }
 
+    const userRole = (authResult.user as { role?: string } | undefined)?.role
     const trabajadores = await prisma.trabajador.findMany({
       where: paraReparto ? { AND: [where, WHERE_TRABAJADOR_REPARTO] } : where,
       orderBy: { nombre: 'asc' },
+      ...(userRole === ROLES.ADMIN ? { include: { user: { select: { username: true } } } } : {}),
     })
     // #566: la deuda pendiente solo se expone a quien ya puede ver deudas
     // (ADMIN, CONTADOR y ASISTENTE; el detalle vive en /api/trabajadores/[id]/deudas-pendientes). Un fallo del cálculo no tumba la lista.
-    const userRole = (authResult.user as { role?: string } | undefined)?.role
     const puedeVerDeudas = userRole === ROLES.ADMIN || userRole === ROLES.CONTADOR || userRole === ROLES.ASISTENTE
     return apiSuccess({
       trabajadores: puedeVerDeudas ? await conDeudaPendiente(trabajadores) : trabajadores,

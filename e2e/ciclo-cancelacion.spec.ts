@@ -140,17 +140,27 @@ test.describe('Ciclo de Cancelación', () => {
     const pedidoJson = await pedidoRes.json()
     const pedidoId = pedidoJson.pedido?.id || pedidoJson.id
 
-    // Pedido hijo real (nueva demanda con `pedidoOrigenId`), sin cobrar: queda PENDIENTE.
-    const hijoRes = await apiPost(page, '/api/pedidos', {
+    // #1035: no se permite cambiar de canal al ampliar la demanda del origen.
+    const demanda = {
       clienteId: cliente.cliente.id,
-      canal: 'DOMICILIO',
       pedidoOrigenId: pedidoId,
       items: [{ producto: 'PACA_AGUA', cantidad: 1 }],
       pagos: [],
-    })
-    expect(hijoRes.status()).toBe(201)
+      entregado: false,
+    }
+    const origenAntes = await prisma.pedido.findUniqueOrThrow({ where: { id: pedidoId } })
+    const invalido = await apiPost(page, '/api/pedidos', { ...demanda, canal: 'DOMICILIO' })
+    expect(invalido.status()).toBe(422)
+    expect((await invalido.json()).error.code).toBe('PEDIDO_ORIGEN_IDENTIDAD_INVALIDA')
+    expect(await prisma.pedido.count({ where: { pedidoOrigenId: pedidoId } })).toBe(0)
+    expect(await prisma.pedido.findUniqueOrThrow({ where: { id: pedidoId } })).toEqual(origenAntes)
+
+    // Pedido hijo real en el mismo canal, sin cobrar ni entregar: queda PENDIENTE.
+    const hijoRes = await apiPost(page, '/api/pedidos', { ...demanda, canal: 'PUNTO' })
+    expect(hijoRes.status(), await hijoRes.text()).toBe(201)
     const hijoJson = await hijoRes.json()
     const hijoId = hijoJson.pedido?.id || hijoJson.id
+    expect(await prisma.pedido.findUniqueOrThrow({ where: { id: hijoId } })).toMatchObject({ canal: 'PUNTO', estadoEntrega: 'PENDIENTE', pedidoOrigenId: pedidoId })
 
     const anularRes = await apiPost(page, `/api/pedidos/${pedidoId}/anular`, {
       motivo: 'Test cascade',

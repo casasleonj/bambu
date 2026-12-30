@@ -54,6 +54,32 @@ test.describe('Gastos', () => {
     expect(bodyText).toContain('Gasto E2E test')
   })
 
+  test('registra gasto fuera de caja sin inventar método y conserva su etiqueta', async ({ page }) => {
+    await loginAs(page, 'admin')
+    await goto(page, '/gastos')
+    await page.getByRole('button', { name: 'Nuevo gasto', exact: true }).click()
+    await expect(page.locator('#gasto-categoria')).toBeFocused()
+    await elegirCategoria(page, 'Servicios')
+    await page.locator('#gasto-descripcion').fill('Gasto externo sintético')
+    await page.locator('#gasto-monto').fill('17000')
+    await expect(page.locator('#gasto-metodoPago option:not([value=""])')).toHaveCount(5)
+    await page.locator('#gasto-metodoPago').selectOption('FUERA_DE_CAJA')
+    await expect(page.getByText('No afecta el efectivo físico de caja.', { exact: true })).toBeVisible()
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/gastos') && r.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Guardar gasto' }).click(),
+    ])
+    expect(response.status()).toBe(201)
+    const { gasto } = await response.json()
+    expect(gasto).toMatchObject({ metodoPago: 'FUERA_DE_CAJA', fueraDeCaja: true })
+    await page.reload()
+    await expect(page.getByText('Gasto externo sintético', { exact: true })).toBeVisible()
+    await expect(page.getByText('Fuera de caja', { exact: true })).toBeVisible()
+    const detalle = await page.request.get('/api/gastos/' + gasto.id)
+    expect(detalle.status()).toBe(200)
+    expect((await detalle.json()).gasto.metodoPago).toBe('FUERA_DE_CAJA')
+  })
+
   test('crear con todos los campos', async ({ page }) => {
     await loginAs(page, 'admin')
     await goto(page, '/gastos')

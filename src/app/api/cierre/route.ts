@@ -228,7 +228,7 @@ export async function GET(request: NextRequest) {
     }
 
     const resumen = await prisma.$transaction(
-      tx => construirResumenCierre(tx, fechaStr),
+      tx => construirResumenCierre(tx, fechaStr,true),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 15000 },
     )
     // #631: ¿quien cierra puede confirmar los pagos digitales? Si no, el cierre solo dice quién los confirma.
@@ -378,7 +378,7 @@ export async function POST(request: NextRequest) {
         // dentro de esta transacción. No se guardan cifras aportadas por el navegador.
         // #885: el desglose por precio de lo entregado ya viene del resumen (misma lectura que «Entregado hoy»);
         // se guarda dentro de `datosReporteJefes` y no se duplica en el resto del snapshot.
-        const { cierre: { entregadoPorPrecio, huellaEfectivo: huellaVigente, baseArqueo: _baseArqueo, ...resumen } } = await construirResumenCierre(tx, fechaStr)
+        const { cierre: { entregadoPorPrecio, huellaEfectivo: huellaVigente, baseArqueo: _baseArqueo, inventarioUbicaciones, ...resumen } } = await construirResumenCierre(tx, fechaStr, true)
         const { totalVentas, cobrado, fiado, efectivo, transferencia, nequi, daviplata, bono, cobroVentasHoy, cobroCartera } = resumen
         const gastosTotal = resumen.totalGastos
         const comisiones = resumen.comisionesAuto
@@ -431,7 +431,7 @@ export async function POST(request: NextRequest) {
           justificacion: parsed.data.justificacionInventario,
         })
         const casosInventario = await abrirCasosInventario(tx, {
-          fecha: fechaStr, marcados: guardarInventario.marcados, inventario: resumen.inventario,
+          fecha: fechaStr, marcados: guardarInventario.marcados, inventario: resumen.inventario, ubicaciones: inventarioUbicaciones,
           justificacion: guardarInventario.justificacion,
         })
         // #1183: lo que el Reporte Jefes necesita y el resumen no guarda: los conteos confirmados y las ventas
