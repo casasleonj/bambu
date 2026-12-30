@@ -232,6 +232,8 @@ enum ImportDecision {
 // ====================
 
 model User {
+  fiadoRecuperacionesReportadas FiadoRecuperacionReporte[]
+  fiadoRecuperacionesConfirmadas FiadoRecuperacionConfirmada[]
   fiadoCargosHistoricosActor FiadoCargoHistorico[] @relation("FiadoCargoHistoricoActor")
   fiadoCargosHistoricosAutor FiadoCargoHistorico[] @relation("FiadoCargoHistoricoAutor")
   fiadoConciliacionesActor FiadoConciliacion[] @relation("FiadoConciliacionActor")
@@ -3181,6 +3183,7 @@ model DeudaTrabajador {
 // ====================
 
 model AbonoDeuda {
+  fiadoRecuperacion FiadoRecuperacionConfirmada?
   id      String          @id @default(cuid())
   deudaId String
   deuda   DeudaTrabajador @relation(fields: [deudaId], references: [id], onDelete: Cascade)
@@ -3996,6 +3999,7 @@ model FiadoConciliacionSoporte {
 /// #865 C1: obligación por faltante histórico acreditado R1, NO traslado
 /// comercial ni nuevo ingreso. Infraestructura cerrada hasta activación integral.
 model FiadoCargoHistorico {
+  recuperaciones FiadoRecuperacionReporte[]
   id String @id @default(cuid())
   conciliacionId String @unique
   conciliacion FiadoConciliacion @relation(fields: [conciliacionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -4015,5 +4019,49 @@ model FiadoCargoHistorico {
   fingerprint String
   previewVersion String
   monto Decimal @db.Decimal(10,2)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+
+/// #865 C2a: reporte de recibo, NO movimiento de dinero. Inactivo.
+model FiadoRecuperacionReporte {
+  id String @id @default(cuid())
+  cargoId String
+  cargo FiadoCargoHistorico @relation(fields: [cargoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestKey String @unique
+  fingerprint String
+  fuenteId String
+  fuenteKey String @unique
+  evidenciaSha256 String @unique
+  evidencia Bytes
+  monto Decimal @db.Decimal(10,2)
+  metodo MetodoPago
+  ocurridoAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  confirmacion FiadoRecuperacionConfirmada?
+  @@index([cargoId])
+}
+
+/// C2a: confirmación ligada a un único AbonoDeuda, mismo commit. Inactiva.
+model FiadoRecuperacionConfirmada {
+  id String @id @default(cuid())
+  reporteId String @unique
+  reporte FiadoRecuperacionReporte @relation(fields: [reporteId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  abonoId String @unique
+  abono AbonoDeuda @relation(fields: [abonoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestKey String @unique
+  fingerprint String
+  previewVersion String
+  evidenciaSha256 String @unique
+  evidencia Bytes
+  monto Decimal @db.Decimal(10,2)
+  saldoAntes Decimal @db.Decimal(10,2)
+  saldoDespues Decimal @db.Decimal(10,2)
+  confirmadoAt DateTime @db.Timestamptz(3)
+  fechaContable DateTime @db.Date
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 }

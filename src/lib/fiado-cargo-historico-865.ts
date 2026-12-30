@@ -165,7 +165,8 @@ export function executeFiadoHistoricalChargeForTests865(runner: TransactionRunne
  * fila FiadoTraslado ni descontar nuevamente la cuenta del cliente. */
 export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, id: string) {
   const c = await tx.fiadoCargoHistorico.findUniqueOrThrow({ where: { id }, include: {
-    deuda: { include: { _count: { select: { abonos: true, deducciones: true } } } },
+    deuda: { include: { abonos: true, _count: { select: { deducciones: true } } } },
+    recuperaciones: { include: { confirmacion: true } },
     caso: true, conciliacion: { select: { monto: true, casoId: true, pagoR1: { select: { pedidoId: true } } } },
   } })
   const d = c.deuda
@@ -173,8 +174,35 @@ export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, 
       c.caso.hechoEconomicoId !== d.id || c.conciliacion.casoId !== c.casoId ||
       !c.conciliacion.monto.equals(c.monto) || d.trabajadorId !== c.trabajadorId ||
       d.pedidoId !== c.conciliacion.pagoR1.pedidoId || d.tipo !== 'FIADO_NO_COBRADO' ||
-      d._count.abonos || d._count.deducciones) error('EXPEDIENTE_865_INCONSISTENTE')
+      d._count.deducciones) error('EXPEDIENTE_865_INCONSISTENTE')
+  // C2a: la obligación histórica solo reconoce los abonos con evento
+  // inmutable exacto. Los reportes no comprobados no cuentan como dinero.
+  const porAbono = new Map(d.abonos.map(a => [a.id,a]))
+  let recuperado = 0
+  const fuentes=new Set<string>()
+  const confirmadas=c.recuperaciones.filter(r=>r.confirmacion)
+  const auditorias=await tx.historial.findMany({where:{id:{in:confirmadas.map(r=>'recuperacion-fiado865:'+r.confirmacion!.requestKey)}}})
+  for(const r of c.recuperaciones) {
+    if(fuentes.has(r.fuenteKey)||createHash('sha256').update(r.evidencia).digest('hex')!==r.evidenciaSha256)
+      error('EXPEDIENTE_865_INCONSISTENTE')
+    fuentes.add(r.fuenteKey)
+    const f=r.confirmacion
+    if(!f)continue
+    const a=porAbono.get(f.abonoId)
+    const audit=auditorias.find(h=>h.id==='recuperacion-fiado865:'+f.requestKey)
+    let datos:Record<string,unknown>={}
+    try{datos=JSON.parse(audit?.datos??'{}') as Record<string,unknown>}catch{error('EXPEDIENTE_865_INCONSISTENTE')}
+    if(!a || !a.monto.equals(f.monto)||!r.monto.equals(f.monto)||a.metodo!==r.metodo||a.registradoPorId!==f.actorId||
+       +a.fecha!==+f.confirmadoAt||!f.saldoAntes.minus(f.saldoDespues).equals(f.monto)||
+       createHash('sha256').update(f.evidencia).digest('hex')!==f.evidenciaSha256||
+       !audit||audit.entidad!=='AbonoDeuda'||audit.registroId!==a.id||audit.usuarioId!==f.actorId||audit.accion!=='CREATE'||
+       datos?.operacion!=='RECUPERACION_FIADO_865'||datos.confirmacionId!==f.id||datos.montoCentavos!==centavos(f.monto))
+      error('EXPEDIENTE_865_INCONSISTENTE')
+    porAbono.delete(f.abonoId)
+    recuperado+=centavos(f.monto)
+  }
+  if(porAbono.size||!Number.isSafeInteger(recuperado))error('EXPEDIENTE_865_INCONSISTENTE')
   return proyectarExpedienteFiado865({ raizId: d.id, principal: centavos(c.monto), movimientos: [],
     tramos: [{ deudaId: d.id, trabajadorId: d.trabajadorId, original: centavos(d.montoOriginal),
-      pendiente: centavos(d.montoPendiente), recuperado: 0 }] })
+      pendiente: centavos(d.montoPendiente), recuperado }] })
 }
