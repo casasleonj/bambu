@@ -41,15 +41,24 @@ export class PrismaEmbarqueRepository implements IEmbarqueRepository {
     return EmbarqueMapper.fromPrisma(raw)
   }
 
-  async findByOfflineId(offlineId: string, tx?: unknown): Promise<Embarque | null> {
+  async findByOfflineId(offlineId: string, tx?: unknown, opciones?: { soloAlta: boolean; carga: Record<string, number> }): Promise<Embarque | null> {
     const client = getTx(tx)
     // Despacho, edición y cierre pueden sustituir Embarque.offlineId.
     // La carga inicial permanece y su offlineId es único.
     const alta = await client.embarqueCarga.findUnique({
       where: { offlineId: claveAltaEmbarque(offlineId) },
-      select: { embarqueId: true },
+      select: { embarqueId: true, productos: { select: { producto: true, cantidad: true } }, movimientos: { select: { tipo: true } } },
     })
-    if (alta) return this.findById(alta.embarqueId, tx)
+    if (alta) {
+      if (!alta.movimientos.length || alta.movimientos.some(m => m.tipo !== 'CARGA'))
+        throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
+      if (opciones && (alta.productos.length !== Object.values(opciones.carga).filter(n => n > 0).length ||
+          alta.productos.some(p => opciones.carga[p.producto] !== p.cantidad)))
+        throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
+      return this.findById(alta.embarqueId, tx)
+    }
+    // Solo operaciones previas al protocolo 2 pueden usar el campo mutable.
+    if (opciones?.soloAlta) return null
     const raw = await client.embarque.findFirst({
       where: { offlineId },
       include: {

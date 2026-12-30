@@ -62,6 +62,7 @@ export function EmbarqueFormModal({
   const [confirmOverride, setConfirmOverride] = useState(false)
   const [overrideMotivo, setOverrideMotivo] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [claveAlta, setClaveAlta] = useState(() => generateUUID())
   const { productos: productosDomicilio, loading: loadingProductos } = useProductosDomicilio()
   const [prevOpen, setPrevOpen] = useState(open)
   const [prevIsEdit, setPrevIsEdit] = useState(isEdit)
@@ -74,6 +75,7 @@ export function EmbarqueFormModal({
     setPrevIsEdit(isEdit)
     setPrevEmbarque(embarque)
     if (open) {
+      if (!isEdit) setClaveAlta(generateUUID())
       if (isEdit && embarque) {
         setSelectedTrabajadorId(embarque.trabajador.id)
         setSelectedRutaId(embarque.ruta?.id || '')
@@ -202,7 +204,8 @@ export function EmbarqueFormModal({
           obs,
           ...(cambiaCarga ? { carga: cargaArr } : {}),
           overrideMotivo: overrideMotivo || undefined,
-          offlineId: generateUUID(),
+          offlineId: isEdit ? generateUUID() : claveAlta,
+          ...(!isEdit ? { versionAlta: 2 } : {}),
         },
         localEndpoint: isEdit ? 'editar-embarque' : 'crear-embarque',
       }

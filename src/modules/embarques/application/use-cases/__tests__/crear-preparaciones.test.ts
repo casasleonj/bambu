@@ -3,6 +3,7 @@ import { CrearEmbarqueUseCase } from '../CrearEmbarqueUseCase'
 import { bloquearStockBodegaTx } from '@/lib/stock'
 
 vi.mock('@/lib/stock', () => ({ bloquearStockBodegaTx: vi.fn() }))
+vi.mock('@/lib/locks', () => ({ acquireAdvisoryLockTx: vi.fn() }))
 vi.mock('../../dto/EmbarqueDTOMapper', () => ({
   EmbarqueDTOMapper: { toDetalle: (e: { id: { value: string } }) => ({ id: e.id.value }) },
 }))
@@ -37,11 +38,12 @@ function fixture() {
 describe('CrearEmbarqueUseCase — varias preparaciones', () => {
   it('no consulta el guard bloqueante anterior; reserva cada nueva carga y no adelanta el viaje visible', async () => {
     const f = fixture()
-    await expect(f.uc.execute({ ...f.input, offlineId: 'a' })).resolves.toMatchObject({ id: 'e1' })
-    await expect(f.uc.execute({ ...f.input, offlineId: 'b' })).resolves.toMatchObject({ id: 'e2' })
+    await expect(f.uc.execute({ ...f.input, offlineId: 'a', versionAlta: 2 })).resolves.toMatchObject({ id: 'e1' })
+    await expect(f.uc.execute({ ...f.input, offlineId: 'b', versionAlta: 2 })).resolves.toMatchObject({ id: 'e2' })
     expect(f.repo.findByTrabajadorAndFecha).not.toHaveBeenCalled()
     expect(bloquearStockBodegaTx).toHaveBeenCalledWith(f.tx)
     expect(f.tx.embarqueCarga.create).toHaveBeenCalledTimes(2)
+    expect(f.tx.embarqueCarga.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ offlineId: 'alta-embarque:a' }) }))
     expect(f.tx.embarqueMovimiento.create).toHaveBeenCalledTimes(2)
     expect(f.repo.create.mock.calls.every(([data]) => !('numeroViajeDia' in data))).toBe(true)
   })

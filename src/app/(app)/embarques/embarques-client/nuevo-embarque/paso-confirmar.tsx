@@ -135,6 +135,7 @@ export function PasoConfirmar({
       carga,
       overrideMotivo: data.overrideMotivo || undefined,
       offlineId,
+      versionAlta: 2,
     }
 
     const res = await fetchResilient<EmbarqueCreado>('/api/embarques', {

@@ -40,7 +40,7 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     const req = new NextRequest('http://localhost/api/embarques', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: unidades }], offlineId }),
+      body: JSON.stringify({ trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: unidades }], offlineId, versionAlta: 2 }),
     })
     const res = await POST(req)
     const body = (await res.json()) as Json
@@ -101,7 +101,7 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     const trabajadorId = (await testPrisma.trabajador.create({data:{nombre:'QA legado alta',rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})).id
     const body = { trabajadorId, horaSalida: '08:00', carga: [{ producto: 'PACA_AGUA', cargadas: 5 }] }
     const post = (offlineId?: string) => POST(new NextRequest('http://localhost/api/embarques', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, offlineId }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, offlineId, ...(offlineId ? { versionAlta: 2 } : {}) }),
     }))
     const r = await Promise.all([post(), post()])
     expect(r.map(x => x.status).sort()).toEqual([201, 409])
@@ -112,11 +112,26 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     const id = (await nueva.json()).embarque.id
     const pedidoId = await pedidoNuevo(2)
     expect((await asignar(id, { pedidoIds: [pedidoId] })).status).toBe(200)
+    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id } })).offlineId).toBe(clave)
+    expect((await testPrisma.embarqueCarga.findUniqueOrThrow({ where: { offlineId: 'alta-embarque:' + clave } })).embarqueId).toBe(id)
+    const claveDespacho = randomUUID()
     const despacho = await enviar(new NextRequest('http://localhost/api/embarques/' + id + '/enviar', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ offlineId: randomUUID() }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ offlineId: claveDespacho }),
     }), { params: Promise.resolve({ id }) })
     expect(despacho.status, await despacho.clone().text()).toBe(200)
-    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id } })).offlineId).not.toBe(clave)
+    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id } })).offlineId).toBe(claveDespacho)
+    const reservaLegada = await POST(new NextRequest('http://localhost/api/embarques', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, offlineId: randomUUID() }),
+    }))
+    expect(reservaLegada.status).toBe(409)
+    expect((await reservaLegada.json()).error.code).toBe('EMBARQUE_CLAVE_ALTA_REQUERIDA')
+    const distinta = await POST(new NextRequest('http://localhost/api/embarques', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, offlineId: clave, versionAlta: 2, carga: [{ producto: 'PACA_AGUA', cargadas: 6 }] }),
+    }))
+    expect(distinta.status).toBe(409)
+    expect((await distinta.json()).error.code).toBe('EMBARQUE_REFERENCIA_DISTINTA')
+    const reservada = await post('alta-embarque:' + clave)
+    expect(reservada.status).toBe(400)
     const repetida = await post(clave)
     expect(repetida.status).toBe(201)
     expect((await repetida.json()).embarque.id).toBe(id)

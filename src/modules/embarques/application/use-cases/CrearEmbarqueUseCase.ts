@@ -5,7 +5,7 @@ import { exigirTrabajadorAptoReparto } from '@/lib/trabajador-reparto'
  * Creates a new embarque with stock and capacity validation.
  */
 
-import { claveAltaEmbarque, type IEmbarqueRepository } from '../../domain/repositories/IEmbarqueRepository'
+import { claveAltaEmbarque, PREFIJO_ALTA_EMBARQUE, type IEmbarqueRepository } from '../../domain/repositories/IEmbarqueRepository'
 import type { ITrabajadorEmbarqueRepository } from '../../domain/repositories/ITrabajadorEmbarqueRepository'
 import type { IStockEmbarqueRepository } from '../../domain/repositories/IStockEmbarqueRepository'
 import type { IEmbarqueProductoRepository } from '../../domain/repositories/IEmbarqueProductoRepository'
@@ -15,6 +15,7 @@ import type { CrearEmbarqueInput, EmbarqueDetalleDTO } from '../dto'
 import { EmbarqueDTOMapper } from '../dto/EmbarqueDTOMapper'
 import type { ITransactionManager } from '../../infrastructure/transactions/PrismaTransactionManager'
 import { bloquearStockBodegaTx } from '@/lib/stock'
+import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { startOfDayBogota } from '@/lib/dates'
 
 export class CrearEmbarqueUseCase {
@@ -32,13 +33,18 @@ export class CrearEmbarqueUseCase {
     // FASE 0 (ADR-CONCURRENCIA-001, §6): lock por trabajador-día.
     // Conserva el lock de altas/reintentos y la bodega compartida.
     // numeroDia es el folio legado de creación; numeroViajeDia se asigna al despacho.
+    const offlineId = input.offlineId?.trim() || undefined
+    if (offlineId?.startsWith(PREFIJO_ALTA_EMBARQUE)) throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
+    if (input.versionAlta === 2 && !offlineId) throw new Error('EMBARQUE_CLAVE_ALTA_REQUERIDA')
     const fechaStr = startOfDayBogota().toISOString().slice(0, 10)
     return this.txManager.executeWithLock('EMBARQUE_CARGA', `${input.trabajadorId}:${fechaStr}`, async (tx) => {
       // 0. Dedup offline-first (ADR-OFFLINE-001): si ya existe un embarque
       // creado con el mismo offlineId (replay tras reconexión), devolvemos el
       // existente en vez de crear un duplicado.
-      if (input.offlineId) {
-        const existente = await this.embarqueRepo.findByOfflineId(input.offlineId, tx)
+      if (offlineId) {
+        // También serializa una referencia repetida entre fechas o repartidores.
+        await acquireAdvisoryLockTx(tx, 'EMBARQUE_CARGA', claveAltaEmbarque(offlineId))
+        const existente = await this.embarqueRepo.findByOfflineId(offlineId, tx, { soloAlta: input.versionAlta === 2, carga: input.carga })
         if (existente) {
           if (existente.trabajadorId !== input.trabajadorId) throw new Error('EMBARQUE_REFERENCIA_DISTINTA')
           return EmbarqueDTOMapper.toDetalle(existente)
@@ -86,10 +92,11 @@ export class CrearEmbarqueUseCase {
       // El límite de UNA misión EN_RUTA lo aplica exclusivamente el despacho
       // transaccional (prepararDespachoJornada); crear ABIERTO no es despachar.
 
-      // Compatibilidad con clientes antiguos: la misma solicitud sin clave
-      // no se puede distinguir de una segunda alta intencional. Conservamos
-      // su protección anterior bajo el mismo lock; el wizard sí envía clave.
-      if (!input.offlineId?.trim() && await this.embarqueRepo.findByTrabajadorAndFecha(input.trabajadorId, startOfDayBogota(), tx)) {
+      // Compatibilidad: una cola anterior a este cambio puede conservar una
+      // referencia de alta ya sobrescrita por un despacho. No inferimos que
+      // es una preparación nueva: mantenemos el guard anterior para v1.
+      // La UI y el planificador actuales declaran v2 y usan clave estable.
+      if (input.versionAlta !== 2 && await this.embarqueRepo.findByTrabajadorAndFecha(input.trabajadorId, startOfDayBogota(), tx)) {
         throw new Error('EMBARQUE_CLAVE_ALTA_REQUERIDA')
       }
 
@@ -113,7 +120,7 @@ export class CrearEmbarqueUseCase {
           createdById: input.createdById,
           numero,
           numeroDia,
-          offlineId: input.offlineId,
+          offlineId,
         },
         tx,
       )
@@ -146,7 +153,7 @@ export class CrearEmbarqueUseCase {
           vehiculo: null,
           capacidadKg,
           availabilityBasis: input.availabilityBasis ?? 'ESTIMATED',
-          ...(input.offlineId ? { offlineId: claveAltaEmbarque(input.offlineId) } : {}),
+          ...(offlineId ? { offlineId: claveAltaEmbarque(offlineId) } : {}),
           productos: {
             create: Object.entries(input.carga)
               .filter(([, cant]) => cant > 0)

@@ -86,11 +86,13 @@ describe('Una sola misión real en ruta: venta libre del conductor', () => {
       nombre: 'QA bono preparado', telefono: randomUUID(), activo: true, direccion: 'Calle QA', verificado: true, saldoFavor: 5000,
     } })
     const antes = await fotoEconomica()
-    const body = { ...cuerpo(preparada), clienteId: c.id, pagos: [{ metodo: 'BONO', monto: 2800 }] }
+    subirFoto.mockClear()
+    const body = { ...cuerpo(preparada), fotoEntrega: 'qa-sintetica.jpg', clienteId: c.id, pagos: [{ metodo: 'BONO', monto: 2800 }] }
     const res = await ejecutar(body)
     expect(res.status, await res.clone().text()).toBe(400)
     expect((await res.json()).error?.code).toBe('EMBARQUE_AUN_NO_DESPACHADO')
     expect(Number((await db.cliente.findUniqueOrThrow({ where: { id: c.id } })).saldoFavor)).toBe(5000)
+    expect(subirFoto).not.toHaveBeenCalled()
     expect(await fotoEconomica()).toEqual(antes)
   })
 

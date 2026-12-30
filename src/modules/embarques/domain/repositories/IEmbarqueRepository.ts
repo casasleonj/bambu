@@ -19,7 +19,8 @@ export interface EmbarqueFilter {
 }
 
 /** Clave persistente de la carga inicial, independiente de la última acción del embarque. */
-export const claveAltaEmbarque = (offlineId: string): string => `alta-embarque:${offlineId}`
+export const PREFIJO_ALTA_EMBARQUE = 'alta-embarque:'
+export const claveAltaEmbarque = (offlineId: string): string => PREFIJO_ALTA_EMBARQUE + offlineId
 
 export interface IEmbarqueRepository {
   findById(id: string, tx?: unknown): Promise<Embarque | null>
@@ -28,7 +29,7 @@ export interface IEmbarqueRepository {
    * offline-first). Prioriza la carga inicial con clave única; mantiene
    * la lectura legada de la última acción para altas anteriores.
    */
-  findByOfflineId(offlineId: string, tx?: unknown): Promise<Embarque | null>
+  findByOfflineId(offlineId: string, tx?: unknown, opciones?: { soloAlta: boolean; carga: Record<string, number> }): Promise<Embarque | null>
   /**
    * Consulta legada de un embarque activo en una fecha; ignora CERRADO y CANCELADO.
    * Solo se usa para proteger solicitudes antiguas sin clave de creación.

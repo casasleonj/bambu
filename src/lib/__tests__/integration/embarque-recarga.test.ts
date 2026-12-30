@@ -55,6 +55,7 @@ describe('Preparaciones — CrearEmbarqueUseCase permite 2+ cargas independiente
       createdById: adminId,
       verificarStock,
       offlineId,
+      ...(offlineId ? { versionAlta: 2 } : {}),
     })
   }
 

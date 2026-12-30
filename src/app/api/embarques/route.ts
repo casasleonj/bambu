@@ -295,6 +295,7 @@ export async function POST(request: NextRequest) {
       verificarStock: true,
       maxUnidades,
       offlineId: parsed.data.offlineId,
+      versionAlta: parsed.data.versionAlta,
     })
 
     logAudit({
