@@ -983,7 +983,10 @@ export const EmbarqueCreateSchema = z.object({
   carga: z.array(EmbarqueProductoSchema).min(1, 'Agrega al menos un producto'),
   overrideMotivo: z.string().max(500).optional(),
   // Offline-first: dedup key (ADR-OFFLINE-001).
-  offlineId: z.string().optional(),
+  offlineId: z.string().trim().refine(v => !v.startsWith('alta-embarque:'), 'Referencia reservada').optional(),
+  versionAlta: z.literal(2).optional(),
+}).superRefine((v, ctx) => {
+  if (v.versionAlta === 2 && !v.offlineId) ctx.addIssue({ code: 'custom', path: ['offlineId'], message: 'Se requiere una referencia de creación' })
 })
 
 export const EmbarqueUpdateSchema = z.object({

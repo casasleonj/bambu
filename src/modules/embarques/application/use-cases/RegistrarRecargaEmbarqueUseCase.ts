@@ -8,6 +8,7 @@ import { EmbarqueValidationService } from '../../domain/services/embarque-valida
 import { CargaBodegaError, verificarEspejoCarga } from '../../domain/services/carga-bodega.service'
 import { CompromisoFisicoError, leerCapacidadComprometida } from '../../domain/services/compromiso-fisico.service'
 import { StockValidator } from '../../infrastructure/stock/StockValidator'
+import { PREFIJO_ALTA_EMBARQUE } from '../../domain/repositories/IEmbarqueRepository'
 
 export class RecargaEmbarqueError extends Error {
   constructor(readonly code: 'EMBARQUE_NO_ENCONTRADO' | 'EMBARQUE_NO_ACTIVO' | 'CAPACIDAD_INSUFICIENTE' | 'STOCK_INSUFICIENTE' | 'REFERENCIA_DISTINTA', message: string) { super(message) }
@@ -35,6 +36,8 @@ export class RegistrarRecargaEmbarqueUseCase {
   private readonly stock = new StockValidator()
 
   async execute(input: RegistrarRecargaInput) {
+    if (input.offlineId.startsWith(PREFIJO_ALTA_EMBARQUE))
+      throw new RecargaEmbarqueError('REFERENCIA_DISTINTA', 'La referencia está reservada para el alta inicial.')
     const productos = lineas(input.carga)
     const motivo = input.motivoRegistro?.trim()
     if (input.tipoRegistro === 'CARGA_OMITIDA' ? !motivo || motivo.length < 3 || motivo.length > 250 : !!motivo)

@@ -209,14 +209,9 @@ test.describe('3. ASISTENTE — acceso limitado', () => {
   })
 
   test('SÍ puede crear embarque (API) → 201', async ({ page }) => {
-    // FIX: buscar `usaMoto=true&[0]` reusaba el MISMO trabajador que el test
-    // "Crea embarque (API) → 200" de la sección ADMIN de este archivo (mismo
-    // filtro, mismo [0]) — ese test corre antes y ya le deja un embarque
-    // abierto hoy. POST /api/embarques devolvía 409 "El trabajador ya tiene
-    // un embarque abierto hoy" (real y correcto de negocio, no un bug de la
-    // app) en vez del 201 esperado. Fix: crear un trabajador dedicado como
-    // admin (POST /api/trabajadores exige ADMIN, ver src/app/api/trabajadores/route.ts)
-    // para que este test no compita por el mismo recurso con el de ADMIN.
+    // Aislamos el trabajador de este test de permisos del fixture ADMIN.
+    // #1331: varias preparaciones son legítimas con claves de alta distintas;
+    // este cliente legacy sin clave no debe competir con un embarque anterior.
     await loginAs(page, 'admin')
     const nuevoTrabajador = await createTrabajador(page, {
       nombre: `Embarque Asistente Test ${Date.now() % 10000}`,
