@@ -241,7 +241,7 @@ export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, 
         !n.pagoRegistradoAt||+n.pagoRegistradoAt!==+p.pagadoAt||!n.total.equals(p.neto)||
         !n.descuentoDeudas.equals(p.ordinarias.plus(p.retenido))||!n.totalDescuentos.equals(p.otrasDeducciones)||
         !Prisma.Decimal.max(0,n.totalComisiones.minus(n.comisionPagadaCaja)).plus(n.salario).equals(p.bruto)||
-        (caja?(!g||g.categoria!=='NOMINA'||g.trabajadorId!==n.trabajadorId||+g.fecha!==+jornada||!g.monto.equals(n.total.plus(n.ajusteRedondeo))):!!g))
+        (caja?(!g||g.categoria!=='NOMINA'||g.trabajadorId!==n.trabajadorId||+g.fecha!==+jornada||!g.monto.equals(n.total.plus(n.ajusteRedondeo))||g.fueraDeCaja||g.anuladoAt!==null||(g.metodoPago!==null&&g.metodoPago!=='EFECTIVO')||g.embarqueId!==null):!!g))
         error('EXPEDIENTE_865_INCONSISTENTE')
     }else if(p.pagoComision){
       const q=p.pagoComision,e=evidenciaComisionV1.safeParse(q.evidencia?.datos)

@@ -159,7 +159,8 @@ BEGIN
     AND n."totalDescuentos"=p."otrasDeducciones" AND n."descuentoDeudas"=p.ordinarias+p.retenido AND n.total=p.neto
     AND ((n."metodoPago"::text='EFECTIVO' AND NOT n."pagoFueraDeCaja" AND EXISTS(
       SELECT 1 FROM public."Gasto" g WHERE g."nominaId"=n.id AND g.categoria='NOMINA' AND g."trabajadorId"=n."trabajadorId"
-      AND g.fecha=jornada AND g.monto=n.total+n."ajusteRedondeo"))
+      AND g.fecha=jornada AND g.monto=n.total+n."ajusteRedondeo" AND NOT g."fueraDeCaja" AND g."anuladoAt" IS NULL
+      AND (g."metodoPago" IS NULL OR g."metodoPago"::text='EFECTIVO') AND g."embarqueId" IS NULL))
       OR ((n."metodoPago"::text<>'EFECTIVO' OR n."pagoFueraDeCaja") AND NOT EXISTS(SELECT 1 FROM public."Gasto" WHERE "nominaId"=n.id))))
   THEN RAISE EXCEPTION 'DEDUCCION_865_PAGO_NO_ACREDITADO' USING ERRCODE='P0001'; END IF;
  ELSE
@@ -231,6 +232,70 @@ CREATE TRIGGER trg_865_proteger_fecha_pago_deducido BEFORE INSERT ON public."Pag
 
 DROP TRIGGER IF EXISTS trg_865_proteger_autorizacion_deducida ON public."AutorizacionDescuentoDeuda";
 CREATE TRIGGER trg_865_proteger_autorizacion_deducida BEFORE UPDATE OR DELETE ON public."AutorizacionDescuentoDeuda" FOR EACH ROW EXECUTE FUNCTION public.fiado_865_proteger_liquidacion_deducida();
+
+-- Proteger también las inserciones tardías y la auditoría de una fuente
+-- ya acreditada. El flujo ordinario sin un encabezado C2b no se altera.
+CREATE OR REPLACE FUNCTION public.fiado_865_proteger_fuente_deducida() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE ligado boolean:=false;
+BEGIN
+ IF TG_TABLE_NAME='Gasto' THEN
+  IF EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" WHERE "nominaId"=NEW."nominaId")
+  AND NOT EXISTS(SELECT 1 FROM public."Nomina" n WHERE n.id=NEW."nominaId"
+    AND n.estado::text='PAGADA' AND n."metodoPago"::text='EFECTIVO' AND NOT n."pagoFueraDeCaja"
+    AND NEW.categoria='NOMINA' AND NEW."trabajadorId"=n."trabajadorId" AND NEW.fecha=n."fechaPago"
+    AND NEW.monto=n.total+n."ajusteRedondeo" AND NOT NEW."fueraDeCaja" AND NEW."anuladoAt" IS NULL
+    AND (NEW."metodoPago" IS NULL OR NEW."metodoPago"::text='EFECTIVO') AND NEW."embarqueId" IS NULL)
+  THEN RAISE EXCEPTION 'DEDUCCION_865_PAGO_NO_ACREDITADO' USING ERRCODE='P0001'; END IF;
+ ELSIF TG_TABLE_NAME='DeduccionDeuda' THEN
+  ligado:=EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE p."nominaId"=OLD."nominaId" OR p."pagoComisionId"=OLD."pagoComisionId");
+  IF TG_OP='UPDATE' THEN ligado:=ligado OR EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE p."nominaId"=NEW."nominaId" OR p."pagoComisionId"=NEW."pagoComisionId"); END IF;
+ ELSIF TG_TABLE_NAME='Historial' THEN
+  ligado:=EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE OLD.id='deduccion-fiado865:'||p."requestKey");
+  IF TG_OP='UPDATE' THEN ligado:=ligado OR EXISTS(SELECT 1 FROM public."FiadoDeduccionPago" p WHERE NEW.id='deduccion-fiado865:'||p."requestKey"); END IF;
+ ELSIF TG_TABLE_NAME='CorreccionGasto' THEN
+  ligado:=EXISTS(SELECT 1 FROM public."Gasto" g JOIN public."FiadoDeduccionPago" p ON p."nominaId"=g."nominaId" WHERE g.id=NEW."gastoId");
+ END IF;
+ IF ligado THEN RAISE EXCEPTION 'DEDUCCION_865_REVERSO_REQUERIDO' USING ERRCODE='P0001'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.fiado_865_proteger_fuente_deducida() FROM PUBLIC;
+DROP TRIGGER IF EXISTS trg_865_proteger_gasto_nuevo_deducido ON public."Gasto";
+CREATE TRIGGER trg_865_proteger_gasto_nuevo_deducido BEFORE INSERT ON public."Gasto"
+ FOR EACH ROW EXECUTE FUNCTION public.fiado_865_proteger_fuente_deducida();
+DROP TRIGGER IF EXISTS trg_865_proteger_ordinaria_deducida ON public."DeduccionDeuda";
+CREATE TRIGGER trg_865_proteger_ordinaria_deducida BEFORE UPDATE OR DELETE ON public."DeduccionDeuda"
+ FOR EACH ROW EXECUTE FUNCTION public.fiado_865_proteger_fuente_deducida();
+DROP TRIGGER IF EXISTS trg_865_proteger_auditoria_deducida ON public."Historial";
+CREATE TRIGGER trg_865_proteger_auditoria_deducida BEFORE UPDATE OR DELETE ON public."Historial"
+ FOR EACH ROW EXECUTE FUNCTION public.fiado_865_proteger_fuente_deducida();
+DROP TRIGGER IF EXISTS trg_865_proteger_correccion_gasto_deducido ON public."CorreccionGasto";
+CREATE TRIGGER trg_865_proteger_correccion_gasto_deducido BEFORE INSERT ON public."CorreccionGasto"
+ FOR EACH ROW EXECUTE FUNCTION public.fiado_865_proteger_fuente_deducida();
+
+-- Las ordinarias iniciales de comisión se forman en la misma liquidación.
+-- Limitar la inserción al total declarado, que la guarda diferida del
+-- encabezado ya comprueba exactamente al commit. No encolar triggers diferidos
+-- globales en DeduccionDeuda: afectaría las operaciones legadas.
+CREATE OR REPLACE FUNCTION public.fiado_865_comprobar_fuente_deducida() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE p record; existentes numeric;
+BEGIN
+ SELECT x.* INTO p FROM public."FiadoDeduccionPago" x WHERE x."nominaId"=NEW."nominaId" OR x."pagoComisionId"=NEW."pagoComisionId";
+ IF NOT FOUND THEN RETURN NEW; END IF;
+ IF NEW.monto<=0 THEN RAISE EXCEPTION 'DEDUCCION_865_INCOMPLETA' USING ERRCODE='P0001'; END IF;
+ IF EXISTS(SELECT 1 FROM public."FiadoDeduccionCargo" l WHERE l."pagoId"=p.id AND l."deduccionId"=NEW.id)
+ THEN RETURN NEW; END IF;
+ SELECT COALESCE(sum(d.monto),0) INTO existentes FROM public."DeduccionDeuda" d
+ WHERE ((p."nominaId" IS NOT NULL AND d."nominaId"=p."nominaId") OR (p."pagoComisionId" IS NOT NULL AND d."pagoComisionId"=p."pagoComisionId"))
+ AND NOT EXISTS(SELECT 1 FROM public."FiadoDeduccionCargo" l WHERE l."deduccionId"=d.id);
+ IF existentes+NEW.monto>p.ordinarias THEN RAISE EXCEPTION 'DEDUCCION_865_INCOMPLETA' USING ERRCODE='P0001'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.fiado_865_comprobar_fuente_deducida() FROM PUBLIC;
+DROP TRIGGER IF EXISTS trg_865_comprobar_fuente_deducida ON public."DeduccionDeuda";
+CREATE TRIGGER trg_865_comprobar_fuente_deducida BEFORE INSERT ON public."DeduccionDeuda"
+ FOR EACH ROW EXECUTE FUNCTION public.fiado_865_comprobar_fuente_deducida();
 
 -- Mantener las excepciones C2a; agregar únicamente el nexo C2b exacto y
 -- permitir abonar después de una retención acreditada. Nunca deducción genérica.

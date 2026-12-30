@@ -46,7 +46,7 @@ export function numeroUnico(prefijo: 'FAC' | 'ABO' | 'COR'): string {
 /**
  * Limpieza de fixtures entre casos #673/#834. La evidencia de un pago real
  * es inmutable: no desactivar triggers ni usar DELETE como atajo.
- * TRUNCATE explícito de las tres tablas relacionadas, exclusivamente en
+ * TRUNCATE explícito de las tablas relacionadas, exclusivamente en
  * Vitest contra la DB local de pruebas; sin CASCADE ni acceso a producción.
  */
 export async function limpiarPagosComisionDePrueba(): Promise<void> {
@@ -54,7 +54,7 @@ export async function limpiarPagosComisionDePrueba(): Promise<void> {
   if (process.env.NODE_ENV !== 'test' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     throw new Error('Limpieza de comisiones permitida solo en la base local de pruebas')
   }
-  await testPrisma.$executeRaw`TRUNCATE TABLE "DeduccionDeuda", "PagoComisionEvidencia", "PagoComisionFechaCorreccion", "PagoComisionRepartidor"`  // #569: DeduccionDeuda referencia al pago (FK)
+  await testPrisma.$executeRaw`TRUNCATE TABLE "FiadoDeduccionCargo", "FiadoDeduccionPago", "DeduccionDeuda", "PagoComisionEvidencia", "PagoComisionFechaCorreccion", "PagoComisionRepartidor"` // #569/#865: dependencias nuevas explícitas, sin CASCADE
 }
 
 /**

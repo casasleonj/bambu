@@ -134,15 +134,17 @@ describe('#865 C2b — guardas SQL en laboratorio rollback, sin activar producto
       await expect(c.run.$transaction(t=>t.pagoComisionRepartidor.update({where:{id:pagoComisionId},data:{descuentoDeuda:0}}))).rejects.toThrow('DEDUCCION_865_REVERSO_REQUERIDO')
     })
   })
-  it('adaptador de comisión calcula a partir del turno guardado sin reactivar extrabajador',async()=>{
+  it.each([false,true])('adaptador de comisión por turno sin reactivar extrabajador, ordinaria=%s',async conOrdinaria=>{
     await laboratorio(async tx=>{
       const c=await caso(tx);await abrirC2b(tx)
       const trabajo=new Date(+c.jornada-86400000)
+      const ordinaria=conOrdinaria?await tx.deudaTrabajador.create({data:{trabajadorId:c.trabajadorId,tipo:'PRESTAMO',montoOriginal:10000,montoPendiente:10000,plazoDias:5,descripcion:'QA plan ordinario'}}):null
+      const neto=conOrdinaria?3800000:4000000
       await tx.produccion.create({data:{trabajadorId:c.trabajadorId,fecha:trabajo,turno:'MANANA',comSellTotal:50000,
         items:{create:{producto:'PACA_AGUA',conteoA:100,conteoB:100,producido:100,comSellador:50000}}}})
       const req={trabajadorId:c.trabajadorId,fechaTrabajo:trabajo.toLocaleDateString('en-CA',{timeZone:'America/Bogota'}),concepto:'PRODUCCION' as const,
         actorId:c.f.admin.id,autorizacionId:c.autorizacion.id,requestKey:'QA865-C2B:'+randomUUID(),metodo:'EFECTIVO' as const,
-        brutoEsperadoCentavos:5000000,netoEsperadoCentavos:4000000,saldoRedondeoEsperadoCentavos:0,efectivoEntregadoEsperadoCentavos:4000000,
+        brutoEsperadoCentavos:5000000,netoEsperadoCentavos:neto,saldoRedondeoEsperadoCentavos:0,efectivoEntregadoEsperadoCentavos:neto,
         cargos:[{cargoId:c.cargo.cargoId,montoCentavos:1000000,saldoEsperadoCentavos:2300000}]}
       const gastos=await tx.gasto.count()
       await expect(pagarComisionConDeduccionParaPruebas865(c.run,{...req,brutoEsperadoCentavos:6000000})).rejects.toThrow('DEDUCCION_865_COMISION_NO_ACREDITADA')
@@ -153,8 +155,47 @@ describe('#865 C2b — guardas SQL en laboratorio rollback, sin activar producto
       expect((await tx.trabajador.findUniqueOrThrow({where:{id:c.trabajadorId}})).activo).toBe(false)
       expect(await tx.gasto.count()).toBe(gastos)
       expect(await tx.pagoComisionRepartidor.count({where:{trabajadorId:c.trabajadorId}})).toBe(1)
+      if(ordinaria){
+        const dd=await tx.deduccionDeuda.findFirstOrThrow({where:{pagoComisionId:p.pagoComisionId,deudaId:ordinaria.id}})
+        expect(Number(dd.monto)).toBe(2000)
+        expect(Number((await tx.deudaTrabajador.findUniqueOrThrow({where:{id:ordinaria.id}})).montoPendiente)).toBe(8000)
+        await expect(c.run.$transaction(t=>t.deduccionDeuda.update({where:{id:dd.id},data:{monto:1}}))).rejects.toThrow('DEDUCCION_865_REVERSO_REQUERIDO')
+        await expect(c.run.$transaction(t=>t.deduccionDeuda.delete({where:{id:dd.id}}))).rejects.toThrow('DEDUCCION_865_REVERSO_REQUERIDO')
+      }
       expect(await leerEstadoCargoHistorico865(tx,c.cargo.cargoId)).toMatchObject({recuperado:1000000,pendiente:1300000})
       await expect(pagarComisionConDeduccionParaPruebas865(c.run,{...req,requestKey:'QA865-C2B:'+randomUUID()})).rejects.toThrow('DEDUCCION_865_COMISION_NO_ACREDITADA')
+    })
+  })
+  it.each(['gasto digital posterior','deduccion ordinaria posterior','edicion auditoria','borrado auditoria'] as const)('protege fuente acreditada: %s',async intento=>{
+    await laboratorio(async tx=>{
+      const c=await caso(tx);await abrirC2b(tx)
+      const req={nominaId:c.nomina.id,actorId:c.f.admin.id,autorizacionId:c.autorizacion.id,requestKey:'QA865-C2B:'+randomUUID(),
+        cargos:[{cargoId:c.cargo.cargoId,montoCentavos:1000000,saldoEsperadoCentavos:2300000}],netoEsperadoCentavos:9000000,metodo:'NEQUI' as const,fueraDeCaja:false}
+      await pagarNominaConDeduccionParaPruebas865(c.run,req)
+      await tx.$executeRawUnsafe('SET CONSTRAINTS ALL IMMEDIATE')
+      const ordinaria=await tx.deudaTrabajador.create({data:{trabajadorId:c.trabajadorId,tipo:'PRESTAMO',montoOriginal:5000,montoPendiente:5000,descripcion:'QA ordinaria'}})
+      const auditId='deduccion-fiado865:'+req.requestKey
+      const hacer=async(t:Prisma.TransactionClient)=>{
+        if(intento==='gasto digital posterior')return t.gasto.create({data:{nominaId:c.nomina.id,trabajadorId:c.trabajadorId,categoria:'NOMINA',descripcion:'QA indebido',monto:90000,fecha:c.jornada}})
+        if(intento==='deduccion ordinaria posterior')return t.deduccionDeuda.create({data:{nominaId:c.nomina.id,deudaId:ordinaria.id,monto:1000}})
+        if(intento==='edicion auditoria')return t.historial.update({where:{id:auditId},data:{datos:'{}'}})
+        return t.historial.delete({where:{id:auditId}})
+      }
+      await expect(c.run.$transaction(hacer)).rejects.toThrow(/DEDUCCION_865_(PAGO_NO_ACREDITADO|INCOMPLETA|REVERSO_REQUERIDO)/)
+      expect(await tx.gasto.count({where:{nominaId:c.nomina.id}})).toBe(0)
+      expect(await tx.deduccionDeuda.count({where:{nominaId:c.nomina.id}})).toBe(1)
+      expect(await leerEstadoCargoHistorico865(tx,c.cargo.cargoId)).toMatchObject({recuperado:1000000,pendiente:1300000})
+    })
+  })
+  it('no permite corregir aisladamente un egreso de nómina con retención acreditada',async()=>{
+    await laboratorio(async tx=>{
+      const c=await caso(tx);await abrirC2b(tx);await registrarNomina(tx,c)
+      const g=await tx.gasto.findUniqueOrThrow({where:{nominaId:c.nomina.id}})
+      await expect(c.run.$transaction(t=>t.correccionGasto.create({data:{gastoId:g.id,revision:1,tipo:'AJUSTE',montoAnterior:90000,montoNuevo:0,
+        anuladoAnterior:false,anuladoNuevo:true,motivo:'QA ajuste indebido',evidencia:'QA',autorizadoPorId:c.f.admin.id,
+        solicitudId:randomUUID(),solicitudHuella:hash(['QA']),versionGasto:0,huellaOriginal:hash(['origen'])}}))).rejects.toThrow('DEDUCCION_865_REVERSO_REQUERIDO')
+      expect(await tx.correccionGasto.count({where:{gastoId:g.id}})).toBe(0)
+      expect(await leerEstadoCargoHistorico865(tx,c.cargo.cargoId)).toMatchObject({recuperado:1000000,pendiente:1300000})
     })
   })
   it('rechaza autorización revocada y referencia de otro pago',async()=>{
