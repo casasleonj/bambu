@@ -19,8 +19,9 @@ segunda salida simultánea.
   carga y pedidos; no consume el consecutivo.
 - Mi Ruta debe priorizar EN_RUTA frente a cualquier ABIERTO más reciente
   (#1362); al cerrar la ruta descubre la nueva misión sin mezclar pedidos.
-  Ese ajuste de lectura se integra por separado y es requisito para certificar
-  el lote conjunto en navegador.
+  La lectura compartida SSR/API ya prioriza EN_RUTA; se certifica en navegador.
 - Pruebas previstas: creación simultánea y replay, stock insuficiente sin
   doble reserva, dos despachos simultáneos solo uno válido, secuencia al
   salir realmente y recorrido oficina/repartidor en desktop y móvil.
+
+- El planificador conserva el protocolo legado para reintentos de planes históricos. No se promociona una clave de saga preexistente a v2: podría faltar la fila duradera del alta por un fallo entre la creación y el vínculo del grupo. Este hotfix habilita preparaciones paralelas desde la UI manual; la capacidad de múltiples grupos por repartidor en el planificador requiere una transición acreditada por grupo.

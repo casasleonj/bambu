@@ -95,7 +95,8 @@ export class CrearEmbarqueUseCase {
       // Compatibilidad: una cola anterior a este cambio puede conservar una
       // referencia de alta ya sobrescrita por un despacho. No inferimos que
       // es una preparación nueva: mantenemos el guard anterior para v1.
-      // La UI y el planificador actuales declaran v2 y usan clave estable.
+      // Solo la UI nueva declara v2 con clave estable; el planificador conserva
+      // versión legada por sus reintentos históricos.
       if (input.versionAlta !== 2 && await this.embarqueRepo.findByTrabajadorAndFecha(input.trabajadorId, startOfDayBogota(), tx)) {
         throw new Error('EMBARQUE_CLAVE_ALTA_REQUERIDA')
       }
