@@ -56,7 +56,8 @@ DO $$ BEGIN
  END IF;
 END $$;
 
--- Soportes no se reciclan entre reportes, verificaciones ni el reconocimiento B3.
+-- C2a rechaza soportes ya presentes en reporte, verificación o B3.
+-- El escritor B3 no toma este lock: falta exclusión bidireccional antes de activar C2a.
 -- La identidad global de cobros legados aún no está acreditada: CHECK falso
 -- y comando productivo bloqueado permanecen. No deducir fuente del importe.
 CREATE OR REPLACE FUNCTION public.fiado_865_recuperacion_evidencia_nueva(sha text) RETURNS void
