@@ -234,6 +234,7 @@ enum ImportDecision {
 model User {
   fiadoRecuperacionesReportadas FiadoRecuperacionReporte[]
   fiadoRecuperacionesConfirmadas FiadoRecuperacionConfirmada[]
+  fiadoDeduccionesPagadas FiadoDeduccionPago[]
   fiadoCargosHistoricosActor FiadoCargoHistorico[] @relation("FiadoCargoHistoricoActor")
   fiadoCargosHistoricosAutor FiadoCargoHistorico[] @relation("FiadoCargoHistoricoAutor")
   fiadoConciliacionesActor FiadoConciliacion[] @relation("FiadoConciliacionActor")
@@ -974,6 +975,7 @@ model PagoComisionRepartidor {
   /// Positivo = se entregó de más (se descuenta del próximo pago); negativo = de menos (se suma al próximo). Saldo = -Σ ajustes.
   ajusteRedondeo Decimal                      @default(0) @db.Decimal(10, 2)
   deducciones   DeduccionDeuda[]
+  fiadoDeduccionPago FiadoDeduccionPago?
   createdAt     DateTime                      @default(now()) @db.Timestamptz()
   /// #834: correcciones administrativas del día real (solo añaden filas; `createdAt` y `fecha` nunca cambian).
   correcciones  PagoComisionFechaCorreccion[]
@@ -1073,6 +1075,7 @@ model Nomina {
 
   descuentosAplicados DescuentoRepartidor[] @relation("NominaDescuentos")
   deduccionesDeudas   DeduccionDeuda[]
+  fiadoDeduccionPago FiadoDeduccionPago?
   /// #1264: gasto que pagó esta nómina en efectivo dentro de la caja (NULL si otro medio, fuera de caja o histórico).
   gasto               Gasto?
 
@@ -3205,6 +3208,7 @@ model AbonoDeuda {
 // ====================
 
 model DeduccionDeuda {
+  fiadoDeduccionCargo FiadoDeduccionCargo?
   id        String          @id @default(cuid())
   // Exactamente uno de nominaId / pagoComisionId (CHECK en la migración #569).
   nominaId  String?
@@ -3225,6 +3229,7 @@ model DeduccionDeuda {
 
 /// #569: autorización escrita del trabajador para descontar de sus pagos. Solo se añaden filas (la vigente es la que no está revocada).
 model AutorizacionDescuentoDeuda {
+  fiadoDeduccionesPagadas FiadoDeduccionPago[]
   id             String     @id @default(cuid())
   trabajadorId   String
   trabajador     Trabajador @relation(fields: [trabajadorId], references: [id])
@@ -4000,6 +4005,7 @@ model FiadoConciliacionSoporte {
 /// comercial ni nuevo ingreso. Infraestructura cerrada hasta activación integral.
 model FiadoCargoHistorico {
   recuperaciones FiadoRecuperacionReporte[]
+  deduccionesPagadas FiadoDeduccionCargo[]
   id String @id @default(cuid())
   conciliacionId String @unique
   conciliacion FiadoConciliacion @relation(fields: [conciliacionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -4064,4 +4070,50 @@ model FiadoRecuperacionConfirmada {
   confirmadoAt DateTime @db.Timestamptz(3)
   fechaContable DateTime @db.Date
   createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+
+/// #865 C2b: retención acreditada en una liquidación realmente pagada.
+/// No constituye un ingreso de Caja. Inactiva hasta completar las guardas.
+model FiadoDeduccionPago {
+  id String @id @default(cuid())
+  nominaId String? @unique
+  nomina Nomina? @relation(fields: [nominaId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  pagoComisionId String? @unique
+  pagoComision PagoComisionRepartidor? @relation(fields: [pagoComisionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  autorizacionId String
+  autorizacion AutorizacionDescuentoDeuda @relation(fields: [autorizacionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestKey String @unique
+  fuenteKey String @unique
+  fingerprint String
+  bruto Decimal @db.Decimal(10,2)
+  otrasDeducciones Decimal @db.Decimal(10,2)
+  ordinarias Decimal @db.Decimal(10,2)
+  retenido Decimal @db.Decimal(10,2)
+  neto Decimal @db.Decimal(10,2)
+  porcentaje Int
+  fechaContable DateTime @db.Date
+  pagadoAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  cargos FiadoDeduccionCargo[]
+  @@index([autorizacionId])
+}
+
+/// Una línea vinculada a la deducción contable exacta; no crea otra deuda.
+model FiadoDeduccionCargo {
+  id String @id @default(cuid())
+  pagoId String
+  pago FiadoDeduccionPago @relation(fields: [pagoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  cargoId String
+  cargo FiadoCargoHistorico @relation(fields: [cargoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deduccionId String @unique
+  deduccion DeduccionDeuda @relation(fields: [deduccionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  monto Decimal @db.Decimal(10,2)
+  saldoAntes Decimal @db.Decimal(10,2)
+  saldoDespues Decimal @db.Decimal(10,2)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([pagoId, cargoId])
+  @@index([cargoId])
 }

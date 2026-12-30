@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { acquireAdvisoryLockTx } from './locks'
+import { startOfDayBogota } from './dates'
+import { evidenciaComisionV1, interpretarEvidenciaComision } from './comision-evidencia'
+import { dayInBogota } from './date-helpers'
 import { logAudit } from './audit'
 import { claveReciboHistorico865, referenciaSoportes865, type Soporte865 } from './fiado-conciliacion-soportes-865'
 import { proyectarExpedienteFiado865 } from './fiado-reasignacion-contract'
@@ -165,7 +168,12 @@ export function executeFiadoHistoricalChargeForTests865(runner: TransactionRunne
  * fila FiadoTraslado ni descontar nuevamente la cuenta del cliente. */
 export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, id: string) {
   const c = await tx.fiadoCargoHistorico.findUniqueOrThrow({ where: { id }, include: {
-    deuda: { include: { abonos: true, _count: { select: { deducciones: true } } } },
+    deuda: { include: { abonos: true, deducciones: true } },
+    deduccionesPagadas: { include: { deduccion: true, pago: { include: {
+      autorizacion: true, cargos: { include: { deduccion: true, cargo: { select: { deudaId: true, trabajadorId: true } } } },
+      nomina: { include: { gasto: true, deduccionesDeudas: true } },
+      pagoComision: { include: { evidencia: true, deducciones: true } },
+    } } } },
     recuperaciones: { include: { confirmacion: true } },
     caso: true, conciliacion: { select: { monto: true, casoId: true, pagoR1: { select: { pedidoId: true } } } },
   } })
@@ -173,8 +181,7 @@ export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, 
   if (c.caso.estado !== 'RESUELTA_CON_CARGO' || c.caso.hechoEconomicoTipo !== 'DEUDA' ||
       c.caso.hechoEconomicoId !== d.id || c.conciliacion.casoId !== c.casoId ||
       !c.conciliacion.monto.equals(c.monto) || d.trabajadorId !== c.trabajadorId ||
-      d.pedidoId !== c.conciliacion.pagoR1.pedidoId || d.tipo !== 'FIADO_NO_COBRADO' ||
-      d._count.deducciones) error('EXPEDIENTE_865_INCONSISTENTE')
+      d.pedidoId !== c.conciliacion.pagoR1.pedidoId || d.tipo !== 'FIADO_NO_COBRADO') error('EXPEDIENTE_865_INCONSISTENTE')
   // C2a: la obligación histórica solo reconoce los abonos con evento
   // inmutable exacto. Los reportes no comprobados no cuentan como dinero.
   const porAbono = new Map(d.abonos.map(a => [a.id,a]))
@@ -201,7 +208,53 @@ export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, 
     porAbono.delete(f.abonoId)
     recuperado+=centavos(f.monto)
   }
-  if(porAbono.size||!Number.isSafeInteger(recuperado))error('EXPEDIENTE_865_INCONSISTENTE')
+  // C2b: una retención no es un abono ni un ingreso. Solo reconocerla
+  // cuando existe la línea acreditada y la liquidación pagada íntegra.
+  const porDeduccion = new Map(d.deducciones.map(dd=>[dd.id,dd]))
+  for (const l of c.deduccionesPagadas) {
+    const p=l.pago, dd=porDeduccion.get(l.deduccionId), a=p.autorizacion
+    const origenId=p.nominaId??p.pagoComisionId
+    const key=hash(['DEDUCCION_865',p.nominaId?'NOMINA':'COMISION',origenId])
+    const audit=await tx.historial.findUnique({where:{id:'deduccion-fiado865:'+p.requestKey}})
+    let datos:Record<string,unknown>={}
+    try{datos=JSON.parse(audit?.datos??'{}') as Record<string,unknown>}catch{error('EXPEDIENTE_865_INCONSISTENTE')}
+    const lineas=p.cargos
+    const ids=new Set(lineas.map(x=>x.deduccionId))
+    const jornada=startOfDayBogota(p.fechaContable.toISOString().slice(0,10))
+    const deducciones=p.nomina?.deduccionesDeudas??p.pagoComision?.deducciones??[]
+    const ordinarias=deducciones.filter(x=>!ids.has(x.id)).reduce((n,x)=>n.plus(x.monto),new Prisma.Decimal(0))
+    if (!dd || dd.deudaId!==d.id || !dd.monto.equals(l.monto) || dd.nominaId!==p.nominaId || dd.pagoComisionId!==p.pagoComisionId ||
+       !l.saldoAntes.minus(l.saldoDespues).equals(l.monto) || !origenId || Boolean(p.nominaId)===Boolean(p.pagoComisionId) ||
+       fuentes.has(key)||p.fuenteKey!==key||a.trabajadorId!==d.trabajadorId||a.porcentaje!==p.porcentaje||
+       +a.createdAt>+p.pagadoAt||(a.revocadaAt&&+a.revocadaAt<=+p.pagadoAt)||
+       !audit||audit.entidad!=='FiadoDeduccionPago'||audit.registroId!==p.id||audit.usuarioId!==p.actorId||audit.accion!=='CREATE'||
+       datos.operacion!=='DEDUCCION_FIADO_865'||datos.fuenteKey!==key||
+       !p.bruto.minus(p.otrasDeducciones).minus(p.ordinarias).minus(p.retenido).equals(p.neto)||
+       !ordinarias.equals(p.ordinarias)||!lineas.reduce((n,x)=>n.plus(x.monto),new Prisma.Decimal(0)).equals(p.retenido)||
+       ids.size!==lineas.length||lineas.some(x=>x.cargo.trabajadorId!==d.trabajadorId||x.deduccion.deudaId!==x.cargo.deudaId||
+         x.deduccion.nominaId!==p.nominaId||x.deduccion.pagoComisionId!==p.pagoComisionId||!x.deduccion.monto.equals(x.monto)))
+      error('EXPEDIENTE_865_INCONSISTENTE')
+    if(p.nomina){
+      const n=p.nomina,g=n.gasto
+      const caja=n.metodoPago==='EFECTIVO'&&!n.pagoFueraDeCaja
+      if(n.estado!=='PAGADA'||n.trabajadorId!==d.trabajadorId||!n.fechaPago||+n.fechaPago!==+jornada||
+        !n.pagoRegistradoAt||+n.pagoRegistradoAt!==+p.pagadoAt||!n.total.equals(p.neto)||
+        !n.descuentoDeudas.equals(p.ordinarias.plus(p.retenido))||!n.totalDescuentos.equals(p.otrasDeducciones)||
+        !Prisma.Decimal.max(0,n.totalComisiones.minus(n.comisionPagadaCaja)).plus(n.salario).equals(p.bruto)||
+        (caja?(!g||g.categoria!=='NOMINA'||g.trabajadorId!==n.trabajadorId||+g.fecha!==+jornada||!g.monto.equals(n.total.plus(n.ajusteRedondeo))):!!g))
+        error('EXPEDIENTE_865_INCONSISTENTE')
+    }else if(p.pagoComision){
+      const q=p.pagoComision,e=evidenciaComisionV1.safeParse(q.evidencia?.datos)
+      if(q.trabajadorId!==d.trabajadorId||q.pagadoPorId!==p.actorId||!q.fechaPagoReal||+q.fechaPagoReal!==+jornada||+q.createdAt!==+p.pagadoAt||
+        !q.monto.equals(p.bruto)||!q.descuentoDeuda.equals(p.ordinarias.plus(p.retenido))||
+        !q.monto.minus(q.descuentoDeuda).equals(p.neto)||!e.success||!e.data.desgloseCuadra||
+        e.data.trabajadorId!==q.trabajadorId||e.data.desembolsoCentavos!==centavos(p.bruto)||
+        interpretarEvidenciaComision(q.evidencia?.datos,{trabajadorId:q.trabajadorId,fechaTrabajo:dayInBogota(q.fecha),concepto:q.concepto,monto:Number(q.monto),registradoAt:q.createdAt.toISOString()}).estado!=='REGISTRADA'||
+        e.data.totalCentavos-e.data.pagadoAntesCentavos!==centavos(p.bruto))error('EXPEDIENTE_865_INCONSISTENTE')
+    }else error('EXPEDIENTE_865_INCONSISTENTE')
+    fuentes.add(key);porDeduccion.delete(l.deduccionId);recuperado+=centavos(l.monto)
+  }
+  if(porAbono.size||porDeduccion.size||!Number.isSafeInteger(recuperado))error('EXPEDIENTE_865_INCONSISTENTE')
   return proyectarExpedienteFiado865({ raizId: d.id, principal: centavos(c.monto), movimientos: [],
     tramos: [{ deudaId: d.id, trabajadorId: d.trabajadorId, original: centavos(d.montoOriginal),
       pendiente: centavos(d.montoPendiente), recuperado }] })
