@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { useBaseCaja } from '@/hooks/use-base-caja'
 import { todayInBogota, startOfDayInBogota } from '@/lib/date-helpers'
 import { fetchBaseCajaStatus } from '@/lib/client/base-caja-status'
+import { diaQueBloquea, etiquetaDiaLarga, type DiaPendienteUI } from '@/app/(app)/cierre/cierre-client/dias-pendientes'
 
 export default function BaseCajaModal() {
   const router = useRouter()
@@ -54,6 +55,30 @@ export default function BaseCajaModal() {
     setShowModal(true)
     setStatus('ready')
   }, [])
+
+  const avisarDiaPorCerrar = useCallback(async (today: string) => {
+    try {
+      const res = await fetch('/api/cierre/pendientes')
+      if (!res.ok) return
+      const json = (await res.json()) as { dias?: DiaPendienteUI[] }
+      if (!Array.isArray(json.dias)) return
+      const primero = diaQueBloquea(json.dias, today)
+      if (!primero) return
+      const faltan = json.dias.filter((d) => d.obligatorio && d.fecha < today).length
+      const texto = faltan > 1
+        ? `Faltan ${faltan} días por cerrar, desde el ${etiquetaDiaLarga(primero.fecha)}.`
+        : `Falta cerrar el ${etiquetaDiaLarga(primero.fecha)}.`
+      toast.warning(texto, {
+        duration: 8000,
+        action: {
+          label: 'Ir a cerrar',
+          onClick: () => router.push(`/cierre?fecha=${primero.fecha}`),
+        },
+      })
+    } catch {
+      // El aviso es solo informativo: /cierre igual bloquea el cierre de hoy si falta un día.
+    }
+  }, [router])
 
   const checkBaseDia = useCallback(async () => {
     // Bail out if the modal is already open (e.g. the admin is mid-edit) —
@@ -112,17 +137,10 @@ export default function BaseCajaModal() {
         const yesterday = yesterdayDate.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
 
         if (cierreDate !== yesterday) {
-          const nextUnclosed = new Date(cierre.fecha)
-          nextUnclosed.setDate(nextUnclosed.getDate() + 1)
-          const targetDate = nextUnclosed.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
-          toast.warning(`Hay cierres pendientes desde ${cierreDate}. Revisá /cierre?fecha=${targetDate}`, {
-            duration: 8000,
-            action: {
-              label: 'Ir →',
-              onClick: () => router.push(`/cierre?fecha=${targetDate}`),
-            },
-          })
-          // Continue to base prompt; do not force redirect.
+          // El último cierre no es de ayer: puede haber días por cerrar. Se pregunta a la misma fuente que
+          // usa /cierre (#306), así el aviso nombra el primer día SIN cerrar con movimientos y no avisa
+          // por días sin movimientos, que se saltan solos. Antes mostraba la fecha del último cierre.
+          void avisarDiaPorCerrar(today)
         }
       }
 
@@ -139,7 +157,7 @@ export default function BaseCajaModal() {
       toast.error('No se pudo verificar el estado de caja')
       setStatus('error')
     }
-  }, [userRole, router, persistBaseDia, openModal])
+  }, [userRole, avisarDiaPorCerrar, persistBaseDia, openModal])
 
   useEffect(() => {
     if (sessionStatus === 'loading') return
