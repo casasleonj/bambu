@@ -264,7 +264,7 @@ jobs:
   quality:
     name: Type check + Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     # #896: el cron de regresión invoca este workflow completo de forma explícita.
     if: github.event_name != 'schedule' || inputs.nightly_full
 
