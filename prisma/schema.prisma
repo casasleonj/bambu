@@ -232,6 +232,9 @@ enum ImportDecision {
 // ====================
 
 model User {
+  fiadoReversionesReportadas FiadoReversionReporte[]
+  fiadoReversionesConfirmadas FiadoReversionConfirmada[] @relation("FiadoReversionConfirma")
+  fiadoReversionesAutorizadas FiadoReversionConfirmada[] @relation("FiadoReversionAutoriza")
   fiadoRecuperacionesReportadas FiadoRecuperacionReporte[]
   fiadoRecuperacionesConfirmadas FiadoRecuperacionConfirmada[]
   fiadoDeduccionesPagadas FiadoDeduccionPago[]
@@ -4004,6 +4007,7 @@ model FiadoConciliacionSoporte {
 /// #865 C1: obligación por faltante histórico acreditado R1, NO traslado
 /// comercial ni nuevo ingreso. Infraestructura cerrada hasta activación integral.
 model FiadoCargoHistorico {
+  reversiones FiadoReversionReporte[]
   recuperaciones FiadoRecuperacionReporte[]
   deduccionesPagadas FiadoDeduccionCargo[]
   id String @id @default(cuid())
@@ -4052,6 +4056,7 @@ model FiadoRecuperacionReporte {
 
 /// C2a: confirmación ligada a un único AbonoDeuda, mismo commit. Inactiva.
 model FiadoRecuperacionConfirmada {
+  reversiones FiadoReversionReporte[]
   id String @id @default(cuid())
   reporteId String @unique
   reporte FiadoRecuperacionReporte @relation(fields: [reporteId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -4103,6 +4108,7 @@ model FiadoDeduccionPago {
 
 /// Una línea vinculada a la deducción contable exacta; no crea otra deuda.
 model FiadoDeduccionCargo {
+  reversiones FiadoReversionReporte[]
   id String @id @default(cuid())
   pagoId String
   pago FiadoDeduccionPago @relation(fields: [pagoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -4116,4 +4122,62 @@ model FiadoDeduccionCargo {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   @@unique([pagoId, cargoId])
   @@index([cargoId])
+}
+
+
+/// #865 C2b-B. Reportar una rectificación/restitución NO reabre saldo.
+/// La referencia de origen no equivale a autorización ni a devolución real.
+model FiadoReversionReporte {
+  id String @id @default(cuid())
+  cargoId String
+  cargo FiadoCargoHistorico @relation(fields: [cargoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recuperacionId String?
+  recuperacion FiadoRecuperacionConfirmada? @relation(fields: [recuperacionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deduccionCargoId String?
+  deduccionCargo FiadoDeduccionCargo? @relation(fields: [deduccionCargoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestKey String @unique
+  fingerprint String
+  fuenteId String
+  fuenteKey String @unique
+  motivo String
+  tipoCorreccion String
+  monto Decimal @db.Decimal(10,2)
+  evidenciaSha256 String @unique
+  evidencia Bytes
+  ocurridoAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  confirmacion FiadoReversionConfirmada?
+  @@index([cargoId])
+  @@index([recuperacionId])
+  @@index([deduccionCargoId])
+}
+
+/// Confirmación compensatoria vinculada; no cambia el pago original ni crea
+/// por sí misma una salida de dinero. Inactiva hasta acreditación integral.
+model FiadoReversionConfirmada {
+  id String @id @default(cuid())
+  reporteId String @unique
+  reporte FiadoReversionReporte @relation(fields: [reporteId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String
+  actor User @relation("FiadoReversionConfirma", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  autorizadoPorId String
+  autorizadoPor User @relation("FiadoReversionAutoriza", fields: [autorizadoPorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  autorizacionRef String @unique
+  fuenteContableId String
+  fuenteContableKey String @unique
+  requestKey String @unique
+  fingerprint String
+  previewVersion String
+  evidenciaSha256 String @unique
+  evidencia Bytes
+  soporteContableSha256 String @unique
+  soporteContable Bytes
+  monto Decimal @db.Decimal(10,2)
+  saldoAntes Decimal @db.Decimal(10,2)
+  saldoDespues Decimal @db.Decimal(10,2)
+  confirmadoAt DateTime @db.Timestamptz(3)
+  fechaContable DateTime @db.Date
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
 }
