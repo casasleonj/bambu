@@ -232,8 +232,11 @@ describe('syncWithServer', () => {
     expect((await syncWithServer()).synced).toBe(1)
     expect(mockFetch).toHaveBeenCalledWith('/api/embarques', expect.objectContaining({ body }))
   })
-  it.each(['EMBARQUE_CLAVE_ALTA_REQUERIDA', 'EMBARQUE_REFERENCIA_DISTINTA'])('#1331: alta rechazada %s queda en revisión, no como sincronizada', async (code) => {
-    const req = { id: 1331, url: '/api/embarques', method: 'POST', ownerId: 'autor', body: '{"offlineId":"qa-alta","versionAlta":2}', offlineId: 'qa-alta', localEndpoint: 'crear-embarque', createdAt: new Date(), attempts: 0 }
+  it.each([
+    ['crear-embarque','EMBARQUE_CLAVE_ALTA_REQUERIDA'], ['crear-embarque','EMBARQUE_REFERENCIA_DISTINTA'],
+    ['embarque-con-pedidos','EMBARQUE_CLAVE_ALTA_REQUERIDA'], ['embarque-con-pedidos','EMBARQUE_REFERENCIA_DISTINTA'],
+  ])('#1331: %s rechazada %s queda en revisión, no sincronizada', async (localEndpoint, code) => {
+    const req = { id: 1331, url: '/api/embarques', method: 'POST', ownerId: 'autor', body: '{"offlineId":"qa-alta","versionAlta":2}', offlineId: 'qa-alta', localEndpoint, createdAt: new Date(), attempts: 0 }
     mockOrderByToArray(mockDb.requestQueue, [req])
     mockFetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: { code, message: 'Revisa la preparación' } }) })
     expect(await syncWithServer('autor')).toMatchObject({ synced: 0, conflicts: 0, failedPermanently: 1 })

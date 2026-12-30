@@ -344,7 +344,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
         dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'conflict', r.reason)
         conflicts++
       } else if (r.outcome === 'dlq') {
-        await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, r.reason ?? 'error')
+        await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, r.reason ?? 'error', r.errorCode)
         await markOfflineItemConflict(req.offlineId)
         dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', r.reason)
         failedPermanently++
@@ -546,7 +546,7 @@ async function procesarEmbarqueConPedidos(req: {
   offlineId: string
   body: string
   pedidoIds?: string[]
-}): Promise<{ outcome: EmbarquePedidosOutcome; reason?: string }> {
+}): Promise<{ outcome: EmbarquePedidosOutcome; reason?: string; errorCode?: string }> {
   let postRes: Response
   try {
     postRes = await fetch('/api/embarques', {
@@ -563,8 +563,9 @@ async function procesarEmbarqueConPedidos(req: {
   const postData = await postRes.json().catch(() => ({}))
   if (!postRes.ok) {
     if (isRetryableStatus(postRes.status)) return { outcome: 'failed', reason: `HTTP ${postRes.status}` }
-    const msg = (postData as { error?: { message?: string } })?.error?.message ?? `HTTP ${postRes.status}`
-    return { outcome: 'dlq', reason: msg }
+    const err = (postData as { error?: { message?: string; code?: unknown } })?.error
+    const msg = err?.message ?? `HTTP ${postRes.status}`
+    return { outcome: 'dlq', reason: msg, ...(typeof err?.code === 'string' ? { errorCode: err.code } : {}) }
   }
 
   const embarqueId = (postData as { embarque?: { id?: string } })?.embarque?.id
