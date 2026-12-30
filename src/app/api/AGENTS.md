@@ -1,6 +1,6 @@
 # Instrucciones locales · APIs y mutaciones
 
-**Ámbito:** archivos bajo `src/app/api/`. Se **suman** al `AGENTS.md` raíz; no autorizan cambios de producto ni sustituyen una decisión del PO. Contratos originales: AGENTS histórico líneas 110–166 y 214–236. Para estado técnico verifica el SHA pertinente según la raíz; el historial no reemplaza esa verificación.
+**Ámbito:** archivos bajo `src/app/api/`. Se **suman** al `AGENTS.md` raíz; no autorizan cambios de producto ni sustituyen una decisión del PO. Contratos originales: [arquitectura histórica](../../../docs/agentes/fuente-original/01-arquitectura-tecnica.md): proxy y rate limiting (107–124), offline e idempotencia (126–149), `CONSUMIDOR_FINAL` (198–204), coordenadas (206–219) y entregas parciales, deuda y PostgreSQL (96–105). Para estado técnico verifica el SHA pertinente según la raíz; el historial no reemplaza esa verificación.
 
 - **Autorización:** autenticar y verificar roles/propiedad en el servidor para cada acceso y cambio sensible. Un control visual no protege el endpoint. Preservar la compatibilidad de códigos HTTP y contratos de error; no exponer datos personales ni secretos en logs.
 - **Idempotencia:** antes de modificar creación, anulación, entrega o cobros, verificar la clave y ámbito idempotente de ese endpoint. Para pedidos, la clave `offlineId` está asociada al **borrador**, no a cada reintento. Evitar duplicar pago, pedido, embarque o producción si se recibe el mismo reintento.
