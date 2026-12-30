@@ -444,6 +444,41 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
     await db.responsibilityCase.create({data:{tipo:'FALTANTE_CAJA',pedidoId:a.id,clienteId:c.id,trabajadorId:ra.id,montoEstimado:23000,descripcion:'Existente QA'}})
     expect(await leerPreviewConciliacion865(db,solicitud)).toEqual({estado:'REQUIERE_REVISION',motivo:'CASO_EXISTENTE'})
   })
+  it('B3 real → C1 autoriza exactamente una deuda sin volver a aplicar el recibo ni tocar la cartera', async () => {
+    const { assertC1Lab }=await import('./fiado-c1-lab-guard')
+    await assertC1Lab(db)
+    const { confirmarConciliacion865 }=await import('../../fiado-conciliacion-command-865')
+    const { leerPropuestaCargoHistorico865, executeFiadoHistoricalChargeForTests865, leerEstadoCargoHistorico865 }=await import('../../fiado-cargo-historico-865')
+    const { leerPreviewConciliacion865, solicitud, soportes, a, b, ra, admin, fa, fb }=await prepararPreview()
+    const preview=await leerPreviewConciliacion865(db,solicitud)
+    if(preview.estado!=='PREVIEW')throw new Error('Fixture B no conciliable')
+    const acto=await confirmarConciliacion865(db,{solicitud,soportes,version:preview.version,requestKey:randomUUID(),
+      actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID()})
+    class RollbackC1 extends Error {}
+    try {
+      await db.$transaction(async tx=>{
+        const estado=()=>Promise.all([
+          tx.pedido.findMany({where:{id:{in:[a.id,b.id]}},orderBy:{id:'asc'}}),
+          tx.factura.findMany({where:{id:{in:[fa.id,fb.id]}},orderBy:{id:'asc'}}),
+          tx.pago.findMany({where:{pedidoId:{in:[a.id,b.id]}},orderBy:{id:'asc'}}),
+          tx.receivableEntry.count(),tx.entregaEncargadoItem.count(),tx.cierreDia.count(),tx.gasto.count(),tx.fiadoTraslado.count(),
+        ])
+        const antes=await estado()
+        const propuesta=await leerPropuestaCargoHistorico865(tx,acto.conciliacionId)
+        expect(propuesta).toMatchObject({trabajadorId:ra.id,trabajadorActivo:false,montoCentavos:2300000})
+        await tx.$executeRawUnsafe('ALTER TABLE "FiadoCargoHistorico" DROP CONSTRAINT chk_865_cargo_historico_inactivo')
+        const cargo=await executeFiadoHistoricalChargeForTests865({$transaction: fn=>fn(tx)},{
+          conciliacionId:acto.conciliacionId,actorId:admin.id,autorizadoPorId:admin.id,autorizacionRef:randomUUID(),
+          requestKey:randomUUID(),motivo:'QA cargo posterior independiente',version:propuesta.version,montoCentavos:propuesta.montoCentavos,
+        })
+        expect(await leerEstadoCargoHistorico865(tx,cargo.cargoId)).toMatchObject({principal:2300000,pendiente:2300000,recuperado:0})
+        expect(await tx.deudaTrabajador.count({where:{trabajadorId:ra.id}})).toBe(1)
+        expect(await estado()).toEqual(antes)
+        await tx.$executeRawUnsafe('SET CONSTRAINTS trg_865_cargo_historico_completo IMMEDIATE')
+        throw new RollbackC1()
+      },{timeout:30000})
+    } catch(e) { if(!(e instanceof RollbackC1))throw e }
+  })
   it('una sola confirmación materializa R1/R2, crea faltante abierto, preserva caja y cierres, y es idempotente concurrente', async () => {
     const { confirmarConciliacion865 } = await import('../../fiado-conciliacion-command-865')
     const { leerCobrosPeriodo } = await import('../../cobros-periodo')

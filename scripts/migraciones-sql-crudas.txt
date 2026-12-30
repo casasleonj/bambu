@@ -119,3 +119,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #755: distinguir gastos operativos externos y conservar flags de ajustes cerrados.
 20261228_gastos_fuera_caja_755_additive
+
+# #865 C1: cargo histórico acreditado, sin activar.
+20261229_fiado_cargo_historico_865_additive

@@ -232,6 +232,8 @@ enum ImportDecision {
 // ====================
 
 model User {
+  fiadoCargosHistoricosActor FiadoCargoHistorico[] @relation("FiadoCargoHistoricoActor")
+  fiadoCargosHistoricosAutor FiadoCargoHistorico[] @relation("FiadoCargoHistoricoAutor")
   fiadoConciliacionesActor FiadoConciliacion[] @relation("FiadoConciliacionActor")
   fiadoConciliacionesAutor FiadoConciliacion[] @relation("FiadoConciliacionAutor")
   unificacionesClientes ClienteUnificacion[] @relation("ClienteUnificacionAutor")
@@ -851,6 +853,7 @@ model PlantillaRecurrente {
 // ====================
 
 model Trabajador {
+  fiadoCargosHistoricos FiadoCargoHistorico[]
   fiadosTrasladados FiadoTraslado[]
   id                String             @id @default(cuid())
   createdById       String?
@@ -1964,6 +1967,7 @@ model ReceivableEntry {
 // porque una investigación puede ocurrir días después de la operación.
 
 model ResponsibilityCase {
+  fiadoCargoHistorico FiadoCargoHistorico?
   fiadoConciliacion FiadoConciliacion?
   fiadoTraslado FiadoTraslado?
   id            String         @id @default(cuid())
@@ -3134,6 +3138,7 @@ model CasoEvento {
 // ====================
 
 model DeudaTrabajador {
+  fiadoCargoHistorico FiadoCargoHistorico?
   fiadoReasignacionesSalida FiadoReasignacion[] @relation("FiadoReasignacionOrigen")
   fiadoReasignacionEntrada FiadoReasignacion? @relation("FiadoReasignacionDestino")
   fiadoTraslado FiadoTraslado?
@@ -3927,6 +3932,7 @@ model ComisionPorRevisar {
 /// Primer patrón inequívoco: un solo recibo original y un destino diferente.
 /// Un remanente no acreditado queda por revisar, no se adjudica automáticamente.
 model FiadoConciliacion {
+  cargoHistorico FiadoCargoHistorico?
   soportes          FiadoConciliacionSoporte[]
   id                String @id @default(cuid())
   pagoR1Id          String @unique
@@ -3985,4 +3991,29 @@ model FiadoConciliacionSoporte {
 
   @@unique([conciliacionId, tipo])
   @@index([sha256])
+}
+
+/// #865 C1: obligación por faltante histórico acreditado R1, NO traslado
+/// comercial ni nuevo ingreso. Infraestructura cerrada hasta activación integral.
+model FiadoCargoHistorico {
+  id String @id @default(cuid())
+  conciliacionId String @unique
+  conciliacion FiadoConciliacion @relation(fields: [conciliacionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  casoId String @unique
+  caso ResponsibilityCase @relation(fields: [casoId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deudaId String @unique
+  deuda DeudaTrabajador @relation(fields: [deudaId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  trabajadorId String
+  trabajador Trabajador @relation(fields: [trabajadorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId String
+  actor User @relation("FiadoCargoHistoricoActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  autorizadoPorId String
+  autorizadoPor User @relation("FiadoCargoHistoricoAutor", fields: [autorizadoPorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  autorizacionRef String @unique
+  motivo String
+  requestKey String @unique
+  fingerprint String
+  previewVersion String
+  monto Decimal @db.Decimal(10,2)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
 }
