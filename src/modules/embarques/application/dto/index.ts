@@ -24,6 +24,8 @@ export interface CrearEmbarqueInput {
   // Offline-first dedup (ADR-OFFLINE-001): si llega un retry con el mismo
   // offlineId de un embarque ya creado, se devuelve el existente.
   offlineId?: string
+  /** Protocolo estable de preparación paralela; sin versión conserva comportamiento legado. */
+  versionAlta?: 2
   // FASE 8 (ADR-STOCK-001, §10): metadata de validación al crear la carga.
   availabilityBasis?: 'CONFIRMED_STOCK' | 'PRODUCTION_CONFIRMED' | 'ESTIMATED' | 'MIXED'
 }

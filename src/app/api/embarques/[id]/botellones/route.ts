@@ -188,6 +188,9 @@ export async function POST(
           return { movimiento: existente, deduped: true as const }
         }
       }
+      if (session.user?.role === 'REPARTIDOR' && embarque.estado === 'ABIERTO') {
+        throw new RecogidaRechazada(409, 'EMBARQUE_AUN_NO_DESPACHADO', 'El embarque aún no sale a ruta; no puedes registrar recogidas.')
+      }
       if (!ESTADOS_EMBARQUE_ACTIVOS.includes(embarque.estado) || (session.user?.role === 'REPARTIDOR' && embarque.estado !== 'EN_RUTA')) {
         throw new RecogidaRechazada(409, 'EMBARQUE_NO_ACTIVO', 'Este embarque ya no está activo. La recogida no se registró.')
       }

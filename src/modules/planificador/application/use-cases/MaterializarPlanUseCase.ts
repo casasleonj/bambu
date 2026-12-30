@@ -108,6 +108,7 @@ export class MaterializarPlanUseCase {
           verificarStock: true,
           maxUnidades: input.maxUnidades,
           offlineId: offlineIdGrupo(input.planId, input.version, g.id),
+          versionAlta: 2,
         })
 
         // Verificar que los pedidos siguen libres antes de asignarlos.
