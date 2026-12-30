@@ -1,0 +1,180 @@
+import { createHash } from 'node:crypto'
+import { Prisma } from '@prisma/client'
+import { acquireAdvisoryLockTx } from './locks'
+import { logAudit } from './audit'
+import { claveReciboHistorico865, referenciaSoportes865, type Soporte865 } from './fiado-conciliacion-soportes-865'
+import { proyectarExpedienteFiado865 } from './fiado-reasignacion-contract'
+import type { TransactionRunner } from './fiado-traslado-prisma'
+
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const centavos = (m: Prisma.Decimal) => m.mul(100).toNumber()
+const idValido = (x: string, max: number) => typeof x === 'string' && x === x.trim() && x.length > 0 && x.length <= max
+const error = (code: string): never => { throw new Error(code) }
+const rolesOficina = ['ADMIN', 'ASISTENTE', 'CONTADOR', 'ADMINISTRADOR', 'ADMINISTRATIVO']
+
+export interface CargoHistorico865Request {
+  conciliacionId: string
+  version: string
+  montoCentavos: number
+  requestKey: string
+  actorId: string
+  autorizadoPorId: string
+  autorizacionRef: string
+  motivo: string
+}
+
+async function leerOrigen(tx: Prisma.TransactionClient, id: string) {
+  const evento = await tx.fiadoConciliacion.findUniqueOrThrow({ where: { id }, include: {
+    caso: { include: { trabajador: { select: { id: true, activo: true, rol: true, userId: true } } } },
+    pagoR1: { select: { id: true, recibidoPorId: true, pedidoId: true } },
+    facturaDestino: { select: { pedidoId: true } },
+    soportes: { orderBy: { tipo: 'asc' } }, cargoHistorico: { select: { id: true } },
+  } })
+  const { caso, pagoR1 } = evento
+  if (evento.cargoHistorico || caso.estado !== 'ABIERTA' || caso.tipo !== 'FALTANTE_CAJA' || !caso.trabajador ||
+      caso.trabajadorId !== pagoR1.recibidoPorId || caso.pedidoId !== pagoR1.pedidoId ||
+      !caso.montoEstimado?.equals(evento.monto) || caso.hechoEconomicoId || caso.hechoEconomicoTipo ||
+      caso.resueltoAt || caso.resueltoPorId || caso.autorizadoPorId ||
+      await tx.fiadoTraslado.count({ where: { pedidoId: pagoR1.pedidoId } }) ||
+      await tx.deudaTrabajador.count({ where: { pedidoId: pagoR1.pedidoId, tipo: 'FIADO_NO_COBRADO' } }) ||
+      evento.monto.lte(0)) throw new Error('CARGO_HISTORICO_865_NEXO_INVALIDO')
+  let refs: ReturnType<typeof referenciaSoportes865>
+  try { refs = referenciaSoportes865(evento.soportes as Soporte865[]) } catch { throw new Error('CARGO_HISTORICO_865_EVIDENCIA_INVALIDA') }
+  const recibo = evento.soportes.find(s => s.tipo === 'RECIBO_R1')
+  if (!recibo) throw new Error('CARGO_HISTORICO_865_EVIDENCIA_INVALIDA')
+  if (refs.r1 !== evento.evidenciaR1Ref || refs.r2 !== evento.evidenciaIntencionR2Ref ||
+      claveReciboHistorico865(caso.trabajador.id, recibo.referencia) !== evento.reciboR1Clave)
+    error('CARGO_HISTORICO_865_EVIDENCIA_INVALIDA')
+  // B debe haber ejecutado su aplicación neutra, no basta una fila de
+  // infraestructura con soportes. No se presume saldo cero actual ni se
+  // confunde una corrección posterior legítima con falta de esta evidencia.
+  const [auditoria, entradas] = await Promise.all([
+    tx.historial.findUnique({ where: { id: 'conciliacion-fiado865:' + evento.requestKey } }),
+    tx.receivableEntry.findMany({ where: { offlineId: 'conciliacion865:' + evento.requestKey }, orderBy: { id: 'asc' } }),
+  ])
+  let datos: Record<string, unknown> = {}
+  try { datos = JSON.parse(auditoria?.datos ?? '{}') as Record<string, unknown> } catch { error('CARGO_HISTORICO_865_B_INCOMPLETA') }
+  if (!datos || auditoria?.entidad !== 'Pedido' || auditoria.registroId !== pagoR1.pedidoId ||
+      auditoria.accion !== 'UPDATE' || auditoria.usuarioId !== evento.actorId ||
+      datos.operacion !== 'CONCILIACION_FIADO_865' || datos.conciliacionId !== evento.id ||
+      datos.casoId !== caso.id || datos.pagoR1Id !== evento.pagoR1Id || datos.pagoR2Id !== evento.pagoR2Id ||
+      datos.autorizadoPorId !== evento.autorizadoPorId || datos.autorizacionRef !== evento.autorizacionRef || datos.version !== evento.previewVersion ||
+      datos.ingresoNuevoCentavos !== 0 || entradas.length !== 3) error('CARGO_HISTORICO_865_B_INCOMPLETA')
+  for (const [tipo, pedidoId, facturaId] of [
+    ['PAGO', pagoR1.pedidoId, evento.facturaOrigenId],
+    ['REAPLICACION_SALIDA', pagoR1.pedidoId, evento.facturaOrigenId],
+    ['REAPLICACION_ENTRADA', evento.facturaDestino.pedidoId, evento.facturaDestinoId],
+  ]) {
+    if (entradas.filter(e => e.tipo === tipo && e.pedidoId === pedidoId && e.facturaId === facturaId &&
+          e.monto.equals(evento.monto)).length !== 1) error('CARGO_HISTORICO_865_B_INCOMPLETA')
+  }
+  const monto = centavos(evento.monto)
+  if (!Number.isSafeInteger(monto) || monto <= 0) error('CARGO_HISTORICO_865_MONTO_INVALIDO')
+  const version = hash([evento.id, evento.fingerprint, monto, evento.pendienteRevisionR1.toString(),
+    evento.pendienteRevisionR2.toString(), caso.id, caso.updatedAt.toISOString(), caso.trabajador,
+    pagoR1.id, refs.r1, refs.r2, auditoria?.id, entradas.map(e => [e.id, e.tipo, e.monto.toString(), e.pedidoId, e.facturaId])])
+  return { evento, trabajador: caso.trabajador, monto, version }
+}
+
+/** Solo lectura interna. No presenta soportes ni afirma deuda causada. */
+export async function leerPropuestaCargoHistorico865(tx: Prisma.TransactionClient, id: string) {
+  const p = await leerOrigen(tx, id)
+  return { conciliacionId: p.evento.id, casoId: p.evento.casoId, trabajadorId: p.trabajador.id,
+    trabajadorActivo: p.trabajador.activo, montoCentavos: p.monto, version: p.version,
+    pendienteRevisionR1Centavos: centavos(p.evento.pendienteRevisionR1),
+    pendienteRevisionR2Centavos: centavos(p.evento.pendienteRevisionR2) }
+}
+
+/** Sin endpoint ni activación hasta certificar autorización persistida,
+ * recuperación C2 y reasignaciones C3. No usar en aplicación. */
+export async function executeInternalFiadoHistoricalCharge865(): Promise<never> {
+  return error('CARGO_HISTORICO_865_ACTIVACION_BLOQUEADA')
+}
+
+/** Exclusivamente pruebas sintéticas en transacción aislada. CHECK DB sigue
+ * cerrado: no hay bandera, ni permiso de activación en este comando. */
+export function executeFiadoHistoricalChargeForTests865(runner: TransactionRunner, r: CargoHistorico865Request) {
+  if (process.env.NODE_ENV !== 'test') error('CARGO_HISTORICO_865_ACTIVACION_BLOQUEADA')
+  if (![r.conciliacionId, r.actorId, r.autorizadoPorId].every(x => idValido(x, 160)) ||
+      !idValido(r.requestKey, 256) || !idValido(r.autorizacionRef, 512) || !idValido(r.motivo, 4000) ||
+      r.motivo.length < 5 || !/^[a-f0-9]{64}$/.test(r.version) ||
+      !Number.isSafeInteger(r.montoCentavos) || r.montoCentavos <= 0) error('CARGO_HISTORICO_865_REQUEST_INVALIDO')
+  const fingerprint = hash([r.conciliacionId, r.version, r.montoCentavos, r.requestKey, r.actorId,
+    r.autorizadoPorId, r.autorizacionRef, r.motivo])
+  return runner.$transaction(async tx => {
+    // La conciliación y su caso anclan un único principal; bloquear aun
+    // si el solicitante usa otro requestKey. No tocar CARTERA ni CIERRE.
+    const pre = await tx.fiadoConciliacion.findUniqueOrThrow({ where: { id: r.conciliacionId },
+      select: { pagoR1: { select: { pedidoId: true } } } })
+    // La raíz B3 es append-only (app_write sólo SELECT/INSERT), no se
+    // requiere UPDATE sobre ella. PEDIDO coordina escritores comerciales.
+    await acquireAdvisoryLockTx(tx, 'PEDIDO', pre.pagoR1.pedidoId)
+    await acquireAdvisoryLockTx(tx, 'OBLIGACION', r.conciliacionId)
+    const inicial = await tx.fiadoConciliacion.findUniqueOrThrow({ where: { id: r.conciliacionId }, select: {
+      casoId: true, caso: { select: { trabajadorId: true } },
+    } })
+    if ((await tx.$queryRaw<{id:string}[]>`SELECT id FROM "ResponsibilityCase" WHERE id=${inicial.casoId} FOR UPDATE`).length !== 1)
+      error('CARGO_HISTORICO_865_VERSION_OBSOLETA')
+    if (!inicial.caso.trabajadorId) throw new Error('CARGO_HISTORICO_865_NEXO_INVALIDO')
+    await acquireAdvisoryLockTx(tx, 'DEUDA_TRABAJADOR', inicial.caso.trabajadorId)
+    if ((await tx.$queryRaw<{id:string}[]>`SELECT id FROM "Trabajador" WHERE id=${inicial.caso.trabajadorId} FOR SHARE`).length !== 1)
+      error('CARGO_HISTORICO_865_VERSION_OBSOLETA')
+    const actores = [...new Set([r.actorId, r.autorizadoPorId])].sort()
+    if ((await tx.$queryRaw<{id:string}[]>`SELECT id FROM "User" WHERE id IN (${Prisma.join(actores)}) ORDER BY id FOR SHARE`).length !== actores.length)
+      error('CARGO_HISTORICO_865_SIN_AUTORIZACION')
+    if (await tx.user.count({ where: { id: { in: actores }, activo: true, rol: 'ADMIN' } }) !== actores.length)
+      error('CARGO_HISTORICO_865_SIN_AUTORIZACION')
+    const previo = await tx.fiadoCargoHistorico.findUnique({ where: { requestKey: r.requestKey } })
+    if (previo) {
+      if (previo.fingerprint !== fingerprint) error('CARGO_HISTORICO_865_CONFLICTO')
+      return { cargoId: previo.id, deudaId: previo.deudaId, montoCentavos: centavos(previo.monto), deduped: true }
+    }
+    const p = await leerOrigen(tx, r.conciliacionId)
+    if (p.version !== r.version || p.monto !== r.montoCentavos ||
+        p.trabajador.id !== inicial.caso.trabajadorId) error('CARGO_HISTORICO_865_VERSION_OBSOLETA')
+    // El responsable original puede estar inactivo sin ser reactivado.
+    // D10 no se reemplaza por una cadena libre de segunda aprobación.
+    if (rolesOficina.includes(p.trabajador.rol.toUpperCase()) ||
+        actores.includes(p.trabajador.userId ?? '')) error('CARGO_HISTORICO_865_SEGUNDA_APROBACION')
+    if (r.autorizacionRef === p.evento.autorizacionRef) error('CARGO_HISTORICO_865_AUTORIZACION_DISTINTA')
+    const monto = p.evento.monto
+    const deuda = await tx.deudaTrabajador.create({ data: {
+      trabajadorId: p.trabajador.id, pedidoId: p.evento.pagoR1.pedidoId, createdById: r.actorId,
+      tipo: 'FIADO_NO_COBRADO', montoOriginal: monto, montoPendiente: monto, descripcion: r.motivo,
+    } })
+    const cargo = await tx.fiadoCargoHistorico.create({ data: {
+      conciliacionId: p.evento.id, casoId: p.evento.casoId, deudaId: deuda.id, trabajadorId: p.trabajador.id,
+      actorId: r.actorId, autorizadoPorId: r.autorizadoPorId, autorizacionRef: r.autorizacionRef,
+      motivo: r.motivo, requestKey: r.requestKey, fingerprint, previewVersion: p.version, monto,
+    } })
+    const cambio = await tx.responsibilityCase.updateMany({ where: { id: p.evento.casoId, estado: 'ABIERTA',
+      hechoEconomicoId: null }, data: {
+        estado: 'RESUELTA_CON_CARGO', autorizadoPorId: r.autorizadoPorId, resueltoPorId: r.actorId,
+        resueltoAt: cargo.createdAt, hechoEconomicoTipo: 'DEUDA', hechoEconomicoId: deuda.id,
+      } })
+    if (cambio.count !== 1) error('CARGO_HISTORICO_865_VERSION_OBSOLETA')
+    await logAudit({ entidad: 'DeudaTrabajador', registroId: deuda.id, accion: 'CREATE', usuarioId: r.actorId,
+      datos: { operacion: 'CARGO_HISTORICO_FIADO_865', casoId: cargo.casoId, conciliacionId: cargo.conciliacionId,
+        cargoId: cargo.id, autorizadoPorId: r.autorizadoPorId, autorizacionRef: r.autorizacionRef,
+        montoCentavos: p.monto, motivo: r.motivo, ingresoNuevoCentavos: 0 } }, tx)
+    return { cargoId: cargo.id, deudaId: deuda.id, montoCentavos: p.monto, deduped: false }
+  })
+}
+
+/** Misma proyección canónica que el traslado comercial, sin inventar una
+ * fila FiadoTraslado ni descontar nuevamente la cuenta del cliente. */
+export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, id: string) {
+  const c = await tx.fiadoCargoHistorico.findUniqueOrThrow({ where: { id }, include: {
+    deuda: { include: { _count: { select: { abonos: true, deducciones: true } } } },
+    caso: true, conciliacion: { select: { monto: true, casoId: true, pagoR1: { select: { pedidoId: true } } } },
+  } })
+  const d = c.deuda
+  if (c.caso.estado !== 'RESUELTA_CON_CARGO' || c.caso.hechoEconomicoTipo !== 'DEUDA' ||
+      c.caso.hechoEconomicoId !== d.id || c.conciliacion.casoId !== c.casoId ||
+      !c.conciliacion.monto.equals(c.monto) || d.trabajadorId !== c.trabajadorId ||
+      d.pedidoId !== c.conciliacion.pagoR1.pedidoId || d.tipo !== 'FIADO_NO_COBRADO' ||
+      d._count.abonos || d._count.deducciones) error('EXPEDIENTE_865_INCONSISTENTE')
+  return proyectarExpedienteFiado865({ raizId: d.id, principal: centavos(c.monto), movimientos: [],
+    tramos: [{ deudaId: d.id, trabajadorId: d.trabajadorId, original: centavos(d.montoOriginal),
+      pendiente: centavos(d.montoPendiente), recuperado: 0 }] })
+}
