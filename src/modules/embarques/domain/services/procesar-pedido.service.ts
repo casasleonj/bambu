@@ -334,6 +334,8 @@ export class ProcesarPedidoService {
       if (!pedido.embarqueId) throw new Error('ENTREGA_SIN_EMBARQUE')
       await registrarEntregaExigible(client as unknown as Parameters<typeof registrarEntregaExigible>[0], {
         pedidoId: pedido.id, eventoId: `cierre:${pedido.embarqueId}:${pedido.id}`,
+        // #1241: conservar el hecho físico incluso si la proyección financiera está apagada.
+        conservarEvento: true,
         entregadoAt: fechaEntregaCierre, lineas: lineasCierre,
         pedido: { total: toNumber(pedido.total), totalPagado: toNumber(pedido.totalPagado), saldo: Math.max(0, toNumber(pedido.total) - toNumber(pedido.totalPagado)) },
       })
