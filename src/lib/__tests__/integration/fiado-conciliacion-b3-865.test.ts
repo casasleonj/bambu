@@ -723,9 +723,17 @@ describe('preview de conciliación sobre estado persistido #865 B3', () => {
       expect(r.status).toBe(200)
       expect(await r.json()).toMatchObject({puedeAnular:false,motivoBloqueo:expect.stringContaining('conciliación histórica')})
       const post=new NextRequest('http://localhost/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({motivo:'QA pedido conciliado'})})
-      const bloqueado=await anular(post,{params:Promise.resolve({id})})
-      expect(bloqueado.status).toBe(409)
-      expect(await bloqueado.json()).toMatchObject({error:{code:'CONCILIACION_865_PROTEGIDA'}})
+      // Observa el evaluador real (sin reemplazarlo). Un veto histórico no
+      // necesita recorrer entregas, cierres ni comisiones dentro de la tx.
+      const evaluar = vi.spyOn(await import('../../anulacion-comision'), 'evaluarAnulacion')
+      try {
+        const bloqueado=await anular(post,{params:Promise.resolve({id})})
+        expect(bloqueado.status).toBe(409)
+        expect(await bloqueado.json()).toMatchObject({error:{code:'CONCILIACION_865_PROTEGIDA'}})
+        expect(evaluar.mock.calls.length).toBe(0)
+      } finally {
+        evaluar.mockRestore()
+      }
     }
     expect(await db.pedido.findMany({where:{id:{in:[b.id,padre.id]}},orderBy:{id:'asc'}})).toEqual(antes)
     expect((await db.factura.findUniqueOrThrow({where:{id:fb.id}})).montoPagado.toNumber()).toBe(23000)
