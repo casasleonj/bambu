@@ -54,7 +54,7 @@ export async function limpiarPagosComisionDePrueba(): Promise<void> {
   if (process.env.NODE_ENV !== 'test' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     throw new Error('Limpieza de comisiones permitida solo en la base local de pruebas')
   }
-  await testPrisma.$executeRaw`TRUNCATE TABLE "FiadoDeduccionCargo", "FiadoDeduccionPago", "DeduccionDeuda", "PagoComisionEvidencia", "PagoComisionFechaCorreccion", "PagoComisionRepartidor"` // #569/#865: dependencias nuevas explícitas, sin CASCADE
+  await testPrisma.$executeRaw`TRUNCATE TABLE "FiadoReversionConfirmada", "FiadoReversionReporte", "FiadoDeduccionCargo", "FiadoDeduccionPago", "DeduccionDeuda", "PagoComisionEvidencia", "PagoComisionFechaCorreccion", "PagoComisionRepartidor"` // #569/#865: dependencias nuevas explícitas, sin CASCADE
 }
 
 /**
