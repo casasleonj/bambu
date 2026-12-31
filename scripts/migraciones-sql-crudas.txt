@@ -130,3 +130,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #865 C2b-B: reversión compensatoria inactiva, después de la retención.
 20261230_fiado_recuperacion_c2b_865_reversion_additive
+
+# #865: parser seguro y guardas de auditoría histórica de texto; inactiva.
+20261231_fiado_865_auditoria_json_segura_additive
