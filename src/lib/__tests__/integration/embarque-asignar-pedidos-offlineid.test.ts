@@ -1116,4 +1116,70 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(d.disponible).toMatchObject({PACA_AGUA:0,PACA_HIELO:0})
   })
 
+  it('#1392 revisión: edición de precio conserva identidad de línea y reserva; cambio de cantidad requiere reasignar',async()=>{
+    const e=await crearEmbarque(randomUUID(),12)
+    const id=await pedidoNuevo(18,'PACA_AGUA',0,2)
+    const antes=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
+    const items=antes.items.map(i=>({itemId:i.id,cantidad:i.producto==='PACA_AGUA'?10:0,regalo:0}))
+    expect((await asignar(e.id,{pedidoIds:[id],reservaOperacionId:randomUUID(),reservasParciales:[{pedidoId:id,items}]})).status).toBe(200)
+    const {actualizarPedidoUseCase}=await import('@/modules/pedidos')
+    await actualizarPedidoUseCase.execute({pedidoId:id,usuarioId:adminId,usuarioRol:'ADMIN',obs:'Actualizar nota sin cambiar demanda'})
+    const ahora=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
+    expect(ahora.items.map(i=>i.id).sort()).toEqual(antes.items.map(i=>i.id).sort())
+    await expect(actualizarPedidoUseCase.execute({pedidoId:id,usuarioId:adminId,usuarioRol:'ADMIN',items:[{producto:'PACA_AGUA',cantidad:19},{producto:'PACA_HIELO',cantidad:2}]})).rejects.toThrow('asignación parcial')
+    // El camino real de corrección de precio mantiene el mismo itemId.
+    expect((await enviar(new NextRequest('http://localhost/api/embarques/'+e.id+'/enviar',{method:'POST',body:JSON.stringify({offlineId:randomUUID()})}),{params:Promise.resolve({id:e.id})})).status).toBe(200)
+    const {POST:corregir}=await import('@/app/api/pedidos/[id]/corregir-precio/route')
+    await testPrisma.user.update({where:{id:adminId},data:{puedeModificarPrecios:true}})
+    const agua=ahora.items.find(i=>i.producto==='PACA_AGUA')!
+    const cmd={producto:'PACA_AGUA',precioNuevo:Number(agua.precio)+100,motivo:'QA ajuste de precio',offlineId:randomUUID(),esperado:{embarqueId:e.id,precio:Number(agua.precio),cantidad:18,total:Number(ahora.total),totalPagado:0}}
+    const res=await corregir(new NextRequest('http://localhost/api/pedidos/'+id+'/corregir-precio',{method:'POST',headers:{'X-Bambu-Owner-Id':adminId},body:JSON.stringify(cmd)}),{params:Promise.resolve({id})})
+    expect(res.status,JSON.stringify(await res.json())).toBe(201)
+    const corregido=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
+    expect(corregido.items.find(i=>i.producto==='PACA_AGUA')!.id).toBe(agua.id)
+    expect((await calcularDisponibilidadFisicaPrisma(testPrisma,e.id)).disponible.PACA_AGUA).toBe(2)
+    const nuevo=await pedidoNuevo(2)
+    expect((await asignar(e.id,{pedidoIds:[nuevo]})).status).toBe(200)
+  })
+
+  it('#1392 revisión: regalar y entregar desde ruta antes del cierre acredita una sola entrega parcial',async()=>{
+    const e=await crearEmbarque(randomUUID(),4)
+    const id=await pedidoNuevo(6,'PACA_AGUA',2)
+    const p=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
+    expect((await asignar(e.id,{pedidoIds:[id],reservaOperacionId:randomUUID(),reservasParciales:[{pedidoId:id,items:[{itemId:p.items[0].id,cantidad:3,regalo:1}]}]})).status).toBe(200)
+    expect((await enviar(new NextRequest('http://localhost/api/embarques/'+e.id+'/enviar',{method:'POST',body:JSON.stringify({offlineId:randomUUID()})}),{params:Promise.resolve({id:e.id})})).status).toBe(200)
+    const {entregarPedidoUseCase}=await import('@/modules/pedidos')
+    const clave=randomUUID()
+    const input={pedidoId:id,itemsEntregados:[{producto:'PACA_AGUA' as const,cantidad:2,cantidadRegalo:1}],pagos:[],actorId:adminId,embarqueEntregaId:e.id,offlineId:clave}
+    await entregarPedidoUseCase.execute(input)
+    await entregarPedidoUseCase.execute(input)
+    const actual=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
+    expect(actual.items[0]).toMatchObject({cantEntrega:2,cantRegaloEntrega:1})
+    expect(actual.embarqueId).toBeNull()
+    const {leerEntregasConsulta}=await import('@/lib/entregas-consulta')
+    const hechos=await leerEntregasConsulta(testPrisma,{ids:[id]})
+    expect(hechos.filter(h=>h.embarqueSalidaId===e.id).flatMap(h=>h.cantidades??[]).reduce((n,l)=>n+l.cantidad,0)).toBe(3)
+    const cierre={id:e.id,pedidos:[],productosRetorno:[{producto:'PACA_AGUA',devueltas:1,cambios:0,rotas:0}],dineroEntregado:0,offlineId:randomUUID()}
+    const r=await ejecutarCierre(cierre)
+    expect(r.comisionDetalle?.entregasAgua).toBe(3)
+    expect(r.discrepanciaTotal).toBe(0)
+    expect((await ejecutarCierre(cierre)).comisionDetalle?.entregasAgua).toBe(3)
+  })
+
+  it('#1392 revisión: reserva corrupta no convierte falta de evidencia en 0 ni tira la lectura de otros embarques',async()=>{
+    const a=await crearEmbarque(randomUUID(),10),b=await crearEmbarque(randomUUID(),5)
+    const id=await pedidoNuevo(18,'PACA_AGUA',0,2)
+    const p=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
+    expect((await asignar(a.id,{pedidoIds:[id],reservaOperacionId:randomUUID(),reservasParciales:[{pedidoId:id,items:p.items.map(i=>({itemId:i.id,cantidad:i.producto==='PACA_AGUA'?10:0,regalo:0}))}]})).status).toBe(200)
+    // Fixture exclusivamente sintético: identidad inválida pero envoltorio válido.
+    await testPrisma.pedido.update({where:{id},data:{reservaParcialEmbarque:{version:1,embarqueId:a.id,lineas:[{itemId:'inexistente',producto:'PACA_AGUA',limiteEntrega:10,limiteRegaloEntrega:0}]}}})
+    const {leerResumenFisicoEmbarques}=await import('@/modules/embarques/domain/services/resumen-fisico.service')
+    const resumen=await leerResumenFisicoEmbarques(testPrisma,[a.id,b.id])
+    expect(resumen.get(a.id)).toMatchObject({verificacion:'NO_VERIFICADA',disponibles:null,motivosNoVerificacion:expect.arrayContaining(['RESERVA_PARCIAL_OBSOLETA'])})
+    expect(resumen.get(b.id)).toMatchObject({verificacion:'VERIFICADA',disponibles:{PACA_AGUA:5,PACA_HIELO:0,BOTELLON:0,BOLSA_AGUA:0,BOLSA_HIELO:0}})
+    const nuevo=await pedidoNuevo(1)
+    expect((await asignar(a.id,{pedidoIds:[nuevo]})).status).toBe(409)
+    expect(await embarqueDe(nuevo)).toBeNull()
+  })
+
 })

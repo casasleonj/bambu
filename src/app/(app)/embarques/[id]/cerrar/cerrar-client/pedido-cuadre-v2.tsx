@@ -170,7 +170,7 @@ export function PedidoCuadreV2({
     onUpdateCuadre(pedido.id, {
       entregado: estado.estado,
       // La decisión sólo tiene sentido mientras quede pendiente.
-      ...(estado.requiereDecision ? (pedido.reservaParcialEmbarque && proximo.every(l=>l.ahora===(l.asignada??l.pendiente)) ? { decisionPendiente:'OTRA_VISITA' as const } : {}) : { decisionPendiente: undefined }),
+      ...(estado.requiereDecision ? (pedido.reservaParcialEmbarque && proximo.every(l=>l.ahora===(l.asignada??l.pendiente)) ? { decisionPendiente:'OTRA_VISITA' as const } : pedido.reservaParcialEmbarque&&lineas.every(l=>l.ahora===(l.asignada??l.pendiente))?{decisionPendiente:undefined}:{}) : { decisionPendiente: undefined }),
       ...(estado.estado !== 'NO_ENTREGADO' ? { nuevoEmbarqueId: undefined } : {}),
     })
   }

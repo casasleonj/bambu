@@ -672,7 +672,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (error instanceof OtroEmbarqueEnRutaError) return apiError(error.message, 400)
     if (error instanceof CargaBodegaError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof CompromisoFisicoError) return apiError(error.message,409,{code:error.code})
-    if (error instanceof ReservaParcialError) return apiError("Revisa las cantidades seleccionadas del pedido y vuelve a intentarlo.", 409, { code: error.code })
+    if (error instanceof ReservaParcialError) return apiError(error.code==='RESERVA_OBSOLETA'?'La asignación parcial de uno de los pedidos cambió o no se puede verificar. Actualiza el embarque antes de continuar.':'Revisa las cantidades seleccionadas del pedido y vuelve a intentarlo.', 409, { code: error.code })
     const enPunto = respuestaBotellonEnPunto(error)
     if (enPunto) return enPunto
     // Mapear errores thrown desde dentro del lock a HTTP responses

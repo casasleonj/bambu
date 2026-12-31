@@ -89,9 +89,9 @@ export function PlanificarEmbarqueModal({ pedidoId, actorId, userRole, embarques
   const reservas=parcial?.reservasParciales??[]
   const parcialValida=!!elegido&&!!parcial&&reservas.length>0&&!parcial.incorrecta&&parcial.faltantes.length===0 &&
     elegido.proyeccion.comprometidas+totalUnidadesCarga(parcial.totales)<=(lectura?.maxUnidades??0) &&
-    calcularPesoDesdeCarga(parcial.totales)<=elegido.trabajador.capacidadKg
+    (elegido.proyeccion.pesoActualKg??Infinity)+calcularPesoDesdeCarga(parcial.totales)<=elegido.trabajador.capacidadKg
   const puedeAsignar = !!actorId && !consultando && (
-    (!!elegido && !error && (reservas.length?parcialValida:!necesitaCarga && !elegido.proyeccion.motivoLimite && elegido.proyeccion.estadoCarga !== 'NO_VERIFICADA')) || !!cacheElegido && !reservas.length
+    (!!elegido && !error && (reservas.length?parcialValida:!necesitaCarga && !elegido.proyeccion.motivoLimite && elegido.proyeccion.estadoCarga !== 'NO_VERIFICADA')) || (!!cacheElegido && !reservas.length)
   )
   const disponibleParaRecarga = elegido && !error && necesitaCarga && !elegido.proyeccion.motivoLimite && elegido.proyeccion.estadoCarga === 'VERIFICADA'
   async function confirmar() {
