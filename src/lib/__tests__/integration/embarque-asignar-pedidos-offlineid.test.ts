@@ -1135,37 +1135,49 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(d.disponible).toMatchObject({PACA_AGUA:0,PACA_HIELO:0})
   })
 
-  it('#1392 no vuelve a pagar la comisión previa al terminar el remanente en otra misión sin reserva', async () => {
+  it.each(['COMPLETO','PARCIAL','QUITADO'] as const)('#1392 acredita cada viaje sin reserva posterior: %s', async (modo) => {
     const a = await crearEmbarque(randomUUID(), 10)
     expect(a.status).toBe(201)
+    const trabajador = (await testPrisma.embarque.findUniqueOrThrow({where:{id:a.id}})).trabajadorId
     const id = await pedidoNuevo(18, 'PACA_AGUA', 0, 2)
     const p = await testPrisma.pedido.findUniqueOrThrow({ where: { id }, include: { items: true } })
     const reserva = { pedidoIds: [id], reservaOperacionId: randomUUID(), reservasParciales: [{ pedidoId: id, items: p.items.map(i => ({ itemId: i.id, cantidad: i.producto === 'PACA_AGUA' ? 10 : 0, regalo: 0 })) }] }
     expect((await asignar(a.id, reserva)).status).toBe(200)
-    async function despachar(id: string) {
-      expect((await enviar(new NextRequest('http://localhost/api/embarques/'+id+'/enviar', { method:'POST', body:JSON.stringify({offlineId:randomUUID()}) }), { params:Promise.resolve({id}) })).status).toBe(200)
+    async function despachar(embarqueId: string) {
+      expect((await enviar(new NextRequest('http://localhost/api/embarques/'+embarqueId+'/enviar', { method:'POST', body:JSON.stringify({offlineId:randomUUID()}) }), { params:Promise.resolve({id:embarqueId}) })).status).toBe(200)
     }
     const entrega = (agua: number, hielo: number) => ({ cPacaAguaEnt: agua, cPacaHieloEnt: hielo, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0 })
     const precioAgua = Number(p.items.find(i => i.producto === 'PACA_AGUA')!.precio)
     const precioHielo = Number(p.items.find(i => i.producto === 'PACA_HIELO')!.precio)
-    const retorno = (producto: string) => ({ producto, devueltas: 0, cambios: 0, rotas: 0 })
-    await despachar(a.id)
-    const ca = await ejecutarCierre({ id: a.id, pedidos: [{ pedidoId: id, entregado:'PARCIAL', productosEntregados:entrega(10,0), pagos: [{metodo:'EFECTIVO',monto:10*precioAgua}] }], productosRetorno:[retorno('PACA_AGUA')],dineroEntregado:10*precioAgua,offlineId:randomUUID() })
-    expect(ca.comisionDetalle?.entregasAgua).toBe(10)
-    const b = await crearEmbarque(randomUUID(),8,undefined,2)
+    const retorno = (producto: string, devueltas=0) => ({ producto, devueltas, cambios: 0, rotas: 0 })
+    if(modo==='QUITADO') {
+      const quitar=await quitarPedido(new NextRequest('http://localhost/api/embarques/'+a.id+'/pedidos/'+id,{method:'DELETE'}),{params:Promise.resolve({id:a.id,pedidoId:id})})
+      expect(quitar.status).toBe(200)
+    } else {
+      await despachar(a.id)
+      const ca = await ejecutarCierre({ id: a.id, pedidos: [{ pedidoId: id, entregado:'PARCIAL', productosEntregados:entrega(10,0), pagos: [{metodo:'EFECTIVO',monto:10*precioAgua}] }], productosRetorno:[retorno('PACA_AGUA')],dineroEntregado:10*precioAgua,offlineId:randomUUID() })
+      expect(ca.comisionDetalle?.entregasAgua).toBe(10)
+      expect(ca.comisionDetalle?.entregasHielo).toBe(0)
+    }
+    const previo=modo==='QUITADO'?0:10
+    const cargada=18-previo, entregada=modo==='PARCIAL'?5:cargada, hielo=modo==='PARCIAL'?0:2
+    const b = await crearEmbarque(randomUUID(),cargada,trabajador,2)
     expect(b.status).toBe(201)
     expect((await asignar(b.id,{pedidoIds:[id]})).status).toBe(200)
     expect((await testPrisma.pedido.findUniqueOrThrow({where:{id}})).reservaParcialEmbarque).toBeNull()
     await despachar(b.id)
-    const monto = 8*precioAgua+2*precioHielo
-    const cb = await ejecutarCierre({id:b.id,pedidos:[{pedidoId:id,entregado:'COMPLETO',productosEntregados:entrega(8,2),pagos:[{metodo:'EFECTIVO',monto}]}],productosRetorno:[retorno('PACA_AGUA'),retorno('PACA_HIELO')],dineroEntregado:monto,offlineId:randomUUID()})
-    expect(cb.comisionDetalle?.entregasAgua).toBe(8)
-    expect(cb.comisionDetalle?.entregasHielo).toBe(2)
-    const {comisionDeEmbarque}=await import('@/lib/comision-repartidor')
-    expect((await comisionDeEmbarque(testPrisma,a.id)).entregasAgua).toBe(10)
+    const monto = entregada*precioAgua+hielo*precioHielo
+    const cb = await ejecutarCierre({id:b.id,pedidos:[{pedidoId:id,entregado:modo==='PARCIAL'?'PARCIAL':'COMPLETO',productosEntregados:entrega(entregada,hielo),pagos:[{metodo:'EFECTIVO',monto}]}],productosRetorno:[retorno('PACA_AGUA',cargada-entregada),retorno('PACA_HIELO',2-hielo)],dineroEntregado:monto,offlineId:randomUUID()})
+    expect(cb.comisionDetalle?.entregasAgua).toBe(entregada)
+    expect(cb.comisionDetalle?.entregasHielo).toBe(hielo)
+    const {comisionDeEmbarque,calcularComisionRepartidor}=await import('@/lib/comision-repartidor')
+    expect(await comisionDeEmbarque(testPrisma,a.id)).toMatchObject({entregasAgua:previo,entregasHielo:0})
+    expect(await comisionDeEmbarque(testPrisma,b.id)).toMatchObject({entregasAgua:entregada,entregasHielo:hielo,revisiones:[]})
+    const t=await calcularComisionRepartidor(testPrisma,trabajador,new Date(Date.now()-86400000),new Date(Date.now()+86400000),{agua:200,hielo:200,botellon:200})
+    expect(t).toMatchObject({entregasAgua:previo+entregada,entregasHielo:hielo,revisiones:[]})
     const final=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
-    expect(final.items.map(i=>[i.producto,i.cantEntrega]).sort()).toEqual([['PACA_AGUA',18],['PACA_HIELO',2]])
-    expect(await testPrisma.pago.count({where:{pedidoId:id}})).toBe(2)
+    expect(final.items.map(i=>[i.producto,i.cantEntrega]).sort()).toEqual([['PACA_AGUA',previo+entregada],['PACA_HIELO',hielo]])
+    expect(await testPrisma.pago.count({where:{pedidoId:id}})).toBe(previo?2:1)
   })
 
   it('#1392 revisión: edición de precio conserva identidad de línea y reserva; cambio de cantidad requiere reasignar',async()=>{
