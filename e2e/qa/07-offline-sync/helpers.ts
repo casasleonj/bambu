@@ -99,16 +99,26 @@ export async function loginRepartidor(page: Page) {
   await loginAs(page, 'repartidor')
 }
 
+async function esperarMisionActiva(page: Page) {
+  // Next puede conservar temporalmente un árbol anterior oculto fuera de main.
+  // La única misión visible debe estar en main y ser la que comprobamos.
+  const selector = '[data-testid="estado-viaje-activo"]:visible'
+  await expect(page.locator(selector)).toHaveCount(1)
+  const estado = page.locator('main').locator(selector)
+  await expect(estado).toHaveCount(1)
+  await expect(estado).toHaveText('EN RUTA')
+}
+
 export async function abrirRepartidor(page: Page) {
   await mockGeolocation(page)
   await loginRepartidor(page)
   await page.goto('/repartidor')
-  await expect(page.getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
+  await esperarMisionActiva(page)
   await expect(page.getByTestId('btn-venta-libre').first()).toBeEnabled()
 }
 
 export async function guardarVentaLibreOffline(page: Page, monto = '2800') {
-  await expect(page.getByTestId('estado-viaje-activo')).toHaveText('EN RUTA')
+  await esperarMisionActiva(page)
   await expect(page.getByTestId('btn-venta-libre').first()).toBeEnabled()
   await page.context().setOffline(true)
   // Esperar a que el estado de red se propague y el DOM se estabilice
