@@ -780,3 +780,14 @@ describe('normalizeTrabajador', () => {
     }
   })
 })
+
+describe('#1392 reserva parcial por producto',()=>{
+  const seleccion={pedidoIds:['p'],reservaOperacionId:'5dbf0c4c-1c2e-42f5-9b75-eaf25b6b1d00',reservasParciales:[{pedidoId:'p',items:[{itemId:'a',cantidad:10,regalo:0},{itemId:'h',cantidad:0,regalo:0}]}]}
+  it('admite cero hielo sin convertirlo en selección implícita',()=>expect(EmbarqueUpdateSchema.safeParse(seleccion).success).toBe(true))
+  it('exige vínculo y clave única, no permite doble línea o pedido',()=>{
+    expect(EmbarqueUpdateSchema.safeParse({...seleccion,reservaOperacionId:undefined}).success).toBe(false)
+    expect(EmbarqueUpdateSchema.safeParse({...seleccion,pedidoIds:['otro']}).success).toBe(false)
+    expect(EmbarqueUpdateSchema.safeParse({...seleccion,reservasParciales:[...seleccion.reservasParciales,...seleccion.reservasParciales]}).success).toBe(false)
+    expect(EmbarqueUpdateSchema.safeParse({...seleccion,reservasParciales:[{pedidoId:'p',items:[seleccion.reservasParciales[0].items[0],seleccion.reservasParciales[0].items[0]]}]}).success).toBe(false)
+  })
+})

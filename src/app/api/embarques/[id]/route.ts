@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { construirReservaParcial, leerReservaParcial, ReservaParcialError, type ReservaParcial } from '@/modules/embarques/domain/services/reserva-parcial.service'
 import { prepararDespachoJornada, OtroEmbarqueEnRutaError } from '@/modules/embarques/domain/services/despacho-jornada.service'
 import { bloquearTrabajadoresRepartoTx, exigirTrabajadorAptoReparto, TrabajadorNoAptoRepartoError } from '@/lib/trabajador-reparto'
 import { ajustarCargaAbierta, CargaBodegaError } from '@/modules/embarques/domain/services/carga-bodega.service'
@@ -11,7 +13,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAuth, requireRole, requireOwnership } from '@/lib/auth-check'
 import { EmbarqueUpdateSchema } from '@/lib/validators'
 import { logAudit } from '@/lib/audit'
-import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCargaPendiente, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, mismaCargaFisica, type CargaSnapshot } from '@/lib/embarque-capacidad'
+import { calcularPacasEmbarque, calcularPesoEmbarque, calcularPesoDesdeCarga, pedidoParaCompromisoMision, pedidosParaCompromisoPendiente, esEstadoAsignableEmbarque, ESTADOS_ASIGNABLES_EMBARQUE, getCapacidadInfo, mismaCargaFisica, type CargaSnapshot } from '@/lib/embarque-capacidad'
 import { withAdvisoryLock } from '@/lib/locks'
 import { emptyStock, bloquearStockBodegaTx, getStockDisponible, evaluarStock } from '@/lib/stock'
 import { Carga } from '@/modules/embarques/domain/value-objects/Carga'
@@ -99,6 +101,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
             precioBolsaAgua: true,
             precioBolsaHielo: true,
             negocioId: true,
+            ...(full ? { embarqueId: true, reservaParcialEmbarque: true } : {}),
             ...(full
               ? {
                   items: {
@@ -231,6 +234,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   if (roleCheck instanceof Response) return roleCheck
   const { id } = await params
   const session = authResult as { user?: { id?: string; role?: string } }
+  const ownerId=request.headers?.get('X-Bambu-Owner-Id')
+  if(ownerId&&ownerId!==session.user?.id)return apiError('Inicia sesión como el autor de esta asignación pendiente.',403)
   const hasAccess = await requireOwnership('embarque', id, { id: session.user?.id || '', role: session.user?.role })
   if (!hasAccess) return apiError('Forbidden', 403)
   try {
@@ -240,7 +245,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return apiError(formatZodError(parsed.error), 400)
     }
 
-    const { pedidoIds, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga: cargaSolicitada, offlineId, ...rest } = parsed.data
+    const { pedidoIds, reservasParciales, reservaOperacionId, obs, estado, horaLlegada, horaSalida, trabajadorId, rutaId, tipoMoto, baseDinero, carga: cargaSolicitada, offlineId, ...rest } = parsed.data
 
     // Prevent closing via PUT — must use cierre flow (validación estática, no necesita lock)
     if (estado === 'CERRADO') {
@@ -274,8 +279,29 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       })
       if (!currentEmbarque) throw new Error('EMBARQUE_NOT_FOUND')
 
-      // Offline-first: dedup
-      if (offlineId && currentEmbarque.offlineId === offlineId) {
+      // #1392: la asignación parcial tiene su propia referencia permanente.
+      // La de alta/despacho puede cambiar, por lo que no alcanza para evitar
+      // repetir una asignación ya liberada al conciliar o entregar.
+      const registroReserva = reservaOperacionId ? `${id}:${reservaOperacionId}` : null
+      const huellaReserva = registroReserva ? createHash('sha256').update(JSON.stringify(parsed.data)).digest('hex') : null
+      if (registroReserva) {
+        const previo = await tx.historial.findFirst({ where: {
+          entidad: 'ReservaParcialEmbarque', registroId: registroReserva, accion: 'ASIGNAR',
+        }, select: { datos: true } })
+        if (previo) {
+          if (previo.datos !== huellaReserva) throw new ReservaParcialError('RESERVA_OBSOLETA')
+          return {
+            deduped: true as const, embarque: { ...currentEmbarque, totalPacas: 0, pesoKg: 0,
+              capacidadKg: currentEmbarque.trabajador.capacidadKg || 500,
+              capacidadInfo: { excedeUnidades: false, excedePeso: false } },
+          }
+        }
+      }
+
+      // Offline-first: dedup legado (la referencia del alta no deduplica reservas).
+      if (!registroReserva && offlineId && currentEmbarque.offlineId === offlineId) {
+        // Una repetición nunca vuelve a asignar mercancía después de liberar el pedido.
+        // La clave ya aplicada conserva el resultado original.
         return {
           deduped: true as const,
           embarque: {
@@ -298,7 +324,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         throw new Error(`EMBARQUE_DESPACHADO_INMUTABLE:${currentEmbarque.estado}`)
       }
       if (currentEmbarque.estado === 'EN_RUTA') {
-        const allowedInRuta = ['pedidoIds', 'offlineId']
+        const allowedInRuta = ['pedidoIds', 'reservasParciales', 'reservaOperacionId', 'offlineId']
         const allFields = Object.keys(parsed.data) as Array<keyof typeof parsed.data>
         const forbiddenFields = allFields.filter(
           (field) => parsed.data[field] !== undefined && !allowedInRuta.includes(field as string)
@@ -400,6 +426,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         }
       }
 
+      const nuevasReservas = new Map<string, ReservaParcial>()
       // Validate pedido assignment — check total units don't exceed 70
       if (pedidoIds && Array.isArray(pedidoIds) && pedidoIds.length > 0) {
         const pedidosActuales = await tx.pedido.findMany({
@@ -423,7 +450,29 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
           return !p || (p.embarqueId === null && !esEstadoAsignableEmbarque(p.estadoEntrega))
         })
         if (noDisponibles.length) throw new Error(`PEDIDOS_NO_DISPONIBLES:${noDisponibles.join(',')}`)
-        const unidadesNuevas = calcularPacasEmbarque(nuevosPedidos.filter(p => !yaAsignados.has(p.id)).map(pedidoParaCargaPendiente))
+        for (const seleccion of reservasParciales ?? []) {
+          const p = nuevosPedidos.find(n => n.id === seleccion.pedidoId)
+          // No editar un compromiso ya existente por medio de un retry: exige
+          // selección nueva y evidencia actual; el replay exacto sí es inocuo.
+          if (!p || (p.embarqueId && p.embarqueId !== id) ||
+              new Set(p.items.map(i => i.producto)).size !== p.items.length)
+            throw new ReservaParcialError('RESERVA_INVALIDA')
+          if (p.embarqueId === id) {
+            const anterior = leerReservaParcial(p.reservaParcialEmbarque)
+            if (!anterior || anterior.lineas.length !== seleccion.items.length ||
+                anterior.lineas.some(l => {
+                  const item = p.items.find(i => i.id === l.itemId)
+                  const solicitado = seleccion.items.find(i => i.itemId === l.itemId)
+                  return !item || !solicitado ||
+                    l.limiteEntrega !== item.cantEntrega + solicitado.cantidad ||
+                    l.limiteRegaloEntrega !== item.cantRegaloEntrega + solicitado.regalo
+                })) throw new ReservaParcialError('RESERVA_OBSOLETA')
+            continue
+          }
+          nuevasReservas.set(p.id, construirReservaParcial(id, p.items, seleccion.items))
+        }
+        const unidadesNuevas = calcularPacasEmbarque(nuevosPedidos.filter(p => !yaAsignados.has(p.id)).map(p =>
+          pedidoParaCompromisoMision({ ...p, embarqueId: id, reservaParcialEmbarque: nuevasReservas.get(p.id) ?? null })))
 
         const totalUnidades = unidadesActuales + unidadesNuevas
         if (totalUnidades > maxUnidades) {
@@ -495,6 +544,17 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         })
 
         cantidadAsignada = assignResult.count
+        for (const [pedidoId, reserva] of nuevasReservas) {
+          const resultado = await tx.pedido.updateMany({
+            where: { id: pedidoId, embarqueId: id },
+            data: { reservaParcialEmbarque: reserva as unknown as Prisma.InputJsonValue },
+          })
+          if (resultado.count !== 1) throw new ReservaParcialError('RESERVA_OBSOLETA')
+          await tx.historial.create({ data: {
+            entidad: 'Pedido', registroId: pedidoId, accion: 'RESERVA_PARCIAL_EMBARQUE',
+            datos: JSON.stringify(reserva), usuarioId: session.user?.id ?? null,
+          } })
+        }
         if (assignResult.count < pedidoIds.length) {
           // Algunos pedidos ya estaban asignados. Identificarlos.
           const asignados = await tx.pedido.findMany({
@@ -524,6 +584,10 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         Object.assign(updateData, await prepararDespachoJornada(tx, id, targetId))
       } else if (cambioCarga || cantidadAsignada > 0)
         await exigirCompromisoFisico(tx, id, currentEmbarque.estado, capacidadAntes)
+      if (registroReserva && huellaReserva) await tx.historial.create({ data: {
+        entidad: 'ReservaParcialEmbarque', registroId: registroReserva, accion: 'ASIGNAR',
+        datos: huellaReserva, usuarioId: session.user?.id ?? null,
+      } })
       const updated = await tx.embarque.update({
         where: { id },
         data: updateData,
@@ -608,6 +672,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (error instanceof OtroEmbarqueEnRutaError) return apiError(error.message, 400)
     if (error instanceof CargaBodegaError) return apiError(error.message, 409, { code: error.code })
     if (error instanceof CompromisoFisicoError) return apiError(error.message,409,{code:error.code})
+    if (error instanceof ReservaParcialError) return apiError(error.code==='RESERVA_OBSOLETA'?'La asignación parcial de uno de los pedidos cambió o no se puede verificar. Actualiza el embarque antes de continuar.':'Revisa las cantidades seleccionadas del pedido y vuelve a intentarlo.', 409, { code: error.code })
     const enPunto = respuestaBotellonEnPunto(error)
     if (enPunto) return enPunto
     // Mapear errores thrown desde dentro del lock a HTTP responses

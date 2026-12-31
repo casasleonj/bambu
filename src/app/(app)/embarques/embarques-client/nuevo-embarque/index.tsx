@@ -48,7 +48,7 @@ export function NuevoEmbarqueWizard({ open, onClose, onCreated, trabajadores, ru
   useEffect(() => {
     if (!open) return
     let cancelled = false
-    fetch('/api/pedidos?all=true', { credentials: 'include' })
+    fetch('/api/pedidos?all=true&incluirItemsEmbarque=true', { credentials: 'include' })
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return
@@ -68,7 +68,7 @@ export function NuevoEmbarqueWizard({ open, onClose, onCreated, trabajadores, ru
   useRealtimeListener(
     open ? ['pedido.updated', 'pedido.created', 'embarque.updated'] : [],
     () => {
-      fetch('/api/pedidos?all=true', { credentials: 'include' })
+      fetch('/api/pedidos?all=true&incluirItemsEmbarque=true', { credentials: 'include' })
         .then((r) => r.json())
         .then((data) => {
           const pedidos: PedidoSeleccionable[] = data?.pedidos ?? data?.data ?? []
@@ -104,7 +104,7 @@ export function NuevoEmbarqueWizard({ open, onClose, onCreated, trabajadores, ru
           <button
             onClick={() => {
               dispatch({ type: 'RESET', horaSalida: horaActualBogota() })
-              fetch('/api/pedidos?all=true', { credentials: 'include' })
+              fetch('/api/pedidos?all=true&incluirItemsEmbarque=true', { credentials: 'include' })
                 .then((r) => r.json())
                 .then((d) => dispatch({ type: 'ORDERS_LOADED', pedidos: d?.pedidos ?? d?.data ?? [] }))
                 .catch(() => dispatch({ type: 'ORDERS_LOAD_ERROR' }))

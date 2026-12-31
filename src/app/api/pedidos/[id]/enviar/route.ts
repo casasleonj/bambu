@@ -57,6 +57,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
         getStockDisponible(tx),
       ])
       return {
+        pedido:{id:pedido.id,numero:pedido.numero,items:pedido.items.map(i=>({id:i.id,producto:i.producto,cantPedido:i.cantPedido,cantEntrega:i.cantEntrega,cantRegaloPedido:i.cantRegaloPedido,cantRegaloEntrega:i.cantRegaloEntrega}))},
         maxUnidades, stockDisponible: bodega?.stock ?? null, tieneStockEstimado: bodega?.tieneEstimado ?? false,
         embarques: embarques.map(({ pedidos, _count, ...e }) => ({
           ...e,

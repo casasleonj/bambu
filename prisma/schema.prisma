@@ -1118,6 +1118,8 @@ model Pedido {
   recuperacionEscasezAt    DateTime? @db.Timestamptz()
   embarqueId              String?
   embarque                Embarque?            @relation("PedidoEmbarqueActual", fields: [embarqueId], references: [id])
+  /// #1392: límite explícito por línea de la misión actual; null = remanente completo.
+  reservaParcialEmbarque Json?
 
   /// Embarque en el que se ORIGINÓ la operación (venta en ruta). Inmutable una
   /// vez seteado — NUNCA se limpia al reasignar el pedido (a diferencia de

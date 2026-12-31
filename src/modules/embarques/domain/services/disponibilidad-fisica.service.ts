@@ -39,6 +39,7 @@ import { emptyStock, type StockSnapshot } from '@/lib/embarque-capacidad'
 import { buildPedidoLegacyFields } from '@/lib/pedido-legacy'
 import { SalidasMisionService } from './salidas-mision.service'
 import { seleccionarFuenteCarga, leerConciliacionesCarga, proyectarCarga } from '@/lib/conciliacion-carga'
+import { leerReservaParcial, pendienteReservado, ReservaParcialError } from './reserva-parcial.service'
 
 type ProductCode = keyof StockSnapshot
 
@@ -83,7 +84,8 @@ export interface ClienteDisponibilidad {
       id: string
       origen: string
       estadoEntrega: string
-      items: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido: number; cantRegaloEntrega: number }>
+      reservaParcialEmbarque?: unknown
+      items: Array<{ id?: string; producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido: number; cantRegaloEntrega: number }>
     }>>
   }
 }
@@ -113,7 +115,7 @@ export async function calcularDisponibilidadFisica(client: ClienteDisponibilidad
     }),
     client.pedido.findMany({
       where: { embarqueId },
-      select: { id: true, origen: true, estadoEntrega: true, items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } } },
+      select: { id: true, origen: true, estadoEntrega: true, reservaParcialEmbarque: true, items: { select: { id: true, producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } } },
     }),
   ])
 
@@ -187,6 +189,12 @@ export function proyectarDisponibilidadFisica({
   for (const p of pedidos) {
     const activo = !ESTADOS_SIN_PENDIENTE.includes(p.estadoEntrega)
     const leeEntregas = !legadoAtribuido && !cerrado && (modo !== 'VIVO' || (p.origen === 'VENTA_LIBRE' && !pedidosConEvento.has(p.id)))
+    // La reserva sólo cambia el compromiso, no las salidas reales.
+    const reserva=activo?leerReservaParcial(p.reservaParcialEmbarque):null
+    const reservadas=reserva?pendienteReservado(reserva,embarque.id,p.items.map(i=>{
+      if(!i.id)throw new ReservaParcialError('RESERVA_OBSOLETA')
+      return {...i,id:i.id}
+    })):null
     for (const it of p.items) {
       if (!esProducto(it.producto)) continue
       const desdePedido = PRODUCTOS_DESDE_PEDIDO.includes(it.producto) && !(it.producto === 'BOTELLON' && entregaManualBotellon)
@@ -198,8 +206,9 @@ export function proyectarDisponibilidadFisica({
         // #452/#795: se promete producto físico, incluido el regalo pendiente.
         // Se limita cada componente por separado: un excedente de una parte
         // no libera indebidamente mercancía comprometida de la otra.
-        comprometido[it.producto] += Math.max(0, it.cantPedido - it.cantEntrega)
-          + Math.max(0, it.cantRegaloPedido - it.cantRegaloEntrega)
+        const reservado=reservadas?.find(x=>x.itemId===it.id)
+        comprometido[it.producto] += reservado ? reservado.cantidad+reservado.regalo
+          : Math.max(0, it.cantPedido - it.cantEntrega)+Math.max(0, it.cantRegaloPedido - it.cantRegaloEntrega)
       }
     }
   }

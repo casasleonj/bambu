@@ -1,3 +1,4 @@
+import type { AsignacionParcial } from '../../asignacion-parcial'
 import { offlineDb } from '@/lib/db/offline'
 
 /**
@@ -16,6 +17,7 @@ export async function encolarEmbarqueConPedidos(
   body: Record<string, unknown>,
   pedidoIds: string[],
   offlineId: string,
+  asignacionParcial?: AsignacionParcial,
 ): Promise<void> {
   await offlineDb.requestQueue.add({
     url: '/api/embarques',
@@ -25,5 +27,6 @@ export async function encolarEmbarqueConPedidos(
     localEndpoint: 'embarque-con-pedidos',
     createdAt: new Date(),
     pedidoIds,
+    ...(asignacionParcial?{asignacionParcial}:{}),
   })
 }

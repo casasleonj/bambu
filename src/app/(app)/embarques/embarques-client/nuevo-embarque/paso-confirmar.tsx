@@ -1,5 +1,7 @@
 'use client'
 
+import { AsignacionParcialEditor, calcularAsignacion } from '../../asignacion-parcial'
+import { generateUUID } from '@/lib/uuid'
 import { CantidadEditable } from '../../cantidad-editable'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -50,6 +52,12 @@ export function PasoConfirmar({
   const { stockDisponible, tieneStockEstimado, maxUnidades } = useStockDisponible(true)
   const [showAvanzadas, setShowAvanzadas] = useState(false)
   const [showConfirm0, setShowConfirm0] = useState(false)
+  const [verAsignacion, setVerAsignacion] = useState(false)
+  const [reservaOperacionId] = useState(generateUUID)
+  const elegidos = data.pedidos.filter(p=>data.selectedIds.includes(p.id))
+  const asignacion = calcularAsignacion(elegidos,data.cantidadesElegidas??{},data.carga)
+  const detalleAsignacion = asignacion.reservasParciales.length ? { reservaOperacionId, reservasParciales: asignacion.reservasParciales } : undefined
+  const bloquearAsignacion = asignacion.incorrecta || asignacion.faltantes.length>0
 
   const selectedTrabajador = trabajadores.find((t) => t.id === data.trabajadorId)
   const nPedidos = data.selectedIds.length
@@ -88,7 +96,7 @@ export function PasoConfirmar({
             <span className="text-3xl">⚠️</span>
             <p className="text-sm text-gray-800 font-medium">El embarque se creó.</p>
             <p className="text-sm text-gray-600">
-              Estos pedidos ya estaban en otro embarque y no se asignaron:
+              {state.error || 'No se pudieron asignar estos pedidos:'}
             </p>
             <p className="text-sm font-medium text-amber-700">
               {(state.noAsignados ?? []).join(', ') || '—'}
@@ -145,7 +153,7 @@ export function PasoConfirmar({
     })
 
     if (res.status === 'offline') {
-      await encolarEmbarqueConPedidos(body, data.selectedIds, offlineId)
+      await encolarEmbarqueConPedidos(body, data.selectedIds, offlineId, detalleAsignacion)
       dispatch({ type: 'OFFLINE' })
       onDone(true)
       return
@@ -161,9 +169,9 @@ export function PasoConfirmar({
       return
     }
     dispatch({ type: 'CREATED', embarqueId })
-    onDone(true)
 
     if (data.selectedIds.length === 0) {
+      onDone(true)
       dispatch({ type: 'SUCCESS', embarqueId })
       return
     }
@@ -177,7 +185,7 @@ export function PasoConfirmar({
         headers: { 'Content-Type': 'application/json' },
         // Sin `offlineId`: el POST ya lo guardó en el embarque y el servidor
         // tomaría este PUT por un reintento (`deduped`) sin asignar nada (#433).
-        body: JSON.stringify({ pedidoIds: data.selectedIds }),
+        body: JSON.stringify({ pedidoIds: data.selectedIds, ...detalleAsignacion }),
       })
       if (put.status === 409) {
         const j = await put.json().catch(() => ({}))
@@ -188,20 +196,26 @@ export function PasoConfirmar({
           const p = data.pedidos.find((x) => x.id === id)
           return p ? p.nombreNegocioCli || p.nombreCli || `#${p.numero}` : id
         })
-        dispatch({ type: 'CONFLICT', embarqueId, noAsignados: nombres })
+        dispatch({ type: 'CONFLICT', embarqueId, noAsignados: nombres, message: msg || 'No se pudieron asignar los pedidos. Revisa la carga.' })
         return
       }
       if (!put.ok) {
-        toast.warning('El embarque se creó pero no se pudieron asignar los pedidos. Asignalos desde el detalle.')
+        const j = await put.json().catch(()=>({}))
+        dispatch({ type:'CONFLICT',embarqueId,noAsignados:[],message:j?.error?.message||'No se pudieron asignar los pedidos. Revisa el detalle.' })
+        return
       }
       dispatch({ type: 'SUCCESS', embarqueId })
     } catch {
       toast.warning('El embarque se creó; asigná los pedidos desde el detalle.')
-      dispatch({ type: 'SUCCESS', embarqueId })
+      dispatch({ type: 'CONFLICT', embarqueId, noAsignados: [], message:'No se confirmó la asignación. Revisa el detalle antes de continuar.' })
+    } finally {
+      // #1392: consultar la lista después de terminar la asignación, no antes.
+      onDone(true)
     }
   }
 
   function onConfirmarClick() {
+    if (bloquearAsignacion) return
     if (nPedidos === 0) {
       setShowConfirm0(true)
       return
@@ -274,6 +288,9 @@ export function PasoConfirmar({
           </div>
           <p className="text-xs text-gray-500 mt-1">{totalUnidades} unidades · {Math.round(cap.pesoKg)} kg</p>
         </div>
+
+        {nPedidos>0&&(verAsignacion || bloquearAsignacion || detalleAsignacion) && <AsignacionParcialEditor pedidos={elegidos} cantidades={data.cantidadesElegidas??{}} libre={data.carga} disabled={submitting} onChange={value=>dispatch({type:'SET_RESERVAS',value})}/>}
+        {nPedidos>0&&!verAsignacion&&!bloquearAsignacion&&!detalleAsignacion&&<button type="button" onClick={()=>setVerAsignacion(true)} className="text-sm text-blue-700 underline">Asignar solo parte de un pedido</button>}
 
         {/* Capacidad — advierte + sugiere, nunca bloquea */}
         {cap.nivel !== 'ok' && (
@@ -397,7 +414,7 @@ export function PasoConfirmar({
         <div className="flex-1" />
         <button
           onClick={onConfirmarClick}
-          disabled={!data.trabajadorId || submitting || bloqueaStock}
+          disabled={!data.trabajadorId || submitting || bloqueaStock || bloquearAsignacion}
           data-testid="wizard-crear"
           className="px-4 py-2.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
         >

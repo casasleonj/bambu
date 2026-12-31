@@ -39,7 +39,7 @@ import { importeLinea } from '@/shared/domain/unit-price'
  * de auditoría — de forma idempotente por `offlineId`.
  */
 
-import { exigirCompromisoFisico, prepararAumentoCompromiso } from '@/modules/embarques/domain/services/compromiso-fisico.service'
+import { exigirSinReservaParcialActiva, exigirCompromisoFisico, prepararAumentoCompromiso } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { acquireAdvisoryLockTx, withAdvisoryLock } from '@/lib/locks'
 import { incrementMetric } from '@/lib/metrics'
 import { calcularEstadoPago } from '../../domain/services/pagos-calculator.service'
@@ -119,6 +119,7 @@ export class AjustarPedidoCantidadUseCase {
 
       const cantidadOriginal = item.cantPedido
       const delta = input.cantidadNueva - cantidadOriginal
+      if (delta !== 0 && pedido.embarqueId) await exigirSinReservaParcialActiva(tx, input.pedidoId)
       const precioHistorico = Number(item.precio)
       const nuevoSubtotalItem = importeLinea(precioHistorico, input.cantidadNueva)
       const deltaSubtotal = (Math.round(nuevoSubtotalItem * 100) - Math.round(Number(item.subtotal) * 100)) / 100

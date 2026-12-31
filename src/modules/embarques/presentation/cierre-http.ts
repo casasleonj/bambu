@@ -89,6 +89,8 @@ const CODIGOS_400 = [
 
 /** Traduce un error del caso de uso a la respuesta HTTP; `null` = no es un error conocido. */
 export function mapCierreError(message: string): ErrorHttpCierre | null {
+  if (/^RESERVA_(INVALIDA|OBSOLETA|EXCEDIDA|SIN_UNIDADES)$/.test(message))
+    return { status: 409, code: message, message: 'La entrega supera lo asignado a este embarque o cambió el pedido. Revisa las cantidades y vuelve a intentarlo.' }
   if (/^(REGALO_DESGLOSE_REQUERIDO|REGALO_MISION_SIN_EVIDENCIA):/.test(message)) {
     const [code, ...resto] = message.split(':')
     return { status: 409, code, message: resto.join(':').trim() }

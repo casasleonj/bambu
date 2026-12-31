@@ -410,7 +410,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
           { localId: req.offlineId, endpoint: req.localEndpoint, attempts: newAttempts },
           'Sync: request completada',
         )
-      } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && ['cerrar-embarque','embarque-botellones'].includes(req.localEndpoint)))) {
+      } else if (res.status === 403 && (esComandoRuta || (!!req.ownerId && ['cerrar-embarque','embarque-botellones','asignar-pedidos-embarque'].includes(req.localEndpoint)))) {
         const data = await res.json().catch(() => ({}))
         const code: unknown = data.error?.code
         if (typeof code === 'string' && ['RUTA_NO_PERMITIDA_ROL', 'PEDIDO_NO_PERTENECE', 'EMBARQUE_NO_PERTENECE', 'PRECIO_NO_AUTORIZADO', 'AUTOR_OFFLINE_NO_VERIFICADO'].includes(code)) {
@@ -441,11 +441,12 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
         const cierreRechazado = req.localEndpoint === 'cerrar-embarque' && /^\/api\/embarques\/[^/]+\/cerrar$/.test(req.url)
         // Una creación rechazada no acredita una carga guardada.
         const altaEmbarqueRechazada = req.localEndpoint === "crear-embarque" && req.url.split("?")[0] === "/api/embarques"
-        if ((altaEmbarqueRechazada || cierreRechazado || esComandoRuta || req.localEndpoint === 'embarque-botellones' || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
+        const asignacionRechazada = req.localEndpoint === 'asignar-pedidos-embarque' && /^\/api\/embarques\/[^/]+$/.test(req.url.split('?')[0])
+        if ((altaEmbarqueRechazada || cierreRechazado || asignacionRechazada || esComandoRuta || req.localEndpoint === 'embarque-botellones' || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
-          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : req.localEndpoint === 'embarque-botellones' ? 'La recogida requiere revisión antes de registrarse.' : altaEmbarqueRechazada ? 'Revisa la preparación del embarque antes de registrarla.' : 'El cobro requiere revisión antes de registrarse.')
+          const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : req.localEndpoint === 'embarque-botellones' ? 'La recogida requiere revisión antes de registrarse.' : altaEmbarqueRechazada ? 'Revisa la preparación del embarque antes de registrarla.' : asignacionRechazada ? 'Revisa la asignación parcial antes de volver a enviarla.' : 'El cobro requiere revisión antes de registrarse.')
           await revisarRuta(reason)
-          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : req.localEndpoint === 'embarque-botellones' ? (typeof data.error?.code === 'string' ? data.error.code : 'RECOGIDA_CONFLICTO_409') : altaEmbarqueRechazada ? (typeof data.error?.code === 'string' ? data.error.code : 'ALTA_EMBARQUE_CONFLICTO_409') : undefined)
+          await moveToDLQ({ ...req, attempts: newAttempts, lastAttemptAt: new Date() }, reason, cierreRechazado ? (typeof data.error?.code === 'string' && data.error.code ? data.error.code : 'CIERRE_CONFLICTO_409') : req.localEndpoint === 'embarque-botellones' ? (typeof data.error?.code === 'string' ? data.error.code : 'RECOGIDA_CONFLICTO_409') : altaEmbarqueRechazada ? (typeof data.error?.code === 'string' ? data.error.code : 'ALTA_EMBARQUE_CONFLICTO_409') : asignacionRechazada ? (typeof data.error?.code === 'string' ? data.error.code : 'ASIGNACION_EMBARQUE_CONFLICTO_409') : undefined)
           dispatchSyncItemDone(req.offlineId, req.localEndpoint, 'dlq', reason)
           failedPermanently++
         } else {
@@ -546,6 +547,7 @@ async function procesarEmbarqueConPedidos(req: {
   offlineId: string
   body: string
   pedidoIds?: string[]
+  asignacionParcial?: {reservaOperacionId:string;reservasParciales:Array<{pedidoId:string;items:Array<{itemId:string;cantidad:number;regalo:number}>}>}
 }): Promise<{ outcome: EmbarquePedidosOutcome; reason?: string; errorCode?: string }> {
   let postRes: Response
   try {
@@ -582,10 +584,10 @@ async function procesarEmbarqueConPedidos(req: {
       credentials: 'include',
       // Sin `offlineId`: el POST ya lo guardó en el embarque y el PUT se tomaría
       // por un reintento (`deduped`) sin asignar los pedidos (#433).
-      body: JSON.stringify({ pedidoIds }),
+      body: JSON.stringify({ pedidoIds, ...req.asignacionParcial }),
     })
   } catch {
-    return { outcome: 'synced', reason: 'Embarque creado; asigná los pedidos desde el detalle.' }
+    return req.asignacionParcial ? { outcome:'failed', reason:'No se confirmó la asignación parcial; se reintentará con la misma referencia.' } : { outcome: 'synced', reason: 'Embarque creado; asigná los pedidos desde el detalle.' }
   }
   if (putRes.status === 401) return { outcome: 'sessionVerificationRequired' }
   if (putRes.ok) return { outcome: 'synced' }
@@ -595,7 +597,7 @@ async function procesarEmbarqueConPedidos(req: {
     const ids = m.match(/embarque:\s*([^.]+)\./)?.[1]?.trim() ?? ''
     return {
       outcome: 'conflict',
-      reason: `El embarque se creó. Estos pedidos ya estaban en otro embarque y no se asignaron: ${ids}.`,
+      reason: m || `El embarque se creó, pero no se pudieron asignar los pedidos: ${ids}.`,
     }
   }
   // Otro error del PUT: el embarque YA existe — no reintentar el POST.
