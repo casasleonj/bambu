@@ -15,8 +15,11 @@ async function caso(tx:Prisma.TransactionClient) {
   await abrirSoloTx(tx)
   const cargo=await executeFiadoHistoricalChargeForTests865(run,await solicitud(tx,f))
   const trabajadorId=f.repA.id
-  const autorizacion=await tx.autorizacionDescuentoDeuda.create({data:{trabajadorId,porcentaje:40,referencia:JSON.stringify({tipo:'QA865-C2B',cargos:[{cargoId:cargo.cargoId,maxCentavos:1_000_000}]}),registradaPorId:f.admin.id}})
-  const ahora=new Date(), fechaContable=new Date(todayStringBogota()+'T00:00:00.000Z'), jornada=startOfDayBogota(todayStringBogota())
+  // El soporte sintético precede al desembolso; no depender de la precisión
+  // distinta del reloj de Node y PostgreSQL ni de su sincronización en CI.
+  const [reloj]=await tx.$queryRaw<{ahora:Date;dia:string}[]>`SELECT date_trunc('milliseconds',clock_timestamp()) AS ahora,(clock_timestamp() AT TIME ZONE 'America/Bogota')::date::text AS dia`
+  const ahora=reloj.ahora, fechaContable=new Date(reloj.dia+'T00:00:00.000Z'), jornada=startOfDayBogota(reloj.dia)
+  const autorizacion=await tx.autorizacionDescuentoDeuda.create({data:{trabajadorId,porcentaje:40,referencia:JSON.stringify({tipo:'QA865-C2B',cargos:[{cargoId:cargo.cargoId,maxCentavos:1_000_000}]}),registradaPorId:f.admin.id,createdAt:new Date(+ahora-60_000)}})
   const nomina=await tx.nomina.create({data:{trabajadorId,fechaInicio:jornada,fechaFin:jornada,salario:100000,total:100000,estado:'PENDIENTE'}})
   const id=randomUUID(), requestKey=randomUUID(), deduccionId=randomUUID()
   const header={id,nominaId:nomina.id,autorizacionId:autorizacion.id,actorId:f.admin.id,requestKey,fuenteKey:hash(['DEDUCCION_865','NOMINA',nomina.id]),fingerprint:hash([id]),bruto:100000,otrasDeducciones:0,ordinarias:0,retenido:10000,neto:90000,porcentaje:40,fechaContable,pagadoAt:ahora,createdAt:ahora}

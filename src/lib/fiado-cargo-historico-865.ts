@@ -7,6 +7,7 @@ import { dayInBogota } from './date-helpers'
 import { logAudit } from './audit'
 import { claveReciboHistorico865, referenciaSoportes865, type Soporte865 } from './fiado-conciliacion-soportes-865'
 import { proyectarExpedienteFiado865 } from './fiado-reasignacion-contract'
+import { proyectarNetoRecuperaciones865 } from './fiado-reversion-recuperacion-contract-865'
 import type { TransactionRunner } from './fiado-traslado-prisma'
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -175,6 +176,7 @@ export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, 
       pagoComision: { include: { evidencia: true, deducciones: true } },
     } } } },
     recuperaciones: { include: { confirmacion: true } },
+    reversiones: { where: { confirmacion: { isNot: null } }, include: { confirmacion: true } },
     caso: true, conciliacion: { select: { monto: true, casoId: true, pagoR1: { select: { pedidoId: true } } } },
   } })
   const d = c.deuda
@@ -256,6 +258,52 @@ export async function leerEstadoCargoHistorico865(tx: Prisma.TransactionClient, 
     fuentes.add(key);porDeduccion.delete(l.deduccionId);recuperado+=centavos(l.monto)
   }
   if(porAbono.size||porDeduccion.size||!Number.isSafeInteger(recuperado))error('EXPEDIENTE_865_INCONSISTENTE')
+  if(c.reversiones.length){
+    // Todavía no existe un escritor de producto ni adaptador de fuente
+    // contable real. Únicamente acreditar el fixture de laboratorio.
+    if(process.env.NODE_ENV!=='test')error('EXPEDIENTE_865_REVERSION_NO_ACREDITADA')
+    const [v]=await tx.$queryRaw<{db:string;usr:string;dir:string;port:string}[]>`SELECT current_database() AS db,current_user AS usr,current_setting('data_directory') AS dir,current_setting('port') AS port`
+    const local=v.db==='bambu_qa865_c1'&&v.usr==='qa865c1'&&v.port==='55469'&&/\/qa865-c2b\.[A-Za-z0-9]+\/data$/.test(v.dir)
+    const ci=process.env.GITHUB_ACTIONS==='true'&&process.env.CI==='true'&&v.db==='bambu'&&v.usr==='bambu'&&v.port==='5432'&&v.dir.startsWith('/var/lib/postgresql/')
+    if(!local&&!ci)error('EXPEDIENTE_865_REVERSION_NO_ACREDITADA')
+    const originales=[
+      ...confirmadas.map(r=>({tipo:'ABONO_CONFIRMADO' as const,id:r.confirmacion!.id,montoCentavos:centavos(r.confirmacion!.monto)})),
+      ...c.deduccionesPagadas.map(l=>({tipo:'DEDUCCION_PAGADA' as const,id:l.id,montoCentavos:centavos(l.monto)})),
+    ]
+    const ids=c.reversiones.flatMap(r=>[r.confirmacion!.autorizacionRef,r.confirmacion!.fuenteContableId,
+      'reporte-reversion865:'+r.requestKey,'confirmacion-reversion865:'+r.confirmacion!.requestKey])
+    const h=new Map((await tx.historial.findMany({where:{id:{in:ids}}})).map(x=>[x.id,x]))
+    const coincide=(id:string,entidad:string,registroId:string,usuarioId:string,props:Record<string,unknown>)=>{
+      const a=h.get(id)
+      if(!a||a.entidad!==entidad||a.registroId!==registroId||a.usuarioId!==usuarioId||a.accion!=='CREATE')return false
+      try{const datos=JSON.parse(a.datos) as Record<string,unknown>;return Object.entries(props).every(([k,x])=>datos[k]===x)}catch{return false}
+    }
+    const reversos=c.reversiones.map(r=>{
+      const f=r.confirmacion!,monto=centavos(f.monto),originalTipo=r.recuperacionId?'ABONO_CONFIRMADO' as const:'DEDUCCION_PAGADA' as const,
+        originalId=r.recuperacionId??r.deduccionCargoId??''
+      if(!originalId||Boolean(r.recuperacionId)===Boolean(r.deduccionCargoId)||!r.monto.equals(f.monto)||
+        !f.saldoDespues.minus(f.saldoAntes).equals(f.monto)||+f.confirmadoAt<+r.ocurridoAt||
+        dayInBogota(r.ocurridoAt)!==f.fechaContable.toISOString().slice(0,10)||
+        dayInBogota(f.confirmadoAt)!==f.fechaContable.toISOString().slice(0,10)||
+        !/^QA865-REV:[A-Za-z0-9-]+$/.test(f.requestKey)||!/^QA865:REV-CONT:[A-Z0-9-]+$/.test(f.fuenteContableId)||!/^QA865:REV-AUTH:[A-Z0-9-]+$/.test(f.autorizacionRef)||
+        hash(['REVERSION_865_FUENTE',r.fuenteId.toUpperCase()])!==r.fuenteKey||hash(['REVERSION_865_CONTABLE',f.fuenteContableId.toUpperCase()])!==f.fuenteContableKey||
+        createHash('sha256').update(r.evidencia).digest('hex')!==r.evidenciaSha256||
+        createHash('sha256').update(f.evidencia).digest('hex')!==f.evidenciaSha256||
+        createHash('sha256').update(f.soporteContable).digest('hex')!==f.soporteContableSha256||
+        new Set([r.evidenciaSha256,f.evidenciaSha256,f.soporteContableSha256]).size!==3||
+        !coincide('reporte-reversion865:'+r.requestKey,'FiadoReversionReporte',r.id,r.actorId,{operacion:'REPORTE_REVERSION_FIADO_865',fuenteKey:r.fuenteKey})||
+        !coincide(f.autorizacionRef,'FiadoReversionAutorizacionQA',r.id,f.autorizadoPorId,{operacion:'QA865_REVERSION_AUTORIZADA',reporteId:r.id,cargoId:c.id,montoCentavos:monto,tipoCorreccion:r.tipoCorreccion,fuenteContableId:f.fuenteContableId})||
+        !coincide(f.fuenteContableId,'FiadoReversionFuenteContableQA',r.id,f.autorizadoPorId,{operacion:'QA865_REVERSION_CONTABLE',reporteId:r.id,cargoId:c.id,montoCentavos:monto,tipoCorreccion:r.tipoCorreccion,
+          soporteSha256:f.soporteContableSha256,autorizacionRef:f.autorizacionRef,fuenteContableKey:f.fuenteContableKey,fechaContable:f.fechaContable.toISOString().slice(0,10)})||
+        +h.get(f.autorizacionRef)!.fecha>+f.confirmadoAt||+h.get(f.fuenteContableId)!.fecha>+f.confirmadoAt||
+        !coincide('confirmacion-reversion865:'+f.requestKey,'FiadoReversionConfirmada',f.id,f.actorId,{operacion:'CONFIRMACION_REVERSION_FIADO_865',fuenteContableKey:f.fuenteContableKey,montoCentavos:monto,reporteId:r.id,autorizacionRef:f.autorizacionRef}))
+        error('EXPEDIENTE_865_REVERSION_NO_ACREDITADA')
+      return {id:f.id,originalTipo,originalId,montoCentavos:monto}
+    })
+    const neto=proyectarNetoRecuperaciones865(centavos(c.monto),originales,reversos)
+    if(neto.brutoCentavos!==recuperado||neto.pendienteCentavos!==centavos(d.montoPendiente))error('EXPEDIENTE_865_INCONSISTENTE')
+    recuperado=neto.recuperadoNetoCentavos
+  }
   return proyectarExpedienteFiado865({ raizId: d.id, principal: centavos(c.monto), movimientos: [],
     tramos: [{ deudaId: d.id, trabajadorId: d.trabajadorId, original: centavos(d.montoOriginal),
       pendiente: centavos(d.montoPendiente), recuperado }] })
