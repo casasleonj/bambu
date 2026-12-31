@@ -441,7 +441,7 @@ async function doSyncWithServer(actorId?: string, retryAuthBlocked = false, solo
         const cierreRechazado = req.localEndpoint === 'cerrar-embarque' && /^\/api\/embarques\/[^/]+\/cerrar$/.test(req.url)
         // Una creación rechazada no acredita una carga guardada.
         const altaEmbarqueRechazada = req.localEndpoint === "crear-embarque" && req.url.split("?")[0] === "/api/embarques"
-        const asignacionRechazada = req.localEndpoint === 'asignar-pedidos-embarque' && /^\/api\/embarques\/[^/]+$/.test(req.url)
+        const asignacionRechazada = req.localEndpoint === 'asignar-pedidos-embarque' && /^\/api\/embarques\/[^/]+$/.test(req.url.split('?')[0])
         if ((altaEmbarqueRechazada || cierreRechazado || asignacionRechazada || esComandoRuta || req.localEndpoint === 'embarque-botellones' || req.url.split('?')[0].endsWith('/api/pedidos/pagar-fiado') || esProduccion ||
           data.error?.code === 'CLIENTE_TELEFONO_DUPLICADO' || data.error?.code === 'CLIENTE_UNIFICADO') && data.deduped !== true) {
           const reason = data.error?.message || (cierreRechazado ? 'El cierre requiere revisión antes de registrarse.' : esProduccion ? 'La producción requiere revisión antes de registrarse.' : req.localEndpoint === 'embarque-botellones' ? 'La recogida requiere revisión antes de registrarse.' : altaEmbarqueRechazada ? 'Revisa la preparación del embarque antes de registrarla.' : asignacionRechazada ? 'Revisa la asignación parcial antes de volver a enviarla.' : 'El cobro requiere revisión antes de registrarse.')

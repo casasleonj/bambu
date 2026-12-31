@@ -623,7 +623,7 @@ describe('syncWithServer', () => {
     expect(mockDb.failedItems.add).toHaveBeenCalledWith(expect.objectContaining({ownerId:req.ownerId,body:req.body,errorCode:code??'CIERRE_CONFLICTO_409',lastError:'Revisar antes de cerrar'}))
   })
   it.each([409,403])('#1392 conserva la reserva y el autor al rechazar asignación offline (%s)',async status=>{
-    const req={id:1392,url:'/api/embarques/e1',method:'PUT',ownerId:'autor',body:JSON.stringify({pedidoIds:['p1'],reservaOperacionId:'op1',reservasParciales:[{pedidoId:'p1',items:[{itemId:'agua',cantidad:10,regalo:0},{itemId:'hielo',cantidad:0,regalo:0}]}]}),offlineId:'qa-reserva-1392',localEndpoint:'asignar-pedidos-embarque',createdAt:new Date(),attempts:0}
+    const req={id:1392,url:'/api/embarques/e1?origen=offline',method:'PUT',ownerId:'autor',body:JSON.stringify({pedidoIds:['p1'],reservaOperacionId:'op1',reservasParciales:[{pedidoId:'p1',items:[{itemId:'agua',cantidad:10,regalo:0},{itemId:'hielo',cantidad:0,regalo:0}]}]}),offlineId:'qa-reserva-1392',localEndpoint:'asignar-pedidos-embarque',createdAt:new Date(),attempts:0}
     const code=status===403?'AUTOR_OFFLINE_NO_VERIFICADO':'RESERVA_EXCEDIDA'
     mockOrderByToArray(mockDb.requestQueue,[req])
     mockFetch.mockResolvedValueOnce({ok:false,status,json:async()=>({success:false,error:{code,message:'Revisar asignación'}})})
