@@ -103,9 +103,10 @@ export async function leerMiRuta(userId: string, ocultarPrecios: boolean, embarq
     where: { trabajador: { userId, activo: true },
       ...(embarqueId ? { id: embarqueId } : { estado: { in: ['ABIERTO', 'EN_RUTA'] } }) },
     select: selectEmbarque,
-    // Priorizar el viaje realmente en curso si oficina ya prepara el siguiente.
+    // El viaje en curso manda; si solo hay preparaciones, mostrar la próxima
+    // salida programada, no el último ID creado. Sin hora al final; empate estable.
     // EstadoEmbarque PostgreSQL: ABIERTO < EN_RUTA (solo estos dos en la búsqueda activa).
-    orderBy: [{ estado: 'desc' }, { numero: 'desc' }],
+    orderBy: [{ estado: 'desc' }, { horaSalida: { sort: 'asc', nulls: 'last' } }, { numero: 'asc' }, { id: 'asc' }],
   })
   if (!e) return null
   const deudas = ocultarPrecios ? [] : e.pedidos
