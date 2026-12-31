@@ -3,7 +3,6 @@ import type { Prisma } from '@prisma/client'
 import { fixture, ejecutor, abrirSoloTx, solicitud } from './fiado-c1-fixture'
 import { executeFiadoHistoricalChargeForTests865 } from '../../fiado-cargo-historico-865'
 import { reportarRecuperacionParaPruebas865, confirmarRecuperacionParaPruebas865, leerPropuestaRecuperacion865 } from '../../fiado-recuperacion-c2a-865'
-import { todayStringBogota } from '../../dates'
 
 export const hash=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
 export const bytes=(s:string)=>new Uint8Array(Buffer.from('QA865 '+s))
@@ -40,15 +39,19 @@ export async function registrar(tx:Prisma.TransactionClient,c:CasoReporte){
 export async function acreditarQA(tx:Prisma.TransactionClient,c:CasoReporte,opts:{soporteIncorrecto?:boolean;saldoAntes?:number}={}){
   const id=randomUUID(),requestKey='QA865-REV:'+id,autorizacionRef='QA865:REV-AUTH:'+id.toUpperCase(),fuenteContableId='QA865:REV-CONT:'+id.toUpperCase()
   const evidencia=bytes('confirmación '+id),soporteContable=bytes('soporte independiente '+id),fuenteContableKey=hash(['REVERSION_865_CONTABLE',fuenteContableId.toUpperCase()])
-  const fecha=todayStringBogota(),montoCentavos=c.data.monto*100
-  await tx.historial.create({data:{id:autorizacionRef,entidad:'FiadoReversionAutorizacionQA',registroId:c.data.id,accion:'CREATE',usuarioId:c.f.admin.id,
+  // La hora de acreditación y confirmación procede del mismo reloj de BD,
+  // con precisión de milisegundos (la del campo confirmadoAt), no de dos relojes.
+  const [reloj]=await tx.$queryRaw<{ahora:Date;dia:string}[]>`SELECT date_trunc('milliseconds',clock_timestamp()) AS ahora,(clock_timestamp() AT TIME ZONE 'America/Bogota')::date::text AS dia`
+  const fecha=reloj.dia,montoCentavos=c.data.monto*100
+  await tx.historial.create({data:{id:autorizacionRef,entidad:'FiadoReversionAutorizacionQA',registroId:c.data.id,accion:'CREATE',usuarioId:c.f.admin.id,fecha:reloj.ahora,
    datos:JSON.stringify({operacion:'QA865_REVERSION_AUTORIZADA',reporteId:c.data.id,cargoId:c.cargo.cargoId,montoCentavos,tipoCorreccion:c.data.tipoCorreccion,fuenteContableId})}})
-  await tx.historial.create({data:{id:fuenteContableId,entidad:'FiadoReversionFuenteContableQA',registroId:c.data.id,accion:'CREATE',usuarioId:c.f.admin.id,
+  await tx.historial.create({data:{id:fuenteContableId,entidad:'FiadoReversionFuenteContableQA',registroId:c.data.id,accion:'CREATE',usuarioId:c.f.admin.id,fecha:reloj.ahora,
    datos:JSON.stringify({operacion:'QA865_REVERSION_CONTABLE',reporteId:c.data.id,cargoId:c.cargo.cargoId,montoCentavos,tipoCorreccion:c.data.tipoCorreccion,
     soporteSha256:opts.soporteIncorrecto?'a'.repeat(64):sha(soporteContable),autorizacionRef,fuenteContableKey,fechaContable:fecha})}})
+  const [confirmacion]=await tx.$queryRaw<{ahora:Date}[]>`SELECT date_trunc('milliseconds',clock_timestamp()) AS ahora`
   return {id,reporteId:c.data.id,actorId:c.f.admin.id,autorizadoPorId:c.f.admin.id,autorizacionRef,fuenteContableId,fuenteContableKey,requestKey,
    fingerprint:hash([id]),previewVersion:hash(['preview',id]),evidencia,evidenciaSha256:sha(evidencia),soporteContable,soporteContableSha256:sha(soporteContable),
-   monto:c.data.monto,saldoAntes:opts.saldoAntes??13000,saldoDespues:(opts.saldoAntes??13000)+c.data.monto,confirmadoAt:new Date(),createdAt:new Date(),fechaContable:new Date(fecha+'T00:00:00Z')}
+   monto:c.data.monto,saldoAntes:opts.saldoAntes??13000,saldoDespues:(opts.saldoAntes??13000)+c.data.monto,confirmadoAt:confirmacion.ahora,createdAt:confirmacion.ahora,fechaContable:new Date(fecha+'T00:00:00Z')}
 }
 type Confirmacion=Awaited<ReturnType<typeof acreditarQA>>
 export async function confirmarQA(tx:Prisma.TransactionClient,c:CasoReporte,f:Confirmacion,opts:{sinAudit?:boolean;sinSaldo?:boolean}={}){

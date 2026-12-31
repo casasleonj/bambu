@@ -78,6 +78,13 @@ describe('Confirmación de QA explícita en rollback; producto desactivado',()=>
     expect(await tx.fiadoReversionConfirmada.count({where:{reporteId:c.data.id}})).toBe(0)
     expect(await leerEstadoCargoHistorico865(tx,c.cargo.cargoId)).toMatchObject({pendiente:1300000,recuperado:1000000})
   }))
+  it('soportes acreditados después de confirmar no producen efecto',async()=>laboratorio(async tx=>{
+    const c=await caso(tx);await abrirReporte(tx);await registrar(tx,c)
+    const f=await acreditarQA(tx,c);await abrirConfirmacionQA(tx)
+    await expect(c.run.$transaction(t=>t.fiadoReversionConfirmada.create({data:{...f,confirmadoAt:new Date(+f.confirmadoAt-60_000)}}))).rejects.toThrow('REVERSION_865_ACTIVACION_BLOQUEADA')
+    expect(await tx.fiadoReversionConfirmada.count({where:{reporteId:c.data.id}})).toBe(0)
+    expect(await leerEstadoCargoHistorico865(tx,c.cargo.cargoId)).toMatchObject({pendiente:1300000,recuperado:1000000})
+  }))
   it('soporte distinto al acreditado no produce efecto',async()=>laboratorio(async tx=>{
     const c=await caso(tx);await abrirReporte(tx);await registrar(tx,c)
     const f=await acreditarQA(tx,c,{soporteIncorrecto:true});await abrirConfirmacionQA(tx)
