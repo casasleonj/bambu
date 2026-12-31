@@ -1,3 +1,4 @@
+import { ReservaParcialError } from '@/modules/embarques/domain/services/reserva-parcial.service'
 import { EvidenciaEntregaMisionError, MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA } from './entregado-misiones-anteriores'
 import type { Prisma } from '@prisma/client'
 import { acquireAdvisoryLockTx } from './locks'
@@ -91,6 +92,7 @@ export async function conciliarCargaAdmin(tx: Prisma.TransactionClient, actorId:
   await new SalidasMisionService().bloquearPedidos(tx,e.id)
   // Nunca validar una carga inferior a las salidas/retornos demostrados.
   const fisica = await calcularDisponibilidadFisicaPrisma(tx,e.id).catch(error => {
+    if (error instanceof ReservaParcialError) throw new ConciliacionCargaError('Revisa la asignación parcial del pedido antes de conciliar la carga.')
     if (error instanceof EvidenciaEntregaMisionError) throw new ConciliacionCargaError(MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA)
     throw error
   })

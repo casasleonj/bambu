@@ -11,6 +11,7 @@ const MOTIVOS: Record<MotivoNoVerificacionFisica, string> = {
   PEDIDO_SIN_DETALLE: 'Hay pedidos sin detalle de productos.',
   RETORNO_PENDIENTE: 'Hay mercancía devuelta pendiente de conciliación.',
   ENTREGA_SIN_EVIDENCIA: 'Hay entregas cuyo origen no se puede confirmar.',
+  RESERVA_PARCIAL_OBSOLETA: 'Una asignación parcial cambió. Revisa el pedido antes de comprometer más mercancía.',
   CUSTODIA_INCONSISTENTE: 'Las entradas y salidas del vehículo no coinciden.',
 }
 export type EstadoLecturaCarga = 'actualizada' | 'actualizando' | 'desactualizada'

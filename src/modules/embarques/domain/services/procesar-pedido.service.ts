@@ -1,3 +1,4 @@
+import { leerReservaParcial, exigirEntregaProductoReservada, ReservaParcialError } from './reserva-parcial.service'
 import { importeEntregaCentavos } from '@/shared/domain/unit-price'
 import { registrarEntregaExigible, type LineaEntregada } from '@/lib/entregas-exigibles-db'
 /**
@@ -91,7 +92,8 @@ export interface PedidoRawInput {
   totalPagado: number | { toNumber: () => number }
   obs: string | null
   createdById: string | null
-  items: Array<{ producto: string; cantRegaloPedido?: number; cantRegaloEntrega?: number }>
+  reservaParcialEmbarque?: unknown
+  items: Array<{ id?: string; producto: string; cantPedido?: number; cantEntrega?: number; cantRegaloPedido?: number; cantRegaloEntrega?: number }>
   factura: { id: string } | null
 }
 
@@ -288,6 +290,15 @@ export class ProcesarPedidoService {
     // La entrega desglosada existe en Pedidos; un cierre con delta cero sigue
     // conciliando ese hecho, sin obligar a registrar de nuevo la entrega.
     const deltas = construirEntregasAValidar(pedido, entProd)
+    const reserva = leerReservaParcial(pedido.reservaParcialEmbarque)
+    if (reserva) {
+      if (!pedido.embarqueId || pedido.items.some(i => !i.id || i.cantPedido === undefined || i.cantEntrega === undefined))
+        throw new ReservaParcialError('RESERVA_OBSOLETA')
+      exigirEntregaProductoReservada(reserva, pedido.embarqueId, pedido.items.map(i => ({
+        id: i.id!, producto: i.producto, cantPedido: i.cantPedido!, cantEntrega: i.cantEntrega!,
+        cantRegaloPedido: i.cantRegaloPedido ?? 0, cantRegaloEntrega: i.cantRegaloEntrega ?? 0,
+      })), deltas.map(d => ({ producto: d.producto, cantidad: d.cantidadAEntregar, regalo: 0 })))
+    }
     if (deltas.some(e => pedido.items.some(i => i.producto === e.producto && (i.cantRegaloPedido ?? 0) > 0))) {
       throw new Error(`REGALO_DESGLOSE_REQUERIDO: el pedido #${pedido.numero} tiene unidades de regalo. Registre su entrega desglosada desde Pedidos y vuelva al cierre; no se aplicó este cuadre.`)
     }

@@ -20,18 +20,18 @@ export function useAsignarEmbarque(options?: UseAsignarEmbarqueOptions) {
   const [submitting, setSubmitting] = useState(false)
   const [pendingOffline, setPendingOffline] = useState<string[]>([])
 
-  const asignar = useCallback(async (pedidoId: string, embarqueId: string): Promise<
+  const asignar = useCallback(async (pedidoId: string, embarqueId: string, parcial?:{reservaOperacionId:string;reservasParciales:Array<{pedidoId:string;items:Array<{itemId:string;cantidad:number;regalo:number}>}>}): Promise<
     { status: 'ok' | 'offline' } | { status: 'error'; error: string; code?: string }
   > => {
     if (!options?.ownerId) return { status: 'error', error: 'No se pudo identificar tu sesión.' }
     setSubmitting(true)
     try {
       const result = await fetchResilient<{ success: boolean; error?: { message?: string } }>(
-        `/api/pedidos/${pedidoId}/enviar`,
+        parcial?`/api/embarques/${embarqueId}`:`/api/pedidos/${pedidoId}/enviar`,
         {
-          method: 'POST',
-          body: { embarqueId, offlineId: generateUUID() },
-          localEndpoint: 'asignar-embarque',
+          method: parcial?'PUT':'POST',
+          body: parcial?{pedidoIds:[pedidoId],offlineId:parcial.reservaOperacionId,...parcial}:{ embarqueId, offlineId: generateUUID() },
+          localEndpoint: parcial?'asignar-pedidos-embarque':'asignar-embarque',
           ownerId: options.ownerId,
         }
       )

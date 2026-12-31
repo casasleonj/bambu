@@ -211,16 +211,39 @@ async function fuentesSinEmbarque(tx: TxEntregasComision, trabajadorId: string, 
 }
 
 async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], detalle: boolean, validez: ValidezComision = {}) {
-  const regalosLegados = await leerEntregasRegalosDeMisiones(tx, misiones.filter(e => !esMisionViva(e)).map(e => e.id))
+  const idsLegadas = misiones.filter(e => !esMisionViva(e)).map(e => e.id)
+  const regalosLegados = await leerEntregasRegalosDeMisiones(tx, idsLegadas)
+  // #1392: la reserva explícita permite una entrega parcial en una misión
+  // histórica (flag apagado). El pedido se libera al terminar ese tramo, por
+  // lo que ya no aparecerá en e.pedidos. La auditoría de asignación identifica
+  // candidatos, PERO solo los hechos canónicos con salida exacta acreditan
+  // unidades; nunca se usa el límite reservado como prueba de una entrega.
+  const reservasPorMision = new Map<string, Set<string>>()
+  if (idsLegadas.length) {
+    const reservas = await tx.historial.findMany({ where: {
+      entidad: 'Pedido', accion: 'RESERVA_PARCIAL_EMBARQUE',
+      OR: idsLegadas.map(id=>({datos:{contains:JSON.stringify({embarqueId:id}).slice(1,-1)}})),
+    }, select: {registroId:true,datos:true} })
+    const destinos = new Set(idsLegadas)
+    for (const r of reservas) {
+      try {
+        const x=JSON.parse(r.datos)
+        if(x.version!==1 || typeof x.embarqueId!=='string' || !destinos.has(x.embarqueId)) continue
+        const ids=reservasPorMision.get(x.embarqueId)??new Set<string>()
+        ids.add(r.registroId);reservasPorMision.set(x.embarqueId,ids)
+      } catch { /* nunca inferir una identidad de reserva dañada */ }
+    }
+  }
+  const idsReservados = [...new Set([...reservasPorMision.values()].flatMap(ids=>[...ids]))]
   // La asignación actual de Pedido puede ser otra misión. Resolver la identidad
   // del evento por su pedidoId, sin exigir que siga vinculado al embarque original.
   const ids = [...new Set([...misiones.flatMap(e => e.movimientos.map(m => leerMetadata(m.metadata).pedidoId).filter((id): id is string => !!id)),
-    ...regalosLegados.map(e => e.pedidoId)])]
+    ...regalosLegados.map(e => e.pedidoId),...idsReservados])]
   const pedidos = ids.length ? await tx.pedido.findMany({ where: { id: { in: ids } }, include: conNombres }) : []
   const porId = new Map(pedidos.map(p => [p.id, p]))
   // #622: entregas por día de los pedidos de las misiones (mismo lector que la comisión sin embarque).
   const eventosPorPedido = new Map<string, EntregaConsulta[]>()
-  if (detalle && ids.length) for (const ev of await leerEntregasConsulta(tx, { ids })) eventosPorPedido.set(ev.pedidoId, [...(eventosPorPedido.get(ev.pedidoId) ?? []), ev])
+  if ((detalle || idsReservados.length) && ids.length) for (const ev of await leerEntregasConsulta(tx, { ids })) eventosPorPedido.set(ev.pedidoId, [...(eventosPorPedido.get(ev.pedidoId) ?? []), ev])
   const legadosConEventos = await pedidosConEntregaAtribuida(tx, [...new Set(misiones.filter(e => !esMisionViva(e)).flatMap(e => e.pedidos.map(p => p.id)))])
   const fuentes: FuenteComision[] = []
   const revisiones: RevisionComision[] = []
@@ -266,7 +289,26 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
       }
     } else {
       if (e.actividades.length > 0) revision('La misión histórica tiene actividades cumplidas sin eventos que permitan separar el reparto del retiro en punto.')
-      for (const hecho of regalosLegados.filter(h => h.embarqueId === e.id)) {
+      const reservados=reservasPorMision.get(e.id)??new Set<string>()
+      for (const id of reservados) {
+        const p=porId.get(id)
+        if (!p || p.canal!=='DOMICILIO' || anuladoParaComision(p,validez)) continue
+        const hechos=(eventosPorPedido.get(id)??[]).filter(h=>h.embarqueSalidaId===e.id &&
+          (h.fuente==='EXIGIBLE_CIERRE'||h.fuente==='AUDITORIA'||h.fuente==='MOVIMIENTO'))
+        const f={u:vacio(),dias:new Set<string>()}
+        for(const h of hechos) {
+          if(h.incompleto||!h.cantidades||h.repartidorId!==null&&h.repartidorId!==e.trabajadorId) {
+            revision(`El pedido #${p.numero} tiene entrega parcial sin evidencia completa.`);continue
+          }
+          for(const l of h.cantidades) {
+            const k=producto(l.producto)
+            if(k){u[k]+=l.cantidad;f.u[k]+=l.cantidad}
+          }
+          f.dias.add(diaBogota(h.fecha))
+        }
+        if(hayUnidades(f.u))porPedidoU.set(id,f)
+      }
+      for (const hecho of regalosLegados.filter(h => h.embarqueId === e.id && !reservados.has(h.pedidoId))) {
         const p = porId.get(hecho.pedidoId)
         if (!p || hecho.incompleto || !hecho.cantidades || hecho.repartidorId !== e.trabajadorId) {
           revision('Una entrega con regalo no tiene desglose y responsable completos; concilia el reparto antes de pagar.')
@@ -284,6 +326,7 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
       // Excepción histórica explícita: no fabricar eventos a partir del acumulado.
       // Punto sin evidencia de reparto no acredita una entrega domiciliaria.
       for (const p of e.pedidos) {
+        if (reservados.has(p.id)) continue // sólo evidencia explícita de la misión
         if (p.items.some(i => (i.cantRegaloPedido ?? 0) > 0)) continue // ya contado por hechos explícitos de esta misión
         const ef = estadosEfectivos(p, validez)
         if (p.canal !== 'DOMICILIO' || ef.estadoEntrega !== 'ENTREGADO' || invalido(ef.estado)) continue

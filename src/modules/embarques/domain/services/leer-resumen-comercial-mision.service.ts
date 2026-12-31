@@ -52,8 +52,8 @@ export async function leerCapturasComercialesMision(db: Prisma.TransactionClient
 const correcciones={select:{montoRevertido:true}} as const
 const abono={select:{id:true,clienteId:true,fecha:true,metodoPago:true,monto:true,correcciones}} as const
 const selectPedido={
-  id:true,clienteId:true,embarqueId:true,embarqueOrigenId:true,origen:true,estadoEntrega:true,total:true,totalPagado:true,saldo:true,totalTrasladado:true,
-  items:{select:{producto:true,cantPedido:true,cantEntrega:true,cantRegaloEntrega:true,precio:true}},
+  id:true,clienteId:true,embarqueId:true,embarqueOrigenId:true,origen:true,estadoEntrega:true,total:true,totalPagado:true,saldo:true,totalTrasladado:true,reservaParcialEmbarque:true,
+  items:{select:{id:true,producto:true,cantPedido:true,cantEntrega:true,cantRegaloPedido:true,cantRegaloEntrega:true,precio:true}},
   pagos:{select:{id:true,createdAt:true,metodo:true,monto:true,embarqueId:true,confirmacion:true,correcciones,
     abonoEspejo:{select:{id:true,clienteId:true,metodoPago:true,monto:true,correcciones}}}},
   abonos:{...abono,where:{pagoOrigenId:null}},

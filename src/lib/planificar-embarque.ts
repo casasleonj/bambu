@@ -1,3 +1,4 @@
+import { ReservaParcialError } from '@/modules/embarques/domain/services/reserva-parcial.service'
 import {
   calcularPesoDesdeCarga, cantidadFisicaProductoPedido, emptyStock, pedidoParaCargaPendiente,
   proyectarCompromisosAsignacion, totalUnidadesCarga, type PedidoCapacidadInput, type StockSnapshot,
@@ -9,6 +10,7 @@ export interface ProyeccionPlanificacion {
   comprometidas: number
   unidadesProyectadas: number
   pesoComprometidoKg: number
+  pesoActualKg?: number
   motivoLimite: 'UNIDADES' | 'PESO' | null
   estadoCarga: 'VERIFICADA' | 'SOLO_PLANIFICACION' | 'NO_VERIFICADA'
   disponibles: StockSnapshot | null
@@ -30,9 +32,20 @@ export function proyectarPlanificacionEmbarque(
   const pendiente = pedidoParaCargaPendiente(pedido)
   const solicitado = emptyStock()
   for (const p of PRODUCT_CODES) solicitado[p] = cantidadFisicaProductoPedido(pendiente, p)
-  const actual = proyectarCompromisosAsignacion(actuales, [])
-  const proyectado = proyectarCompromisosAsignacion(actuales, [pedido])
-  const verificada = resumen?.verificacion === 'VERIFICADA' && resumen.disponibles !== null && resumen.deficit !== null && resumen.custodia !== null
+  let reservaVerificada=true
+  let actual:ReturnType<typeof proyectarCompromisosAsignacion>,proyectado:ReturnType<typeof proyectarCompromisosAsignacion>
+  try{
+    actual = proyectarCompromisosAsignacion(actuales, [])
+    proyectado = proyectarCompromisosAsignacion(actuales, [pedido])
+  }catch(error){
+    if(!(error instanceof ReservaParcialError))throw error
+    // El saldo comercial es cota conservadora informativa, nunca carga libre.
+    reservaVerificada=false
+    const comerciales=actuales.map(a=>({...a,reservaParcialEmbarque:null}))
+    actual=proyectarCompromisosAsignacion(comerciales,[])
+    proyectado=proyectarCompromisosAsignacion(comerciales,[pedido])
+  }
+  const verificada = reservaVerificada && resumen?.verificacion === 'VERIFICADA' && resumen.disponibles !== null && resumen.deficit !== null && resumen.custodia !== null
   const disponibles = verificada ? resumen.disponibles : null
   let faltantes: StockSnapshot | null = null
   if (verificada && resumen.disponibles && resumen.deficit) {
@@ -49,8 +62,9 @@ export function proyectarPlanificacionEmbarque(
     comprometidas: actual.unidades,
     unidadesProyectadas: proyectado.unidades,
     pesoComprometidoKg: proyectado.pesoKg,
+    pesoActualKg: actual.pesoKg,
     motivoLimite,
-    estadoCarga: verificada ? 'VERIFICADA' : estado === 'ABIERTO' && cargasRegistradas === 0 ? 'SOLO_PLANIFICACION' : 'NO_VERIFICADA',
+    estadoCarga: verificada ? 'VERIFICADA' : reservaVerificada && estado === 'ABIERTO' && cargasRegistradas === 0 ? 'SOLO_PLANIFICACION' : 'NO_VERIFICADA',
     disponibles,
     faltantesParaCargar: faltantes,
   }
@@ -69,6 +83,7 @@ export interface CandidatoPlanificacion {
 }
 
 export interface LecturaPlanificacion {
+  pedido?: PedidoCapacidadInput & {id:string;numero:number}
   maxUnidades: number
   stockDisponible: StockSnapshot | null
   tieneStockEstimado: boolean

@@ -995,6 +995,16 @@ export const EmbarqueUpdateSchema = z.object({
   horaSalida: z.string().nullish(),
   obs: z.string().max(500).nullish(),
   pedidoIds: z.array(z.string().min(1)).max(100).nullish(),
+  // #1392: selección explícita; las cantidades cero son parte de la decisión.
+  reservaOperacionId: z.string().uuid().optional(),
+  reservasParciales: z.array(z.object({
+    pedidoId: z.string().min(1),
+    items: z.array(z.object({
+      itemId: z.string().min(1),
+      cantidad: z.number().int().min(0).max(100_000),
+      regalo: z.number().int().min(0).max(100_000),
+    })).min(1).max(100),
+  })).min(1).max(100).optional(),
   // Legacy fields
   pacasAgua: z.coerce.number().int().min(0).nullish(),
   pacasHielo: z.coerce.number().int().min(0).nullish(),
@@ -1012,6 +1022,17 @@ export const EmbarqueUpdateSchema = z.object({
   // Offline-first: dedup key. If same offlineId arrives again, server detects
   // action was already applied and returns current state.
   offlineId: z.string().optional(),
+}).superRefine((v, ctx) => {
+  if (!v.reservasParciales) {
+    if (v.reservaOperacionId) ctx.addIssue({ code: 'custom', path: ['reservaOperacionId'], message: 'La referencia requiere una reserva.' })
+    return
+  }
+  if (!v.reservaOperacionId) ctx.addIssue({ code: 'custom', path: ['reservaOperacionId'], message: 'Se requiere una referencia única de asignación parcial.' })
+  const ids = v.reservasParciales.map(r => r.pedidoId)
+  if (new Set(ids).size !== ids.length || !v.pedidoIds || new Set(v.pedidoIds).size !== v.pedidoIds.length ||
+      ids.some(id => !v.pedidoIds?.includes(id)) ||
+      v.reservasParciales.some(r => new Set(r.items.map(i => i.itemId)).size !== r.items.length))
+    ctx.addIssue({ code: 'custom', path: ['reservasParciales'], message: 'La reserva debe corresponder a los pedidos seleccionados, sin duplicados.' })
 })
 
 export const GastoEmbarqueSchema = z.object({

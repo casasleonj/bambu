@@ -287,7 +287,7 @@ export async function POST(request: NextRequest) {
       const origen = pedidoOrigenId ? await tx.pedido.findUnique({
         where: { id: pedidoOrigenId },
         select: { id: true, clienteId: true, negocioId: true, embarqueId: true, estadoEntrega: true, negocio: true,
-          direccionEntrega: true, barrioEntrega: true },
+          direccionEntrega: true, barrioEntrega: true, reservaParcialEmbarque: true },
       }) : null
       if (pedidoOrigenId && (!origen || origen.clienteId !== clienteId || origen.embarqueId !== embarqueId ||
           origen.estadoEntrega === 'CANCELADO' || origen.estadoEntrega === 'ANULADO' || isConsumidorFinalCanonical(clienteId) ||
@@ -295,6 +295,7 @@ export async function POST(request: NextRequest) {
           (origen.negocio && origen.negocio.clienteId !== origen.clienteId) ||
           items.some(i => i.precioManual !== undefined) || embarque.estado !== 'EN_RUTA'))
         throw new Error('EXTRA_ORIGEN_INVALIDO')
+      if (origen?.reservaParcialEmbarque) throw new CompromisoFisicoError('RESERVA_REQUIERE_REASIGNAR','El pedido tiene cantidades pendientes de asignación. Replanifica el original antes de crear un adicional.')
       // Se comprueba mercancía libre antes de crear el extra. El original no
       // cambia: el nuevo pedido consume solo la carga no comprometida.
       const compromiso = entregarAhora ? await prepararAumentoCompromiso(tx, embarqueId) : null

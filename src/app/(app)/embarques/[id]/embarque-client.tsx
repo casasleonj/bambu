@@ -16,7 +16,8 @@ import { getProductoIconConfig } from '@/lib/producto-iconos'
 import { calcularEstadoPagoVisual } from '@/modules/pedidos/presentation/visual-states'
 import { fetchResilient } from '@/lib/fetch-resilient'
 import { generateUUID } from '@/lib/uuid'
-import { getCapacidadInfo, proyectarCompromisosAsignacion, cantidadFisicaProductoPedido, pedidoParaCargaPendiente, esEstadoAsignableEmbarque } from '@/lib/embarque-capacidad'
+import { AsignacionParcialEditor, calcularAsignacion, type CantidadesElegidas } from '../asignacion-parcial'
+import { getCapacidadInfo, proyectarCompromisosAsignacion, pedidoParaCompromisoMision, cantidadFisicaProductoPedido, pedidoParaCargaPendiente, esEstadoAsignableEmbarque } from '@/lib/embarque-capacidad'
 import { getPedidoClienteDisplay } from '@/lib/pedido-display'
 import { derivarSiguientePaso, BADGES, LABELS } from '@/lib/embarque-ui-estado'
 import { startOfDayBogota } from '@/lib/dates'
@@ -108,6 +109,22 @@ function PagoCell({ pedido, userRole }: { pedido: PedidoResumen; userRole?: stri
 }
 
 function PedidoItems({ pedido }: { pedido: PedidoResumen }) {
+  if (pedido.reservaParcialEmbarque) {
+    let comprometido:ReturnType<typeof pedidoParaCompromisoMision>|null=null
+    try { comprometido=pedidoParaCompromisoMision(pedido) } catch { /* no inferir */ }
+    if (!comprometido) return <span className="text-xs text-amber-800">Asignación parcial sin verificar. Actualiza.</span>
+    const pendiente=pedidoParaCargaPendiente(pedido)
+    const asignadas=comprometido.items
+    return <div className="space-y-1" data-testid="pedido-reserva-parcial">
+        <span className="text-xs font-semibold text-blue-800">Asignación parcial</span>
+        {(pendiente.items??[]).filter(i=>i.cantPedido+(i.cantRegaloPedido??0)>0).map(i=>{
+          const n=asignadas?.find(x=>x.producto===i.producto)
+          const asignada=(n?.cantPedido??0)+(n?.cantRegaloPedido??0), restante=i.cantPedido+(i.cantRegaloPedido??0)-asignada
+          const meta=getProductoIconConfig(i.producto)
+          return <div key={i.producto} className="flex flex-wrap items-center gap-1 text-xs"><meta.Icon size={12}/><span>{asignada} en este embarque</span>{restante>0&&<span className="text-amber-800">· {restante} quedan pendientes</span>}</div>
+        })}
+      </div>
+  }
   const items = []
   if (pedido.cPacaAguaPed > 0) items.push({ code: 'PACA_AGUA', cant: pedido.cPacaAguaPed })
   if (pedido.cPacaHieloPed > 0) items.push({ code: 'PACA_HIELO', cant: pedido.cPacaHieloPed })
@@ -203,6 +220,8 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const [showRecargaModal, setShowRecargaModal] = useState(false)
   const [availablePedidos, setAvailablePedidos] = useState<Pedido[]>([])
   const [selectedPedidoIds, setSelectedPedidoIds] = useState<string[]>([])
+  const [cantidadesElegidas,setCantidadesElegidas]=useState<CantidadesElegidas>({})
+  const [verAsignacionParcial,setVerAsignacionParcial]=useState(false)
   const [loadingAvailable, setLoadingAvailable] = useState(false)
   const [maxUnidades, setMaxUnidades] = useState(70)
   const [historialModal, setHistorialModal] = useState<{ open: boolean; clienteId: string; clienteNombre: string }>({
@@ -434,12 +453,12 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const loadAvailablePedidos = useCallback(async () => {
     setLoadingAvailable(true)
     try {
-      const pedidosRes = await fetch('/api/pedidos?all=true&estadoEntrega=PENDIENTE&estadoEntrega=NO_ENTREGADO&pageSize=1000', { credentials: 'include' })
+      const pedidosRes = await fetch('/api/pedidos?all=true&incluirItemsEmbarque=true&estadoEntrega=PENDIENTE&estadoEntrega=NO_ENTREGADO&pageSize=1000', { credentials: 'include' })
       if (!pedidosRes.ok) throw new Error('No se pudo consultar los pedidos')
       const pedidosData = await pedidosRes.json()
       const allPedidos: Pedido[] = pedidosData.pedidos || pedidosData.data || []
       const disponibles = allPedidos.filter(
-        p => esEstadoAsignableEmbarque(p.estadoEntrega ?? p.estado) && p.embarqueId === null
+        p => esEstadoAsignableEmbarque(p.estadoEntrega ?? p.estado) && p.embarqueId == null
       )
       setAvailablePedidos(disponibles)
     } catch {
@@ -454,7 +473,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   // el efecto.
   if (showAssignModal !== prevShowAssignModal) {
     setPrevShowAssignModal(showAssignModal)
-    if (showAssignModal) setSelectedPedidoIds([])
+    if (showAssignModal) { setSelectedPedidoIds([]); setCantidadesElegidas({}); setVerAsignacionParcial(false) }
   }
 
   useEffect(() => {
@@ -469,21 +488,24 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const capacidadKg = embarque.capacidadKg || 500
   // La carga existente es mercancía a bordo, no un compromiso adicional.
   // Proyectar la misma obligación física pendiente que valida el servidor.
-  const { unidades: proyectadaTotal, pesoKg: proyectadaPeso } = proyectarCompromisosAsignacion(
-    pedidos,
-    availablePedidos.filter(p => selectedPedidoIds.includes(p.id)),
-  )
+  const elegidosAsignacion=availablePedidos.filter(p=>selectedPedidoIds.includes(p.id))
+  const libreAsignacion=embarque.resumenFisico?.verificacion==='VERIFICADA'?embarque.resumenFisico.disponibles:null
+  const asignacion=calcularAsignacion(elegidosAsignacion,cantidadesElegidas,libreAsignacion)
+  let proyeccionMision:ReturnType<typeof proyectarCompromisosAsignacion>|null=null
+  try { proyeccionMision=proyectarCompromisosAsignacion(pedidos,asignacion.proyectados) } catch { /* reserva obsoleta */ }
+  const bloquearAsignacion=asignacion.incorrecta||asignacion.faltantes.length>0||(!libreAsignacion&&asignacion.reservasParciales.length>0)||!proyeccionMision
+  const { unidades: proyectadaTotal, pesoKg: proyectadaPeso } = proyeccionMision??{unidades:0,pesoKg:0}
   const capacidadProyectada = getCapacidadInfo(proyectadaTotal, proyectadaPeso, capacidadKg)
   const excedeUnidades = proyectadaTotal > maxUnidades
 
   const handleAsignar = async () => {
-    if (!canManage || !isEditable || selectedPedidoIds.length === 0) return
+    if (!canManage || !isEditable || selectedPedidoIds.length === 0 || bloquearAsignacion) return
     setSubmittingAction('asignar')
     const result = await fetchResilient<{ success: boolean; embarque?: EmbarqueDetalle; error?: { message?: string } }>(
       `/api/embarques/${embarque.id}`,
       {
         method: 'PUT',
-        body: { pedidoIds: selectedPedidoIds, offlineId: generateUUID() },
+        body: { pedidoIds: selectedPedidoIds, offlineId: generateUUID(), ...(asignacion.reservasParciales.length?{reservaOperacionId:generateUUID(),reservasParciales:asignacion.reservasParciales}:{}) },
         localEndpoint: 'asignar-pedidos-embarque',
       }
     )
@@ -1161,9 +1183,11 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
             })}
           </div>
         )}
+        {selectedPedidoIds.length>0&&(verAsignacionParcial||bloquearAsignacion||asignacion.reservasParciales.length>0) && <AsignacionParcialEditor pedidos={elegidosAsignacion} cantidades={cantidadesElegidas} onChange={setCantidadesElegidas} libre={libreAsignacion} disabled={submittingAction==='asignar'}/>}
+        {selectedPedidoIds.length>0&&!verAsignacionParcial&&!bloquearAsignacion&&asignacion.reservasParciales.length===0&&<button type="button" className="mt-3 text-sm text-blue-700 underline" onClick={()=>setVerAsignacionParcial(true)}>Asignar solo parte de un pedido</button>}
         {selectedPedidoIds.length > 0 && (
           <div className={`mt-4 p-3 rounded-lg text-sm ${capacidadProyectada.color} bg-opacity-10`}>
-            <p className="font-medium">Compromisos pendientes: {proyectadaTotal} u. · {proyectadaPeso.toFixed(1)}kg</p>
+            <p className="font-medium">{!proyeccionMision?'Compromisos sin verificar; actualiza el embarque.':<>Compromisos pendientes: {proyectadaTotal} u. · {proyectadaPeso.toFixed(1)}kg</>}</p>
             <p className="text-xs">{capacidadProyectada.label} ({capacidadProyectada.porcentaje.toFixed(0)}%)</p>
             {excedeUnidades && <p className="text-xs text-red-600 font-medium">Excede límite operativo de {maxUnidades} unidades</p>}
           </div>
@@ -1177,7 +1201,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
           </button>
           <button
             onClick={handleAsignar}
-            disabled={selectedPedidoIds.length === 0 || submittingAction === 'asignar' || excedeUnidades}
+            disabled={selectedPedidoIds.length === 0 || submittingAction === 'asignar' || excedeUnidades || bloquearAsignacion}
             className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {submittingAction === 'asignar' ? 'Asignando...' : 'Asignar'}

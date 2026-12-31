@@ -1,3 +1,4 @@
+import { exigirEntregaProductoReservada, leerReservaParcial } from '@/modules/embarques/domain/services/reserva-parcial.service'
 import { consumirBonoDeSaldoFavor, montoBonoDePagos } from '@/lib/bono-saldo-favor'
 import { trabajadorAptoReparto } from '@/lib/trabajador-reparto'
 import { registrarSolicitudReduccion } from './ReduccionComercialUseCases'
@@ -286,6 +287,21 @@ export class EntregarPedidoUseCase {
           regalo: item?.regalo,
         }
       })
+
+      // #1392: la entrega del vehículo tiene un límite propio, menor que el
+      // compromiso comercial. Se valida bajo los mismos candados antes de
+      // mutar entregas, obligaciones o pagos. Retiro y oficina son egresos
+      // independientes de fábrica y liberan la reserva por el flujo existente.
+      if (pedido.embarqueId && !oficina && !input.clienteRetiro) {
+        const fila = await tx.pedido.findUnique({ where: { id: input.pedidoId },
+          select: { reservaParcialEmbarque: true, items: { select: {
+            id: true, producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true,
+          } } } })
+        const reserva = leerReservaParcial(fila?.reservaParcialEmbarque)
+        if (reserva && fila) exigirEntregaProductoReservada(reserva, pedido.embarqueId, fila.items,
+          entregasClampeadas.filter(e => e.cantidadAEntregar > 0 || e.cantidadRegaloAEntregar > 0).map(e =>
+            ({ producto: e.producto, cantidad: e.cantidadAEntregar, regalo: e.cantidadRegaloAEntregar })))
+      }
 
       // Reconexión N2 (I-11, AGUA_BAMBU_N2_ALS_v2.0.md §3.4bis): la porción
       // de esta entrega que cae en zona reservada por una ObligacionPendiente

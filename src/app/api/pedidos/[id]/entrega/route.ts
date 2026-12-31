@@ -415,6 +415,8 @@ export async function POST(
       const conocido = mapReduccionComercialError(error.message.slice('REDUCCION_RUTA:'.length))
       if (conocido) return apiError(conocido.message, conocido.status, { code: conocido.code })
     }
+    if (error instanceof Error && /^RESERVA_(INVALIDA|OBSOLETA|EXCEDIDA|SIN_UNIDADES)$/.test(error.message))
+      return apiError('La entrega supera lo asignado a este embarque o cambió el pedido. Revisa las cantidades.', 409, { code: error.message })
     if (error instanceof Error && error.message === 'ENTREGA_CAMBIO_CONCURRENTE')
       return apiError('Cambió el pedido. Actualiza las cantidades antes de registrar esta entrega.', 409, { code: 'ENTREGA_CAMBIO_CONCURRENTE' })
     if (error instanceof Error && error.message.startsWith('COBRO_CAMBIO_CONCURRENTE:'))

@@ -85,7 +85,8 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
             cBolsaHieloEnt: true,
             // #353: solo los pedidos con recogida marcada muestran «Botellón por recoger».
             recogerBotellon: true,
-            items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
+            embarqueId: true, reservaParcialEmbarque: true,
+            items: { select: { id: true, producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true } },
             negocioId: true,
             direccionEntrega: true,
             barrioEntrega: true,
@@ -270,7 +271,7 @@ export default async function EmbarquePage({ params }: EmbarquePageProps) {
         cBolsaHieloEnt: p.cBolsaHieloEnt,
         // #353: sin esto el panel Físico no lista ningún pedido por recoger (QA de #1313, caso G).
         recogerBotellon: p.recogerBotellon,
-        items: p.items,
+        items: p.items, embarqueId: p.embarqueId, reservaParcialEmbarque: p.reservaParcialEmbarque,
         clienteId: p.cliente.id,
         negocioId: p.negocioId,
         nombreCli: p.cliente.nombre,
