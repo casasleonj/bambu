@@ -15,7 +15,7 @@ vi.mock('../offline', () => ({ encolarEmbarqueConPedidos: vi.fn() }))
 afterEach(() => vi.unstubAllGlobals())
 
 describe('#1392 actualización de lista después de la asignación', () => {
-  it.each([200, 409])('espera el resultado del PUT (%s) antes de refrescar', async (status) => {
+  it.each([200, 409, 500, 401])('espera el resultado del PUT (%s) antes de refrescar', async (status) => {
     vi.mocked(fetchResilient).mockResolvedValue({ status: 'ok', statusCode: 201, data: { embarque: { id: 'e1' } } } as Awaited<ReturnType<typeof fetchResilient>>)
     let resolver!: (response: Response) => void
     const put = vi.fn(() => new Promise<Response>(resolve => { resolver = resolve }))

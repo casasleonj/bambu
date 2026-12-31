@@ -30,6 +30,12 @@ describe('#1392 selector por producto',()=>{
   expect(screen.getByText('Quedan pendientes: 8 agua.')).toBeTruthy()
   expect(screen.getByText('Quedan pendientes: 2 hielo.')).toBeTruthy()
  })
+ it('conserva una línea completada con cantidad cero durante la siguiente asignación parcial',()=>{
+  const p:PedidoAsignable={id:'k',numero:3,items:[{id:'ka',producto:'PACA_AGUA',cantPedido:18,cantEntrega:18},{id:'kh',producto:'PACA_HIELO',cantPedido:2,cantEntrega:0}]}
+  const resultado=calcularAsignacion([p],{kh:{cantidad:1,regalo:0}},{...emptyStock(),PACA_HIELO:1})
+  expect(resultado.incorrecta).toBe(false)
+  expect(resultado.reservasParciales[0].items).toEqual([{itemId:'ka',cantidad:0,regalo:0},{itemId:'kh',cantidad:1,regalo:0}])
+ })
  it('bloquea pedido vacío, sobreasignación o una línea sin identidad alterada',()=>{
   expect(calcularAsignacion(pedidos,{ra:{cantidad:0,regalo:0}},carga).incorrecta).toBe(true)
   expect(calcularAsignacion(pedidos,{ka:{cantidad:19,regalo:0}},carga).incorrecta).toBe(true)

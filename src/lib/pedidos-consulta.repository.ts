@@ -1016,7 +1016,6 @@ async function leerConsultaPedidos(
           : raw.estadoEntrega === "EN_RUTA" ? "en_ruta" : null;
         return {
           ...dto,
-          items: dto.items.map(i=>({ ...i, id: raw.items.filter(x=>x.producto===i.producto).length===1?raw.items.find(x=>x.producto===i.producto)?.id:undefined })),
           ...legacy,
           ...(riesgo && riesgo.tipo === estadoRiesgo && elegibleRiesgoOperativo(raw, ahora)
             ? { riesgoOperativo: riesgo } : {}),

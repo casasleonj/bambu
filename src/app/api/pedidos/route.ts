@@ -233,7 +233,7 @@ export async function GET(request: NextRequest) {
     // comercial agrupa por producto. Solo el selector de embarques de oficina
     // solicita estas identidades, y las líneas ambiguas no son reservables.
     const incluirItemsEmbarque = searchParams.get('incluirItemsEmbarque') === 'true'
-      && puedeTrasladar(session.user?.role)
+      && (session.user?.role === ROLES.ADMIN || session.user?.role === ROLES.ASISTENTE)
     const itemsPorPedido = new Map<string, Array<{ id: string; producto: string }>>()
     if (incluirItemsEmbarque && result.pedidos.length) {
       const items = await prisma.pedidoItem.findMany({

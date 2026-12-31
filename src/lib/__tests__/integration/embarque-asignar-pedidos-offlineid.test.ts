@@ -95,6 +95,9 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(normal.items.every((i: Json) => !i.id)).toBe(true)
     const selector = await consulta('&incluirItemsEmbarque=true')
     expect(selector.items.map((i: Json) => [i.producto, i.id]).sort()).toEqual(reales.map(i => [i.producto, i.id]).sort())
+    mockAuth.mockResolvedValue({ user: { id: adminId, role: 'REPARTIDOR' }, expires: '2099-01-01T00:00:00.000Z' })
+    const prohibido = await listarPedidos(new NextRequest('http://localhost/api/pedidos?all=true&incluirItemsEmbarque=true'))
+    expect(prohibido.status).toBe(403)
   })
 
   it('replay del POST tras un 401 durante PUT conserva el embarque y permite asignar sin duplicar carga', async () => {
