@@ -33,7 +33,7 @@ describe('#1362 Mi Ruta SSR + refresco', () => {
     await leerMiRuta('uA', false)
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { trabajador: { userId: 'uA', activo: true }, estado: { in: ['ABIERTO', 'EN_RUTA'] } },
-      orderBy: [{ estado: 'desc' }, { numero: 'desc' }],
+      orderBy: [{ estado: 'desc' }, { horaSalida: { sort: 'asc', nulls: 'last' } }, { numero: 'asc' }, { id: 'asc' }],
     }))
     findFirst.mockResolvedValueOnce(null)
     expect(await leerMiRuta('uA', false)).toBeNull()

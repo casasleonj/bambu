@@ -9,7 +9,7 @@ import { abrirWizard, crearPedido, irAPasoConfirmar, habilitarCrear } from './em
 const db = new PrismaClient()
 test.use({ trace: 'retain-on-failure', screenshot: 'only-on-failure' })
 
-async function preparar(page: Page, trabajadorId: string, pedido: { id: string; numero: number }, producto = 'PACA_AGUA', unidades = 5) {
+async function preparar(page: Page, trabajadorId: string, pedido: { id: string; numero: number }, producto = 'PACA_AGUA', unidades = 5, hora?: string) {
   await abrirWizard(page)
   await page.getByTestId(`pedido-check-${pedido.numero}`).check()
   await expect(page.getByTestId('pedidos-resumen')).toContainText('1 pedido · ' + unidades + ' unidad')
@@ -20,6 +20,10 @@ async function preparar(page: Page, trabajadorId: string, pedido: { id: string; 
   await selector.selectOption(trabajadorId)
   await expect(selector).toHaveValue(trabajadorId)
   await expect(page.getByTestId('carga-' + producto)).toHaveValue(String(unidades))
+  if (hora) {
+    await page.getByTestId('confirmar-hora').fill(hora)
+    await expect(page.getByTestId('confirmar-hora')).toHaveValue(hora)
+  }
   await habilitarCrear(page)
   await page.getByTestId('wizard-crear').click()
   await expect(page.getByTestId('wizard-resultado')).toContainText('Embarque creado con 1 pedido(s)', { timeout: 15000 })
@@ -28,7 +32,7 @@ async function preparar(page: Page, trabajadorId: string, pedido: { id: string; 
   await page.waitForURL(/\/embarques\/[^/?#]+$/, { timeout: 60000, waitUntil: 'domcontentloaded' })
   const id = new URL(page.url()).pathname.split('/').pop()!
   const fila = await db.embarque.findUniqueOrThrow({
-    where: { id }, select: { id: true, numero: true, numeroViajeDia: true, trabajadorId: true, estado: true, pedidos: { select: { id: true } } },
+    where: { id }, select: { id: true, numero: true, numeroViajeDia: true, trabajadorId: true, estado: true, horaSalida: true, pedidos: { select: { id: true } } },
   })
   expect(fila).toMatchObject({ id, trabajadorId, estado: 'ABIERTO', numeroViajeDia: null, pedidos: [{ id: pedido.id }] })
   return fila
@@ -67,10 +71,13 @@ test.describe('Preparaciones paralelas y Mi Ruta #1362', () => {
     expect([pA.id, pB.id, pC.id].every(Boolean)).toBe(true)
 
     // Dos preparaciones separadas por UI; la segunda no pisa la primera.
-    const a = await preparar(page, trabajador.id, pA)
-    const b = await preparar(page, trabajador.id, pB, 'BOTELLON', 1)
+    const a = await preparar(page, trabajador.id, pA, 'PACA_AGUA', 5, '08:30')
+    const b = await preparar(page, trabajador.id, pB, 'BOTELLON', 1, '07:00')
     expect(a.id).not.toBe(b.id)
     expect(b.numero).toBeGreaterThan(a.numero)
+    expect(b.horaSalida).not.toBeNull()
+    expect(a.horaSalida).not.toBeNull()
+    expect(b.horaSalida!.getTime()).toBeLessThan(a.horaSalida!.getTime())
     const ctx = await page.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' })
     const driver = await ctx.newPage()
     try {
@@ -100,8 +107,8 @@ test.describe('Preparaciones paralelas y Mi Ruta #1362', () => {
       const estadoDriver = () => driver.evaluate(() => ({ visibility: document.visibilityState, hidden: document.hidden, online: navigator.onLine, focused: document.hasFocus(), url: location.href }))
       await login(driver, username, 'rep123')
       await goto(driver, '/repartidor')
-      // Antes de salir, Mi Ruta puede mostrar la preparación propia, pero no
-      // ofrece operaciones físicas ni cobros. B sí tiene un botellón por recoger.
+      // Antes de salir, B es la próxima hora programada pese a ser de ID mayor.
+      // No ofrece operaciones físicas ni cobros; B sí tiene un botellón por recoger.
       const estadoVisible = driver.locator('[data-testid="estado-viaje-activo"]:visible')
       await expect(estadoVisible).toHaveCount(1)
       await expect(driver.locator('main').getByTestId('estado-viaje-activo')).toHaveText('ABIERTO')
