@@ -46,6 +46,14 @@ export interface UnidadEntregadaDetalle {
   cantidadRegaloPrevia: number
   /** Fuente física cuando la captura permite probarla. */
   embarqueSalidaId?: string | null
+  origenGestion?: "PEDIDOS" | "EMBARQUES"
+  sinEmbarqueAlRegistrar?: true
+}
+
+/** Para el arqueo contable, una entrega de oficina explícitamente sin embarque
+ * se descuenta fuera de cargas registradas. No convierte la pista en custodia física. */
+export function origenSalidaArqueo(d: Pick<UnidadEntregadaDetalle, 'embarqueSalidaId' | 'sinEmbarqueAlRegistrar'>): string | null | undefined {
+  return d.embarqueSalidaId !== undefined ? d.embarqueSalidaId : d.sinEmbarqueAlRegistrar === true ? null : undefined
 }
 
 /** Acumulado físico actual, también para el fallback explícitamente aproximado del cierre. */
@@ -131,7 +139,9 @@ export async function detalleUnidadesEntregadasDelDia(db: Db, rango: RangoDia) {
             res[k] += l.cantidad
             detalle.push({ pedidoId: p.id, producto: l.producto, cantidad: l.cantidad, cantidadPrevia,
               ...(l.cantidadRegalo !== undefined ? { cantidadRegalo: l.cantidadRegalo } : {}),
-              cantidadRegaloPrevia, ...(e.embarqueSalidaId !== undefined ? { embarqueSalidaId: e.embarqueSalidaId } : {}) })
+              cantidadRegaloPrevia, ...(e.embarqueSalidaId !== undefined ? { embarqueSalidaId: e.embarqueSalidaId } : {}),
+              ...(e.origenGestion ? { origenGestion: e.origenGestion } : {}),
+              ...(e.sinEmbarqueAlRegistrar ? { sinEmbarqueAlRegistrar: true as const } : {}) })
           }
           previas.set(l.producto, cantidadPrevia + l.cantidad)
           if (l.cantidadRegalo !== undefined) previasRegalo.set(l.producto, cantidadRegaloPrevia + l.cantidadRegalo)

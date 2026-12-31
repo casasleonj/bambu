@@ -28,6 +28,7 @@ import { PrismaClienteRepository } from '@/modules/pedidos/infrastructure/reposi
 import { PrismaPricingAdapter } from '@/modules/pedidos/infrastructure/repositories/PrismaPricingAdapter'
 import { PrismaTransactionManager } from '@/modules/pedidos/infrastructure/transactions/PrismaTransactionManager'
 import { getPrecioMinimos } from '@/lib/pricing'
+import { leerEntregasConsulta } from '@/lib/entregas-consulta'
 import { resolverCoordsDeLink } from '@/lib/geo/resolver-coords-de-link'
 
 const pedidoRepo = new PrismaPedidoRepository()
@@ -87,6 +88,10 @@ describe('Venta de PUNTO con cliente nace entregada (opción A)', () => {
       expect(row.entregadoAt, 'entregadoAt de la venta entregada').not.toBeNull()
       expect(row.entregadoAt?.getTime()).toBe(row.fecha.getTime())
       expect(row.entregadoPorId, 'no se asigna entregador desconocido').toBeNull()
+      const hechos=await leerEntregasConsulta(testPrisma,{ids:[row.id]})
+      expect(hechos).toHaveLength(1)
+      expect(hechos[0]).toMatchObject({origenGestion:'PEDIDOS',sinEmbarqueAlRegistrar:true,fuente:'AUDITORIA',cantidades:[{producto:'PACA_AGUA',cantidad:2,cantidadRegalo:0}]})
+      expect(hechos[0].embarqueSalidaId).toBeUndefined()
     } else {
       expect(row.entregadoAt).toBeNull()
     }

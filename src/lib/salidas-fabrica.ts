@@ -6,7 +6,7 @@
 import type { Prisma } from '@prisma/client'
 import { deltaEdicionCarga } from './edicion-carga'
 import { filtroEdicionCarga, leerConciliacionesCarga, proyectarCarga, type CambioDocumental } from './conciliacion-carga'
-import { detalleUnidadesEntregadasDelDia, type RangoDia } from './unidades-entregadas-dia'
+import { detalleUnidadesEntregadasDelDia, origenSalidaArqueo, type RangoDia } from './unidades-entregadas-dia'
 
 export const PRODUCTOS_INVENTARIO = ['PACA_AGUA', 'PACA_HIELO', 'BOTELLON'] as const
 export type ProductoInventario = (typeof PRODUCTOS_INVENTARIO)[number]
@@ -31,7 +31,7 @@ export async function movimientoFabrica(db: Db, rango: RangoDia): Promise<Movimi
 
   // 1. Entregas en el intervalo de pedidos que NO viajaron en un embarque (esos ya salieron al cargarse).
   const { detalle } = await detalleUnidadesEntregadasDelDia(db, rango)
-  const ids = [...new Set(detalle.filter(d => d.embarqueSalidaId === undefined).map(d => d.pedidoId))]
+  const ids = [...new Set(detalle.filter(d => origenSalidaArqueo(d) === undefined).map(d => d.pedidoId))]
   const enEmbarque = new Set(
     ids.length === 0 ? [] : (await db.pedido.findMany({
       where: { id: { in: ids }, OR: [{ embarqueId: { not: null } }, { embarqueOrigenId: { not: null } }] },
@@ -39,7 +39,8 @@ export async function movimientoFabrica(db: Db, rango: RangoDia): Promise<Movimi
     })).map((p) => p.id),
   )
   for (const d of detalle) {
-    const desdeEmbarque = d.embarqueSalidaId === undefined ? enEmbarque.has(d.pedidoId) : d.embarqueSalidaId !== null
+    const origen = origenSalidaArqueo(d)
+    const desdeEmbarque = origen === undefined ? enEmbarque.has(d.pedidoId) : origen !== null
     if (!desdeEmbarque && esProducto(d.producto)) res.salidas[d.producto] += d.cantidad
   }
 

@@ -595,10 +595,11 @@ export class CrearPedidoUseCase {
 
       // #795: la venta que nace entregada conserva su hecho físico explícito.
       // Reutiliza la captura de entregas; no inventa una misión ni otro cobro.
-      if (estadoEntregaCreacion === 'ENTREGADO' && saved.items.some(i => i.cantRegaloPedido > 0)) {
+      if (estadoEntregaCreacion === 'ENTREGADO' && ((origen.get() === 'VENTA_RAPIDA' || (canal.get() === 'PUNTO' && origen.get() === 'PEDIDO')) || saved.items.some(i => i.cantRegaloPedido > 0))) {
         await logAudit({ entidad: 'Pedido', registroId: saved.id.get(), accion: 'UPDATE', usuarioId: input.createdById,
           datos: { accion: 'ENTREGA', consultaEntrega: {
-            version: 1, regalosPedido: true, eventoEntregaId: null,
+            version: 1, ...(saved.items.some(i => i.cantRegaloPedido > 0) ? { regalosPedido: true } : {}), eventoEntregaId: null,
+            origenGestion: 'PEDIDOS', sinEmbarqueAlRegistrar: true,
             precisionFecha: 'INSTANTE',
             fecha: (saved.entregadoAt ?? fechaPedido).toISOString(), repartidorId: vendidoPorId ?? null,
             cantidades: saved.items.map(i => ({ producto: i.producto,

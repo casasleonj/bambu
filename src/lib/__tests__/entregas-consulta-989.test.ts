@@ -196,3 +196,21 @@ describe("#989 entrega completa anterior a #516 con un único registro", () => {
     expect(h[0].precisionDia).toBe(false);
   });
 });
+
+describe('#1409 ventas históricas en punto',()=>{
+  const base={...pedido({canal:'PUNTO',origen:'PEDIDO',entregadoAt:FECHA}),numero:100,createdAt:new Date(+FECHA+5),embarqueId:null as string|null,embarqueOrigenId:null as string|null}
+  const alta={id:'alta',registroId:'p1',accion:'CREATE',fecha:new Date(+FECHA+150),usuarioId:'admin',datos:JSON.stringify({numero:100,canal:'PUNTO',origen:'PEDIDO'})}
+  const leerAlta=(p:typeof base, altas:Array<typeof alta>)=>{
+    const d={historial:{findMany:vi.fn(async(args?:{where?:{accion?:string}})=>args?.where?.accion==='CREATE'?altas:[])},embarqueMovimiento:{findMany:vi.fn().mockResolvedValue([])},pedido:{findMany:vi.fn().mockResolvedValue([p])}} as unknown as Prisma.TransactionClient
+    return leerEntregasConsulta(d,{ids:['p1']})
+  }
+  it('corrobora mostrador al crear sin afirmar una custodia física histórica',async()=>{
+    expect(await leerAlta(base,[alta])).toEqual([expect.objectContaining({origenGestion:'PEDIDOS',sinEmbarqueAlRegistrar:true,cantidades:[{producto:'PACA_AGUA',cantidad:8}]})])
+    expect((await leerAlta(base,[alta]))[0].embarqueSalidaId).toBeUndefined()
+  })
+  it('no borra incertidumbre si alta falta, se contradice, duplica, es tardía o existe misión',async()=>{
+    for(const [p,altas] of [[base,[]],[base,[{...alta,datos:JSON.stringify({numero:100,canal:'DOMICILIO',origen:'PEDIDO'})}]],[base,[alta,alta]],[base,[{...alta,fecha:new Date(+FECHA+10000)}]],[{...base,embarqueOrigenId:'otra'},[alta]]] as [typeof base,typeof alta[]][]){
+      expect((await leerAlta(p,altas))[0].sinEmbarqueAlRegistrar).toBeUndefined()
+    }
+  })
+})
