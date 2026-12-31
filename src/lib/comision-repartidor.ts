@@ -220,18 +220,39 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
   // unidades; nunca se usa el límite reservado como prueba de una entrega.
   const reservasPorMision = new Map<string, Set<string>>()
   if (idsLegadas.length) {
+    const destinos = new Set(idsLegadas)
+    const buscarMision = idsLegadas.map(id=>({datos:{contains:JSON.stringify({embarqueId:id}).slice(1,-1)}}))
+    // Las misiones posteriores al primer tramo pueden asignar el remanente
+    // completo sin una nueva reserva. Si el pedido se liberó otra vez, el
+    // snapshot de salida prueba su identidad, NO sus unidades de comisión.
+    const candidatosPorMision = new Map(misiones.filter(e=>destinos.has(e.id)).map(e=>[e.id,new Set(e.pedidos.map(p=>p.id))]))
+    const salidas = await tx.historial.findMany({ where: { entidad:'Pedido', accion:'ACUMULADO_SALIDA_MISION', OR:buscarMision }, select:{registroId:true,datos:true} })
+    for(const s of salidas) {
+      try {
+        const x=JSON.parse(s.datos)
+        if(typeof x.embarqueId==='string'&&destinos.has(x.embarqueId)) candidatosPorMision.get(x.embarqueId)?.add(s.registroId)
+      } catch { /* el snapshot corrupto no acredita una misión */ }
+    }
+    const candidatos = [...new Set([...candidatosPorMision.values()].flatMap(ids=>[...ids]))]
     const reservas = await tx.historial.findMany({ where: {
       entidad: 'Pedido', accion: 'RESERVA_PARCIAL_EMBARQUE',
-      OR: idsLegadas.map(id=>({datos:{contains:JSON.stringify({embarqueId:id}).slice(1,-1)}})),
+      OR: [...buscarMision,...(candidatos.length?[{registroId:{in:candidatos}}]:[])],
     }, select: {registroId:true,datos:true} })
-    const destinos = new Set(idsLegadas)
+    const historialReserva = new Set<string>()
     for (const r of reservas) {
       try {
         const x=JSON.parse(r.datos)
-        if(x.version!==1 || typeof x.embarqueId!=='string' || !destinos.has(x.embarqueId)) continue
+        if(x.version!==1 || typeof x.embarqueId!=='string') continue
+        historialReserva.add(r.registroId)
+        if(!destinos.has(x.embarqueId))continue
         const ids=reservasPorMision.get(x.embarqueId)??new Set<string>()
         ids.add(r.registroId);reservasPorMision.set(x.embarqueId,ids)
       } catch { /* nunca inferir una identidad de reserva dañada */ }
+    }
+    for(const [mision,pedidos] of candidatosPorMision) {
+      const ids=reservasPorMision.get(mision)??new Set<string>()
+      for(const id of pedidos)if(historialReserva.has(id))ids.add(id)
+      if(ids.size)reservasPorMision.set(mision,ids)
     }
   }
   const idsReservados = [...new Set([...reservasPorMision.values()].flatMap(ids=>[...ids]))]
@@ -307,6 +328,8 @@ async function fuentesDeMisiones(tx: TxEntregasComision, misiones: Mision[], det
           f.dias.add(diaBogota(h.fecha))
         }
         if(hayUnidades(f.u))porPedidoU.set(id,f)
+        else if(e.pedidos.some(l=>l.id===id&&estadosEfectivos(l,validez).estadoEntrega==='ENTREGADO'))
+          revision(`El pedido #${p.numero} tiene una entrega completa sin evidencia de esta misión.`)
       }
       for (const hecho of regalosLegados.filter(h => h.embarqueId === e.id && !reservados.has(h.pedidoId))) {
         const p = porId.get(hecho.pedidoId)
