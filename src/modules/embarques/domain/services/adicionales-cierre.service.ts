@@ -23,6 +23,7 @@ export async function validarAdicionalesCierre(tx: Prisma.TransactionClient, inp
     if (!origen || origen.embarqueId !== input.id || origen.clienteId !== extra.clienteId || origen.negocioId !== (extra.negocioId ?? null) ||
         isConsumidorFinalCanonical(origen.clienteId) || ['CANCELADO','ANULADO'].includes(origen.estadoEntrega) || ['CANCELADO','ANULADO'].includes(origen.estado))
       throw new Error('ADICIONAL_ORIGEN_INVALIDO: El adicional debe pertenecer al mismo pedido, cliente y negocio de este embarque.')
+    if (origen.reservaParcialEmbarque) throw new Error('ADICIONAL_ORIGEN_INVALIDO: El pedido tiene cantidades pendientes de asignación. Replanifica el pedido original antes de crear un adicional.')
     if (vistos.has(origen.id)) throw new Error('ADICIONAL_DUPLICADO: Agrupa los productos adicionales de cada pedido en una sola venta.')
     vistos.add(origen.id)
     if (extra.cBotellonFab > 0 || !Object.values(cantidadesVenta(extra)).some(q=>q>0))

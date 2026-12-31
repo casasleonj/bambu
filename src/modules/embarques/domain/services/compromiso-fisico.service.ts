@@ -3,12 +3,13 @@ import type { Prisma } from '@prisma/client'
 import { executeSerializableWithRetry } from '@/lib/serializable'
 import { colisionConsecutivoDespacho } from './despacho-jornada.service'
 import { acquireAdvisoryLockTx, withAdvisoryLock } from '@/lib/locks'
+import { ReservaParcialError } from './reserva-parcial.service'
 import { calcularDisponibilidadFisicaPrisma, PRODUCTOS_DISPONIBILIDAD, type DisponibilidadFisica } from './disponibilidad-fisica.service'
 
 /** #452: el límite del vehículo no es mercancía disponible.
  * Toda lectura/escritura de compromisos se hace bajo EMBARQUE_CARGA. */
 export class CompromisoFisicoError extends Error {
-  constructor(readonly code: 'DISPONIBILIDAD_INSUFICIENTE' | 'CARGA_NO_VERIFICADA', message: string) {
+  constructor(readonly code: 'DISPONIBILIDAD_INSUFICIENTE' | 'CARGA_NO_VERIFICADA' | 'RESERVA_REQUIERE_REASIGNAR', message: string) {
     super(message)
   }
 }
@@ -18,6 +19,8 @@ export async function leerCapacidadComprometida(tx: Prisma.TransactionClient, em
   try {
     return await calcularDisponibilidadFisicaPrisma(tx, embarqueId)
   } catch (error) {
+    if (error instanceof ReservaParcialError)
+      throw new CompromisoFisicoError('CARGA_NO_VERIFICADA', 'Revisa la asignación parcial de este embarque. No se pudo verificar la reserva.')
     if (error instanceof EvidenciaEntregaMisionError)
       throw new CompromisoFisicoError('CARGA_NO_VERIFICADA', MENSAJE_ENTREGA_MISION_SIN_EVIDENCIA)
     if (error instanceof Error && error.message.startsWith('REGALO_MISION_SIN_EVIDENCIA:'))
@@ -92,3 +95,11 @@ export async function exigirDespachoFisico(tx: Prisma.TransactionClient, embarqu
   }
 }
 
+
+/** Los ajustes comerciales no amplían ni sustituyen implícitamente una
+ * asignación física. Replanificar antes de modificar la cantidad reservada. */
+export async function exigirSinReservaParcialActiva(tx: Prisma.TransactionClient, pedidoId:string) {
+  const p=await tx.pedido.findUnique({where:{id:pedidoId},select:{embarqueId:true,reservaParcialEmbarque:true}})
+  if(p?.embarqueId && p.reservaParcialEmbarque!=null)
+    throw new CompromisoFisicoError('RESERVA_REQUIERE_REASIGNAR','Este pedido tiene una asignación parcial. Revisa o libera su asignación antes de cambiar la cantidad del pedido.')
+}

@@ -21,7 +21,7 @@
  */
 
 import { acquireAdvisoryLockTx } from '@/lib/locks'
-import { exigirCompromisoFisico, prepararAumentoCompromiso } from '@/modules/embarques/domain/services/compromiso-fisico.service'
+import { exigirSinReservaParcialActiva, exigirCompromisoFisico, prepararAumentoCompromiso } from '@/modules/embarques/domain/services/compromiso-fisico.service'
 import { Money, UnitPrice } from '@/shared/domain'
 import { logAudit } from '@/lib/audit'
 import { evidenciaDemanda, type LineaDemanda } from '@/lib/pedidos-cambios-demanda'
@@ -459,6 +459,11 @@ export class ActualizarPedidoUseCase {
         return i.cantPedido + i.cantRegaloPedido > (anterior ? anterior.cantPedido + anterior.cantRegaloPedido : 0)
       })
       const embarqueId = pedido.embarqueId
+      const cambiaDemanda = props.items.length !== pedido.items.length || props.items.some(i => {
+        const anterior = pedido.items.find(p => p.producto === i.producto)
+        return !anterior || i.cantPedido !== anterior.cantPedido || i.cantRegaloPedido !== anterior.cantRegaloPedido
+      })
+      if (embarqueId && cambiaDemanda) await exigirSinReservaParcialActiva(tx, input.pedidoId)
       const compromiso = embarqueId && aumentaCompromiso ? await prepararAumentoCompromiso(tx, embarqueId) : null
       const saved = await this.pedidoRepo.update(Pedido.create(props), tx)
       if (embarqueId && compromiso) await exigirCompromisoFisico(tx, embarqueId, compromiso.estado, compromiso.antes)

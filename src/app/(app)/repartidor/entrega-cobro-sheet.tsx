@@ -46,7 +46,8 @@ export interface PedidoParaEntregar {
   promesaPagoFecha?: string | null
   /** #1224: otras deudas del cliente cargadas al abrir la ruta (null = no debe nada más o no se cobra). */
   deudas?: DeudasRuta | null
-  items: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido?: number; cantRegaloEntrega?: number; precio?: number }>
+  reservaNoVerificada?:boolean
+  items: Array<{ cantidadMision?:number;regaloMision?:number;producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido?: number; cantRegaloEntrega?: number; precio?: number }>
 }
 
 export const METODOS_COBRO = ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DAVIPLATA', 'BONO'] as const
@@ -98,7 +99,12 @@ function Contenido({ pedido, embarque, userId='', recibidoPor, preciosOcultos, o
   const enviandoRef = useRef(false)
 
   const [metodo, setMetodo] = useState<(typeof METODOS_COBRO)[number]>('EFECTIVO')
-  const [monto, setMonto] = useState(String(pedido.saldo))
+  const [monto,setMonto]=useState(()=>{
+    if(!pedido.items.some(i=>i.cantidadMision!==undefined))return String(pedido.saldo)
+    if(preciosOcultos||pedido.reservaNoVerificada||pedido.items.some(i=>!Number.isFinite(i.precio)))return '0'
+    const asignado=pedido.items.reduce((t,i)=>t+importeLineaCentavos(i.precio!,i.cantEntrega+(i.cantidadMision??Math.max(0,i.cantPedido-i.cantEntrega))),0)
+    return String(Math.min(pedido.saldo,Math.max(0,(asignado-Math.round((pedido.totalPagado??0)*100))/100)))
+  })
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [regalos, setRegalos] = useState<Record<string, number>>({})
   const [editarCantidades, setEditarCantidades] = useState(false)
@@ -110,12 +116,14 @@ function Contenido({ pedido, embarque, userId='', recibidoPor, preciosOcultos, o
   const lineas = pedido.items.map(i => ({
     ...i,
     pendiente: Math.max(0, i.cantPedido - i.cantEntrega),
+    asignada: Math.min(Math.max(0,i.cantPedido-i.cantEntrega),i.cantidadMision??Infinity),
     regaloPendiente: Math.max(0, (i.cantRegaloPedido ?? 0) - (i.cantRegaloEntrega ?? 0)),
+    regaloAsignado: Math.min(Math.max(0,(i.cantRegaloPedido??0)-(i.cantRegaloEntrega??0)),i.regaloMision??Infinity),
   }))
   const seleccion = lineas.map(i => ({
     producto: i.producto,
-    cantidad: cantidades[i.producto] ?? i.pendiente,
-    cantidadRegalo: regalos[i.producto] ?? i.regaloPendiente,
+    cantidad: cantidades[i.producto] ?? i.asignada,
+    cantidadRegalo: regalos[i.producto] ?? i.regaloAsignado,
   }))
   const incompleta = seleccion.some((i, n) => i.cantidad !== lineas[n].pendiente || i.cantidadRegalo !== lineas[n].regaloPendiente)
   const faltaPagada = seleccion.some((i, n) => i.cantidad < lineas[n].pendiente)
@@ -133,7 +141,7 @@ function Contenido({ pedido, embarque, userId='', recibidoPor, preciosOcultos, o
   const partesValidas = !mixto || Object.values(partes).every(v => Number.isFinite(Number(v)) && Number(v) >= 0)
   const cambiarCantidad = (producto: string, valor: number, regalo = false) => {
     const linea = lineas.find(i => i.producto === producto)
-    if (!linea || !Number.isSafeInteger(valor) || valor < 0 || valor > (regalo ? linea.regaloPendiente : linea.pendiente)) return
+    if (!linea || !Number.isSafeInteger(valor) || valor < 0 || valor > (regalo ? linea.regaloAsignado : linea.asignada)) return
     if (regalo) setRegalos(prev => ({ ...prev, [producto]: valor }))
     else setCantidades(prev => ({ ...prev, [producto]: valor }))
     // El regalo no cambia el precio ni el dinero ya anotado. Para cantidades
@@ -218,7 +226,7 @@ function Contenido({ pedido, embarque, userId='', recibidoPor, preciosOcultos, o
   const primerNombre = pedido.nombre.split(' ')[0] || pedido.nombre
 
   const sinGpsPendiente = gpsListo && !gps && !motivo
-  const puede = cobro.permitido && partesValidas && reduccionValida && (!mixto || recibido === cobro.montoAplicado) && seleccion.some(i => i.cantidad + i.cantidadRegalo > 0) && Boolean(foto) && gpsListo && !sinGpsPendiente && !enviando
+  const puede = !pedido.reservaNoVerificada && cobro.permitido && partesValidas && reduccionValida && (!mixto || recibido === cobro.montoAplicado) && seleccion.some(i => i.cantidad + i.cantidadRegalo > 0) && Boolean(foto) && gpsListo && !sinGpsPendiente && !enviando
 
   const textoBoton = !cobra
     ? 'Entregar'
@@ -327,6 +335,8 @@ function Contenido({ pedido, embarque, userId='', recibidoPor, preciosOcultos, o
         {lecturaPendiente.estado==='error' && <p role="alert" className="text-sm text-red-700">No se pudo comprobar el registro en este dispositivo. Cierra y vuelve a abrir antes de confirmar.</p>}
         {(ajena || otroPedido) && <p role="alert" className="text-sm text-amber-800">Hay otra entrega pendiente de verificar en la ruta. Sal y revisa la operación antes de registrar esta.</p>}
         <fieldset disabled={pendiente || ajena || enviando} className="space-y-4 min-w-0">
+        {pedido.reservaNoVerificada&&<p role="alert" className="rounded bg-amber-50 p-2">No se pudo verificar lo asignado. Actualiza la ruta.</p>}
+        {pedido.items.some(i=>i.cantidadMision!==undefined)&&<div className="rounded border border-blue-200 bg-blue-50 p-2 text-sm" data-testid="asignacion-parcial-ruta"><b>Para esta entrega:</b>{lineas.map(i=><p key={i.producto}>{i.producto.replaceAll('_',' ').toLowerCase()}: {i.asignada}{i.pendiente>i.asignada?` · quedan ${i.pendiente-i.asignada} para otra entrega`:''}</p>)}</div>}
         {(preciosConocidos || preciosOcultos) && (
           <section className="space-y-2 text-sm">
             <button type="button" className="w-full rounded-lg border px-3 py-2 text-left" onClick={() => setEditarCantidades(v => !v)} data-testid="entrega-editar-cantidades">
@@ -335,15 +345,15 @@ function Contenido({ pedido, embarque, userId='', recibidoPor, preciosOcultos, o
             {editarCantidades && lineas.map((i, n) => (
               <div key={i.producto} className="space-y-1">
                 <label className="flex items-center justify-between gap-2">
-                  <span>{i.producto.replaceAll('_', ' ').toLowerCase()} · {i.pendiente} pendientes</span>
-                  <input type="number" min={0} max={i.pendiente} step={1} value={seleccion[n].cantidad} onChange={e => cambiarCantidad(i.producto, Number(e.target.value))} className="w-20 rounded-lg border px-2 py-2" data-testid={`entrega-cantidad-${i.producto}`} />
+                  <span>{i.producto.replaceAll('_', ' ').toLowerCase()} · {i.asignada} asignadas</span>
+                  <input type="number" min={0} max={i.asignada} step={1} value={seleccion[n].cantidad} onChange={e => cambiarCantidad(i.producto, Number(e.target.value))} className="w-20 rounded-lg border px-2 py-2" data-testid={`entrega-cantidad-${i.producto}`} />
                 </label>
                 {i.regaloPendiente > 0 && <label className="flex items-center justify-between gap-2">
-                  <span>{i.regaloPendiente} de regalo</span><input type="number" min={0} max={i.regaloPendiente} step={1} value={seleccion[n].cantidadRegalo} onChange={e => cambiarCantidad(i.producto, Number(e.target.value), true)} className="w-20 rounded-lg border px-2 py-2" />
+                  <span>{i.regaloPendiente} de regalo</span><input type="number" min={0} max={i.regaloAsignado} step={1} value={seleccion[n].cantidadRegalo} onChange={e => cambiarCantidad(i.producto, Number(e.target.value), true)} className="w-20 rounded-lg border px-2 py-2" />
                 </label>}
               </div>
             ))}
-            {faltaPagada && <fieldset className="space-y-2 rounded-lg border p-3">
+            {faltaPagada && !pedido.items.some(i=>i.cantidadMision!==undefined) && <fieldset className="space-y-2 rounded-lg border p-3">
               <legend className="font-medium">¿Qué pasa con lo que falta?</legend>
               <label className="flex gap-2 items-center"><input type="radio" checked={!yaNoQuiere} onChange={() => setYaNoQuiere(false)} /> Se las llevo después</label>
               <label className="flex gap-2 items-center"><input type="radio" checked={yaNoQuiere} onChange={() => setYaNoQuiere(true)} /> El cliente ya no las quiere</label>

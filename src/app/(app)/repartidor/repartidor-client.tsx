@@ -107,7 +107,8 @@ interface RepartidorClientProps {
       total: number
       saldo: number
       totalPagado: number
-      items: Array<{ producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido?: number; cantRegaloEntrega?: number; precio: number; subtotal: number }>
+      reservaNoVerificada?:boolean
+      items: Array<{ cantidadMision?:number;regaloMision?:number;producto: string; cantPedido: number; cantEntrega: number; cantRegaloPedido?: number; cantRegaloEntrega?: number; precio: number; subtotal: number }>
       cPacaAguaPed: number
       cPacaHieloPed: number
       cBotellonFabPed: number
@@ -548,6 +549,7 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
 
   const getItemsFromPedido = (pedido: NonNullable<RepartidorClientProps['embarque']>['pedidos'][number]) => {
     if (pedido.items && pedido.items.length > 0) {
+      if(pedido.items.some(i=>i.cantidadMision!==undefined))return pedido.items.map(i=>({...i,cantPedido:i.cantidadMision??0,cantRegaloPedido:i.regaloMision??0})).filter(i=>i.cantPedido+(i.cantRegaloPedido??0)>0)
       return pedido.items.filter(i => i.cantPedido > 0)
     }
     const legacy: { producto: string; cantPedido: number; cantRegaloPedido?: number }[] = []
@@ -840,8 +842,9 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
                         />
                       )}
                     </div>
-                    <TotalPedidoRepartidor total={Number(pedido.total)} saldo={saldo} userRole={userRole} preciosOcultos={preciosOcultos} />
+                    <div>{pedido.items.some(i=>i.cantidadMision!==undefined)&&<p className="text-right text-xs text-gray-500">Pedido completo</p>}<TotalPedidoRepartidor total={Number(pedido.total)} saldo={saldo} userRole={userRole} preciosOcultos={preciosOcultos} /></div>
                   </div>
+                  {pedido.items.some(i=>i.cantidadMision!==undefined)&&<p className="text-xs font-medium text-amber-800">Asignación parcial. El resto queda pendiente para otro embarque.</p>}
                   <div className="flex gap-1 flex-wrap mt-2">
                     {items.map((item) => {
                       const meta = getProductoIconConfig(item.producto)
@@ -919,7 +922,8 @@ function ContenidoRuta({ trabajador, embarque, userRole, userId = '', preciosOcu
                           totalPagado: numeroFinito(pedido.totalPagado),
                           promesaPagoFecha: pedido.promesaPagoFecha ?? null,
                           deudas: deudasRuta[pedido.id] ?? null,
-                          items: pedido.items.map(i => ({ producto: i.producto, cantPedido: i.cantPedido, cantEntrega: i.cantEntrega,
+                          reservaNoVerificada:pedido.reservaNoVerificada,
+                          items: pedido.items.map(i => ({ producto: i.producto, cantPedido: i.cantPedido, cantEntrega: i.cantEntrega, cantidadMision:i.cantidadMision, regaloMision:i.regaloMision,
                             cantRegaloPedido: i.cantRegaloPedido, cantRegaloEntrega: i.cantRegaloEntrega, precio: numeroFinito(i.precio) })),
                         })}
                         className="mt-3 w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition"

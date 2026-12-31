@@ -1,6 +1,7 @@
 /** #1347: valoración de lectura de las porciones del pedido. No crea una
  * segunda cartera. El total/saldo siguen siendo los del pedido y el reparto
  * de lo pagado usa el FIFO canónico. Una atribución incompleta no vale cero. */
+import { leerReservaParcial, pendienteReservado } from './reserva-parcial.service'
 import { asignarPagoFIFO, type EntregaExigibleCalc } from '@/lib/entregas-exigibles'
 import { importeEntregaCentavos, importeLineaCentavos } from '@/shared/domain/unit-price'
 import { valorEntregadoPedidoCentavos } from '@/lib/valor-entregado-pedido'
@@ -15,9 +16,10 @@ export interface PedidoComercialMision {
   totalPagado: unknown
   saldo: unknown
   totalTrasladado: unknown
+  reservaParcialEmbarque?: unknown
   items: readonly {
-    producto: string; precio: unknown; cantPedido: number; cantEntrega: number
-    cantRegaloEntrega: number
+    id?: string; producto: string; precio: unknown; cantPedido: number; cantEntrega: number
+    cantRegaloPedido?: number; cantRegaloEntrega: number
   }[]
 }
 
@@ -115,8 +117,23 @@ export function valorarPorcionesComerciales(p: PedidoComercialMision, hechos: re
     if (entregado!==valorEntregadoPedidoCentavos(p) || entregado>total) return null
     const pendiente=total-entregado
     if (pendiente>0) {
-      resultado.push({id:`pendiente:${p.id}`,misionId:pendienteOperativo(p.estadoEntrega)?p.embarqueId:null,
-        valorCentavos:pendiente,fecha:new Date(8_640_000_000_000_000),pendiente:true})
+      const mision = pendienteOperativo(p.estadoEntrega) ? p.embarqueId : null
+      const reserva = mision ? leerReservaParcial(p.reservaParcialEmbarque) : null
+      const fecha = new Date(8_640_000_000_000_000)
+      if (reserva && mision) {
+        if (p.items.some(i => !i.id)) return null
+        const asignadas = pendienteReservado(reserva, mision, p.items.map(i => ({
+          id:i.id!, producto:i.producto, cantPedido:i.cantPedido, cantEntrega:i.cantEntrega,
+          cantRegaloPedido:i.cantRegaloPedido??0,cantRegaloEntrega:i.cantRegaloEntrega,
+        })))
+        const valor = asignadas.reduce((sum,a)=>{
+          const item = lineas.get(a.producto)!
+          return sum + importeEntregaCentavos(item.precio,a.cantidad,item.cantEntrega)
+        },0)
+        if (valor < 0 || valor > pendiente) return null
+        if (valor>0) resultado.push({id:`pendiente:${p.id}:0-mision`,misionId:mision,valorCentavos:valor,fecha,pendiente:true})
+        if (pendiente>valor) resultado.push({id:`pendiente:${p.id}:1-resto`,misionId:null,valorCentavos:pendiente-valor,fecha,pendiente:true})
+      } else resultado.push({id:`pendiente:${p.id}`,misionId:mision,valorCentavos:pendiente,fecha,pendiente:true})
     }
     return resultado
   } catch { return null }

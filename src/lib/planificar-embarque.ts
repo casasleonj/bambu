@@ -69,6 +69,7 @@ export interface CandidatoPlanificacion {
 }
 
 export interface LecturaPlanificacion {
+  pedido?: PedidoCapacidadInput & {id:string;numero:number}
   maxUnidades: number
   stockDisponible: StockSnapshot | null
   tieneStockEstimado: boolean

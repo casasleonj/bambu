@@ -5,7 +5,9 @@ import Link from 'next/link'
 import { Modal } from '@/components/modal'
 import { useAsignarEmbarque } from '@/hooks/use-asignar-embarque'
 import { PRODUCT_CODES } from '@/modules/embarques/domain/value-objects/Carga'
-import { totalUnidadesCarga, type StockSnapshot } from '@/lib/embarque-capacidad'
+import { AsignacionParcialEditor, calcularAsignacion, type CantidadesElegidas } from '../../embarques/asignacion-parcial'
+import { generateUUID } from '@/lib/uuid'
+import { calcularPesoDesdeCarga, totalUnidadesCarga, type StockSnapshot } from '@/lib/embarque-capacidad'
 import type { CandidatoPlanificacion, LecturaPlanificacion } from '@/lib/planificar-embarque'
 import { RecargaModal } from '../../embarques/[id]/mission-detail/recarga-modal'
 import type { Embarque } from './types'
@@ -32,6 +34,9 @@ interface Props {
 export function PlanificarEmbarqueModal({ pedidoId, actorId, userRole, embarquesCache, onClose, onDone }: Props) {
   const [lectura, setLectura] = useState<LecturaPlanificacion | null>(null)
   const [seleccion, setSeleccion] = useState('')
+  const [cantidades,setCantidades]=useState<CantidadesElegidas>({})
+  const [verParcial,setVerParcial]=useState(false)
+  const [referencia,setReferencia]=useState(generateUUID)
   const [recarga, setRecarga] = useState<CandidatoPlanificacion | null>(null)
   const [consultando, setConsultando] = useState(true)
   const [error, setError] = useState('')
@@ -80,8 +85,13 @@ export function PlanificarEmbarqueModal({ pedidoId, actorId, userRole, embarques
   const cacheElegido = !lectura && offline ? embarquesCache.find(e => e.id === seleccion && ['ABIERTO', 'EN_RUTA'].includes(e.estado)) : undefined
   const faltantes = elegido?.proyeccion.faltantesParaCargar
   const necesitaCarga = !!faltantes && totalUnidadesCarga(faltantes) > 0
+  const parcial = lectura?.pedido&&elegido?.proyeccion.estadoCarga==='VERIFICADA' ? calcularAsignacion([lectura.pedido],cantidades,elegido.proyeccion.disponibles):null
+  const reservas=parcial?.reservasParciales??[]
+  const parcialValida=!!elegido&&!!parcial&&reservas.length>0&&!parcial.incorrecta&&parcial.faltantes.length===0 &&
+    elegido.proyeccion.comprometidas+totalUnidadesCarga(parcial.totales)<=(lectura?.maxUnidades??0) &&
+    calcularPesoDesdeCarga(parcial.totales)<=elegido.trabajador.capacidadKg
   const puedeAsignar = !!actorId && !consultando && (
-    (!!elegido && !error && !necesitaCarga && !elegido.proyeccion.motivoLimite && elegido.proyeccion.estadoCarga !== 'NO_VERIFICADA') || !!cacheElegido
+    (!!elegido && !error && (reservas.length?parcialValida:!necesitaCarga && !elegido.proyeccion.motivoLimite && elegido.proyeccion.estadoCarga !== 'NO_VERIFICADA')) || !!cacheElegido && !reservas.length
   )
   const disponibleParaRecarga = elegido && !error && necesitaCarga && !elegido.proyeccion.motivoLimite && elegido.proyeccion.estadoCarga === 'VERIFICADA'
   async function confirmar() {
@@ -89,7 +99,7 @@ export function PlanificarEmbarqueModal({ pedidoId, actorId, userRole, embarques
     submittingRef.current = true
     setRechazo('')
     try {
-      const resultado = await asignar(pedidoId, seleccion)
+      const resultado = await asignar(pedidoId, seleccion,reservas.length?{reservaOperacionId:referencia,reservasParciales:reservas}:undefined)
       if (resultado.status !== 'error') {
         if (resultado.status === 'ok') onDone()
         onClose()
@@ -128,7 +138,7 @@ export function PlanificarEmbarqueModal({ pedidoId, actorId, userRole, embarques
           const p = e.proyeccion
           const falta = p.faltantesParaCargar && totalUnidadesCarga(p.faltantesParaCargar) > 0
           return <button key={e.id} type="button" aria-pressed={e.id === seleccion} disabled={submitting || consultando}
-            onClick={() => { setSeleccion(e.id); setRechazo('') }}
+            onClick={() => { setSeleccion(e.id); setRechazo(''); setCantidades({}); setVerParcial(false); setReferencia(generateUUID()) }}
             className={`block w-full text-left rounded-lg border-2 p-3 min-w-0 ${e.id === seleccion ? 'border-blue-600 bg-blue-50' : 'border-gray-200'}`}>
             <span className="flex flex-wrap justify-between gap-1 font-semibold">
               <span>{e.trabajador.nombre}</span><span>{e.estado === 'EN_RUTA' ? 'En ruta' : 'En preparación'}</span>
@@ -149,7 +159,9 @@ export function PlanificarEmbarqueModal({ pedidoId, actorId, userRole, embarques
           </button>
         )}
       </div>
-      {elegido && necesitaCarga && !consultando && !elegido.proyeccion.motivoLimite && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
+      {elegido && parcial && lectura?.pedido && !consultando && (necesitaCarga||elegido.proyeccion.motivoLimite||verParcial||reservas.length>0) && <AsignacionParcialEditor pedidos={[lectura.pedido]} cantidades={cantidades} libre={elegido.proyeccion.disponibles} disabled={submitting} onChange={v=>{setCantidades(v);setReferencia(generateUUID())}}/>}
+      {elegido && parcial && !necesitaCarga && !verParcial && !elegido.proyeccion.motivoLimite&&<button type="button" className="text-blue-700 underline" onClick={()=>setVerParcial(true)}>Asignar solo parte del pedido</button>}
+      {elegido && necesitaCarga && !parcialValida && !consultando && !elegido.proyeccion.motivoLimite && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
         <p className="font-semibold">La carga registrada no alcanza para este pedido.</p>
         {lectura?.stockDisponible && faltantes && <p>Bodega {lectura.tieneStockEstimado ? '(stock estimado)' : '(stock calculado)'}: {PRODUCT_CODES.filter(p => faltantes[p] > 0).map(p => `${lectura.stockDisponible![p]} ${PRODUCTOS[p].toLowerCase()}`).join(' · ')}. Eso no significa que la mercancía esté en el vehículo.</p>}
         {disponibleParaRecarga && userRole === 'ADMIN' && <button type="button" onClick={() => setRecarga(elegido)}

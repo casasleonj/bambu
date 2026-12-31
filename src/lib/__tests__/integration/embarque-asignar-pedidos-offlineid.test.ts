@@ -24,6 +24,8 @@ import { POST } from '@/app/api/embarques/route'
 import { PUT } from '@/app/api/embarques/[id]/route'
 import { POST as enviar } from '@/app/api/embarques/[id]/enviar/route'
 import { crearPedidoUseCase } from '@/modules/pedidos'
+import { calcularDisponibilidadFisicaPrisma } from '@/modules/embarques/domain/services/disponibilidad-fisica.service'
+import { DELETE as quitarPedido } from '@/app/api/embarques/[id]/pedidos/[pedidoId]/route'
 
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -55,14 +57,14 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     return { status: res.status, body: (await res.json()) as Json }
   }
 
-  async function pedidoNuevo(cantidad = 5, producto = "PACA_AGUA", cantidadRegalo = 0) {
+  async function pedidoNuevo(cantidad = 5, producto = "PACA_AGUA", cantidadRegalo = 0, hielo = 0) {
     seq += 1
     const clienteId = (await testPrisma.cliente.create({
       data: { nombre: `Cliente Asignar ${seq}`, telefono: `31${String(Date.now()).slice(-6)}${String(seq).padStart(2, '0')}`, direccion: 'Calle 1 # 2-3', barrio: 'Centro', activo: true },
     })).id
     const { pedido } = await crearPedidoUseCase.execute({
       clienteId, canal: 'DOMICILIO', origen: 'PEDIDO',
-      items: [{ producto, cantidad, cantidadRegalo }] as never,
+      items: [{ producto, cantidad, cantidadRegalo }, ...(hielo ? [{ producto: 'PACA_HIELO', cantidad: hielo, cantidadRegalo: 0 }] : [])] as never,
       pagos: [], createdById: adminId, createdByRole: 'ADMIN',
       offlineId: `asig-${Date.now()}-${seq}`,
     })
@@ -1014,6 +1016,104 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
     expect(antes.estadoEntrega).toBe('EN_RUTA')
     expect((await asignar(e.id,{pedidoIds:[p]})).status).toBe(200)
     expect(await testPrisma.pedido.findUniqueOrThrow({where:{id:p}})).toEqual(antes)
+  })
+
+  it('#1392: 18 agua, cero hielo; 4+4+10 sin dividir pedidos, y replay no recupera la reserva liberada', async () => {
+    const e = await crearEmbarque(randomUUID(), 18)
+    expect(e.status).toBe(201)
+    const a = await pedidoNuevo(6), b = await pedidoNuevo(4), c = await pedidoNuevo(18, 'PACA_AGUA', 0, 2)
+    const ids = [a,b,c]
+    const antes = await testPrisma.pedido.findMany({ where: { id: { in: ids } }, include: { items: true } })
+    const lineas = (id: string, agua: number) => antes.find(p => p.id===id)!.items.map(i => ({
+      itemId: i.id, cantidad: i.producto==='PACA_AGUA' ? agua : 0, regalo: 0,
+    }))
+    const body = { pedidoIds: ids, reservaOperacionId: randomUUID(), reservasParciales: [
+      { pedidoId: a, items: lineas(a, 4) }, { pedidoId: c, items: lineas(c, 10) },
+    ] }
+    // RED: la asignación completa falla por producto/cantidad, no por pertenencia.
+    expect((await asignar(e.id, { pedidoIds: ids })).status).toBe(409)
+    expect((await asignar(e.id, body)).status).toBe(200)
+    const fisico = await calcularDisponibilidadFisicaPrisma(testPrisma, e.id)
+    expect(fisico.comprometido).toMatchObject({ PACA_AGUA:18, PACA_HIELO:0 })
+    expect(fisico.disponible).toMatchObject({ PACA_AGUA:0, PACA_HIELO:0 })
+    const asignados = await testPrisma.pedido.findMany({ where:{id:{in:ids}}, include:{ items:true } })
+    for(const previo of antes) {
+      const actual=asignados.find(p=>p.id===previo.id)!
+      expect(actual.items).toEqual(previo.items)
+      expect(actual.total).toEqual(previo.total)
+      expect(actual.totalPagado).toEqual(previo.totalPagado)
+      expect(actual.embarqueId).toBe(e.id)
+    }
+    expect((await asignar(e.id, body)).status).toBe(200)
+    expect((await asignar(e.id, { ...body, reservasParciales: [{ pedidoId:a, items:lineas(a, 3) },body.reservasParciales[1]] })).status).toBe(409)
+    const quitado = await quitarPedido(new NextRequest('http://localhost/api/embarques/'+e.id+'/pedidos/'+c,{method:'DELETE'}), {params:Promise.resolve({id:e.id,pedidoId:c})})
+    expect(quitado.status).toBe(200)
+    const liberado = await testPrisma.pedido.findUniqueOrThrow({where:{id:c}})
+    expect(liberado.embarqueId).toBeNull()
+    expect(liberado.reservaParcialEmbarque).toBeNull()
+    expect((await asignar(e.id, body)).status).toBe(200)
+    expect(await embarqueDe(c)).toBeNull()
+    expect((await calcularDisponibilidadFisicaPrisma(testPrisma,e.id)).disponible.PACA_AGUA).toBe(10)
+  })
+
+  it('#1392: simultáneos compiten por la misma mercancía, no permiten reserva de hielo inexistente', async () => {
+    const e=await crearEmbarque(randomUUID(), 10)
+    expect(e.status).toBe(201)
+    const a=await pedidoNuevo(18,'PACA_AGUA',0,2), b=await pedidoNuevo(18,'PACA_AGUA',0,2)
+    const crear = async (id:string,hielo:number) => {
+      const p=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true}})
+      return {pedidoIds:[id],reservaOperacionId:randomUUID(),reservasParciales:[{pedidoId:id,items:p.items.map(i=>({
+        itemId:i.id,cantidad:i.producto==='PACA_AGUA'?10:hielo,regalo:0,
+      }))}]}
+    }
+    expect((await asignar(e.id,await crear(a,1))).status).toBe(409)
+    expect(await embarqueDe(a)).toBeNull()
+    const [x,y]=await Promise.all([crear(a,0),crear(b,0)])
+    const res=await Promise.all([asignar(e.id,x),asignar(e.id,y)])
+    expect(res.map(r=>r.status).sort()).toEqual([200,409])
+    expect(await testPrisma.pedido.count({where:{embarqueId:e.id}})).toBe(1)
+  })
+
+  it('#1392: conciliar 10/18 agua y 0/2 hielo conserva pedido, pago y remanente para un segundo viaje', async () => {
+    const e=await crearEmbarque(randomUUID(),10)
+    expect(e.status).toBe(201)
+    const id=await pedidoNuevo(18,'PACA_AGUA',0,2)
+    const p=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true,factura:true}})
+    const payload={pedidoIds:[id],reservaOperacionId:randomUUID(),reservasParciales:[{pedidoId:id,items:p.items.map(i=>({
+      itemId:i.id,cantidad:i.producto==='PACA_AGUA'?10:0,regalo:0,
+    }))}]}
+    expect((await asignar(e.id,payload)).status).toBe(200)
+    const despacho=await enviar(new NextRequest('http://localhost/api/embarques/'+e.id+'/enviar',{method:'POST',body:JSON.stringify({offlineId:randomUUID()})}),{params:Promise.resolve({id:e.id})})
+    expect(despacho.status).toBe(200)
+    const { entregarPedidoUseCase } = await import('@/modules/pedidos')
+    await expect(entregarPedidoUseCase.execute({pedidoId:id,itemsEntregados:[{producto:'PACA_HIELO',cantidad:1}],pagos:[],actorId:adminId})).rejects.toThrow('RESERVA_EXCEDIDA')
+    const entrega=(agua:number,hielo=0)=>({cPacaAguaEnt:agua,cPacaHieloEnt:hielo,cBotellonFabEnt:0,cBotellonDomEnt:0,cBolsaAguaEnt:0,cBolsaHieloEnt:0})
+    const retorno=[{producto:'PACA_AGUA',devueltas:0,cambios:0,rotas:0}]
+    const monto=Number(p.items.find(i=>i.producto==='PACA_AGUA')!.precio)*10
+    const cierre=(agua:number,hielo=0)=>({id:e.id,pedidos:[{pedidoId:id,entregado:'PARCIAL' as const,productosEntregados:entrega(agua,hielo),pagos:[{metodo:'EFECTIVO',monto}]}],productosRetorno:retorno,dineroEntregado:monto})
+    await expect(ejecutarCierre(cierre(11))).rejects.toThrow('RESERVA_EXCEDIDA')
+    await expect(ejecutarCierre(cierre(10,1))).rejects.toThrow('RESERVA_EXCEDIDA')
+    expect(await testPrisma.pago.count({where:{pedidoId:id}})).toBe(0)
+    const r=await ejecutarCierre({...cierre(10),offlineId:randomUUID()})
+    expect(r.comisionDetalle?.entregasAgua).toBe(10)
+    const actual=await testPrisma.pedido.findUniqueOrThrow({where:{id},include:{items:true,factura:true}})
+    expect(actual.embarqueId).toBeNull()
+    expect(actual.reservaParcialEmbarque).toBeNull()
+    expect(actual.estadoEntrega).toBe('PENDIENTE')
+    expect(actual.items.map(i=>[i.producto,i.cantPedido,i.cantEntrega]).sort()).toEqual([['PACA_AGUA',18,10],['PACA_HIELO',2,0]])
+    expect(actual.total).toEqual(p.total)
+    expect(Number(actual.totalPagado)).toBe(monto)
+    expect(actual.factura?.id).toBe(p.factura?.id)
+    expect(await testPrisma.pago.count({where:{pedidoId:id}})).toBe(1)
+    const e2=await crearEmbarque(randomUUID(),8)
+    expect(e2.status).toBe(201)
+    const segundo={pedidoIds:[id],reservaOperacionId:randomUUID(),reservasParciales:[{pedidoId:id,items:actual.items.map(i=>({
+      itemId:i.id,cantidad:i.producto==='PACA_AGUA'?8:0,regalo:0,
+    }))}]}
+    expect((await asignar(e2.id,segundo)).status).toBe(200)
+    const d=await calcularDisponibilidadFisicaPrisma(testPrisma,e2.id)
+    expect(d.comprometido).toMatchObject({PACA_AGUA:8,PACA_HIELO:0})
+    expect(d.disponible).toMatchObject({PACA_AGUA:0,PACA_HIELO:0})
   })
 
 })

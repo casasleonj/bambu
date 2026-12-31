@@ -133,3 +133,6 @@ scripts/sql-crudas/715-checks-dinero.sql
 
 # #865: parser seguro y guardas de auditoría histórica de texto; inactiva.
 20261231_fiado_865_auditoria_json_segura_additive
+
+# #1392: reserva parcial por misión, sin modificar la obligación.
+20261231_reserva_parcial_embarque_1392_additive
