@@ -103,6 +103,8 @@ const PEDIDO_IDENTIDAD = new Set([
   'totalPagado',
   // #865: dinero ya trasladado a un trabajador; solo lo escribe el comando de traslado, nunca una edición
   'totalTrasladado',
+  // #1392: solo comandos de asignación/liberación de misión escriben esta reserva.
+  'reservaParcialEmbarque',
 ])
 
 const ITEM_GESTIONADAS = new Set([
@@ -322,6 +324,7 @@ describe('PR-1 — contrato PUT /api/pedidos/[id] (Postgres real)', () => {
     ['canal', { canal: 'PUNTO' }],
     ['tipo', { tipo: 'PUNTO' }],
     ['embarqueId', { embarqueId: 'x' }],
+    ['reservaParcialEmbarque', { reservaParcialEmbarque: null }],
     ['estadoPago', { estadoPago: 'PAGADO' }],
     ['promesaPagoFecha', { promesaPagoFecha: '2026-12-01' }],
     ['cPacaAguaEnt', { cPacaAguaEnt: 3 }],
@@ -471,6 +474,32 @@ describe('PR-1 — contrato PUT /api/pedidos/[id] (Postgres real)', () => {
     const r = await put(id, { obs: 'en ruta' })
     expect(r.status).toBe(200)
     expect((await fila(id)).embarqueId).toBe(antes.embarqueId)
+  })
+
+  it('#1392: editar observaciones conserva reserva parcial activa y obligación comercial', async () => {
+    const id = await crearPedidoPoblado()
+    const original = await fila(id)
+    const reserva = {
+      version: 1,
+      embarqueId: embarqueOrigenId,
+      lineas: original.items.map(i => ({
+        itemId: i.id, producto: i.producto,
+        limiteEntrega: i.producto === 'PACA_AGUA' ? 2 : 0,
+        limiteRegaloEntrega: 0,
+      })),
+    }
+    await testPrisma.pedido.update({
+      where: { id },
+      data: { embarqueId: embarqueOrigenId, estadoEntrega: 'EN_RUTA', estado: 'EN_RUTA', reservaParcialEmbarque: reserva },
+    })
+    const antes = await fila(id)
+    expect(antes.reservaParcialEmbarque).toEqual(reserva)
+    const r = await put(id, { obs: 'reserva conservada' })
+    expect(r.status).toBe(200)
+    const despues = await fila(id)
+    await expectConservadas(antes, despues)
+    expect(despues.items).toEqual(antes.items)
+    expect(despues.obs).toBe('reserva conservada')
   })
 
   // ── 8. Auditoría ──────────────────────────────────────────────────────────

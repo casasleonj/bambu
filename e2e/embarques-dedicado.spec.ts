@@ -48,19 +48,24 @@ test.describe('Embarques — Detail Page Actions', () => {
     await page.locator('[data-testid="asignar-pedidos-button"]').first().click()
     await page.waitForTimeout(500)
 
-    const checkbox = page.locator('[role="dialog"] input[type="checkbox"]').first()
-    if (await checkbox.count() > 0) {
-      await checkbox.check()
-      await page.locator('[role="dialog"] button:has-text("Asignar")').click()
-      await page.waitForTimeout(500)
-      // Cerrar modal o ver toast; si no hay toast, validar que el modal se cerró
-      const modal = page.locator('[role="dialog"]')
-      const modalVisible = await modal.isVisible().catch(() => false)
-      if (modalVisible) {
-        // El modal debería cerrarse tras asignar exitosamente
-        await page.waitForTimeout(1500)
-      }
-    }
+    const pData = await pRes.json()
+    const pedidoId = pData.pedido?.id ?? pData.data?.id
+    const numero = pData.pedido?.numero ?? pData.data?.numero
+    expect(pedidoId).toBeTruthy()
+    expect(numero).toBeTruthy()
+    const modal = page.getByRole('dialog')
+    const checkbox = modal.getByRole('checkbox', { name: new RegExp(`#${numero} —`) })
+    await expect(checkbox).toBeVisible()
+    await checkbox.check()
+    await expect(modal.getByRole('button', { name: 'Asignar solo parte de un pedido', exact: true })).toBeVisible()
+    const guardado = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/embarques/${embarqueId}`)
+    await modal.getByRole('button', { name: 'Asignar', exact: true }).click()
+    expect((await guardado).ok()).toBe(true)
+    await expect(modal).toBeHidden()
+    const verificado = await page.request.get(`${BASE}/api/embarques/${embarqueId}`)
+    expect(verificado.ok()).toBe(true)
+    const detalle = await verificado.json()
+    expect(detalle.embarque.pedidos.map((p: { id: string }) => p.id)).toContain(pedidoId)
   })
 
   test('ADMIN puede enviar embarque ABIERTO en ruta', async ({ page }) => {
