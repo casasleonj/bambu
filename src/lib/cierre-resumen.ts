@@ -13,7 +13,7 @@ import { resumirAbonosDelDia } from '@/lib/cobro-cartera'
 import { leerAbonosDeudaDelDia } from '@/lib/abono-deuda-caja'
 import { entregadoPorOrigen, resumirEntregadoCierre, resumirVentasCierre } from '@/lib/cierre-totales'
 import { logger } from '@/lib/logger'
-import { detalleUnidadesEntregadasDelDia, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
+import { detalleUnidadesEntregadasDelDia, origenSalidaArqueo, unidadesFisicasEntregadas } from '@/lib/unidades-entregadas-dia'
 import { leerVentasEntregadasDiaPorPedido } from '@/modules/dashboard/infrastructure/ventas-entregadas.repository'
 import { leerEntregasConsulta } from '@/lib/entregas-consulta'
 import { resolverStockInicial, resolverStockInicialDetallado } from '@/lib/stock-inicial'
@@ -391,9 +391,17 @@ export async function construirResumenCierre(prisma: Prisma.TransactionClient, f
       const aproximadas=new Set<ProductoInventario>(PRODUCTOS_INVENTARIO.filter(p=>unidadesAproximadas.some(a=>a.unidades[clave[p]]>0)))
       // El vínculo actual/ausente no demuestra el origen de una entrega
       // antigua. Si falta su procedencia, no proclamar cuadre por ubicación.
-      const origenIncierto=new Set<ProductoInventario>(PRODUCTOS_INVENTARIO.filter(p=>detalleDia.detalle.some(l=>l.producto===p&&l.embarqueSalidaId===undefined&&l.cantidad>0)))
+      const origenIncierto=new Set<ProductoInventario>(PRODUCTOS_INVENTARIO.filter(p=>detalleDia.detalle.some(l=>l.producto===p&&origenSalidaArqueo(l)===undefined&&l.cantidad>0)))
+      const entregasPorGestion=Object.fromEntries(PRODUCTOS_INVENTARIO.map(p=>{
+        const origen={pedidos:0,embarques:0,sinIndicar:0}
+        for(const l of detalleDia.detalle)if(l.producto===p&&l.cantidad>0){
+          const clave=l.origenGestion==='PEDIDOS'?'pedidos':l.origenGestion==='EMBARQUES'?'embarques':'sinIndicar'
+          origen[clave]+=l.cantidad
+        }
+        return [p,origen]
+      })) as Record<ProductoInventario,{pedidos:number;embarques:number;sinIndicar:number}>
       const perdida=(p:string)=>sumaItems(p,'filtradas')+sumaItems(p,'rotas')+sumaItems(p,'consumoInterno')
-      ubicaciones=await leerInventarioUbicaciones(prisma,{fecha:fechaStr,corte:hastaInventario,inventario,inicial:inicialDetallado,aproximadas,origenIncierto,
+      ubicaciones=await leerInventarioUbicaciones(prisma,{fecha:fechaStr,corte:hastaInventario,inventario,inicial:inicialDetallado,aproximadas,origenIncierto,entregasPorGestion,
         esperado:{
           PACA_AGUA:inicialDetallado.stockIniAgua+sumaItems('PACA_AGUA','producido')-aguaVendida-perdida('PACA_AGUA')+ajustesInventario.agua,
           PACA_HIELO:inicialDetallado.stockIniHielo+sumaItems('PACA_HIELO','producido')-hieloVendido-perdida('PACA_HIELO')+ajustesInventario.hielo,

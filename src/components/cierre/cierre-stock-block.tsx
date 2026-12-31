@@ -110,7 +110,7 @@ const MOTIVOS_UBICACION:Record<MotivoUbicaciones,string>={
   FABRICA_SIN_EVIDENCIA:'El conteo calculado de fábrica requiere revisión.',
   INICIAL_INCIERTO:'El inventario inicial requiere verificar su origen.',
   ENTREGAS_APROXIMADAS:'Hay entregas sin cantidades verificadas para esta fecha.',
-  ORIGEN_ENTREGA_INCIERTO:'Hay entregas sin una ubicación de salida comprobada.',
+  ORIGEN_ENTREGA_INCIERTO:'Hay entregas cuya salida de fábrica o embarque aún no está comprobada.',
   CUSTODIA_SIN_EVIDENCIA:'Hay carga de embarque sin verificar.',
 }
 const cifra=(n:number|null)=>n===null?'Sin verificar':String(n)
@@ -127,10 +127,17 @@ function DetalleUbicaciones({u,comparado,consulta,diferencia}:{u:InventarioUbica
         <b className="shrink-0">{cifra(d.unidades)}</b>
       </li>)}
     </ul>}
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-      <span>Stock final{consulta?' (consulta)':''}: <b data-testid="stock-localizado">{cifra(consulta&&comparado!==null&&u.enRuta!==null&&u.cargadasSinSalir!==null?comparado+u.enRuta+u.cargadasSinSalir:u.localizado)}</b></span>
+    <p className="text-xs text-muted-foreground border-t pt-2">Fábrica + ruta{u.cargadasSinSalir!==0?' + preparaciones':''}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span>Stock total{consulta?' (consulta)':''}: <b data-testid="stock-localizado">{cifra(consulta&&comparado!==null&&u.enRuta!==null&&u.cargadasSinSalir!==null?comparado+u.enRuta+u.cargadasSinSalir:u.localizado)}</b></span>
       <span data-testid="stock-diferencia-real">{diferencia===null?'Diferencia sin verificar':diferencia===0?'Diferencia: 0':<Diferencia valor={diferencia}/>}</span>
     </div>
+    {u.entregasPorGestion&&(u.entregasPorGestion.pedidos+u.entregasPorGestion.embarques+u.entregasPorGestion.sinIndicar>0)&&
+      <div className="text-xs text-muted-foreground" data-testid="stock-entregas-gestion">
+        <span className="font-medium">Entregas registradas desde:</span>{' '}
+        Pedidos {u.entregasPorGestion.pedidos} · Embarques {u.entregasPorGestion.embarques}
+        {u.entregasPorGestion.sinIndicar>0&&<> · Sin indicar {u.entregasPorGestion.sinIndicar}</>}
+      </div>}
     {u.motivos.length>0&&<p className="text-xs text-amber-800">{u.motivos.map(m=>MOTIVOS_UBICACION[m]).join(' ')} No es un faltante comprobado.</p>}
     {u.motivos.length===0&&(u.enRuta||u.cargadasSinSalir)?<p className="text-xs text-amber-800">La mercancía sigue en custodia. Falta conciliar los embarques antes de cerrar.</p>:null}
   </div>

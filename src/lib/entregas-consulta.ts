@@ -20,6 +20,10 @@ export interface EntregaConsulta {
   embarqueId?: string;
   /** Origen físico del delta: null es retiro/venta directa, ausente es desconocido. */
   embarqueSalidaId?: string | null;
+  /** Módulo de gestión, distinto de la custodia física. */
+  origenGestion?: "PEDIDOS" | "EMBARQUES";
+  /** Auditoría atómica que declara que no había embarque al registrar esta entrega. */
+  sinEmbarqueAlRegistrar?: true;
   regalosPedido?: boolean;
   fuente: "AUDITORIA" | "MOVIMIENTO" | "EXIGIBLE_CIERRE" | "HISTORICO";
   precisionDia?: boolean;
@@ -91,7 +95,7 @@ function leerHechoCierre(pedidoId: string, fila: {
     ...(incluirRegistro ? { registradoAt: fila.createdAt } : {}),
     // El hecho acredita misión, no quién hizo físicamente la entrega.
     repartidorId: null, embarqueId: mision, embarqueSalidaId: mision,
-    fuente: "EXIGIBLE_CIERRE",
+    fuente: "EXIGIBLE_CIERRE", origenGestion: "EMBARQUES",
   };
 }
 function limitarRango(hechos: EntregaConsulta[], r?: Rango) {
@@ -198,12 +202,15 @@ export async function leerEntregasConsulta(
       },
       select: {
         id: true,
+        numero: true,
+        createdAt: true,
         canal: true,
         estadoEntrega: true,
         fecha: true,
         entregadoAt: true,
         entregadoPorId: true,
         embarqueId: true,
+        embarqueOrigenId: true,
         origen: true,
         entregasExigibles: {
           where: { eventoId: { startsWith: "cierre:" }, huella: null },
@@ -339,6 +346,14 @@ export async function leerEntregasConsulta(
         repartidorId: texto(detalle.repartidorId),
         cantidades,
         fuente: "AUDITORIA",
+        ...(datos.accion === "ENTREGA_OFICINA" ? { origenGestion: "PEDIDOS" as const } :
+          detalle.origenGestion === "PEDIDOS" ? { origenGestion: "PEDIDOS" as const } :
+          texto(detalle.embarqueSalidaId) && eventoId ? { origenGestion: "EMBARQUES" as const } : {}),
+        ...((datos.accion === "ENTREGA_OFICINA" && datos.saleDeEmbarqueId === null ||
+          datos.accion === "ENTREGA" && detalle.origenGestion === "PEDIDOS" && detalle.sinEmbarqueAlRegistrar === true) &&
+          detalle.embarqueSalidaId === undefined && detalle.embarqueId === undefined &&
+          detalle.eventoEntregaId === null && detalle.posCierre !== true && validas
+          ? { sinEmbarqueAlRegistrar: true as const } : {}),
         ...(detalle.embarqueSalidaId === null ? { embarqueSalidaId: null } :
           texto(detalle.embarqueSalidaId) ? { embarqueSalidaId: texto(detalle.embarqueSalidaId)! } : {}),
         ...(detalle.posCierre === true ? { incompleto: true } : {}),
@@ -379,7 +394,7 @@ export async function leerEntregasConsulta(
         meta.posCierre || !Number.isSafeInteger(m.cantidad) || m.cantidad <= 0
           ? null
           : [{ producto: m.producto, cantidad: m.cantidad }],
-      fuente: "MOVIMIENTO",
+      fuente: "MOVIMIENTO", origenGestion: "EMBARQUES",
       ...(m.embarqueId ? { embarqueSalidaId: m.embarqueId } : {}),
     });
   }
@@ -430,6 +445,33 @@ export async function leerEntregasConsulta(
     }
     resultado.push(hecho);
   }
+  // #1409: el mostrador que nace entregado tiene prueba temporal y de canal.
+  // Corroborar la creación de Pedidos con su auditoría, no la asignación mutable.
+  // Solo se consulta CREATE de candidatos sin un hecho de entrega previo.
+  const idsConHechos = new Set(resultado.map(e => e.pedidoId));
+  const candidatosMostrador = historicos.filter(p => !idsConHechos.has(p.id) &&
+    esVentaMostradorEntregadaAlVender(p) && p.embarqueId===null && p.embarqueOrigenId===null &&
+    Number.isSafeInteger(p.numero) && Number.isFinite(+p.createdAt) &&
+    Math.abs(+p.createdAt - +p.fecha) <= 1000).map(p => p.id);
+  const altasMostrador = candidatosMostrador.length ? await tx.historial.findMany({
+    where:{entidad:"Pedido",accion:"CREATE",registroId:{in:candidatosMostrador}},
+    select:{registroId:true,accion:true,fecha:true,datos:true,usuarioId:true},
+  }) : [];
+  const pruebasAlta = new Map<string,typeof altasMostrador>();
+  for(const a of altasMostrador){
+    if(a.accion!=="CREATE")continue;
+    const prev=pruebasAlta.get(a.registroId)??[];
+    prev.push(a); pruebasAlta.set(a.registroId,prev);
+  }
+  const pruebaMostrador = (p: typeof historicos[number]) => {
+    const altas=pruebasAlta.get(p.id)??[];
+    if(altas.length!==1||!altas[0].usuarioId||+altas[0].fecha<+p.createdAt||+altas[0].fecha-+p.createdAt>5000)return false;
+    try{
+      const d=objeto(JSON.parse(altas[0].datos));
+      return d?.canal==="PUNTO"&&d.origen===p.origen&&d.numero===p.numero&&
+        (d.origen==="PEDIDO"||d.origen==="VENTA_RAPIDA");
+    }catch{return false;}
+  };
   for (const p of historicos) {
     const evidencias = resultado.filter((e) => e.pedidoId === p.id);
     const conocido = new Map<string, number>();
@@ -524,6 +566,7 @@ export async function leerEntregasConsulta(
         repartidorId: p.entregadoPorId,
         cantidades: alVender,
         fuente: "HISTORICO",
+        ...(completoSinAjustes && pruebaMostrador(p) ? {origenGestion:"PEDIDOS" as const,sinEmbarqueAlRegistrar:true as const} : {}),
         // Venta libre: la hora es la del registro en el cierre; se declara sin verificar.
         precisionDia: p.origen === "VENTA_LIBRE",
       });

@@ -25,6 +25,7 @@ export interface InventarioUbicacion {
   diferencia:number|null
   motivos:MotivoUbicaciones[]
   detalle:CustodiaUbicacion[]
+  entregasPorGestion?: {pedidos:number;embarques:number;sinIndicar:number}
 }
 export interface InventarioUbicaciones {
   fecha:string
@@ -49,6 +50,7 @@ interface Proyeccion {
   esperado:PorProducto
   aproximadas:ReadonlySet<ProductoInventario>
   origenIncierto:ReadonlySet<ProductoInventario>
+  entregasPorGestion?: Record<ProductoInventario, NonNullable<InventarioUbicacion["entregasPorGestion"]>>
   historico:boolean
   arrastres:ReadonlySet<ProductoInventario>
   misiones:readonly Mision[]
@@ -88,7 +90,8 @@ export function proyectarInventarioUbicaciones(input:Proyeccion):InventarioUbica
     if(!input.historico&&(enRuta===null||cargadasSinSalir===null))motivos.push('CUSTODIA_SIN_EVIDENCIA')
     const localizado=fabrica===null||enRuta===null||cargadasSinSalir===null?null:fabrica+enRuta+cargadasSinSalir
     porProducto[p]={esperado:input.esperado[p],fabrica,enRuta,cargadasSinSalir,localizado,
-      diferencia:motivos.length===0&&localizado!==null?localizado-input.esperado[p]:null,motivos,detalle}
+      diferencia:motivos.length===0&&localizado!==null?localizado-input.esperado[p]:null,motivos,detalle,
+      ...(input.entregasPorGestion ? {entregasPorGestion:input.entregasPorGestion[p]} : {})}
   }
   return {fecha:input.fecha,corte:input.corte.toISOString(),porProducto}
 }

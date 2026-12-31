@@ -185,6 +185,12 @@ describe('#1029 GET inventario localizado sin reescribir cierre',()=>{
   const {embarqueSalidaId: _origen, ...sinOrigen}=datos.consultaEntrega
   await db.historial.update({where:{id:h.id},data:{datos:JSON.stringify({...datos,accion:'ENTREGA_OFICINA',consultaEntrega:sinOrigen})}})
   expect((await leer()).cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({diferencia:null,motivos:expect.arrayContaining(['ORIGEN_ENTREGA_INCIERTO'])})
+  // #1409: la auditoría atómica acredita que no había embarque en ese registro,
+  // sin convertir la asignación mutable en evidencia de retiro físico.
+  await db.historial.update({where:{id:h.id},data:{datos:JSON.stringify({...datos,accion:'ENTREGA_OFICINA',saleDeEmbarqueId:null,consultaEntrega:sinOrigen})}})
+  expect((await leer()).cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({esperado:132,fabrica:52,enRuta:80,localizado:132,diferencia:0,motivos:[],entregasPorGestion:{pedidos:10,embarques:0,sinIndicar:0}})
+  await db.historial.update({where:{id:h.id},data:{datos:JSON.stringify({...datos,accion:'ENTREGA_OFICINA',saleDeEmbarqueId:'mision-anterior',consultaEntrega:sinOrigen})}})
+  expect((await leer()).cierre.inventarioUbicaciones?.porProducto.PACA_AGUA).toMatchObject({diferencia:null,motivos:expect.arrayContaining(['ORIGEN_ENTREGA_INCIERTO'])})
   // Los únicos roles que consultan Caja: no se amplió acceso al DTO.
   try {
    actor.role='CONTADOR';expect((await leer()).cierre.inventarioUbicaciones).toBeDefined()

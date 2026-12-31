@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { describe, expect, it, vi } from 'vitest'
 import { leerEntregasConsulta } from '../entregas-consulta'
-import { detalleUnidadesEntregadasDelDia } from '../unidades-entregadas-dia'
+import { detalleUnidadesEntregadasDelDia, origenSalidaArqueo } from '../unidades-entregadas-dia'
 
 const d28 = new Date('2026-12-28T00:00:00-05:00')
 const d29 = new Date('2026-12-29T00:00:00-05:00')
@@ -124,5 +124,40 @@ describe('#1241: hechos de conciliación por jornada sin recrear entregas',()=>{
     const db=mock([pedido('p',15,[hecho('p',10,'mision',fechaEntrega,5)])])
     const hechos=await leerEntregasConsulta(db,{ids:['p']})
     expect(hechos.some(h=>h.incompleto)).toBe(true)
+  })
+})
+
+describe('#1409 procedencia de gestión y evidencia de salida sin misión',()=>{
+  function oficina(id:string,cantidad:number,extra:Record<string,unknown>,detalleExtra:Record<string,unknown>={}){
+    const a=audit(id,cantidad,fechaEntrega)
+    const d=JSON.parse(a.datos)
+    delete d.consultaEntrega.embarqueSalidaId
+    return {...a,datos:JSON.stringify({...d,...extra,consultaEntrega:{...d.consultaEntrega,...detalleExtra}})}
+  }
+  it('14 registros de oficina sin embarque conservan 115 pacas y no cambian la evidencia física',async()=>{
+    const cantidades=[4,2,10,4,4,6,5,20,10,15,6,4,5,20]
+    const ps=cantidades.map((n,i)=>({...pedido('p'+i,n,[]),embarqueId:i===0?'mision':null}))
+    const db=mock(ps,cantidades.map((n,i)=>oficina('p'+i,n,{saleDeEmbarqueId:null})))
+    const r=await detalleUnidadesEntregadasDelDia(db,hoy)
+    expect(r.unidades.agua).toBe(115)
+    expect((await detalleUnidadesEntregadasDelDia(db,ayer)).unidades.agua).toBe(0)
+    expect(r.detalle.every(e=>e.origenGestion==='PEDIDOS'&&e.embarqueSalidaId===undefined&&origenSalidaArqueo(e)===null)).toBe(true)
+  })
+  it('ausente, misión previa no nula, evento o misión contradictoria mantienen origen físico desconocido',async()=>{
+    const casos=[oficina('a',1,{}),oficina('b',1,{saleDeEmbarqueId:'mision'}),
+      oficina('c',1,{saleDeEmbarqueId:null},{eventoEntregaId:'evento'}),
+      oficina('d',1,{saleDeEmbarqueId:null},{embarqueId:'mision'})]
+    const db=mock(casos.map(c=>pedido(c.registroId,1,[])),casos)
+    const r=await detalleUnidadesEntregadasDelDia(db,hoy)
+    expect(r.unidades.agua).toBe(4)
+    expect(r.detalle.every(e=>e.origenGestion==='PEDIDOS'&&origenSalidaArqueo(e)===undefined)).toBe(true)
+  })
+  it('venta rápida con captura explícita no ligada a embarque y cierre físico se cuentan una vez',async()=>{
+    const a=oficina('rapida',6,{accion:'ENTREGA'},{origenGestion:'PEDIDOS',sinEmbarqueAlRegistrar:true})
+    const db=mock([{...pedido('rapida',6,[]),embarqueId:null},pedido('ruta',10)],[a])
+    const r=await detalleUnidadesEntregadasDelDia(db,hoy)
+    expect(r.unidades.agua).toBe(16)
+    expect(r.detalle.find(e=>e.pedidoId==='rapida')).toMatchObject({origenGestion:'PEDIDOS',sinEmbarqueAlRegistrar:true,cantidad:6})
+    expect(r.detalle.find(e=>e.pedidoId==='ruta')).toMatchObject({origenGestion:'EMBARQUES',embarqueSalidaId:'mision',cantidad:10})
   })
 })
