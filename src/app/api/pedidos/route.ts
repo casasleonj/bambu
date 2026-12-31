@@ -229,6 +229,23 @@ export async function GET(request: NextRequest) {
       where: { id: { in: result.pedidos.map(p => p.id) }, recuperacionEscasezAt: { not: null }, estadoEntrega: { in: ['PENDIENTE', 'NO_ENTREGADO'] } },
       select: { id: true },
     })).map(p => p.id))
+    // #1392: la reserva parcial requiere identidad de las líneas; el DTO
+    // comercial agrupa por producto. Solo el selector de embarques de oficina
+    // solicita estas identidades, y las líneas ambiguas no son reservables.
+    const incluirItemsEmbarque = searchParams.get('incluirItemsEmbarque') === 'true'
+      && puedeTrasladar(session.user?.role)
+    const itemsPorPedido = new Map<string, Array<{ id: string; producto: string }>>()
+    if (incluirItemsEmbarque && result.pedidos.length) {
+      const items = await prisma.pedidoItem.findMany({
+        where: { pedidoId: { in: result.pedidos.map(p => p.id) } },
+        select: { id: true, pedidoId: true, producto: true },
+      })
+      for (const item of items) {
+        const lista = itemsPorPedido.get(item.pedidoId) ?? []
+        lista.push(item)
+        itemsPorPedido.set(item.pedidoId, lista)
+      }
+    }
     const enriched = result.pedidos.map(p => {
       const cliente = clienteById.get(p.clienteId)
       const negocio = p.negocioId ? negocioById.get(p.negocioId) : undefined
@@ -249,6 +266,10 @@ export async function GET(request: NextRequest) {
 
       return {
         ...p,
+        ...(incluirItemsEmbarque ? { items: p.items.map(i => {
+          const candidatos = (itemsPorPedido.get(p.id) ?? []).filter(x => x.producto === i.producto)
+          return { ...i, id: candidatos.length === 1 ? candidatos[0].id : undefined }
+        }) } : {}),
         exigible: exigibles.get(p.id) ?? 0,
         prioridadRecuperacion: recuperacion.has(p.id),
         ...(versiones ? { versionTraslado: versiones.get(p.id) ?? null, trasladoDisponible, promesaPagoFecha: promesas?.get(p.id) ?? undefined } : {}),

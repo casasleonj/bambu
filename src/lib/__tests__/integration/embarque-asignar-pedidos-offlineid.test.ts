@@ -21,6 +21,7 @@ vi.mock('@/lib/push', () => ({ sendPushToUser: vi.fn().mockResolvedValue(undefin
 
 import { testPrisma, resetAndSeed, disconnect, getAdminUser } from './setup'
 import { POST } from '@/app/api/embarques/route'
+import { GET as listarPedidos } from '@/app/api/pedidos/route'
 import { PUT } from '@/app/api/embarques/[id]/route'
 import { POST as enviar } from '@/app/api/embarques/[id]/enviar/route'
 import { crearPedidoUseCase } from '@/modules/pedidos'
@@ -80,6 +81,21 @@ describe('#433 — crear embarque y asignar pedidos (wizard "Nuevo Embarque")', 
   })
   afterAll(async () => { await disconnect() })
   beforeEach(() => { mockAuth.mockResolvedValue({ user: { id: adminId, role: 'ADMIN' }, expires: '2099-01-01T00:00:00.000Z' }) })
+
+  it('#1392 el selector de oficina recibe identidad real de cada línea, sin cambiar el DTO de otras consultas', async () => {
+    const id = await pedidoNuevo(18, 'PACA_AGUA', 0, 2)
+    const reales = await testPrisma.pedidoItem.findMany({ where: { pedidoId: id } })
+    const consulta = async (extra: string) => {
+      const res = await listarPedidos(new NextRequest(`http://localhost/api/pedidos?all=true&pageSize=1000${extra}`))
+      expect(res.status).toBe(200)
+      const body = await res.json() as Json
+      return body.pedidos.find((p: Json) => p.id === id)
+    }
+    const normal = await consulta('')
+    expect(normal.items.every((i: Json) => !i.id)).toBe(true)
+    const selector = await consulta('&incluirItemsEmbarque=true')
+    expect(selector.items.map((i: Json) => [i.producto, i.id]).sort()).toEqual(reales.map(i => [i.producto, i.id]).sort())
+  })
 
   it('replay del POST tras un 401 durante PUT conserva el embarque y permite asignar sin duplicar carga', async () => {
     const trabajadorId = (await testPrisma.trabajador.create({data:{nombre:'QA replay 401',rol:'REPARTIDOR',usaMoto:true,capacidadKg:500}})).id

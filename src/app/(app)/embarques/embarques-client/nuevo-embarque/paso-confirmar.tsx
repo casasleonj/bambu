@@ -169,9 +169,9 @@ export function PasoConfirmar({
       return
     }
     dispatch({ type: 'CREATED', embarqueId })
-    onDone(true)
 
     if (data.selectedIds.length === 0) {
+      onDone(true)
       dispatch({ type: 'SUCCESS', embarqueId })
       return
     }
@@ -208,6 +208,9 @@ export function PasoConfirmar({
     } catch {
       toast.warning('El embarque se creó; asigná los pedidos desde el detalle.')
       dispatch({ type: 'CONFLICT', embarqueId, noAsignados: [], message:'No se confirmó la asignación. Revisa el detalle antes de continuar.' })
+    } finally {
+      // #1392: consultar la lista después de terminar la asignación, no antes.
+      onDone(true)
     }
   }
 

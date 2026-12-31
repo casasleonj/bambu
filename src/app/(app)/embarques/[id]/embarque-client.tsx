@@ -453,7 +453,7 @@ export function EmbarqueClient({ embarque: initialEmbarque, trabajadores, rutas,
   const loadAvailablePedidos = useCallback(async () => {
     setLoadingAvailable(true)
     try {
-      const pedidosRes = await fetch('/api/pedidos?all=true&estadoEntrega=PENDIENTE&estadoEntrega=NO_ENTREGADO&pageSize=1000', { credentials: 'include' })
+      const pedidosRes = await fetch('/api/pedidos?all=true&incluirItemsEmbarque=true&estadoEntrega=PENDIENTE&estadoEntrega=NO_ENTREGADO&pageSize=1000', { credentials: 'include' })
       if (!pedidosRes.ok) throw new Error('No se pudo consultar los pedidos')
       const pedidosData = await pedidosRes.json()
       const allPedidos: Pedido[] = pedidosData.pedidos || pedidosData.data || []
