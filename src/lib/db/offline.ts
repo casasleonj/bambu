@@ -74,6 +74,7 @@ export interface OfflineRequest {
   // sync hace POST → PUT y reporta los pedidos que otro ya tomó (nunca los pisa).
   // Campo NO indexado (Dexie lo persiste igual, sin bump de versión).
   pedidoIds?: string[]
+  asignacionParcial?: {reservaOperacionId:string;reservasParciales:Array<{pedidoId:string;items:Array<{itemId:string;cantidad:number;regalo:number}>}>}
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { CantidadesElegidas } from '../../asignacion-parcial'
 import { cargaVacia, derivarCarga, type Carga, PRODUCTOS_CARGA } from './derivar-carga'
 import { horaActualBogota } from './defaults'
 import type { PedidoSeleccionable } from './filtrar-pedidos'
@@ -27,6 +28,7 @@ export type Fase =
 export interface WizardData {
   pedidos: PedidoSeleccionable[]
   selectedIds: string[]
+  cantidadesElegidas?: CantidadesElegidas
   verFuturos: boolean
   buscar: string
   // Paso 2
@@ -68,13 +70,14 @@ export type WizardAction =
   | { type: 'SET_FIELD'; field: 'trabajadorId' | 'horaSalida' | 'rutaId' | 'tipoMoto' | 'obs' | 'overrideMotivo'; value: string }
   | { type: 'SET_BASE'; value: number }
   | { type: 'SET_CONFIRM_OVERRIDE'; value: boolean }
+  | { type: 'SET_RESERVAS'; value: CantidadesElegidas }
   | { type: 'SET_CARGA_ITEM'; producto: string; value: number }
   | { type: 'RESTORE_CARGA' }
   | { type: 'SUBMIT_START' }
   | { type: 'CREATED'; embarqueId: string }
   | { type: 'ASSIGN_START' }
   | { type: 'SUCCESS'; embarqueId: string }
-  | { type: 'CONFLICT'; embarqueId: string; noAsignados: string[] }
+  | { type: 'CONFLICT'; embarqueId: string; noAsignados: string[]; message?: string }
   | { type: 'OFFLINE' }
   | { type: 'ERROR'; message: string }
 
@@ -181,9 +184,12 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
       }
     }
 
+    case 'SET_RESERVAS':
+      return { ...state, data: { ...data, cantidadesElegidas: action.value } }
+
     case 'RESTORE_CARGA': {
       const elegidos = data.pedidos.filter((p) => data.selectedIds.includes(p.id))
-      return { ...state, data: { ...data, cargaEditada: false, carga: derivarCarga(elegidos) } }
+      return { ...state, data: { ...data, cargaEditada: false, carga: derivarCarga(elegidos), cantidadesElegidas: {} } }
     }
 
     case 'SUBMIT_START':
@@ -200,7 +206,7 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
       return { ...state, fase: 'SUCCESS', embarqueId: action.embarqueId }
 
     case 'CONFLICT':
-      return { ...state, fase: 'CONFLICT', embarqueId: action.embarqueId, noAsignados: action.noAsignados }
+      return { ...state, fase: 'CONFLICT', embarqueId: action.embarqueId, noAsignados: action.noAsignados, error: action.message }
 
     case 'OFFLINE':
       return { ...state, fase: 'OFFLINE_PENDING' }

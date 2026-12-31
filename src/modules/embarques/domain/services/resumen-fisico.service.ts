@@ -1,3 +1,4 @@
+import { ReservaParcialError } from './reserva-parcial.service'
 /** #1347/#1366: lectura compartida para lista y detalle. No autoriza cargas,
  * ventas ni compromisos. Los lectores de escritura conservan sus guardas. */
 import type { Prisma, PrismaClient } from '@prisma/client'
@@ -11,7 +12,7 @@ import { SalidasMisionService } from './salidas-mision.service'
 import { leerCapturasComercialesMision, leerResumenComercialMisiones, type ResumenComercialEmbarque } from './leer-resumen-comercial-mision.service'
 import { acumuladoConOrigenVerificable, resolverOrigenEntrega, leerEntregasAtribuidasEnLote, type EntregasAtribuidasMision } from './resumen-entregas-mision.service'
 
-export type MotivoNoVerificacionFisica = 'CARGA_SIN_REGISTRO' | 'CARGA_INCONSISTENTE' | 'PEDIDO_SIN_DETALLE' | 'RETORNO_PENDIENTE' | 'ENTREGA_SIN_EVIDENCIA' | 'CUSTODIA_INCONSISTENTE'
+export type MotivoNoVerificacionFisica = 'CARGA_SIN_REGISTRO' | 'CARGA_INCONSISTENTE' | 'PEDIDO_SIN_DETALLE' | 'RETORNO_PENDIENTE' | 'ENTREGA_SIN_EVIDENCIA' | 'CUSTODIA_INCONSISTENTE' | 'RESERVA_PARCIAL_OBSOLETA'
 
 export interface ResumenFisicoEmbarque {
   embarqueId: string
@@ -196,10 +197,15 @@ export async function leerResumenFisicoEmbarques(db: Prisma.TransactionClient, i
           salidaVerificada = false; motivos.push('ENTREGA_SIN_EVIDENCIA')
         }
       }
-      const fisica = proyectarDisponibilidadFisica({ embarque: e, cargas, movimientos, atribuidos: atribuidos(ms), pedidos, legadoAtribuido })
-      // Una salida sin evidencia no se convierte en disponibilidad cero.
+      let fisica:DisponibilidadFisica|null=null
+      try { fisica = proyectarDisponibilidadFisica({ embarque: e, cargas, movimientos, atribuidos: atribuidos(ms), pedidos, legadoAtribuido }) }
+      catch(error){
+        if(!(error instanceof ReservaParcialError))throw error
+        // No dejar caer la lista completa ni convertir incertidumbre en carga libre.
+        salidaVerificada=false;motivos.push('RESERVA_PARCIAL_OBSOLETA')
+      }
       const resumen = resumirDisponibilidad(e.id, e.estado, salidaVerificada ? fisica : null, declarado,
-        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica.comprometido : undefined, entregasAtribuidas.resumenes.get(e.id), motivos)
+        cargaVerificada ? carga : null, cargaVerificada && recargasVerificadas ? recargas : null, devueltas, pedidosVerificados ? fisica?.comprometido : undefined, entregasAtribuidas.resumenes.get(e.id), motivos)
       const comercial=comerciales?.get(e.id)
       resultado.set(e.id, comercial ? {...resumen,comercial} : resumen)
     }

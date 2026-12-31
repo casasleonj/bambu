@@ -85,7 +85,8 @@ function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio, onPedirMa
   renderEditor?: (celdas: CeldasPrecioInline) => ReactNode
 }) {
   const Icon = getProductoIconConfig(CODIGO_ICONO[linea.codigo]).Icon
-  const set = (v: number) => onCambiar(Math.min(linea.pendiente, Math.max(0, Number.isFinite(v) ? Math.trunc(v) : 0)))
+  const maximo = linea.asignada ?? linea.pendiente
+  const set = (v: number) => onCambiar(Math.min(maximo, Math.max(0, Number.isFinite(v) ? Math.trunc(v) : 0)))
   const celdas = {
     producto: (<div className="min-w-0"><span className="flex flex-wrap items-center gap-1"><Icon size={14} />{linea.label}</span>
       {onPedirMas && <button type="button" className="min-h-11 text-left text-[11px] font-medium text-blue-700 underline underline-offset-2"
@@ -99,14 +100,15 @@ function LineaFila({ linea, onCambiar, precio, regalo, onEditarPrecio, onPedirMa
     ) : <div className="text-center">
         <span className="block font-medium">{linea.yaEntregado + linea.ahora}/{linea.pidio}</span>
         {linea.yaEntregado > 0 && <span className="text-gray-500 text-xs">Ya {linea.yaEntregado}</span>}
-        <label className="block">Por registrar
-          <CantidadEditable min={0} max={linea.pendiente}
-            aria-label={`Entrega ahora ${linea.label}`} value={linea.ahora} disabled={regalo || linea.pendiente === 0}
+        {linea.asignada!==undefined&&<span className="block text-xs text-blue-700">{maximo} asignadas a este embarque</span>}
+        {maximo===0&&linea.asignada!==undefined?<span className="block text-xs text-gray-600">No se cargó este producto</span>:<label className="block">Por registrar
+          <CantidadEditable min={0} max={maximo}
+            aria-label={`Entrega ahora ${linea.label}`} value={linea.ahora} disabled={regalo || maximo === 0}
             onCantidad={set}
             className="block w-full min-w-0 max-w-24 mx-auto h-10 rounded-lg border bg-white text-center font-bold disabled:bg-gray-100" />
-        </label>
+        </label>}
         {onPedirMas && linea.ahora === linea.pendiente && <span className="block text-[10px] text-gray-500">Límite del pedido</span>}
-        {linea.falta > 0 && <span className="text-amber-700" data-testid="linea-falta">Faltan {linea.falta}</span>}
+        {linea.falta > 0 && <span className="text-amber-700" data-testid="linea-falta">{linea.asignada!==undefined?'Pendientes del pedido:':'Faltan'} {linea.falta}</span>}
       </div>),
     subtotal: (<strong className="text-right"><span className="block text-xs font-normal text-gray-500 sm:hidden">Subtotal</span>{formatCurrency(importeLinea(precio,linea.yaEntregado + linea.ahora))}</strong>),
   }
@@ -168,7 +170,7 @@ export function PedidoCuadreV2({
     onUpdateCuadre(pedido.id, {
       entregado: estado.estado,
       // La decisión sólo tiene sentido mientras quede pendiente.
-      ...(estado.requiereDecision ? {} : { decisionPendiente: undefined }),
+      ...(estado.requiereDecision ? (pedido.reservaParcialEmbarque && proximo.every(l=>l.ahora===(l.asignada??l.pendiente)) ? { decisionPendiente:'OTRA_VISITA' as const } : pedido.reservaParcialEmbarque&&lineas.every(l=>l.ahora===(l.asignada??l.pendiente))?{decisionPendiente:undefined}:{}) : { decisionPendiente: undefined }),
       ...(estado.estado !== 'NO_ENTREGADO' ? { nuevoEmbarqueId: undefined } : {}),
     })
   }
@@ -212,7 +214,7 @@ export function PedidoCuadreV2({
         </div>
         {lineas.map(l => <LineaFila key={l.key} linea={l} precio={cuadre.preciosReales[PRECIO_KEY[l.key]]}
           regalo={regalos.some(g => g.producto === l.codigo)}
-          onPedirMas={onPedirMas && l.pidio > 0 && productosAdicionales.includes(l.codigo) && !regalos.some(g => g.producto === l.codigo) ? () => onPedirMas(l.codigo) : undefined}
+          onPedirMas={onPedirMas && !pedido.reservaParcialEmbarque && l.pidio > 0 && productosAdicionales.includes(l.codigo) && !regalos.some(g => g.producto === l.codigo) ? () => onPedirMas(l.codigo) : undefined}
           onEditarPrecio={onEditarPrecio && pedido.items?.some(i=>i.producto===l.codigo && (i.cantPedido??0)>0 && Number.isFinite(Number(i.precio))) ? ()=>onEditarPrecio(l.codigo) : undefined}
           renderEditor={editorPrecio?.producto === l.codigo && lineas.find(x => x.codigo === l.codigo)?.key === l.key ? editorPrecio.render : undefined}
           onCambiar={v => cambiarLinea(l,v)} />)}

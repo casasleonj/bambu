@@ -1,3 +1,4 @@
+import { leerReservaParcial, pendienteReservado } from '@/modules/embarques/domain/services/reserva-parcial.service'
 import { importeLineaCentavos } from '@/shared/domain/unit-price'
 import { errorDeclaracionFechaVentaLibre } from '@/lib/declaracion-fecha-venta-libre-630'
 /**
@@ -31,6 +32,7 @@ export interface LineaEntrega {
   pidio: number
   yaEntregado: number
   pendiente: number
+  asignada?: number
   ahora: number
   /** Lo que quedaría sin entregar tras esta misión (≥ 0). */
   falta: number
@@ -91,10 +93,19 @@ export function lineasEntrega(pedido: Pedido, ahora: CuadrePedido['productosEntr
     filas.push({ key: b.key, codigo: b.codigo, label: b.label, pidio: n(pedido[b.ped]), ya: n(pedido[b.ent]) })
   }
 
+  let reserva:ReturnType<typeof pendienteReservado>|null=null
+  if(pedido.reservaParcialEmbarque){
+    try{
+      reserva=pendienteReservado(leerReservaParcial(pedido.reservaParcialEmbarque),pedido.embarqueId??'',(pedido.items??[]).map(i=>({
+        id:i.id??'',producto:i.producto,cantPedido:n(i.cantPedido),cantEntrega:n(i.cantEntrega),cantRegaloPedido:n(i.cantRegaloPedido),cantRegaloEntrega:n(i.cantRegaloEntrega),
+      })))
+    }catch{reserva=[]} // datos sin verificar: no permitir unidades nuevas
+  }
   return filas
     .filter((f) => f.pidio > 0 || f.ya > 0 || n(ahora[f.key]) > 0)
     .map((f) => {
       const pendiente = Math.max(0, f.pidio - f.ya)
+      const asignada=reserva?Math.min(pendiente,reserva.find(i=>i.producto===f.codigo)?.cantidad??0):pendiente
       const a = Math.max(0, n(ahora[f.key]))
       return {
         key: f.key,
@@ -103,9 +114,10 @@ export function lineasEntrega(pedido: Pedido, ahora: CuadrePedido['productosEntr
         pidio: f.pidio,
         yaEntregado: f.ya,
         pendiente,
+        ...(reserva?{asignada}:{}),
         ahora: a,
         falta: Math.max(0, pendiente - a),
-        exceso: Math.max(0, a - pendiente),
+        exceso: Math.max(0, a - asignada),
       }
     })
 }
@@ -172,7 +184,7 @@ export function entregaCompleta(pedido: Pedido): CuadrePedido['productosEntregad
   const r: CuadrePedido['productosEntregados'] = {
     cPacaAguaEnt: 0, cPacaHieloEnt: 0, cBotellonFabEnt: 0, cBotellonDomEnt: 0, cBolsaAguaEnt: 0, cBolsaHieloEnt: 0,
   }
-  for (const l of lineasEntrega(pedido, r)) r[l.key] = l.pendiente
+  for (const l of lineasEntrega(pedido, r)) r[l.key] = l.asignada ?? l.pendiente
   return r
 }
 

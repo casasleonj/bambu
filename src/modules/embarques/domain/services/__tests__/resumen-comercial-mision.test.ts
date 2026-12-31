@@ -76,3 +76,18 @@ describe('#1347 lectura comercial de porciones',()=>{
   })
 
 })
+
+it('#1392: anticipos no se duplican al separar porciones asignadas y no asignadas',()=>{
+  const p=pedido({estadoEntrega:'EN_RUTA',total:48000,totalPagado:25000,saldo:23000,
+    items:[{id:'agua',producto:'PACA_AGUA',precio:2300,cantPedido:18,cantEntrega:0,cantRegaloPedido:0,cantRegaloEntrega:0},
+      {id:'hielo',producto:'PACA_HIELO',precio:3300,cantPedido:2,cantEntrega:0,cantRegaloPedido:0,cantRegaloEntrega:0}],
+    reservaParcialEmbarque:{version:1,embarqueId:'B',lineas:[
+      {itemId:'agua',producto:'PACA_AGUA',limiteEntrega:10,limiteRegaloEntrega:0},
+      {itemId:'hielo',producto:'PACA_HIELO',limiteEntrega:0,limiteRegaloEntrega:0},
+    ]}})
+  const ps=valorarPorcionesComerciales(p,[])!
+  expect(ps.map(e=>[e.misionId,e.valorCentavos])).toEqual([['B',2300000],[null,2500000]])
+  const a=repartirPagosComerciales(p,ps,[pago({monto:25000})])!
+  expect(a.map(x=>[x.porcion.misionId,x.centavos])).toEqual([['B',2300000],[null,200000]])
+  expect(p.totalPagado).toBe(25000)
+})

@@ -8,6 +8,7 @@
  * Ahora se re-exporta para no romper los ~10 consumidores que lo importan
  * desde acá.
  */
+import { leerReservaParcial, pendienteReservado, ReservaParcialError } from '@/modules/embarques/domain/services/reserva-parcial.service'
 import { PESOS_KG } from '@/modules/embarques/domain/value-objects/Carga'
 
 export { PESOS_KG }
@@ -35,8 +36,11 @@ export interface PedidoCapacidadInput {
   cBotellonDomEnt?: number | null
   cBolsaAguaEnt?: number | null
   cBolsaHieloEnt?: number | null
+  embarqueId?: string | null
+  reservaParcialEmbarque?: unknown
   // Shape canónico (Sprint 4+)
   items?: Array<{
+    id?: string
     producto: string
     cantPedido: number
     cantEntrega?: number
@@ -70,7 +74,20 @@ export function esEstadoAsignableEmbarque(estado: string): boolean {
 }
 
 export function pedidosParaCompromisoPendiente(pedidos: Array<PedidoCapacidadInput & { estadoEntrega?: string; estado?: string }>): PedidoCapacidadInput[] {
-  return pedidos.filter(p => !['ENTREGADO', 'CANCELADO', 'ANULADO', 'NO_ENTREGADO'].includes(p.estadoEntrega ?? p.estado ?? '')).map(pedidoParaCargaPendiente)
+  return pedidos.filter(p => !['ENTREGADO', 'CANCELADO', 'ANULADO', 'NO_ENTREGADO'].includes(p.estadoEntrega ?? p.estado ?? '')).map(pedidoParaCompromisoMision)
+}
+
+/** Proyección de la misión concreta, no del saldo comercial de todo el pedido. */
+export function pedidoParaCompromisoMision(p: PedidoCapacidadInput): PedidoCapacidadInput {
+  const reserva = leerReservaParcial(p.reservaParcialEmbarque)
+  if (!reserva) return pedidoParaCargaPendiente(p)
+  if (!p.embarqueId || !p.items?.length || p.items.some(i => !i.id))
+    throw new ReservaParcialError('RESERVA_OBSOLETA')
+  const lineas = pendienteReservado(reserva, p.embarqueId, p.items.map(i => ({
+    id: i.id!, producto: i.producto, cantPedido: i.cantPedido, cantEntrega: i.cantEntrega ?? 0,
+    cantRegaloPedido: i.cantRegaloPedido ?? 0, cantRegaloEntrega: i.cantRegaloEntrega ?? 0,
+  })))
+  return { items: lineas.map(i => ({ producto: i.producto, cantPedido: i.cantidad, cantRegaloPedido: i.regalo })) }
 }
 
 export function cantidadFisicaProductoPedido(pedido: PedidoCapacidadInput, code: ProductCode): number {

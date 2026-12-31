@@ -1,3 +1,4 @@
+import { pedidoParaCompromisoMision } from '@/lib/embarque-capacidad'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { pickDireccionTexto } from '@/lib/geo/pedido-direccion'
@@ -24,7 +25,8 @@ const selectEmbarque = {
       direccionEntrega: true, barrioEntrega: true, entregaLat: true, entregaLng: true,
       cliente: { select: { id: true, nombre: true, apellido: true, telefono: true, direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true } },
       negocio: { select: { nombre: true, direccion: true, barrio: true, lat: true, lng: true, linkUbicacion: true } },
-      items: { select: { producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true, precio: true, subtotal: true } },
+      reservaParcialEmbarque:true,
+      items: { select: { id:true, producto: true, cantPedido: true, cantEntrega: true, cantRegaloPedido: true, cantRegaloEntrega: true, precio: true, subtotal: true } },
     },
     orderBy: { numero: 'asc' },
   },
@@ -62,7 +64,14 @@ export function proyectarMiRuta(e: EmbarqueSeleccionado, ocultarPrecios: boolean
         : direccion.fuente === 'cliente'
           ? p.cliente.linkUbicacion ?? null
           : p.negocio?.linkUbicacion ?? p.cliente.linkUbicacion ?? null)
+      let asignadas: ReturnType<typeof pedidoParaCompromisoMision>['items']|null=null
+      let reservaNoVerificada=false
+      if(p.reservaParcialEmbarque){
+        try{asignadas=pedidoParaCompromisoMision({...p,embarqueId:e.id}).items??[]}
+        catch{asignadas=[];reservaNoVerificada=true}
+      }
       return {
+        ...(reservaNoVerificada?{reservaNoVerificada:true}:{}),
         id: p.id, numero: p.numero, clienteId: p.clienteId, negocioId: p.negocioId,
         nombreCli: p.cliente.nombre, apellidoCli: p.cliente.apellido, nombreNegocioCli: p.negocio?.nombre ?? null,
         fecha: p.fecha.toISOString(), fechaEntrega: p.fechaEntrega?.toISOString() ?? null,
@@ -81,6 +90,7 @@ export function proyectarMiRuta(e: EmbarqueSeleccionado, ocultarPrecios: boolean
           lng: p.cliente.lng != null ? Number(p.cliente.lng) : null, linkUbicacion: p.cliente.linkUbicacion,
         },
         items: p.items.map(i => ({ producto: i.producto, cantPedido: i.cantPedido, cantEntrega: i.cantEntrega,
+          ...(asignadas?{cantidadMision:asignadas.find(a=>a.producto===i.producto)?.cantPedido??0,regaloMision:asignadas.find(a=>a.producto===i.producto)?.cantRegaloPedido??0}:{}),
           cantRegaloPedido: i.cantRegaloPedido, cantRegaloEntrega: i.cantRegaloEntrega, precio: monto(i.precio), subtotal: monto(i.subtotal) })),
       }
     }),

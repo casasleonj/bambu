@@ -9,6 +9,8 @@ export interface Cliente {
 }
 
 export interface Pedido {
+  embarqueId?:string|null
+  reservaParcialEmbarque?:unknown
   id: string
   numero: number
   clienteId: string
@@ -62,7 +64,7 @@ export interface Pedido {
   totalPagado: number
   saldo: number
   /** Full shipment read includes canonical gift lines (#795). */
-  items?: Array<{ producto: string; cantRegaloPedido?: number; cantRegaloEntrega?: number; cantPedido?:number; cantEntrega?:number; precio?:number|string; subtotal?:number|string }>
+  items?: Array<{ id?:string; producto: string; cantRegaloPedido?: number; cantRegaloEntrega?: number; cantPedido?:number; cantEntrega?:number; precio?:number|string; subtotal?:number|string }>
 }
 
 export interface Embarque {
