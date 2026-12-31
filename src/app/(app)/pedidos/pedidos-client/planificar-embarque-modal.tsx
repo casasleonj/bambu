@@ -99,7 +99,9 @@ export function PlanificarEmbarqueModal({ pedidoId, actorId, userRole, embarques
     submittingRef.current = true
     setRechazo('')
     try {
-      const resultado = await asignar(pedidoId, seleccion,reservas.length?{reservaOperacionId:referencia,reservasParciales:reservas}:undefined)
+      const resultado = reservas.length
+        ? await asignar(pedidoId, seleccion, { reservaOperacionId: referencia, reservasParciales: reservas })
+        : await asignar(pedidoId, seleccion)
       if (resultado.status !== 'error') {
         if (resultado.status === 'ok') onDone()
         onClose()
