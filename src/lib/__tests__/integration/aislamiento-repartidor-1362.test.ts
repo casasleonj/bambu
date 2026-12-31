@@ -236,14 +236,23 @@ describe('#1362 propiedad y precios en handlers reales', () => {
       }
     }
   })
-  it('Mi Ruta: dos preparados posteriores no reemplazan el viaje EN_RUTA, y lo siguiente aparece tras cerrarlo', async () => {
+  it('Mi Ruta: prioriza EN_RUTA, luego salida programada y finalmente preparados sin hora', async () => {
     const lista = (await import('@/app/api/embarques/route')).GET
     Object.assign(actor, { id: b.usuario, role: 'REPARTIDOR' })
+    const fecha = new Date()
+    const hora = (h: number, m: number) => {
+      const salida = new Date(fecha)
+      salida.setUTCHours(h, m, 0, 0) // 12:00 UTC = 07:00 Bogotá
+      return salida
+    }
+    const sinHora = await testPrisma.embarque.create({
+      data: { trabajadorId: b.trabajador, fecha, estado: 'ABIERTO', numeroDia: 10 },
+    })
     const primerPreparado = await testPrisma.embarque.create({
-      data: { trabajadorId: b.trabajador, fecha: new Date(), estado: 'ABIERTO', numeroDia: 11 },
+      data: { trabajadorId: b.trabajador, fecha, estado: 'ABIERTO', numeroDia: 11, horaSalida: hora(13, 30) },
     })
     const segundoPreparado = await testPrisma.embarque.create({
-      data: { trabajadorId: b.trabajador, fecha: new Date(), estado: 'ABIERTO', numeroDia: 12 },
+      data: { trabajadorId: b.trabajador, fecha, estado: 'ABIERTO', numeroDia: 12, horaSalida: hora(12, 0) },
     })
     const leer = async () => {
       // Los parámetros manipulados no eligen un trabajador o embarque ajeno.
@@ -252,14 +261,20 @@ describe('#1362 propiedad y precios en handlers reales', () => {
       expect(res.headers.get('Cache-Control')).toBe('private, no-store')
       return (await res.json()).embarque
     }
+    expect(sinHora.numero).toBeLessThan(primerPreparado.numero)
     expect(primerPreparado.numero).toBeLessThan(segundoPreparado.numero)
+    expect((await testPrisma.embarque.findUniqueOrThrow({ where: { id: b.embarque } })).estado).toBe('EN_RUTA')
     expect((await leer()).id).toBe(b.embarque)
     // Sólo fixture sintético: simular el cambio de estado que produce la oficina.
     await testPrisma.embarque.update({ where: { id: b.embarque }, data: { estado: 'CERRADO' } })
+    // #1331: la hora programada prevalece incluso si los números van al revés.
     expect((await leer()).id).toBe(segundoPreparado.id)
+    // Si oficina despacha el posterior, el viaje activo prevalece sobre la hora.
     await testPrisma.embarque.update({ where: { id: primerPreparado.id }, data: { estado: 'EN_RUTA' } })
     expect((await leer()).id).toBe(primerPreparado.id)
     await testPrisma.embarque.updateMany({ where: { id: { in: [primerPreparado.id, segundoPreparado.id] } }, data: { estado: 'CERRADO' } })
+    expect((await leer()).id).toBe(sinHora.id)
+    await testPrisma.embarque.update({ where: { id: sinHora.id }, data: { estado: 'CERRADO' } })
     expect(await leer()).toBeNull()
   })
 
