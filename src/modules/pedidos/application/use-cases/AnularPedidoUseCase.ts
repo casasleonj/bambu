@@ -11,7 +11,7 @@ import { registrarReversionPedido } from '@/lib/receivable-entry'
 import { restituirBonoPedidoAnulado } from '@/lib/bono-saldo-favor'
 import { acquireAdvisoryLockTx } from '@/lib/locks'
 import { startOfDayBogota } from '@/lib/dates'
-import { evaluarAnulacion, exigirReglasAnulacion, registrarDecisionAnulacion } from '@/lib/anulacion-comision'
+import { evaluarAnulacion, exigirReglasAnulacion, pedidosQueSeAnularian, registrarDecisionAnulacion } from '@/lib/anulacion-comision'
 import { PedidoId } from '../../domain/value-objects/PedidoId'
 import type { IPedidoRepository } from '../../domain/repositories/IPedidoRepository'
 import type { IFacturaRepository } from '../../domain/repositories/IFacturaRepository'
@@ -66,6 +66,11 @@ export class AnularPedidoUseCase {
       // #1029 HU-05: antes de tocar nada, qué afecta esta anulación (días cerrados y comisiones), con el
       // mismo cálculo que cierre y nómina. El lock del día de hoy la serializa con pagos de comisión y el cierre.
       await acquireAdvisoryLockTx(tx, 'CIERRE', startOfDayBogota().toISOString())
+      // #865 B3: el veto histórico precede al cálculo costoso de comisiones. Su
+      // ámbito incluye la cascada de entregados y conserva ambos locks; la
+      // segunda guarda sigue revisando el conjunto efectivo de la evaluación.
+      const idsProtegidos = await pedidosQueSeAnularian(tx, pedido.id.get())
+      if (await pedidosConConciliacion865(tx, idsProtegidos)) throw new Error(CONCILIACION_865_PROTEGIDA)
       const evaluacion = await evaluarAnulacion(tx, pedido.id.get())
       if (await pedidosConConciliacion865(tx, evaluacion.pedidoIds)) throw new Error(CONCILIACION_865_PROTEGIDA)
       exigirReglasAnulacion(evaluacion, { rol: input.actorRol, motivo: input.motivo, token: input.impactoToken, decision: input.decisionComision })
