@@ -179,21 +179,21 @@ export async function PUT(request: NextRequest) {
     const erroresHorario = horarios ? validarHorario(horarios) : []
     if (erroresHorario.length) return apiError('Datos inválidos', 400, { formErrors: erroresHorario })
 
-    // FIX F-35b: optimistic locking con updatedAt.
-    // Antes: prisma.negocio.findUnique + update directo sin tx.
-    // Dos admins editando el mismo negocio casi simultáneo,
-    // last-write-wins silencioso. Cambios manuales perdidos.
-    //
-    // Ahora: prisma.$transaction con row lock + updateMany con
-    // condición sobre updatedAt. Si el row fue modificado,
-    // count=0 → 409 con mensaje específico.
+    // FIX F-35b / #1413: conservar el control optimista sin convertir
+    // timestamptz a Date (JavaScript pierde los microsegundos). La versión
+    // de fila xmin también detecta dos escrituras con el mismo timestamp.
+    // Primer snapshot sin lock; después de resolver el barrio, bloquear
+    // SOLO la versión original y mantener ese lock hasta terminar la tx.
+    // NO KEY UPDATE serializa ediciones sin bloquear FK de nuevos pedidos.
     let vinculoAudit: { barrioId: string; nombreBarrio: string } | null = null
 
     const result = await prisma.$transaction(async (tx) => {
-      const existing = await tx.negocio.findUnique({
-        where: { id },
-        select: { updatedAt: true, barrioId: true, direccion: true, barrio: true },
-      })
+      const [existing] = await tx.$queryRaw<Array<{
+        version: string; updatedAtExacto: string; barrioId: string | null; direccion: string | null; barrio: string | null
+      }>>`
+        SELECT xmin::text AS version, "updatedAt"::text AS "updatedAtExacto", "barrioId", direccion, barrio
+        FROM public."Negocio" WHERE id = ${id}
+      `
       if (!existing) throw new Error('NEGOCIO_NOT_FOUND')
 
       // F1-BARRIO-CANONICO: si llega barrioId, resuelve el Barrio y
@@ -202,6 +202,9 @@ export async function PUT(request: NextRequest) {
       if (parsed.data.barrioId) {
         let barrioCanonico
         try {
+          // El nombre canónico no puede cambiar entre la lectura y el vínculo.
+          // Renombrar barrio adquiere primero el lock de Barrio y luego Negocio.
+          await tx.$queryRaw`SELECT id FROM public."Barrio" WHERE id = ${parsed.data.barrioId} FOR SHARE`
           barrioCanonico = await resolverBarrioParaVinculo(parsed.data.barrioId, tx)
         } catch (err) {
           if (err instanceof BarrioNoEncontradoError) throw new Error('BARRIO_NOT_FOUND')
@@ -213,8 +216,16 @@ export async function PUT(request: NextRequest) {
         }
       }
 
+      const bloqueado = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM public."Negocio" WHERE id = ${id}
+          AND xmin = ${existing.version}::xid
+          AND "updatedAt" = ${existing.updatedAtExacto}::timestamptz
+        FOR NO KEY UPDATE
+      `
+      if (bloqueado.length !== 1) throw new Error('NEGOCIO_MODIFICADO_POR_OTRO_ADMIN')
+
       const updateResult = await tx.negocio.updateMany({
-        where: { id, updatedAt: existing.updatedAt },
+        where: { id }, // lock de la versión exacta retenido por esta transacción
         data: horarios !== undefined ? { ...parsed.data, updatedAt: new Date() } : parsed.data,
       })
       if (updateResult.count === 0) {

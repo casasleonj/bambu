@@ -22,14 +22,15 @@ describe('F-35b: negocios PUT usa optimistic locking con updatedAt', () => {
     expect(putSource).toMatch(/prisma\.\$transaction\(/)
   })
 
-  it('FIX: el findUnique para updatedAt está DENTRO de tx', () => {
-    // F1-BARRIO-CANONICO agregó `barrioId: true` al mismo select (para
-    // distinguir vínculo nuevo de re-confirmación) — ya no es el único campo.
-    expect(putSource).toMatch(/tx\.negocio\.findUnique\(\s*\{[\s\S]+?select:\s*\{\s*updatedAt:\s*true/)
+  it('FIX #1413: snapshot de versión y timestamp exacto dentro de tx', () => {
+    expect(putSource).toMatch(/tx\.\$queryRaw[\s\S]+?SELECT xmin::text AS version, "updatedAt"::text/)
   })
 
-  it('FIX: el updateMany usa condición sobre updatedAt (optimistic lock)', () => {
-    expect(putSource).toMatch(/tx\.negocio\.updateMany\(\s*\{[\s\S]+?where:\s*\{[\s\S]+?id,[\s\S]+?updatedAt:\s*existing\.updatedAt/)
+  it('FIX #1413: bloquea la misma versión y fecha exacta antes de updateMany', () => {
+    expect(putSource).toMatch(/AND xmin = \${existing\.version}::xid[\s\S]+?AND "updatedAt" = \${existing\.updatedAtExacto}::timestamptz[\s\S]+?FOR NO KEY UPDATE/)
+    expect(putSource).toMatch(/bloqueado\.length !== 1\) throw new Error\('NEGOCIO_MODIFICADO_POR_OTRO_ADMIN'\)/)
+    expect(putSource.indexOf('FOR SHARE')).toBeLessThan(putSource.indexOf('FOR NO KEY UPDATE'))
+    expect(putSource.indexOf('FOR NO KEY UPDATE')).toBeLessThan(putSource.indexOf('tx.negocio.updateMany'))
   })
 
   it('FIX: si count === 0, throw NEGOCIO_MODIFICADO_POR_OTRO_ADMIN', () => {
